@@ -210,7 +210,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.json)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
+  testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
   testImplementation("com.squareup.okhttp3:okhttp-tls:4.10.0")
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.work.testing)
