@@ -1579,7 +1579,7 @@ private fun ConfigFreeMethodPicker(
                                     if (index > 0) PickerDivider()
                                     val cfWarning = problem == null && cloudflareFiltered &&
                                         com.example.vpn.connections.AetherCloudflareNotice.appliesTo(method)
-                                    ConfigMethodRow(method.title, problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
+                                    ConfigMethodRow(ConfigFreeMethodText.title(method)?.let { stringResource(it) } ?: method.title, problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
                                             (com.example.vpn.connections.ConnectionEngineRunner.CF_FILTERED_MANUAL_BUDGET_MS / 1000).toInt())
                                         else stringResource(ConfigFreeMethodText.description(method)), method.pickerIcon(), accent,
                                         if (problem == null) ({ onSelect(method) }) else null,
@@ -1624,7 +1624,7 @@ private fun ConfigFreeMethod.pickerIcon(): androidx.compose.ui.graphics.vector.I
     ConfigFreeMethod.SERVERLESS_LANTERN -> Icons.Rounded.Layers
     ConfigFreeMethod.RADIANCE -> Icons.Filled.Lightbulb
     ConfigFreeMethod.PERSONAL_ECH -> Icons.Filled.Shield
-    ConfigFreeMethod.CLOUDFLARE_RELAY -> Icons.Filled.Cloud
+    ConfigFreeMethod.CLOUDFLARE_RELAY, ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> Icons.Filled.Cloud
     ConfigFreeMethod.AETHER_GOOL -> Icons.Rounded.CropFree
     ConfigFreeMethod.AETHER_GOOL_CLASSIC, ConfigFreeMethod.AETHER_MIM -> Icons.Rounded.Layers
     ConfigFreeMethod.AETHER_PSIPHON -> Icons.Filled.Shield

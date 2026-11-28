@@ -55,7 +55,12 @@ object BuiltinConnections {
         // Build 181 (Phase 7): the user's own relay Worker on their Cloudflare account (Panels → Cloudflare). A separately
         // labelled pick (VLESS over WebSocket through a scanned clean Cloudflare edge); never inside another pick.
         CLOUDFLARE_RELAY("config-free-cloudflare-relay", "Cloudflare relay",
-            "Your own relay on your Cloudflare account");
+            "Your own relay on your Cloudflare account"),
+        // V1.0.5: the relay, plus sites hosted on Cloudflare (which a Worker cannot reach) through Lantern, else a saved
+        // server verified here (CloudflareSplit). A separately labelled pick next to the relay: the plain relay pick never
+        // starts a second engine (chain rule); Smart Connect does this split by itself.
+        CLOUDFLARE_RELAY_LANTERN("config-free-cloudflare-relay-lantern", "Cloudflare relay + Lantern (for Cloudflare sites)",
+            "Your relay; sites hosted on Cloudflare go through Lantern");
 
         fun profile(): VlessProfile = when (this) {
             AETHER_WARP -> AetherSidecar.profile()
@@ -69,7 +74,7 @@ object BuiltinConnections {
             PERSONAL_ECH -> VlessProfile(name = title, address = "127.0.0.1", port = 443, uuid = "00000000-0000-0000-0000-000000000000",
                 security = "tls", sni = "personal-ech.invalid")
             // Placeholder until a relay is connected (missingDependency() explains); resolve() reads the real one.
-            CLOUDFLARE_RELAY -> VlessProfile(name = title, address = "127.0.0.1", port = 443, uuid = "00000000-0000-0000-0000-000000000000",
+            CLOUDFLARE_RELAY, CLOUDFLARE_RELAY_LANTERN -> VlessProfile(name = title, address = "127.0.0.1", port = 443, uuid = "00000000-0000-0000-0000-000000000000",
                 transport = "ws", security = "tls", sni = "cloudflare-relay.invalid")
             SHIROKHORSHID -> ShirokhorshidSidecar.profile()
             PSIPHON_RADIANCE -> ChainRunner.profile(EngineChain.Chain(listOf(
@@ -99,7 +104,7 @@ object BuiltinConnections {
             AETHER_LANTERN, SHIROKHORSHID_RADIANCE, SERVERLESS_LANTERN -> com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(RADIANCE.profile())
             PERSONAL_ECH -> if (com.example.vpn.smartsni.PersonalEch.available()) null
                 else "Turn on ECH for your server in Panels → My Servers first."
-            CLOUDFLARE_RELAY -> if (CloudflareRelayRuntime.available()) null
+            CLOUDFLARE_RELAY, CLOUDFLARE_RELAY_LANTERN -> if (CloudflareRelayRuntime.available()) null
                 else "Connect your Cloudflare account in Panels → Cloudflare first."
             else -> null
         }
@@ -123,7 +128,7 @@ object BuiltinConnections {
                 ConfigFreeMethod.PERSONAL_ECH -> com.example.vpn.smartsni.PersonalEch.profile(BuiltinMethodMemory.network())
                     ?.copy(id = id, name = method.title)
                 // The relay through this network's best scanned Cloudflare edge (or its own name when none is kept).
-                ConfigFreeMethod.CLOUDFLARE_RELAY -> CloudflareRelayRuntime.profile(BuiltinMethodMemory.network())
+                ConfigFreeMethod.CLOUDFLARE_RELAY, ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> CloudflareRelayRuntime.profile(BuiltinMethodMemory.network())
                     ?.copy(id = id, name = method.title)
                 else -> method.profile()
             }

@@ -87,8 +87,7 @@ object CloudflareRelayRuntime {
         }.apply { isDaemon = true; name = "cf-relay-edge-scan" }.start()
     }
 
-    fun handles(profile: VlessProfile): Boolean =
-        profile.id == BuiltinConnections.ConfigFreeMethod.CLOUDFLARE_RELAY.id
+    fun handles(profile: VlessProfile): Boolean = CloudflareSplit.isRelay(profile.id)
 
     /** After the traffic check of a relay attempt: count it, and drop the clean edge it used when it failed. */
     /**

@@ -2370,6 +2370,12 @@ class RayVpnService : VpnService() {
                 runCatching { stageSpeedProbes(settings) }
                     .onFailure { XrayLogManager.w("SMART", "speed-pick · probes not staged: ${it.javaClass.simpleName}") }
             }
+            // V1.0.5: sites hosted on Cloudflare through the relay go to a second verified engine (CloudflareSplit);
+            // set before the core starts, and cleared for every other connection.
+            runCatching { prepareCloudflareSplit(requestedProfile, smart || !exactSession, settings) }.onFailure {
+                com.example.vpn.connections.CloudflareSplit.stop()
+                XrayLogManager.w("VPN", "Cloudflare sites: split not prepared (${it.javaClass.simpleName})")
+            }
             val startResult = if (activeEngine is NativeTunVpnEngine) {
                 (activeEngine as NativeTunVpnEngine).startWithTun(xrayProfile, settings.copy(mtu = safeMtu), pfd.fd) { fd -> safeProtectFd(fd) }
             } else {
@@ -5626,7 +5632,48 @@ class RayVpnService : VpnService() {
         XrayLogManager.appendLog("VPN successfully disconnected and interface closed.", "VPN")
     }
 
+    /**
+     * V1.0.5: the Cloudflare split for [requested] ([CloudflareSplit.decide]): Lantern on fixed loopback credentials,
+     * started in the background with its verified Cloudflare handshake, else the saved server verified on this network.
+     */
+    private fun prepareCloudflareSplit(requested: VlessProfile, smartChose: Boolean, settings: AppSettings) {
+        val split = com.example.vpn.connections.CloudflareSplit
+        if (!split.isRelay(requested.id)) { split.stop(); return }
+        val ownServer = runCatching {
+            val net = com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService)
+            networkMemory.routes.forNetwork(net).firstNotNullOfOrNull { r ->
+                if (r.recoveryKey != null) null else com.example.vpn.sidecar.BuiltinExitNode.loadProfile?.invoke(r.profileId)
+                    ?.takeIf { it.effectiveFingerprint == r.profileFingerprint && com.example.vpn.sidecar.BuiltinExitNode.eligible(it) }
+            }
+        }.getOrNull()
+        val plan = split.decide(requested.id, smartChose,
+            lanternAvailable = runCatching { com.example.vpn.sidecar.LanternRelayHop.available() }.getOrDefault(false),
+            ownServerVerified = ownServer != null)
+        val workDir = java.io.File(noBackupFilesDir, "engines/cf-split").apply { mkdirs() }
+        split.begin(plan,
+            ownServer = { ownServer?.let { com.example.xray.XrayConfigBuilder.outboundFor(it) } },
+            freePort = { com.example.vpn.sidecar.Sidecars.freeLoopbackPort() },
+            token = { com.example.vpn.sidecar.Sidecars.randomToken(it) },
+            startLantern = { port, user, pass ->
+                val exe = com.example.vpn.sidecar.Sidecars.executable(com.example.vpn.sidecar.RadianceSidecar)
+                    ?: throw com.example.vpn.sidecar.BuiltinExitNode.ExitNodeFailure(com.example.vpn.sidecar.LanternRelayHop.RUNTIME_MISSING)
+                com.example.vpn.sidecar.LanternRelayHop.start(settings,
+                    com.example.vpn.sidecar.SidecarContext(workDir, exe, port, user, pass, settings.operationalMode),
+                    checkCloudflare = true, port = port, user = user, pass = pass)
+            },
+            log = { message, error ->
+                if (error) XrayLogManager.w("VPN", message) else XrayLogManager.i("VPN", message)
+                com.example.vpn.diagnostics.EngineStages.record(split.ENGINE_LABEL, split.STAGE, message, error = error)
+            })
+        split.routeLabel(plan)?.let {
+            com.example.vpn.diagnostics.EngineStages.record(split.ENGINE_LABEL, split.STAGE, it,
+                error = plan.mode == com.example.vpn.connections.CloudflareSplit.Mode.SPLIT &&
+                    plan.second == com.example.vpn.connections.CloudflareSplit.Second.NONE)
+        }
+    }
+
     private fun disconnectResources(preserveSidecar: Boolean = false) {
+        com.example.vpn.connections.CloudflareSplit.stop()
         // A background WARP-relay test belongs to the connection being torn down.
         aetherRelayJob?.cancel()
         aetherRelayJob = null

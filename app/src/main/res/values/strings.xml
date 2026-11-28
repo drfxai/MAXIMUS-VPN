@@ -2018,4 +2018,7 @@
     <string name="ui_cfr_connect">Connect Cloudflare</string>
     <string name="ui_cfr_later">Later</string>
     <string name="ui_cfr_tip">Tip: use a separate Cloudflare account.</string>
+    <string name="picker_title_cloudflare_relay_lantern">Cloudflare relay + Lantern (for Cloudflare sites)</string>
+    <string name="picker_desc_cloudflare_relay_lantern">Your relay; sites hosted on Cloudflare go through Lantern</string>
+    <string name="ui_cfr_cf_sites_split">To open them with the relay, pick \"Cloudflare relay + Lantern\" or use Smart Connect: those sites then go through Lantern, everything else through your relay. The plain relay pick can\'t open them.</string>
 </resources>

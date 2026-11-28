@@ -142,5 +142,12 @@ internal object ConfigFreeMethodText {
         ConfigFreeMethod.SERVERLESS_LANTERN -> R.string.picker_desc_serverless_lantern
         ConfigFreeMethod.PERSONAL_ECH -> R.string.picker_desc_personal_ech
         ConfigFreeMethod.CLOUDFLARE_RELAY -> R.string.picker_desc_cloudflare_relay
+        ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> R.string.picker_desc_cloudflare_relay_lantern
+    }
+
+    /** V1.0.5: a translated picker title where the catalogue's English one is not a product name; null = [ConfigFreeMethod.title]. */
+    fun title(method: ConfigFreeMethod): Int? = when (method) {
+        ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> R.string.picker_title_cloudflare_relay_lantern
+        else -> null
     }
 }
