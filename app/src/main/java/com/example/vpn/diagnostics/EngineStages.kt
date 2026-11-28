@@ -121,7 +121,7 @@ object EngineStages {
     }
 
     /**
-     * V1.0.5 (Build 182 device test): Unlock DNS runs no engine profile and its stages were logged as "none". Set to
+     * Build 183 (Build 182 device test): Unlock DNS runs no engine profile and its stages were logged as "none". Set to
      * "unlock" while an Unlock start runs and back to "none" for any other start.
      */
     @Volatile var noProfileEngine: String = "none"
@@ -142,7 +142,7 @@ object EngineStages {
             if (extras.optString("tor", "off") != "off") return "$base→${com.example.vpn.sidecar.TorSidecar.ID}"
             return base
         }
-        // V1.0.5: Serverless + Lantern was filed under "Serverless Direct" in Diagnostics.
+        // Build 183: Serverless + Lantern was filed under "Serverless Direct" in Diagnostics.
         if (id == com.example.vpn.sidecar.ServerlessSidecar.ID && runCatching {
                 com.example.vpn.engine.ProfileExtras.read(profile).optBoolean(com.example.vpn.sidecar.ServerlessSidecar.KEY_LANTERN_FALLBACK)
             }.getOrDefault(false)) return "$id→${com.example.vpn.sidecar.RadianceSidecar.id}"

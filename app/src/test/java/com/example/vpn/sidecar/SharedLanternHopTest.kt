@@ -9,7 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): Serverless + Lantern started a new Lantern hop per carrier and died at 45 s. */
+/** Build 183 (Build 182 device test): Serverless + Lantern started a new Lantern hop per carrier and died at 45 s. */
 class SharedLanternHopTest {
     private class Fake : RunningEngine {
         var alive = true

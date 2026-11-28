@@ -1391,7 +1391,7 @@ class RayVpnService : VpnService() {
                     freshFiltered = com.example.vpn.smart.SmartConnectPlan.cloudflareBlocked(last, routeNetwork, now),
                     freshReachable = fresh && last?.cloudflareReachable == true, now = now)
             }.getOrDefault(false).let { known ->
-                // V1.0.5 (Build 182 device test): with no reading on this network Smart Connect led with Aether (h2-clean,
+                // Build 183 (Build 182 device test): with no reading on this network Smart Connect led with Aether (h2-clean,
                 // 15 s) and measured the network only after it failed (80 s instead of 29 s). Smart Connect now measures
                 // Cloudflare TLS first (one handshake, ≤ ~6 s) before an automatic Aether lead; cf=0 puts WARP last.
                 val fresh = runCatching { com.example.vpn.smart.SmartConnectPlan.freshReading(
@@ -2370,7 +2370,7 @@ class RayVpnService : VpnService() {
                 runCatching { stageSpeedProbes(settings) }
                     .onFailure { XrayLogManager.w("SMART", "speed-pick · probes not staged: ${it.javaClass.simpleName}") }
             }
-            // V1.0.5: sites hosted on Cloudflare through the relay go to a second verified engine (CloudflareSplit);
+            // Build 183: sites hosted on Cloudflare through the relay go to a second verified engine (CloudflareSplit);
             // set before the core starts, and cleared for every other connection.
             runCatching { prepareCloudflareSplit(requestedProfile, smart || !exactSession, settings) }.onFailure {
                 com.example.vpn.connections.CloudflareSplit.stop()
@@ -2672,7 +2672,7 @@ class RayVpnService : VpnService() {
                 val pickStartedAt = userConnectAt
                 val manualBudget = runCatching { ConnectDeadline.budgetMs(requestedProfile, manual = true) }.getOrDefault(ConnectDeadline.ENGINE_MS)
                 val decision = ManualCheckFailure.decide(manual = exactSession,
-                    // V1.0.5: the Cloudflare relay pick also fails within its deadline instead of "tunnel up, no traffic yet".
+                    // Build 183: the Cloudflare relay pick also fails within its deadline instead of "tunnel up, no traffic yet".
                     engineProfile = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile) ||
                         com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile),
                     neverVerified = pickStartedAt != 0L, retriesSoFar = manualSameEngineRetries,
@@ -5633,7 +5633,7 @@ class RayVpnService : VpnService() {
     }
 
     /**
-     * V1.0.5: the Cloudflare split for [requested] ([CloudflareSplit.decide]): Lantern on fixed loopback credentials,
+     * Build 183: the Cloudflare split for [requested] ([CloudflareSplit.decide]): Lantern on fixed loopback credentials,
      * started in the background with its verified Cloudflare handshake, else the saved server verified on this network.
      */
     private fun prepareCloudflareSplit(requested: VlessProfile, smartChose: Boolean, settings: AppSettings) {

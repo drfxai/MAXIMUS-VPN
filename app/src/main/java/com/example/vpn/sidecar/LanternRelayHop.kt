@@ -131,7 +131,7 @@ object LanternRelayHop {
     fun upstream(user: String, pass: String, port: Int): String = "socks5://$user:$pass@127.0.0.1:$port"
 
     /** Starts Radiance on its own loopback port and work folder and waits until it can carry traffic. */
-    /** [port], [user], [pass]: a loopback port and login fixed by the caller (V1.0.5 Cloudflare split); else fresh ones. */
+    /** [port], [user], [pass]: a loopback port and login fixed by the caller (Build 183 Cloudflare split); else fresh ones. */
     fun start(settings: AppSettings, parent: SidecarContext, checkCloudflare: Boolean = true,
               port: Int? = null, user: String? = null, pass: String? = null): BuiltinExitNode.Started {
         val executable = Sidecars.executable(RadianceSidecar) ?: throw BuiltinExitNode.ExitNodeFailure(RUNTIME_MISSING)

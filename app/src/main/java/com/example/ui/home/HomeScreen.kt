@@ -151,7 +151,7 @@ fun HomeScreen(
     val topNodes by vpnViewModel.topNodes.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val unlockMode = settings.operationalMode == com.example.data.model.OperationalMode.UNLOCK
-    // V1.0.5 (Build 182 device test): a failure belongs to the mode it happened in. Switching to Unlock showed
+    // Build 183 (Build 182 device test): a failure belongs to the mode it happened in. Switching to Unlock showed
     // "Unlock DNS failed" with the last WARP error, and the first power tap only cleared it.
     var failedInMode by remember { mutableStateOf<com.example.data.model.OperationalMode?>(null) }
     LaunchedEffect(connectionState.status) {
@@ -274,7 +274,7 @@ fun HomeScreen(
                     settingsViewModel.updateSettings(settings.copy(operationalMode = nextMode))
                     // B16: a re-tap of the selected mode starts or stops nothing (and logs nothing).
                     if (changed) {
-                        // V1.0.5: the last mode's failure is released on the switch (from FAILED this only releases the
+                        // Build 183: the last mode's failure is released on the switch (from FAILED this only releases the
                         // traffic block; it never starts anything), so the first tap in the new mode connects.
                         if (connectionState.status == ConnectionStatus.FAILED && HomeFailure.releaseOnSwitch(settings.operationalMode, nextMode))
                             vpnViewModel.toggleConnection(context)

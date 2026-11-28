@@ -98,13 +98,13 @@ internal object HomeFailure {
         if (state.status != ConnectionStatus.FAILED) null else short(state.errorMessage)
 
     /**
-     * V1.0.5: whether a failure is shown in [current] mode. A failure is shown only in the mode it happened in
+     * Build 183: whether a failure is shown in [current] mode. A failure is shown only in the mode it happened in
      * ([failedIn]); null (not recorded yet) shows it. Pure.
      */
     fun belongsTo(failedIn: com.example.data.model.OperationalMode?, current: com.example.data.model.OperationalMode): Boolean =
         failedIn == null || failedIn == current
 
-    /** V1.0.5: a mode switch releases a failure left by the previous mode. Pure. */
+    /** Build 183: a mode switch releases a failure left by the previous mode. Pure. */
     fun releaseOnSwitch(from: com.example.data.model.OperationalMode, to: com.example.data.model.OperationalMode): Boolean = from != to
 
     /** The message up to its first sentence end (or [MAX_REASON] characters). */
@@ -145,7 +145,7 @@ internal object ConfigFreeMethodText {
         ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> R.string.picker_desc_cloudflare_relay_lantern
     }
 
-    /** V1.0.5: a translated picker title where the catalogue's English one is not a product name; null = [ConfigFreeMethod.title]. */
+    /** Build 183: a translated picker title where the catalogue's English one is not a product name; null = [ConfigFreeMethod.title]. */
     fun title(method: ConfigFreeMethod): Int? = when (method) {
         ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> R.string.picker_title_cloudflare_relay_lantern
         else -> null

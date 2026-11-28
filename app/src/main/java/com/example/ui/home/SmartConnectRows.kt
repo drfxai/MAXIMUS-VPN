@@ -75,7 +75,7 @@ object SmartConnectRows {
     fun heading(stage: SearchStage): String = "Stage ${stage.letter} of ${LAST.letter} · ${stage.title}"
 
     /**
-     * V1.0.5 (Build 182 device test): the heading went from "Stage F of G" back to "Stage C of G" when a later round ran
+     * Build 183 (Build 182 device test): the heading went from "Stage F of G" back to "Stage C of G" when a later round ran
      * an earlier stage again. The stage letter never goes back: an earlier stage run again is shown as a retry under the
      * furthest stage reached. Pure.
      */

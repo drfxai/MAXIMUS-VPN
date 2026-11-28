@@ -56,7 +56,7 @@ object BuiltinConnections {
         // labelled pick (VLESS over WebSocket through a scanned clean Cloudflare edge); never inside another pick.
         CLOUDFLARE_RELAY("config-free-cloudflare-relay", "Cloudflare relay",
             "Your own relay on your Cloudflare account"),
-        // V1.0.5: the relay, plus sites hosted on Cloudflare (which a Worker cannot reach) through Lantern, else a saved
+        // Build 183: the relay, plus sites hosted on Cloudflare (which a Worker cannot reach) through Lantern, else a saved
         // server verified here (CloudflareSplit). A separately labelled pick next to the relay: the plain relay pick never
         // starts a second engine (chain rule); Smart Connect does this split by itself.
         CLOUDFLARE_RELAY_LANTERN("config-free-cloudflare-relay-lantern", "Cloudflare relay + Lantern (for Cloudflare sites)",

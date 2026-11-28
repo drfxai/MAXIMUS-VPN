@@ -4,7 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): Smart Connect ran Aether for 15 s before measuring the network. */
+/** Build 183 (Build 182 device test): Smart Connect ran Aether for 15 s before measuring the network. */
 class SmartMeasuresFirstTest {
     private fun m(known: Boolean = false, fresh: Boolean = false, smart: Boolean = true, aether: Boolean = true,
                   lock: Boolean = false, force: Boolean = false, verified: Boolean = false) =

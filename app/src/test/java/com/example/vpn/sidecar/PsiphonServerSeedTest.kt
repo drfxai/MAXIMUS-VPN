@@ -71,7 +71,7 @@ class PsiphonServerSeedTest {
         assertEquals(listOf(File(engines, "psiphon/data").absolutePath, File(engines, "chain/psiphon/data").absolutePath), roots)
     }
 
-    // V1.0.5 (Build 182 device test): SoK over Lantern exited (code 2) right after copying a newer core's data store.
+    // Build 183 (Build 182 device test): SoK over Lantern exited (code 2) right after copying a newer core's data store.
     private fun script(name: String): String? =
         listOf(File("../scripts/engines/$name"), File("scripts/engines/$name")).firstOrNull { it.isFile }?.readText()
 

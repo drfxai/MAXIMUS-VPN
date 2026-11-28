@@ -57,7 +57,7 @@ class ShirokhorshidSidecar(
         if (PsiphonServerSeed.resetOnce(dataDir)) runCatching {
             com.example.xray.XrayLogManager.i("VPN", "Shir o Khorshid: its data store was reset once (a copy from a newer Psiphon core); it builds a fresh one.")
         }
-        // V1.0.5: copy Psiphon's servers only when both programs share one upstream core (see PsiphonServerSeed).
+        // Build 183: copy Psiphon's servers only when both programs share one upstream core (see PsiphonServerSeed).
         val seedResult = if (PsiphonServerSeed.coresCompatible())
             PsiphonServerSeed.seed(dataDir, PsiphonServerSeed.psiphonRoots(context.workDir)) else PsiphonServerSeed.Result.NoSource
         when (val seeded = seedResult) {

@@ -6,7 +6,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): Serverless + Lantern was filed as "Serverless Direct"; Unlock's stage was "none". */
+/** Build 183 (Build 182 device test): Serverless + Lantern was filed as "Serverless Direct"; Unlock's stage was "none". */
 class V105DiagnosticsLabelTest {
     @After fun tearDown() { EngineStages.noProfileEngine = "none" }
 

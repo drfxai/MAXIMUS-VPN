@@ -417,7 +417,7 @@ object XrayConfigBuilder {
         routing.put("rules", rules)
     }
 
-    /** V1.0.5: [profile]'s outbound alone (tag "proxy"), for the Cloudflare split's own-server route. */
+    /** Build 183: [profile]'s outbound alone (tag "proxy"), for the Cloudflare split's own-server route. */
     internal fun outboundFor(profile: VlessProfile): JSONObject = buildOutboundForProfile(profile)
 
     private fun buildOutboundForProfile(profile: VlessProfile): JSONObject {

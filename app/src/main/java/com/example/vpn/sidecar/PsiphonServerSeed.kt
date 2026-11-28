@@ -24,7 +24,7 @@ object PsiphonServerSeed {
     const val DB_FILE = "psiphon.boltdb"
 
     /**
-     * V1.0.5 (Build 182 device test): Build 181 moved Psiphon to upstream 9544cec6 while the Shir o Khorshid fork still
+     * Build 183 (Build 182 device test): Build 181 moved Psiphon to upstream 9544cec6 while the Shir o Khorshid fork still
      * merges upstream 4d6eb0e8. A data store written by the newer core and copied into the older one made the fork exit
      * (code 2, a Go panic) 0.3 s after start, right after the seed log line. A copy is only made when both programs are
      * built from the same upstream commit; these two constants must match scripts/engines/psiphon.sh (REV) and

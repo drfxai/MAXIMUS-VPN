@@ -35,7 +35,7 @@ object CloudflareRelayRuntime {
     }
 
     /**
-     * V1.0.5 (Build 182 device test, Irancell, cf=0): the relay's TLS to the scanned clean edge failed after ~11 s
+     * Build 183 (Build 182 device test, Irancell, cf=0): the relay's TLS to the scanned clean edge failed after ~11 s
      * (TLS_HANDSHAKE_FAILED) on both attempts: the relay's own name (SNI) is what the filter drops, whichever edge is
      * dialled. Each failed attempt on a network moves to the next way of carrying the same verified TLS: the Irancell
      * ClientHello split ([com.example.vpn.connectivity.IranHelloSplit.DEEP_MASK]) and Cloudflare's other HTTPS ports.
@@ -74,7 +74,7 @@ object CloudflareRelayRuntime {
      */
     private fun scanSoon(network: String?, force: Boolean = false) {
         if (scanning || network.isNullOrBlank()) return
-        // V1.0.5: a dropped edge forces the rescan; before, other remembered edges made it "nothing to do".
+        // Build 183: a dropped edge forces the rescan; before, other remembered edges made it "nothing to do".
         if (!force && !SmartIpScan.needsScan(network, SmartIpScan.Kind.CDN)) return
         scanning = true
         Thread {
@@ -91,7 +91,7 @@ object CloudflareRelayRuntime {
 
     /** After the traffic check of a relay attempt: count it, and drop the clean edge it used when it failed. */
     /**
-     * V1.0.5: the first sentence a failed relay pick shows on Home (the header shows only the first sentence). Pure.
+     * Build 183: the first sentence a failed relay pick shows on Home (the header shows only the first sentence). Pure.
      */
     fun failureMessage(stage: String, seconds: Long): String =
         "Cloudflare relay carried no traffic here ($stage, ${seconds}s): use Smart Connect, which tries the relay with the other paths. " +
@@ -105,7 +105,7 @@ object CloudflareRelayRuntime {
             val wrapped = advance(network)
             if (profile.address != r.host) {
                 SmartIpScan.drop(network, profile.address)
-                // V1.0.5: the rescan now really runs (forced), so the next connect dials a freshly scanned edge.
+                // Build 183: the rescan now really runs (forced), so the next connect dials a freshly scanned edge.
                 scanSoon(network, force = true)
                 log("Cloudflare relay: the clean edge did not carry traffic here; it is dropped and clean addresses are rescanned now")
             }

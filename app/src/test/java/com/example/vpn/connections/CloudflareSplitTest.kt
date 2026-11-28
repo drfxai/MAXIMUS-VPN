@@ -22,7 +22,7 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** V1.0.5: Cloudflare-hosted sites through the relay go through a second verified engine (CloudflareSplit). */
+/** Build 183: Cloudflare-hosted sites through the relay go through a second verified engine (CloudflareSplit). */
 class CloudflareSplitTest {
     private val relay = ConfigFreeMethod.CLOUDFLARE_RELAY.id
     private val relayLantern = ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN.id

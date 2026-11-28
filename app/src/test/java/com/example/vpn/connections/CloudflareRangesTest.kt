@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
 
-/** V1.0.5: the pinned Cloudflare ranges and the CIDR matcher behind the relay's Cloudflare split. */
+/** Build 183: the pinned Cloudflare ranges and the CIDR matcher behind the relay's Cloudflare split. */
 class CloudflareRangesTest {
     private fun sha256(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
         .joinToString("") { "%02x".format(it) }

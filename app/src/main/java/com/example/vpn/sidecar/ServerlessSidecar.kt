@@ -177,7 +177,7 @@ object ServerlessSidecar : SidecarEngine {
     const val NO_RESPONSE_WAIT_MS = 2_500
 
     /**
-     * V1.0.5 (Build 182 device test): Serverless + Lantern's HTTPS check timed out on both hosts, because a blocked site
+     * Build 183 (Build 182 device test): Serverless + Lantern's HTTPS check timed out on both hosts, because a blocked site
      * waited 2 s (the masked try) plus 4 s (no answer) before Lantern was dialed, and the check gave up first. With
      * Lantern behind it, the masked try waits at most this long.
      */
@@ -217,7 +217,7 @@ object ServerlessSidecar : SidecarEngine {
     override fun startPrepared(profile: VlessProfile, settings: AppSettings, launch: SidecarLaunch, context: SidecarContext): RunningEngine? {
         val extras = ProfileExtras.read(profile)
         if (!extras.optBoolean(KEY_LANTERN_FALLBACK) || AetherSettings.read(extras).exitNode.isNotBlank()) return startInApp(launch, context)
-        // V1.0.5: one Lantern hop for every carrier of this connect (Build 182 started a new one per carrier, 13 s each,
+        // Build 183: one Lantern hop for every carrier of this connect (Build 182 started a new one per carrier, 13 s each,
         // so the second carrier ran out of the 45 s budget).
         val lantern = try {
             SharedLanternHop.acquire { LanternRelayHop.start(settings, context, checkCloudflare = false) }
@@ -268,7 +268,7 @@ object ServerlessSidecar : SidecarEngine {
 }
 
 /**
- * V1.0.5: the Lantern hop Serverless + Lantern's carriers share within one connect. A carrier that stops leaves the hop
+ * Build 183: the Lantern hop Serverless + Lantern's carriers share within one connect. A carrier that stops leaves the hop
  * running for [LINGER_MS] so the next carrier reuses it; with no user left after that, it stops.
  */
 internal object SharedLanternHop {

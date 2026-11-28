@@ -70,7 +70,7 @@ object SmartTiers {
         ConfigFreeMethod.PERSONAL_ECH,
         ConfigFreeMethod.RADIANCE,                // Lantern
         // Build 181 Phase 7: the user's own Cloudflare relay through a scanned clean edge (only when [candidates] relay).
-        // V1.0.5 (Build 182 device test): it sat sixth, past where a Smart search on cf=0 ever got, so it never ran. It
+        // Build 183 (Build 182 device test): it sat sixth, past where a Smart search on cf=0 ever got, so it never ran. It
         // now follows Lantern: on cf=0 the relay is built for exactly this (clean edge, ClientHello split, other ports).
         ConfigFreeMethod.CLOUDFLARE_RELAY,
         ConfigFreeMethod.PSIPHON_RADIANCE,        // over-Lantern chains

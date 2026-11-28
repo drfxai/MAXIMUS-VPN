@@ -54,7 +54,7 @@ object CloudflareFilterMemory {
     internal fun resetForTest() = inMemory.clear()
 
     /**
-     * V1.0.5: whether Smart Connect measures Cloudflare TLS before it leads with Aether: only Smart Connect's own
+     * Build 183: whether Smart Connect measures Cloudflare TLS before it leads with Aether: only Smart Connect's own
      * automatic Aether lead, with nothing known about this network (no fresh reading, no remembered cf=0) and no WARP
      * success here. A manual pick, a locked exit or a forced start never measures. Pure.
      */

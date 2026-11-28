@@ -7,7 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): the heading went from "Stage F of G" back to "Stage C of G". */
+/** Build 183 (Build 182 device test): the heading went from "Stage F of G" back to "Stage C of G". */
 class SmartHeadingTest {
     @Test fun theStageLetterNeverGoesBack() {
         val all = SearchStage.values()

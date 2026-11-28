@@ -10,7 +10,7 @@ class ConfigFreeModelTest {
     @Test fun tabsCountTheConnectionsTheyList() {
         // Methods: Aether / WARP, Serverless, Tor, Psiphon, Shir o Khorshid, Psiphon over Lantern, Shir o Khorshid over
         // Lantern, Lantern, Serverless + Lantern (Build 181), Personal server (ECH) (Build 181 Phase 6), Cloudflare relay
-        // (Build 181 Phase 7), Cloudflare relay + Lantern (V1.0.5).
+        // (Build 181 Phase 7), Cloudflare relay + Lantern (Build 183).
         assertEquals(12, ConfigFreePickerCounts.methods())
         // Aether & chains: H2, H3, WireGuard, Gool, Gool Classic, MASQUE-in-MASQUE, Aether → Psiphon, Aether → Tor,
         // Aether over Lantern.

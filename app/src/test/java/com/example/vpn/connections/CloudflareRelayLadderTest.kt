@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): the relay failed TLS to the clean edge the same way on every attempt. */
+/** Build 183 (Build 182 device test): the relay failed TLS to the clean edge the same way on every attempt. */
 class CloudflareRelayLadderTest {
     @After fun tearDown() = CloudflareRelayRuntime.resetSteps()
 

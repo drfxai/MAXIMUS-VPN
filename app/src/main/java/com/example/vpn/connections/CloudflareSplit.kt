@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * V1.0.5: sites hosted on Cloudflare through the user's Cloudflare relay. A Worker cannot connect() to Cloudflare's own
+ * Build 183: sites hosted on Cloudflare through the user's Cloudflare relay. A Worker cannot connect() to Cloudflare's own
  * addresses ([CloudflareRanges]), so those sites fail through the relay. When the relay carries the connection, Xray
  * sends TCP to a Cloudflare address through a second, verified engine instead: Lantern first (its hop checks a verified
  * TLS handshake with Cloudflare before it carries anything), else the user's own saved server that carried verified

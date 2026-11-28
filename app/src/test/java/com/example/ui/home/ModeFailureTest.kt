@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** V1.0.5 (Build 182 device test): the Unlock tab showed "Unlock DNS failed" with the last WARP error. */
+/** Build 183 (Build 182 device test): the Unlock tab showed "Unlock DNS failed" with the last WARP error. */
 class ModeFailureTest {
     @Test fun aFailureShowsOnlyInItsOwnMode() {
         assertTrue(HomeFailure.belongsTo(null, OperationalMode.UNLOCK))

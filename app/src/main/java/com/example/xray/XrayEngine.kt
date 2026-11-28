@@ -83,7 +83,7 @@ class XrayEngineImpl private constructor() : XrayEngine, NativeTunVpnEngine {
         protectFd: (Int) -> Boolean
     ): AppResult<Unit> {
         activeProfile = profile
-        // V1.0.5: Cloudflare-hosted sites through the relay go to the second engine (CloudflareSplit); a split that
+        // Build 183: Cloudflare-hosted sites through the relay go to the second engine (CloudflareSplit); a split that
         // cannot be added never costs the connection.
         val base = XrayConfigBuilder.buildJson(profile, settings)
         val split = runCatching { com.example.vpn.connections.CloudflareSplit.applyActive(JSONObject(base)) }.getOrElse {

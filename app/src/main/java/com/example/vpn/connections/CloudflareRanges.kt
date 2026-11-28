@@ -1,7 +1,7 @@
 package com.example.vpn.connections
 
 /**
- * V1.0.5: Cloudflare's published IP ranges, pinned in the app (no network fetch at runtime). A Cloudflare Worker cannot
+ * Build 183: Cloudflare's published IP ranges, pinned in the app (no network fetch at runtime). A Cloudflare Worker cannot
  * open a socket to these addresses, so sites hosted on Cloudflare cannot be reached through the user's Worker relay;
  * [CloudflareSplit] sends them through a second engine instead.
  *
