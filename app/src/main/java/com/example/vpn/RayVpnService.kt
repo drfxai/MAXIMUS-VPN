@@ -2666,7 +2666,9 @@ class RayVpnService : VpnService() {
                 val pickStartedAt = userConnectAt
                 val manualBudget = runCatching { ConnectDeadline.budgetMs(requestedProfile, manual = true) }.getOrDefault(ConnectDeadline.ENGINE_MS)
                 val decision = ManualCheckFailure.decide(manual = exactSession,
-                    engineProfile = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile),
+                    // V1.0.5: the Cloudflare relay pick also fails within its deadline instead of "tunnel up, no traffic yet".
+                    engineProfile = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile) ||
+                        com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile),
                     neverVerified = pickStartedAt != 0L, retriesSoFar = manualSameEngineRetries,
                     elapsedMs = System.currentTimeMillis() - pickStartedAt, budgetMs = manualBudget)
                 val pickName = com.example.core.SecretRedactor.redact(requestedProfile.name)
@@ -2689,7 +2691,9 @@ class RayVpnService : VpnService() {
                 }
                 if (decision == ManualCheckFailure.Decision.FAIL_NOW) {
                     val seconds = (System.currentTimeMillis() - pickStartedAt) / 1000
-                    val message = ManualCheckFailure.message(pickName, stage.name, seconds, retried = manualSameEngineRetries > 0) +
+                    val message = (if (com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile))
+                        com.example.vpn.connections.CloudflareRelayRuntime.failureMessage(stage.name, seconds)
+                        else ManualCheckFailure.message(pickName, stage.name, seconds, retried = manualSameEngineRetries > 0)) +
                         failureNotice(afterFailedConnect()).let { if (it.isBlank()) "" else " $it" }
                     XrayLogManager.e("VPN", "$pickName: no traffic after the check; your pick ends now (${seconds}s).")
                     disconnectResources()

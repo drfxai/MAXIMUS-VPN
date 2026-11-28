@@ -31,8 +31,40 @@ object CloudflareRelayRuntime {
         val r = relay ?: return null
         val ip = cleanIp(network)
         if (ip == null) scanSoon(network)
-        return CloudflareRelay.profile(r, ip)
+        return withStep(CloudflareRelay.profile(r, ip), step(network))
     }
+
+    /**
+     * V1.0.5 (Build 182 device test, Irancell, cf=0): the relay's TLS to the scanned clean edge failed after ~11 s
+     * (TLS_HANDSHAKE_FAILED) on both attempts: the relay's own name (SNI) is what the filter drops, whichever edge is
+     * dialled. Each failed attempt on a network moves to the next way of carrying the same verified TLS: the Irancell
+     * ClientHello split ([com.example.vpn.connectivity.IranHelloSplit.DEEP_MASK]) and Cloudflare's other HTTPS ports.
+     * The SNI stays the relay's own name: certificate verification is never relaxed, and another name would get another
+     * site's certificate. Pure data.
+     */
+    data class Step(val port: Int, val split: Boolean) {
+        fun describe(): String = "port $port" + if (split) " with the ClientHello split" else ""
+    }
+
+    val STEPS = listOf(Step(443, false), Step(443, true), Step(2053, true), Step(8443, true), Step(2096, true))
+
+    private val steps = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    fun step(network: String?): Step = STEPS[(network?.let { steps[it] } ?: 0).mod(STEPS.size)]
+
+    /** Moves [network] to the next step; true when the ladder wrapped around (every step failed here). */
+    fun advance(network: String?): Boolean {
+        if (network.isNullOrBlank()) return false
+        val next = (steps[network] ?: 0) + 1
+        steps[network] = next.mod(STEPS.size)
+        return next >= STEPS.size
+    }
+
+    fun resetSteps() = steps.clear()
+
+    /** [p] dialled the way [step] says. Pure. */
+    fun withStep(p: VlessProfile, step: Step): VlessProfile =
+        p.copy(port = step.port, finalMask = if (step.split) com.example.vpn.connectivity.IranHelloSplit.DEEP_MASK else p.finalMask)
 
     @Volatile private var scanning = false
 
@@ -40,8 +72,10 @@ object CloudflareRelayRuntime {
      * No clean Cloudflare edge kept for this network: one background CDN scan (the Phase 5 scanner, bounded, verified
      * TLS probes), so the next relay connect dials a scanned edge. This one uses the relay's own name meanwhile.
      */
-    private fun scanSoon(network: String?) {
-        if (scanning || network.isNullOrBlank() || !SmartIpScan.needsScan(network, SmartIpScan.Kind.CDN)) return
+    private fun scanSoon(network: String?, force: Boolean = false) {
+        if (scanning || network.isNullOrBlank()) return
+        // V1.0.5: a dropped edge forces the rescan; before, other remembered edges made it "nothing to do".
+        if (!force && !SmartIpScan.needsScan(network, SmartIpScan.Kind.CDN)) return
         scanning = true
         Thread {
             try {
@@ -57,12 +91,27 @@ object CloudflareRelayRuntime {
         profile.id == BuiltinConnections.ConfigFreeMethod.CLOUDFLARE_RELAY.id
 
     /** After the traffic check of a relay attempt: count it, and drop the clean edge it used when it failed. */
+    /**
+     * V1.0.5: the first sentence a failed relay pick shows on Home (the header shows only the first sentence). Pure.
+     */
+    fun failureMessage(stage: String, seconds: Long): String =
+        "Cloudflare relay carried no traffic here ($stage, ${seconds}s): use Smart Connect, which tries the relay with the other paths. " +
+            "The next relay attempt tries the next of ${STEPS.size} ways and freshly scanned clean addresses. " +
+            "You picked this connection yourself, so no other connection was started."
+
     fun onResult(network: String?, profile: VlessProfile, verified: Boolean, log: (String) -> Unit) {
         runCatching { onSession()?.let { q -> if (quota == null || quota?.estimate == true) quota = q } }
         val r = relay ?: return
-        if (!verified && profile.address != r.host) {
-            SmartIpScan.drop(network, profile.address)
-            log("Cloudflare relay: the clean edge did not carry traffic here; it is dropped (next connect rescans)")
+        if (!verified) {
+            val wrapped = advance(network)
+            if (profile.address != r.host) {
+                SmartIpScan.drop(network, profile.address)
+                // V1.0.5: the rescan now really runs (forced), so the next connect dials a freshly scanned edge.
+                scanSoon(network, force = true)
+                log("Cloudflare relay: the clean edge did not carry traffic here; it is dropped and clean addresses are rescanned now")
+            }
+            log("Cloudflare relay: next attempt here uses " + step(network).describe() +
+                if (wrapped) " (every way was tried here once; starting over)" else "")
         } else if (verified) {
             log("Cloudflare relay: verified" + if (profile.address != r.host) " through a scanned clean edge" else "")
         }

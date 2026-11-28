@@ -90,7 +90,7 @@ internal fun SmartConnectEntry(state: ConnectionState, mode: SmartConnectMode, o
     val search = state.search ?: return
     val (title, detail) = when (mode) {
         SmartConnectMode.SEARCHING -> Pair(
-            SmartConnectRows.headline(search)?.let { SmartConnectRows.heading(it.stage) } ?: "Smart Connect",
+            SmartConnectRows.headline(search)?.let { SmartConnectRows.heading(search, it.stage) } ?: "Smart Connect",
             "${search.tested} tested · ${search.verified} verified · ${search.failed} failed"
         )
         SmartConnectMode.CONNECTED -> Pair(
@@ -165,7 +165,7 @@ private fun Searching(c: LabColors, search: SearchProgress, selectedName: String
     Panel(c) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             SmartConnectRows.headline(search)?.let { s ->
-                LabText(SmartConnectRows.heading(s.stage), c.text, 15.sp, FontWeight.SemiBold, maxLines = 2)
+                LabText(SmartConnectRows.heading(search, s.stage), c.text, 15.sp, FontWeight.SemiBold, maxLines = 2)
                 SmartConnectRows.headlineLine(s, limits)?.let {
                     LabText(it, c.text2, 12.5.sp, modifier = Modifier.padding(top = 4.dp), maxLines = 3, lineHeight = 17.sp)
                 }

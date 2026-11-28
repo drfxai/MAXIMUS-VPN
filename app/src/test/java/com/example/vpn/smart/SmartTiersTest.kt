@@ -66,7 +66,8 @@ class SmartTiersTest {
         // Ready: first on a normal network, after the Lantern group and before short WARP in heavy, not in whitelist.
         assertEquals(listOf(relay) + normal, SmartTiers.candidates(SmartTiers.Signals(), normal, relay = true))
         val heavy = SmartTiers.candidates(SmartTiers.Signals(cloudflareFiltered = true, irancell = true), normal, relay = true)
-        assertTrue(heavy.indexOf(ConfigFreeMethod.SHIROKHORSHID_RADIANCE.id) < heavy.indexOf(relay))
+        // V1.0.5: right after Lantern, so a cf=0 Smart search reaches it (Build 182 never got to sixth place).
+        assertEquals(heavy.indexOf(ConfigFreeMethod.RADIANCE.id) + 1, heavy.indexOf(relay))
         assertTrue(heavy.indexOf(relay) < heavy.indexOf(ConfigFreeMethod.AETHER_H2.id))
         assertEquals(ConfigFreeMethod.PERSONAL_ECH.id, heavy.first())
         assertFalse(relay in SmartTiers.candidates(SmartTiers.Signals(internationalReachable = false, domesticReachable = true), normal, relay = true))

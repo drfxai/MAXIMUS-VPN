@@ -74,6 +74,18 @@ object SmartConnectRows {
     /** "Stage D of G · Other saved servers". */
     fun heading(stage: SearchStage): String = "Stage ${stage.letter} of ${LAST.letter} · ${stage.title}"
 
+    /**
+     * V1.0.5 (Build 182 device test): the heading went from "Stage F of G" back to "Stage C of G" when a later round ran
+     * an earlier stage again. The stage letter never goes back: an earlier stage run again is shown as a retry under the
+     * furthest stage reached. Pure.
+     */
+    fun heading(p: SearchProgress, stage: SearchStage): String {
+        val reached = p.stages.filter { it.outcome !in setOf(StageReport.Outcome.PENDING, StageReport.Outcome.SKIPPED, StageReport.Outcome.NOT_REACHED) }.maxOfOrNull { it.stage.ordinal } ?: stage.ordinal
+        if (stage.ordinal >= reached) return heading(stage)
+        val top = SearchStage.values()[reached]
+        return "Stage ${top.letter} of ${LAST.letter} · again: ${stage.title}"
+    }
+
     /** Where [stage] sits in the search, 0..1, for the thin meter under the heading. */
     fun position(stage: SearchStage): Float = (stage.ordinal + 0.5f) / SearchStage.values().size
 
