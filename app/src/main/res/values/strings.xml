@@ -2005,6 +2005,8 @@
     <string name="ui_cfr_disconnect_confirm_body">The relay is deleted from your Cloudflare account and the key from this phone.</string>
     <string name="ui_cfr_info">Rotate address makes a new relay name if this one gets blocked. Disconnect deletes the relay and the key from this phone.</string>
     <string name="ui_cfr_limit_note">Sites hosted on Cloudflare itself can\'t be opened through a Workers relay (a Cloudflare limit).</string>
+    <string name="ui_cfr_cf_sites_own_server">For those sites, connect with your own server from Panels.</string>
+    <string name="ui_cfr_cf_sites_none">Nothing else is set up to open them: add your own server in Panels, or pick a different connection while you visit them.</string>
     <string name="ui_cfr_prompt_title">Get a free private relay</string>
     <string name="ui_cfr_prompt_body">You\'re connected. Add your own relay so the next connection is faster and steadier.</string>
     <string name="ui_cfr_benefit1_t">Your own relay</string>

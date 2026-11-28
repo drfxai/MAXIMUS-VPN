@@ -7,10 +7,24 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
 
   - package-ecosystem: gradle
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      androidx-camera:
+        patterns: ["androidx.camera:*"]
+      kotlin-toolchain:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "org.jetbrains.kotlin.*"
+          - "com.google.devtools.ksp*"
+          - "androidx.compose.compiler:*"
+    ignore:
+      - dependency-name: "com.squareup.retrofit2:retrofit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "com.squareup.retrofit2:converter-moshi"
+        update-types: ["version-update:semver-major"]

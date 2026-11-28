@@ -232,6 +232,13 @@ class CloudflareRelayTest {
         assertFalse(CloudflareRelay.shouldPrompt(false, true, false, true))
     }
 
+    @Test
+    fun cloudflareHostedSitesAdvice() {
+        assertEquals(CloudflareRelay.CfSitesAdvice.CHECKING, CloudflareRelay.cfSitesAdvice(null))
+        assertEquals(CloudflareRelay.CfSitesAdvice.OWN_SERVER, CloudflareRelay.cfSitesAdvice(true))
+        assertEquals(CloudflareRelay.CfSitesAdvice.NO_OTHER_ROUTE, CloudflareRelay.cfSitesAdvice(false))
+    }
+
     // ---- the vendored Worker ----
 
     @Test fun workerScriptMatchesItsPinAndStaysMinimal() {
