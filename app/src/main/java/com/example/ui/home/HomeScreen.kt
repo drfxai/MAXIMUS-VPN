@@ -151,6 +151,13 @@ fun HomeScreen(
     val topNodes by vpnViewModel.topNodes.collectAsStateWithLifecycle()
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val unlockMode = settings.operationalMode == com.example.data.model.OperationalMode.UNLOCK
+    // V1.0.5 (Build 182 device test): a failure belongs to the mode it happened in. Switching to Unlock showed
+    // "Unlock DNS failed" with the last WARP error, and the first power tap only cleared it.
+    var failedInMode by remember { mutableStateOf<com.example.data.model.OperationalMode?>(null) }
+    LaunchedEffect(connectionState.status) {
+        failedInMode = if (connectionState.status == ConnectionStatus.FAILED) failedInMode ?: settings.operationalMode else null
+    }
+    val failureHere = HomeFailure.belongsTo(failedInMode, settings.operationalMode)
     val unlock by com.example.vpn.unlock.UnlockDns.state.collectAsStateWithLifecycle()
     var showUnlockSheet by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(unlockMode) { if (unlockMode) withContext(Dispatchers.IO) { com.example.vpn.unlock.UnlockDns.load(context) } }
@@ -267,6 +274,10 @@ fun HomeScreen(
                     settingsViewModel.updateSettings(settings.copy(operationalMode = nextMode))
                     // B16: a re-tap of the selected mode starts or stops nothing (and logs nothing).
                     if (changed) {
+                        // V1.0.5: the last mode's failure is released on the switch (from FAILED this only releases the
+                        // traffic block; it never starts anything), so the first tap in the new mode connects.
+                        if (connectionState.status == ConnectionStatus.FAILED && HomeFailure.releaseOnSwitch(settings.operationalMode, nextMode))
+                            vpnViewModel.toggleConnection(context)
                         if (nextMode == com.example.data.model.OperationalMode.GOD_MODE) {
                             com.example.vpn.godmode.PsiphonConduitBridge.enableGodModeBridges()
                             com.example.vpn.godmode.MaximusMeshManager.startMesh()
@@ -484,7 +495,7 @@ fun HomeScreen(
         val blockNotices = listOf(stringResource(R.string.connect_failed_block_released),
             stringResource(R.string.connect_failed_block_kill_switch), stringResource(R.string.connect_failed_block_kept))
         // Build 179 device test (N10): Unlock's failure was only below the fold; the header now says it.
-        val failureReason = if (unlockMode) HomeFailure.unlockReason(connectionState) else HomeFailure.reason(connectionState, blockNotices)
+        val failureReason = if (!failureHere) null else if (unlockMode) HomeFailure.unlockReason(connectionState) else HomeFailure.reason(connectionState, blockNotices)
         Text(
             text = when (earthMode) {
                 EarthMode.ON -> stringResource(if (unlockMode) R.string.unlock_state_unlocked else R.string.ui_connected_2)
@@ -720,7 +731,7 @@ fun HomeScreen(
 
         // Error message banner if failed
         AnimatedVisibility(
-            visible = connectionState.status == ConnectionStatus.FAILED && connectionState.errorMessage != null,
+            visible = failureHere && connectionState.status == ConnectionStatus.FAILED && connectionState.errorMessage != null,
             enter = fadeIn(),
             exit = fadeOut()
         ) {

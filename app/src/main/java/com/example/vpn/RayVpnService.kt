@@ -494,8 +494,10 @@ class RayVpnService : VpnService() {
         val action = intent?.action
         if ((action == null || action == ACTION_CONNECT || action == ACTION_RECONNECT) &&
             settingsRepository.getSettings().operationalMode == com.example.data.model.OperationalMode.UNLOCK) {
+            com.example.vpn.diagnostics.EngineStages.noProfileEngine = "unlock"
             return startUnlock(action)
         }
+        if (action == ACTION_CONNECT) com.example.vpn.diagnostics.EngineStages.noProfileEngine = "none"
         if (action == ACTION_CONNECT && !_vpnState.value.isTunnelUp &&
             (!_vpnState.value.isBusy || _vpnState.value.status == ConnectionStatus.PREPARING)) {
             // Show "connecting" the moment the button is tapped. The protective interface, the stop of
@@ -1388,7 +1390,23 @@ class RayVpnService : VpnService() {
                 com.example.vpn.connections.CloudflareFilterMemory.knownNow(routeNetwork,
                     freshFiltered = com.example.vpn.smart.SmartConnectPlan.cloudflareBlocked(last, routeNetwork, now),
                     freshReachable = fresh && last?.cloudflareReachable == true, now = now)
-            }.getOrDefault(false)
+            }.getOrDefault(false).let { known ->
+                // V1.0.5 (Build 182 device test): with no reading on this network Smart Connect led with Aether (h2-clean,
+                // 15 s) and measured the network only after it failed (80 s instead of 29 s). Smart Connect now measures
+                // Cloudflare TLS first (one handshake, ≤ ~6 s) before an automatic Aether lead; cf=0 puts WARP last.
+                val fresh = runCatching { com.example.vpn.smart.SmartConnectPlan.freshReading(
+                    com.example.vpn.smart.NetworkCapabilityDetector.last, routeNetwork, System.currentTimeMillis()) != null }.getOrDefault(false)
+                if (!com.example.vpn.connections.CloudflareFilterMemory.measureFirst(known = known, freshReading = fresh, smart = smart,
+                        aether = com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile), lockExit = lockExit, force = force,
+                        verifiedHere = runCatching { aetherVerifiedOn(routeNetwork, requestedProfile, settings) }.getOrDefault(false))) known
+                else {
+                    val cf = runCatching { com.example.vpn.smart.NetworkCapabilityDetector.quickCloudflareTls(this@RayVpnService) }.getOrNull()
+                    XrayLogManager.i("SMART", "Network check before Aether: Cloudflare TLS " +
+                        when (cf) { true -> "answers"; false -> "is filtered (cf=0): WARP goes last"; null -> "not measured" } + ".")
+                    if (cf == false) com.example.vpn.connections.CloudflareFilterMemory.record(routeNetwork)
+                    cf == false
+                }
+            }
             val aetherLast = AETHER_LAST_MARKER in exclude
             var deferredAether: VlessProfile? = null
             // No saved server to lead with: Aether is held back like a failed engine, so the recovery engines run first.

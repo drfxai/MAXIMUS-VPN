@@ -22,6 +22,40 @@ import java.io.File
 object PsiphonServerSeed {
     const val CORE_DIR = "ca.psiphon.PsiphonTunnel.tunnel-core"
     const val DB_FILE = "psiphon.boltdb"
+
+    /**
+     * V1.0.5 (Build 182 device test): Build 181 moved Psiphon to upstream 9544cec6 while the Shir o Khorshid fork still
+     * merges upstream 4d6eb0e8. A data store written by the newer core and copied into the older one made the fork exit
+     * (code 2, a Go panic) 0.3 s after start, right after the seed log line. A copy is only made when both programs are
+     * built from the same upstream commit; these two constants must match scripts/engines/psiphon.sh (REV) and
+     * scripts/engines/shirokhorshid.sh ("merges upstream …"), which PsiphonServerSeedTest checks.
+     */
+    const val PSIPHON_CORE_REV = "9544cec63f8d"
+    const val SHIROKHORSHID_UPSTREAM_REV = "4d6eb0e8a7e9"
+
+    /** Whether Psiphon's data store can be copied into the fork's (same upstream core). Pure. */
+    fun coresCompatible(psiphonRev: String = PSIPHON_CORE_REV, forkUpstreamRev: String = SHIROKHORSHID_UPSTREAM_REV): Boolean {
+        val n = minOf(psiphonRev.length, forkUpstreamRev.length)
+        return n >= 7 && psiphonRev.take(n).equals(forkUpstreamRev.take(n), ignoreCase = true)
+    }
+
+    /** Marker of the one-time reset below, kept in the fork's data root. */
+    const val RESET_MARKER = ".maximus-v105-store-reset"
+
+    /**
+     * Build 182 may have left a data store copied from the newer Psiphon core in the fork's data root, which makes the fork
+     * exit on every start. Removes the fork's data store once (marker [RESET_MARKER]); the core builds a fresh one and
+     * fetches its server list (through the first hop when chained). Returns true when a store was removed.
+     */
+    fun resetOnce(dataRoot: File): Boolean {
+        val marker = File(dataRoot, RESET_MARKER)
+        if (marker.exists()) return false
+        val dir = datastore(dataRoot).parentFile
+        val removed = dir != null && dir.isDirectory && (dir.listFiles()?.any { it.name.startsWith(DB_FILE) } == true)
+        if (removed) dir?.listFiles()?.filter { it.name.startsWith(DB_FILE) }?.forEach { it.delete() }
+        runCatching { dataRoot.mkdirs(); marker.writeText("1") }
+        return removed
+    }
     /** Server entries are stored as JSON objects; every one carries this field. */
     private val ENTRY = "\"ipAddress\":\"".toByteArray(Charsets.US_ASCII)
 

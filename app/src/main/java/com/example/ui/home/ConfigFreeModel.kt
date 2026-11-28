@@ -97,6 +97,16 @@ internal object HomeFailure {
     fun unlockReason(state: ConnectionState): String? =
         if (state.status != ConnectionStatus.FAILED) null else short(state.errorMessage)
 
+    /**
+     * V1.0.5: whether a failure is shown in [current] mode. A failure is shown only in the mode it happened in
+     * ([failedIn]); null (not recorded yet) shows it. Pure.
+     */
+    fun belongsTo(failedIn: com.example.data.model.OperationalMode?, current: com.example.data.model.OperationalMode): Boolean =
+        failedIn == null || failedIn == current
+
+    /** V1.0.5: a mode switch releases a failure left by the previous mode. Pure. */
+    fun releaseOnSwitch(from: com.example.data.model.OperationalMode, to: com.example.data.model.OperationalMode): Boolean = from != to
+
     /** The message up to its first sentence end (or [MAX_REASON] characters). */
     fun short(message: String?): String? {
         val text = message?.trim()?.takeIf { it.isNotEmpty() } ?: return null

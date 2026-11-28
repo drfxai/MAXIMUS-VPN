@@ -54,7 +54,13 @@ class ShirokhorshidSidecar(
         val source = JSONObject(requireNotNull(configProvider()).trim())
         val dataDir = File(context.workDir, PsiphonSidecar.DATA_DIR).apply { mkdirs() }
         // An empty data store has nothing to dial (build 175): start from the Psiphon servers this phone already knows.
-        when (val seeded = PsiphonServerSeed.seed(dataDir, PsiphonServerSeed.psiphonRoots(context.workDir))) {
+        if (PsiphonServerSeed.resetOnce(dataDir)) runCatching {
+            com.example.xray.XrayLogManager.i("VPN", "Shir o Khorshid: its data store was reset once (a copy from a newer Psiphon core); it builds a fresh one.")
+        }
+        // V1.0.5: copy Psiphon's servers only when both programs share one upstream core (see PsiphonServerSeed).
+        val seedResult = if (PsiphonServerSeed.coresCompatible())
+            PsiphonServerSeed.seed(dataDir, PsiphonServerSeed.psiphonRoots(context.workDir)) else PsiphonServerSeed.Result.NoSource
+        when (val seeded = seedResult) {
             is PsiphonServerSeed.Result.Seeded -> runCatching {
                 com.example.xray.XrayLogManager.i("VPN", "Shir o Khorshid: no Psiphon servers in its own data store; " +
                     "starting from the ${if (seeded.entries >= 64) "64+" else seeded.entries.toString()} known to Psiphon.")
