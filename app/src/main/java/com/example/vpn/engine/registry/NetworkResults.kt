@@ -21,6 +21,7 @@ object NetworkResults {
                 else -> "$carrier → ${single(hops[1])}"
             }
         }
+        if (first == "serverless" && hops.getOrNull(1) == "radiance" && hops.size == 2) return "Serverless + Lantern"
         if (hops.size == 1) return single(first)
         return hops.joinToString(" over ") { if (it == "radiance") "Lantern" else single(it) }
     }

@@ -83,8 +83,14 @@ class XrayEngineImpl private constructor() : XrayEngine, NativeTunVpnEngine {
         protectFd: (Int) -> Boolean
     ): AppResult<Unit> {
         activeProfile = profile
-        val configJson = com.example.vpn.sidecar.ByedpiSidecar.addHealthInbound(
-            JSONObject(XrayConfigBuilder.buildJson(profile, settings)), profile).toString()
+        // Build 183: Cloudflare-hosted sites through the relay go to the second engine (CloudflareSplit); a split that
+        // cannot be added never costs the connection.
+        val base = XrayConfigBuilder.buildJson(profile, settings)
+        val split = runCatching { com.example.vpn.connections.CloudflareSplit.applyActive(JSONObject(base)) }.getOrElse {
+            com.example.xray.XrayLogManager.w("VPN", "Cloudflare sites: split not added (${it.javaClass.simpleName})")
+            JSONObject(base)
+        }
+        val configJson = com.example.vpn.sidecar.ByedpiSidecar.addHealthInbound(split, profile).toString()
         // Post-connect speed pick: alternates measured through this core (PostConnectSpeedPick). A config the core
         // refuses with them is started again without them, so the probes can never cost the connection.
         val probes = com.example.vpn.smart.PostConnectSpeedPick.consume()

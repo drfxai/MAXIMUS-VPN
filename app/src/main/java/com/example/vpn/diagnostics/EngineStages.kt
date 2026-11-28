@@ -120,9 +120,15 @@ object EngineStages {
         ConnectionStatus.NETWORK_CHANGED -> "network changed"
     }
 
+    /**
+     * Build 183 (Build 182 device test): Unlock DNS runs no engine profile and its stages were logged as "none". Set to
+     * "unlock" while an Unlock start runs and back to "none" for any other start.
+     */
+    @Volatile var noProfileEngine: String = "none"
+
     /** The engine a profile runs on, without anything that identifies a server. */
     fun engineOf(profile: VlessProfile?): String {
-        if (profile == null) return "none"
+        if (profile == null) return noProfileEngine
         val chain = runCatching { com.example.vpn.sidecar.ChainRunner.readChain(profile) }.getOrNull()
         if (chain != null) return chain.hops.joinToString("→") { it.engineId }
         val id = com.example.vpn.sidecar.EngineUdp.engineId(profile)
@@ -136,6 +142,10 @@ object EngineStages {
             if (extras.optString("tor", "off") != "off") return "$base→${com.example.vpn.sidecar.TorSidecar.ID}"
             return base
         }
+        // Build 183: Serverless + Lantern was filed under "Serverless Direct" in Diagnostics.
+        if (id == com.example.vpn.sidecar.ServerlessSidecar.ID && runCatching {
+                com.example.vpn.engine.ProfileExtras.read(profile).optBoolean(com.example.vpn.sidecar.ServerlessSidecar.KEY_LANTERN_FALLBACK)
+            }.getOrDefault(false)) return "$id→${com.example.vpn.sidecar.RadianceSidecar.id}"
         return id
     }
 

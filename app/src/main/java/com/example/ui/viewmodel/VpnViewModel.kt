@@ -238,6 +238,7 @@ class VpnViewModel(
 
     /** Unlock mode's Connect: no server profile, only the VPN permission is needed. */
     fun connectUnlock(context: Context, onRequestPermission: (Intent) -> Unit) {
+        com.example.vpn.diagnostics.EngineStages.noProfileEngine = "unlock"
         val prepareIntent = VpnController.prepareVpn(context)
         if (prepareIntent != null) {
             pendingUnlock = true

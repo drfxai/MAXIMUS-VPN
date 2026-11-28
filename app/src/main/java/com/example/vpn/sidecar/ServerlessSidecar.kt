@@ -174,7 +174,14 @@ object ServerlessSidecar : SidecarEngine {
      * masked path, and every TCP path without a fallback, fall back to Lantern. UDP, DNS and block are left alone. Pure
      * apart from changing [root] in place.
      */
-    const val NO_RESPONSE_WAIT_MS = 4_000
+    const val NO_RESPONSE_WAIT_MS = 2_500
+
+    /**
+     * Build 183 (Build 182 device test): Serverless + Lantern's HTTPS check timed out on both hosts, because a blocked site
+     * waited 2 s (the masked try) plus 4 s (no answer) before Lantern was dialed, and the check gave up first. With
+     * Lantern behind it, the masked try waits at most this long.
+     */
+    const val LANTERN_TRY_WAIT_MS = 1_500
 
     fun withLanternFallback(root: JSONObject, port: Int, user: String, pass: String): JSONObject {
         require(port in 1..65535 && user.isNotBlank() && pass.isNotBlank())
@@ -188,6 +195,7 @@ object ServerlessSidecar : SidecarEngine {
             val fallback = sock.optJSONObject("fallback")
             if (fallback != null) {
                 fallback.put("failedDialFallbackDialerProxy", LANTERN_TAG).put("noIPFallbackDialerProxy", LANTERN_TAG)
+                if (fallback.optInt("waitMs", 0) > LANTERN_TRY_WAIT_MS) fallback.put("waitMs", LANTERN_TRY_WAIT_MS)
             } else {
                 sock.put("fallback", JSONObject().put("failedDialFallbackDialerProxy", LANTERN_TAG)
                     .put("noResponseFallbackDialerProxy", LANTERN_TAG).put("noIPFallbackDialerProxy", LANTERN_TAG)
@@ -209,8 +217,10 @@ object ServerlessSidecar : SidecarEngine {
     override fun startPrepared(profile: VlessProfile, settings: AppSettings, launch: SidecarLaunch, context: SidecarContext): RunningEngine? {
         val extras = ProfileExtras.read(profile)
         if (!extras.optBoolean(KEY_LANTERN_FALLBACK) || AetherSettings.read(extras).exitNode.isNotBlank()) return startInApp(launch, context)
+        // Build 183: one Lantern hop for every carrier of this connect (Build 182 started a new one per carrier, 13 s each,
+        // so the second carrier ran out of the 45 s budget).
         val lantern = try {
-            LanternRelayHop.start(settings, context, checkCloudflare = false)
+            SharedLanternHop.acquire { LanternRelayHop.start(settings, context, checkCloudflare = false) }
         } catch (e: Exception) {
             // Direct still works for what it reaches; say so instead of failing the whole pick.
             runCatching { com.example.xray.XrayLogManager.w("VPN",
@@ -231,10 +241,10 @@ object ServerlessSidecar : SidecarEngine {
                 override val isAlive get() = child.isAlive && lantern.running.isAlive
                 override val startupFailure get() = child.startupFailure
                 override fun awaitReady(timeoutMs: Long) = child.awaitReadyWhile(timeoutMs) { lantern.running.isAlive }
-                override fun stop() { try { child.stop() } finally { lantern.running.stop() } }
+                override fun stop() { try { child.stop() } finally { SharedLanternHop.release(lantern) } }
             }
         } catch (e: Throwable) {
-            lantern.running.stop()
+            SharedLanternHop.release(lantern)
             throw e
         }
     }
@@ -255,4 +265,39 @@ object ServerlessSidecar : SidecarEngine {
         return SidecarLaunch(listOf(context.executable.absolutePath, "run", "-c", file.absolutePath),
             readyTimeoutMs = 15_000, logOutput = false)
     }
+}
+
+/**
+ * Build 183: the Lantern hop Serverless + Lantern's carriers share within one connect. A carrier that stops leaves the hop
+ * running for [LINGER_MS] so the next carrier reuses it; with no user left after that, it stops.
+ */
+internal object SharedLanternHop {
+    const val LINGER_MS = 20_000L
+    private var hop: BuiltinExitNode.Started? = null
+    private var users = 0
+    private var generation = 0
+
+    @Synchronized fun acquire(start: () -> BuiltinExitNode.Started): BuiltinExitNode.Started {
+        hop?.let { if (it.running.isAlive) { users++; generation++; return it } else it.running.stop() }
+        hop = null; users = 0
+        return start().also { hop = it; users = 1; generation++ }
+    }
+
+    @Synchronized fun release(started: BuiltinExitNode.Started, lingerMs: Long = LINGER_MS) {
+        if (started !== hop) { started.running.stop(); return }
+        users = maxOf(0, users - 1)
+        if (users > 0) return
+        val seen = generation
+        val stopNow = lingerMs <= 0
+        if (stopNow) { started.running.stop(); hop = null; return }
+        Thread({
+            try { Thread.sleep(lingerMs) } catch (_: InterruptedException) {}
+            synchronized(this) {
+                if (hop === started && users == 0 && generation == seen) { started.running.stop(); hop = null }
+            }
+        }, "lantern-hop-linger").apply { isDaemon = true }.start()
+    }
+
+    /** Stops the shared hop now (tests, and the end of a connect). */
+    @Synchronized fun stopAll() { hop?.running?.stop(); hop = null; users = 0; generation++ }
 }

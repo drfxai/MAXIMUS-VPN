@@ -70,4 +70,35 @@ class PsiphonServerSeedTest {
         val roots = PsiphonServerSeed.psiphonRoots(File(engines, "chain/shirokhorshid")).map { it.absolutePath }
         assertEquals(listOf(File(engines, "psiphon/data").absolutePath, File(engines, "chain/psiphon/data").absolutePath), roots)
     }
+
+    // Build 183 (Build 182 device test): SoK over Lantern exited (code 2) right after copying a newer core's data store.
+    private fun script(name: String): String? =
+        listOf(File("../scripts/engines/$name"), File("scripts/engines/$name")).firstOrNull { it.isFile }?.readText()
+
+    @Test fun seedRevisionsMatchTheEngineScripts() {
+        script("psiphon.sh")?.let {
+            assertTrue("psiphon.sh REV changed: update PsiphonServerSeed.PSIPHON_CORE_REV",
+                Regex("(?m)^REV=${PsiphonServerSeed.PSIPHON_CORE_REV}").containsMatchIn(it))
+        }
+        script("shirokhorshid.sh")?.let {
+            assertTrue("shirokhorshid.sh upstream changed: update PsiphonServerSeed.SHIROKHORSHID_UPSTREAM_REV",
+                it.contains("merges upstream ${PsiphonServerSeed.SHIROKHORSHID_UPSTREAM_REV.take(8)}"))
+        }
+    }
+
+    @Test fun differentCoresAreNeverSeeded() {
+        org.junit.Assert.assertFalse(PsiphonServerSeed.coresCompatible("9544cec63f8d", "4d6eb0e8a7e9"))
+        assertTrue(PsiphonServerSeed.coresCompatible("4d6eb0e8a7e9", "4d6eb0e8"))
+        org.junit.Assert.assertFalse(PsiphonServerSeed.coresCompatible("", ""))
+    }
+
+    @Test fun aStoreLeftByBuild182IsResetOnce() {
+        val root = File(engines, "chain/shirokhorshid/data")
+        val db = store(root, 3)
+        assertTrue(PsiphonServerSeed.resetOnce(root))
+        org.junit.Assert.assertFalse(db.exists())
+        store(root, 2)
+        org.junit.Assert.assertFalse(PsiphonServerSeed.resetOnce(root))
+        assertEquals(2, PsiphonServerSeed.countEntries(db))
+    }
 }

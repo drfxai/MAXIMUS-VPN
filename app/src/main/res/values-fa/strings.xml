@@ -2007,4 +2007,7 @@
     <string name="ui_cfr_connect">اتصال Cloudflare</string>
     <string name="ui_cfr_later">بعداً</string>
     <string name="ui_cfr_tip">نکته: از یک حساب Cloudflare جداگانه استفاده کنید.</string>
+    <string name="picker_title_cloudflare_relay_lantern">رله‌ی Cloudflare + Lantern (برای سایت‌های Cloudflare)</string>
+    <string name="picker_desc_cloudflare_relay_lantern">رله‌ی شما؛ سایت‌هایی که روی Cloudflare میزبانی می‌شوند از طریق Lantern باز می‌شوند</string>
+    <string name="ui_cfr_cf_sites_split">برای باز کردن آن‌ها همراه با رله، «رله‌ی Cloudflare + Lantern» را انتخاب کنید یا از «اتصال هوشمند» استفاده کنید: آن سایت‌ها از طریق Lantern و بقیه از طریق رله‌ی شما می‌روند. انتخاب ساده‌ی رله نمی‌تواند آن‌ها را باز کند.</string>
 </resources>

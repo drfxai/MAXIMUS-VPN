@@ -2017,4 +2017,7 @@
     <string name="ui_cfr_connect">Подключить Cloudflare</string>
     <string name="ui_cfr_later">Позже</string>
     <string name="ui_cfr_tip">Совет: используйте отдельный аккаунт Cloudflare.</string>
+    <string name="picker_title_cloudflare_relay_lantern">Ретранслятор Cloudflare + Lantern (для сайтов на Cloudflare)</string>
+    <string name="picker_desc_cloudflare_relay_lantern">Ваш ретранслятор; сайты на Cloudflare открываются через Lantern</string>
+    <string name="ui_cfr_cf_sites_split">Чтобы открыть их вместе с ретранслятором, выберите «Ретранслятор Cloudflare + Lantern» или Умное подключение: эти сайты пойдут через Lantern, остальное — через ваш ретранслятор. Обычный выбор ретранслятора их не откроет.</string>
 </resources>

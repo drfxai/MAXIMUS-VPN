@@ -469,7 +469,9 @@ private fun RelayActive(ui: RelayUi, vm: CloudflareRelayViewModel) {
             CloudflareRelay.CfSitesAdvice.NO_OTHER_ROUTE -> " " + stringResource(R.string.ui_cfr_cf_sites_none)
             CloudflareRelay.CfSitesAdvice.CHECKING -> ""
         }
-        Text(stringResource(R.string.ui_cfr_info) + " " + stringResource(R.string.ui_cfr_limit_note) + advice,
+        // Build 183: the labelled pick "Cloudflare relay + Lantern" and Smart Connect open those sites (CloudflareSplit).
+        Text(stringResource(R.string.ui_cfr_info) + " " + stringResource(R.string.ui_cfr_limit_note) + " " +
+            stringResource(R.string.ui_cfr_cf_sites_split) + advice,
             color = Cf.Dim, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }

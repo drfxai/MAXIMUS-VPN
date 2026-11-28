@@ -494,8 +494,10 @@ class RayVpnService : VpnService() {
         val action = intent?.action
         if ((action == null || action == ACTION_CONNECT || action == ACTION_RECONNECT) &&
             settingsRepository.getSettings().operationalMode == com.example.data.model.OperationalMode.UNLOCK) {
+            com.example.vpn.diagnostics.EngineStages.noProfileEngine = "unlock"
             return startUnlock(action)
         }
+        if (action == ACTION_CONNECT) com.example.vpn.diagnostics.EngineStages.noProfileEngine = "none"
         if (action == ACTION_CONNECT && !_vpnState.value.isTunnelUp &&
             (!_vpnState.value.isBusy || _vpnState.value.status == ConnectionStatus.PREPARING)) {
             // Show "connecting" the moment the button is tapped. The protective interface, the stop of
@@ -1388,7 +1390,23 @@ class RayVpnService : VpnService() {
                 com.example.vpn.connections.CloudflareFilterMemory.knownNow(routeNetwork,
                     freshFiltered = com.example.vpn.smart.SmartConnectPlan.cloudflareBlocked(last, routeNetwork, now),
                     freshReachable = fresh && last?.cloudflareReachable == true, now = now)
-            }.getOrDefault(false)
+            }.getOrDefault(false).let { known ->
+                // Build 183 (Build 182 device test): with no reading on this network Smart Connect led with Aether (h2-clean,
+                // 15 s) and measured the network only after it failed (80 s instead of 29 s). Smart Connect now measures
+                // Cloudflare TLS first (one handshake, ≤ ~6 s) before an automatic Aether lead; cf=0 puts WARP last.
+                val fresh = runCatching { com.example.vpn.smart.SmartConnectPlan.freshReading(
+                    com.example.vpn.smart.NetworkCapabilityDetector.last, routeNetwork, System.currentTimeMillis()) != null }.getOrDefault(false)
+                if (!com.example.vpn.connections.CloudflareFilterMemory.measureFirst(known = known, freshReading = fresh, smart = smart,
+                        aether = com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile), lockExit = lockExit, force = force,
+                        verifiedHere = runCatching { aetherVerifiedOn(routeNetwork, requestedProfile, settings) }.getOrDefault(false))) known
+                else {
+                    val cf = runCatching { com.example.vpn.smart.NetworkCapabilityDetector.quickCloudflareTls(this@RayVpnService) }.getOrNull()
+                    XrayLogManager.i("SMART", "Network check before Aether: Cloudflare TLS " +
+                        when (cf) { true -> "answers"; false -> "is filtered (cf=0): WARP goes last"; null -> "not measured" } + ".")
+                    if (cf == false) com.example.vpn.connections.CloudflareFilterMemory.record(routeNetwork)
+                    cf == false
+                }
+            }
             val aetherLast = AETHER_LAST_MARKER in exclude
             var deferredAether: VlessProfile? = null
             // No saved server to lead with: Aether is held back like a failed engine, so the recovery engines run first.
@@ -2352,6 +2370,12 @@ class RayVpnService : VpnService() {
                 runCatching { stageSpeedProbes(settings) }
                     .onFailure { XrayLogManager.w("SMART", "speed-pick · probes not staged: ${it.javaClass.simpleName}") }
             }
+            // Build 183: sites hosted on Cloudflare through the relay go to a second verified engine (CloudflareSplit);
+            // set before the core starts, and cleared for every other connection.
+            runCatching { prepareCloudflareSplit(requestedProfile, smart || !exactSession, settings) }.onFailure {
+                com.example.vpn.connections.CloudflareSplit.stop()
+                XrayLogManager.w("VPN", "Cloudflare sites: split not prepared (${it.javaClass.simpleName})")
+            }
             val startResult = if (activeEngine is NativeTunVpnEngine) {
                 (activeEngine as NativeTunVpnEngine).startWithTun(xrayProfile, settings.copy(mtu = safeMtu), pfd.fd) { fd -> safeProtectFd(fd) }
             } else {
@@ -2648,7 +2672,9 @@ class RayVpnService : VpnService() {
                 val pickStartedAt = userConnectAt
                 val manualBudget = runCatching { ConnectDeadline.budgetMs(requestedProfile, manual = true) }.getOrDefault(ConnectDeadline.ENGINE_MS)
                 val decision = ManualCheckFailure.decide(manual = exactSession,
-                    engineProfile = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile),
+                    // Build 183: the Cloudflare relay pick also fails within its deadline instead of "tunnel up, no traffic yet".
+                    engineProfile = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile) ||
+                        com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile),
                     neverVerified = pickStartedAt != 0L, retriesSoFar = manualSameEngineRetries,
                     elapsedMs = System.currentTimeMillis() - pickStartedAt, budgetMs = manualBudget)
                 val pickName = com.example.core.SecretRedactor.redact(requestedProfile.name)
@@ -2671,7 +2697,9 @@ class RayVpnService : VpnService() {
                 }
                 if (decision == ManualCheckFailure.Decision.FAIL_NOW) {
                     val seconds = (System.currentTimeMillis() - pickStartedAt) / 1000
-                    val message = ManualCheckFailure.message(pickName, stage.name, seconds, retried = manualSameEngineRetries > 0) +
+                    val message = (if (com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile))
+                        com.example.vpn.connections.CloudflareRelayRuntime.failureMessage(stage.name, seconds)
+                        else ManualCheckFailure.message(pickName, stage.name, seconds, retried = manualSameEngineRetries > 0)) +
                         failureNotice(afterFailedConnect()).let { if (it.isBlank()) "" else " $it" }
                     XrayLogManager.e("VPN", "$pickName: no traffic after the check; your pick ends now (${seconds}s).")
                     disconnectResources()
@@ -5604,7 +5632,48 @@ class RayVpnService : VpnService() {
         XrayLogManager.appendLog("VPN successfully disconnected and interface closed.", "VPN")
     }
 
+    /**
+     * Build 183: the Cloudflare split for [requested] ([CloudflareSplit.decide]): Lantern on fixed loopback credentials,
+     * started in the background with its verified Cloudflare handshake, else the saved server verified on this network.
+     */
+    private fun prepareCloudflareSplit(requested: VlessProfile, smartChose: Boolean, settings: AppSettings) {
+        val split = com.example.vpn.connections.CloudflareSplit
+        if (!split.isRelay(requested.id)) { split.stop(); return }
+        val ownServer = runCatching {
+            val net = com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService)
+            networkMemory.routes.forNetwork(net).firstNotNullOfOrNull { r ->
+                if (r.recoveryKey != null) null else com.example.vpn.sidecar.BuiltinExitNode.loadProfile?.invoke(r.profileId)
+                    ?.takeIf { it.effectiveFingerprint == r.profileFingerprint && com.example.vpn.sidecar.BuiltinExitNode.eligible(it) }
+            }
+        }.getOrNull()
+        val plan = split.decide(requested.id, smartChose,
+            lanternAvailable = runCatching { com.example.vpn.sidecar.LanternRelayHop.available() }.getOrDefault(false),
+            ownServerVerified = ownServer != null)
+        val workDir = java.io.File(noBackupFilesDir, "engines/cf-split").apply { mkdirs() }
+        split.begin(plan,
+            ownServer = { ownServer?.let { com.example.xray.XrayConfigBuilder.outboundFor(it) } },
+            freePort = { com.example.vpn.sidecar.Sidecars.freeLoopbackPort() },
+            token = { com.example.vpn.sidecar.Sidecars.randomToken(it) },
+            startLantern = { port, user, pass ->
+                val exe = com.example.vpn.sidecar.Sidecars.executable(com.example.vpn.sidecar.RadianceSidecar)
+                    ?: throw com.example.vpn.sidecar.BuiltinExitNode.ExitNodeFailure(com.example.vpn.sidecar.LanternRelayHop.RUNTIME_MISSING)
+                com.example.vpn.sidecar.LanternRelayHop.start(settings,
+                    com.example.vpn.sidecar.SidecarContext(workDir, exe, port, user, pass, settings.operationalMode),
+                    checkCloudflare = true, port = port, user = user, pass = pass)
+            },
+            log = { message, error ->
+                if (error) XrayLogManager.w("VPN", message) else XrayLogManager.i("VPN", message)
+                com.example.vpn.diagnostics.EngineStages.record(split.ENGINE_LABEL, split.STAGE, message, error = error)
+            })
+        split.routeLabel(plan)?.let {
+            com.example.vpn.diagnostics.EngineStages.record(split.ENGINE_LABEL, split.STAGE, it,
+                error = plan.mode == com.example.vpn.connections.CloudflareSplit.Mode.SPLIT &&
+                    plan.second == com.example.vpn.connections.CloudflareSplit.Second.NONE)
+        }
+    }
+
     private fun disconnectResources(preserveSidecar: Boolean = false) {
+        com.example.vpn.connections.CloudflareSplit.stop()
         // A background WARP-relay test belongs to the connection being torn down.
         aetherRelayJob?.cancel()
         aetherRelayJob = null
