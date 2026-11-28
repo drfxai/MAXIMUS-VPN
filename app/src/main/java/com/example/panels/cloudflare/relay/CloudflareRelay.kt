@@ -360,4 +360,14 @@ object CloudflareRelay {
      */
     fun shouldPrompt(alreadyShown: Boolean, connectedVerified: Boolean, hasOwnServer: Boolean, hasRelay: Boolean): Boolean =
         !alreadyShown && connectedVerified && !hasOwnServer && !hasRelay
+
+    /** What the relay screen tells the user about sites hosted on Cloudflare itself (Workers can't reach them). */
+    enum class CfSitesAdvice { CHECKING, OWN_SERVER, NO_OTHER_ROUTE }
+
+    /** Build 182: the advice for Cloudflare-hosted sites; null = not known yet. Pure. */
+    fun cfSitesAdvice(hasOwnServer: Boolean?): CfSitesAdvice = when (hasOwnServer) {
+        null -> CfSitesAdvice.CHECKING
+        true -> CfSitesAdvice.OWN_SERVER
+        false -> CfSitesAdvice.NO_OTHER_ROUTE
+    }
 }

@@ -464,7 +464,12 @@ private fun RelayActive(ui: RelayUi, vm: CloudflareRelayViewModel) {
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
         Icon(Icons.Default.Info, contentDescription = null, tint = Cf.Dim, modifier = Modifier.size(15.dp).padding(top = 1.dp))
         Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.ui_cfr_info) + " " + stringResource(R.string.ui_cfr_limit_note),
+        val advice = when (CloudflareRelay.cfSitesAdvice(ui.ownServer)) {
+            CloudflareRelay.CfSitesAdvice.OWN_SERVER -> " " + stringResource(R.string.ui_cfr_cf_sites_own_server)
+            CloudflareRelay.CfSitesAdvice.NO_OTHER_ROUTE -> " " + stringResource(R.string.ui_cfr_cf_sites_none)
+            CloudflareRelay.CfSitesAdvice.CHECKING -> ""
+        }
+        Text(stringResource(R.string.ui_cfr_info) + " " + stringResource(R.string.ui_cfr_limit_note) + advice,
             color = Cf.Dim, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }

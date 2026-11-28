@@ -2004,6 +2004,8 @@
     <string name="ui_cfr_disconnect_confirm_body">Ретранслятор будет удалён из вашего аккаунта Cloudflare, а ключ — с этого телефона.</string>
     <string name="ui_cfr_info">«Сменить адрес» создаёт новое имя, если это заблокируют. «Отключить» удаляет ретранслятор и ключ с этого телефона.</string>
     <string name="ui_cfr_limit_note">Сайты, размещённые на самом Cloudflare, не открываются через ретранслятор Workers (ограничение Cloudflare).</string>
+    <string name="ui_cfr_cf_sites_own_server">Для таких сайтов подключайтесь через свой сервер из раздела «Панели».</string>
+    <string name="ui_cfr_cf_sites_none">Другого способа открыть их не настроено: добавьте свой сервер в разделе «Панели» или выберите другое подключение на время посещения.</string>
     <string name="ui_cfr_prompt_title">Получите бесплатный личный ретранслятор</string>
     <string name="ui_cfr_prompt_body">Вы подключены. Добавьте свой ретранслятор, чтобы следующее подключение было быстрее и стабильнее.</string>
     <string name="ui_cfr_benefit1_t">Ваш собственный ретранслятор</string>

@@ -26,7 +26,9 @@ data class RelayUi(
     val withDomain: Boolean = false,
     val zones: List<CloudflareRelayApi.Zone> = emptyList(),
     val reachable: Boolean? = null,
-    val bestEdgeIp: String? = null
+    val bestEdgeIp: String? = null,
+    /** Build 182: whether the user has a server or panel of their own (for the Cloudflare-hosted sites note); null = not read yet. */
+    val ownServer: Boolean? = null
 )
 
 /** Build 181 Phase 7: the "Connect Cloudflare account" flow (CloudflareRelay.reduce is the state machine). */
@@ -51,6 +53,13 @@ class CloudflareRelayViewModel(app: Application) : AndroidViewModel(app) {
                 val phase = if (saved == Phase.OPENED || saved == Phase.KEY_PAGE) saved else Phase.START
                 _ui.update { it.copy(state = CloudflareRelay.State(phase), withDomain = prefs.getBoolean(DOMAIN_KEY, false)) }
             }
+            val own = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.panels.servers.ServerStore(getApplication<Application>()).load().isNotEmpty() ||
+                        com.example.panels.PanelStore(getApplication<Application>()).load().isNotEmpty()
+                }.getOrDefault(false)
+            }
+            _ui.update { it.copy(ownServer = own) }
             refreshEdge()
         }
     }

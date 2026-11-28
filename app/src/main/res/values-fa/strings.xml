@@ -1994,6 +1994,8 @@
     <string name="ui_cfr_disconnect_confirm_body">رله از حساب Cloudflare شما و کلید از این گوشی حذف می‌شود.</string>
     <string name="ui_cfr_info">«تغییر نشانی» اگر این نام مسدود شد یک نام تازه برای رله می‌سازد. «قطع اتصال» رله و کلید را از این گوشی حذف می‌کند.</string>
     <string name="ui_cfr_limit_note">سایت‌هایی که خودشان روی Cloudflare میزبانی می‌شوند از طریق رله‌ی Workers باز نمی‌شوند (محدودیت Cloudflare).</string>
+    <string name="ui_cfr_cf_sites_own_server">برای این سایت‌ها با سرور شخصی خودتان از بخش «پنل‌ها» وصل شوید.</string>
+    <string name="ui_cfr_cf_sites_none">راه دیگری برای باز کردن آن‌ها تنظیم نشده است: سرور شخصی خود را در بخش «پنل‌ها» اضافه کنید، یا هنگام بازدید از آن‌ها اتصال دیگری انتخاب کنید.</string>
     <string name="ui_cfr_prompt_title">یک رله‌ی خصوصی رایگان بگیرید</string>
     <string name="ui_cfr_prompt_body">متصل هستید. رله‌ی خودتان را اضافه کنید تا اتصال بعدی سریع‌تر و پایدارتر باشد.</string>
     <string name="ui_cfr_benefit1_t">رله‌ی شخصی شما</string>
