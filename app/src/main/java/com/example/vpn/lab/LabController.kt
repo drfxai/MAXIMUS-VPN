@@ -658,6 +658,8 @@ class LabController(
          * single capped WARP attempt (IrancellWarp: MASQUE over HTTP/2, 20 s) runs before the other recovery engines.
          */
         heldBackAether: VlessProfile? = null,
+        /** Build 184: Smart Connect's own search: direct Psiphon and Shir o Khorshid get the longer window (SmartLongSearch). */
+        smartLongSearch: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): FastRecoveryOutcome {
         if (!testLock.tryLock()) return FastRecoveryOutcome(null, 0, false, "the LAB is running an analysis")
@@ -882,7 +884,7 @@ class LabController(
                             if (remaining < MIN_ENGINE_WINDOW_MS) break@loop
                             // Cap startup and traffic validation at the remaining overall budget.
                             // Cancellation releases the child processes before the next route starts.
-                            val normalMs = com.example.vpn.smart.RecoveryAttemptPolicy.window(engine?.id, remaining)
+                            val normalMs = com.example.vpn.smart.RecoveryAttemptPolicy.window(engine?.id, remaining, smartLongSearch)
                             // Metered or cf=0: ByeDPI and Tor share hard per-search caps (RecoveryEngineCaps).
                             val fake = com.example.vpn.smart.FakeSniRecovery.isCandidate(pk.profile)
                             val capWindow = caps.window(engine?.id, normalMs)

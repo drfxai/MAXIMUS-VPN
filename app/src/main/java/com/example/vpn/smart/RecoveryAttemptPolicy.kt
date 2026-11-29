@@ -12,7 +12,17 @@ class RecoveryAttemptPolicy {
         // Tor's own progress-aware deadline stops stalled bootstraps, with a six-minute hard cap.
         // Leave room for its last socket check and two application requests after readiness.
         const val TOR_WINDOW_MS = 420_000L
-        fun window(engineId: String?, remainingMs: Long): Long =
-            minOf(remainingMs, if (engineId == "tor") TOR_WINDOW_MS else 90_000L)
+        const val DEFAULT_WINDOW_MS = 90_000L
+
+        /**
+         * One engine's window in the recovery search, never past [remainingMs]. Build 184: Smart Connect's own search
+         * ([smartLongSearch]) gives direct Psiphon and Shir o Khorshid [SmartLongSearch.ATTEMPT_MS].
+         */
+        fun window(engineId: String?, remainingMs: Long, smartLongSearch: Boolean = false): Long =
+            minOf(remainingMs, when {
+                engineId == "tor" -> TOR_WINDOW_MS
+                smartLongSearch && engineId in SmartLongSearch.ENGINES -> SmartLongSearch.ATTEMPT_MS
+                else -> DEFAULT_WINDOW_MS
+            })
     }
 }

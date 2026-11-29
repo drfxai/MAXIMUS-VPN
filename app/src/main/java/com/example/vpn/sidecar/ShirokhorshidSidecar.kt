@@ -32,7 +32,10 @@ class ShirokhorshidSidecar(
     /** CIDRs of conduits to reject (the bundled Iran list); read once per start. */
     private val rejectCidrs: () -> List<String> = { emptyList() },
     /** Edges the core's scanner found on [network] before; prepended to the user's edges in auto mode. */
-    private val rememberedEdges: (network: String?) -> List<String> = { ShirokhorshidEdgeMemory.edges(it) }
+    private val rememberedEdges: (network: String?) -> List<String> = { ShirokhorshidEdgeMemory.edges(it) },
+    /** Build 184: CDN routes the multi-CDN scan verified on [network] ([com.example.vpn.connections.ShirokhorshidCdnRoutes]). */
+    private val rememberedRoutes: (network: String?) -> List<com.example.vpn.connections.ShirokhorshidCdnRoutes.Route> =
+        { com.example.vpn.connections.ShirokhorshidCdnRoutes.routes(it) }
 ) : SidecarEngine {
     override val id: String = ID
     override val binary: String = BINARY
@@ -81,10 +84,15 @@ class ShirokhorshidSidecar(
         val allowIran = takeIranConduitsAllowed()
         if (allowIran) runCatching { com.example.xray.XrayLogManager.i("VPN",
             "Shir o Khorshid: whitelist / near-shutdown network: conduits inside Iran are allowed for this start.") }
+        // Build 184: the verified multi-CDN routes of this network (measured on the phone's own link, so not for a chain hop).
+        val routes = if (com.example.vpn.connections.ShirokhorshidCdnRoutes.applies(options, chained))
+            runCatching { rememberedRoutes(network) }.getOrDefault(emptyList()) else emptyList()
+        if (routes.isNotEmpty()) runCatching { com.example.xray.XrayLogManager.i("VPN", "Shir o Khorshid: verified CDN routes " +
+            "on this network, uTLS Chrome, certificates checked: ${com.example.vpn.connections.ShirokhorshidCdnRoutes.describe(routes)}.") }
         val config = applyOptions(base, options,
             rejectCidrs = if (options.avoidIranConduits && !allowIran) runCatching { rejectCidrs() }.getOrDefault(emptyList()) else emptyList(),
             remembered = if (options.cdnFronting) runCatching { rememberedEdges(network) }.getOrDefault(emptyList()) else emptyList(),
-            chained = chained, fronted = PsiphonSidecar.isFrontedOnly(profile))
+            chained = chained, fronted = PsiphonSidecar.isFrontedOnly(profile), routes = routes)
         val configFile = File(context.workDir, PsiphonSidecar.CONFIG_FILE)
         PrivateEngineFile.write(configFile, config.toString())
         val linkDns = if (!chained && !source.has("DNSResolverAlternateServers"))
@@ -290,7 +298,12 @@ class ShirokhorshidSidecar(
              * such a failure on a network the next start runs only the CDN-fronted protocols (the fork's CDN meek and
              * Psiphon's fronted meek), with tactics off as the fork's own CDN mode does. Same engine, so a manual pick may.
              */
-            fronted: Boolean = false
+            fronted: Boolean = false,
+            /**
+             * Build 184: verified CDN routes ([com.example.vpn.connections.ShirokhorshidCdnRoutes]), written as the core's
+             * fronted meek dial overrides when CDN fronting is on; never for a personal pairing or a chain hop.
+             */
+            routes: List<com.example.vpn.connections.ShirokhorshidCdnRoutes.Route> = emptyList()
         ): JSONObject {
             val owned = OWNED_FIELDS.map { it.lowercase() }.toSet()
             config.keys().asSequence().filter { it.lowercase() in owned }.toList().forEach { config.remove(it) }
@@ -302,6 +315,10 @@ class ShirokhorshidSidecar(
             }
             val paired = options.personalPairing.isNotEmpty() && validPairingId(options.personalPairing)
             if (paired) config.put("InproxyClientPersonalCompartmentID", options.personalPairing)
+            if (cdn && !paired && !chained && routes.isNotEmpty()) {
+                val overrides = com.example.vpn.connections.ShirokhorshidCdnRoutes.overrides(routes)
+                if (overrides.length() > 0) config.put("FrontedMeekDialOverrides", overrides)
+            }
             val limit: List<String>? = when {
                 // A personal pairing uses only in-proxy protocols (the core enforces it too): never limit them away.
                 paired -> CONDUIT_PROTOCOLS
@@ -421,7 +438,10 @@ object ShirokhorshidEdgeMemory {
             subscription = EngineSignals.subscribe { source, line ->
                 if (source.removePrefix("lab-") != ShirokhorshidSidecar.ID) return@subscribe
                 val ip = foundEdge(line) ?: return@subscribe
-                record(runCatching { com.example.vpn.connections.BuiltinMethodMemory.network() }.getOrNull(), ip)
+                val network = runCatching { com.example.vpn.connections.BuiltinMethodMemory.network() }.getOrNull()
+                record(network, ip)
+                // Build 184: a verified multi-CDN route whose edge carried the tunnel goes first on this network.
+                com.example.vpn.connections.ShirokhorshidCdnRoutes.promote(network, ip)
             }
         }
     }

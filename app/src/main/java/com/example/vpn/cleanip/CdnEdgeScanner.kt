@@ -25,6 +25,12 @@ import kotlin.random.Random
  * China-only blocks left out), and one listed edge from each of 42 of the busiest Gcore-operated /24s of
  * api.gcore.com/cdn/public-ip-list (Gcore publishes single edge addresses, so those stay /32; partner PoPs
  * inside other operators' networks are left out).
+ *
+ * Build 184: Akamai and Bunny, for Shir o Khorshid's multi-CDN scan ([com.example.vpn.connections.ShirokhorshidCdnRoutes]).
+ * Neither publishes one list of ranges whose every address serves a shared certificate, so both are single edge
+ * addresses (/32), snapshot 2026-11-29: Akamai edges from the Shir o Khorshid core's own curated corpus that completed a
+ * verified TLS handshake for a248.e.akamai.net; Bunny edges from bunnycdn.com/api/system/edgeserverlist that completed
+ * one for bunny.net, one per /16 where possible. Listed after the others, so an address on two lists keeps its old CDN.
  */
 enum class Cdn(val label: String, val ranges: List<String>, val speedHost: String?) {
     CLOUDFLARE("Cloudflare", com.example.panels.CleanIpOptimizer.CLOUDFLARE_V4_RANGES, "speed.cloudflare.com"),
@@ -51,6 +57,25 @@ enum class Cdn(val label: String, val ranges: List<String>, val speedHost: Strin
         "18.244.0.0/15", "52.84.0.0/15", "52.222.128.0/17", "54.182.0.0/16", "54.192.0.0/16", "54.230.0.0/17",
         "54.230.128.0/18", "65.8.0.0/16", "65.9.0.0/17", "65.9.128.0/18", "99.84.0.0/16", "99.86.0.0/16",
         "108.138.0.0/15", "108.156.0.0/14", "143.204.0.0/16"
+    ), null),
+    AKAMAI("Akamai", listOf(
+        "2.16.20.51/32", "2.16.53.11/32", "2.16.53.57/32", "2.17.106.118/32", "2.17.106.137/32", "2.19.126.81/32",
+        "2.21.2.9/32", "2.21.2.10/32", "2.21.2.32/32", "2.21.2.34/32", "2.21.2.91/32", "2.21.2.104/32",
+        "23.2.13.136/32", "23.44.201.149/32", "23.48.23.133/32", "23.48.23.151/32", "23.48.23.178/32", "23.48.23.186/32",
+        "23.48.23.195/32", "23.58.95.138/32", "23.207.210.83/32", "23.215.60.41/32", "23.216.77.35/32", "92.122.166.237/32",
+        "95.101.35.106/32", "95.101.35.112/32", "184.24.77.5/32", "184.24.77.7/32", "184.24.77.11/32", "184.24.77.16/32",
+        "184.24.77.21/32", "184.24.77.29/32", "184.24.77.32/32", "184.24.77.36/32", "184.24.77.42/32", "184.84.221.34/32",
+        "185.200.232.41/32", "185.200.232.42/32", "185.200.232.43/32", "185.200.232.49/32", "185.200.232.50/32"
+    ), null),
+    BUNNY("Bunny", listOf(
+        "37.19.216.130/32", "37.236.234.2/32", "38.32.110.58/32", "38.92.173.1/32", "38.104.169.186/32", "38.142.94.218/32",
+        "41.242.2.18/32", "45.125.247.57/32", "79.127.216.111/32", "84.17.46.53/32", "89.187.188.227/32", "94.46.27.186/32",
+        "102.67.138.155/32", "102.219.126.20/32", "103.108.231.41/32", "103.180.114.1/32", "103.214.20.95/32", "103.216.220.9/32",
+        "103.235.199.170/32", "107.150.176.1/32", "109.61.83.242/32", "128.1.35.170/32", "138.199.24.209/32", "143.244.49.177/32",
+        "152.233.60.225/32", "156.59.95.218/32", "156.146.40.49/32", "169.150.221.147/32", "172.255.253.140/32", "178.175.134.51/32",
+        "185.24.11.22/32", "185.40.106.117/32", "185.59.220.199/32", "185.93.1.243/32", "185.102.217.65/32", "185.131.64.125/32",
+        "185.152.64.17/32", "192.169.120.162/32", "192.189.65.146/32", "193.162.131.1/32", "193.201.190.174/32", "194.242.11.186/32",
+        "195.181.166.158/32", "195.238.127.98/32", "200.25.45.4/32", "204.157.181.38/32", "207.211.214.145/32", "212.102.40.114/32"
     ), null);
 }
 
