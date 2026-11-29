@@ -72,8 +72,15 @@ jobs:
         if: matrix.abi == 'x86_64'
         run: |
           src=$(ls -d build/shirokhorshid-source-*)
-          (cd "$src" && CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=go1.26.8 go build -trimpath -buildvcs=false \
+          # The same toolchain as the Android build (the fork's go.mod pin), so this check runs what ships (V1.0.5).
+          toolchain=$(sed -n 's/^toolchain \(go1\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$src/go.mod")
+          test -n "$toolchain"
+          (cd "$src" && CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
             -ldflags '-s -w -checklinkname=0' -o "$RUNNER_TEMP/sok-host" ./ConsoleClient)
+          # A program that panics in an init function (Build 184: psiphon-tls vs crypto/tls) fails here at once.
+          "$RUNNER_TEMP/sok-host" -version
+          test "$(GOTOOLCHAIN="$toolchain" go version "$RUNNER_TEMP/sok-host" | awk '{print $NF}')" = "$toolchain"
+          test "$(GOTOOLCHAIN="$toolchain" go version "$RUNNER_TEMP/sok-native/libshirokhorshid.so" | awk '{print $NF}')" = "$toolchain"
           python3 tools/shirokhorshid-validation/check.py --binary "$RUNNER_TEMP/sok-host" --tunnel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

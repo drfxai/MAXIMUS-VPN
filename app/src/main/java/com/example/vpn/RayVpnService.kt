@@ -701,6 +701,7 @@ class RayVpnService : VpnService() {
             var anchorProfile: String? = null
             var anchorSince: Long? = null
             var anchorReadyBy: Long? = null
+            var anchorAttempt: String? = null
             // Attempts whose deadline already fired: their state may linger until the next attempt publishes its own.
             val fired = mutableSetOf<String>()
             while (isActive && lifecycle.isCurrent(ticket) && StopFence.admits(ticket)) {
@@ -725,6 +726,7 @@ class RayVpnService : VpnService() {
                         anchorProfile = profile?.id
                         anchorSince = now
                         anchorReadyBy = null
+                        anchorAttempt = null
                     }
                     // A manual pick of direct Psiphon also gets the time its own region rotation needs.
                     // Build 184: Smart Connect gives direct Psiphon and Shir o Khorshid the longer search (SmartLongSearch).
@@ -739,9 +741,17 @@ class RayVpnService : VpnService() {
                 val start = if (engineProfile) since else unverifiedSince ?: now
                 // A manual pick waits out the readiness window its engine announced (EngineBudgetHint), so the stage
                 // text and the deadline say the same thing; Smart Connect keeps its own shorter limit.
-                if (exactSession && anchorReadyBy == null) anchorReadyBy = EngineBudgetHint.readyBy(s.attemptId)
+                if (exactSession && anchorReadyBy == null) {
+                    anchorReadyBy = EngineBudgetHint.readyBy(s.attemptId)
+                    if (anchorReadyBy != null) anchorAttempt = s.attemptId
+                }
+                // V1.0.5: a later announcement of the same attempt (its carrier test finished) still counts; a restart of
+                // the pick keeps the first attempt's window (Build 179, N1).
+                val currentReadyBy = EngineBudgetHint.readyBy(s.attemptId)
                 val effective = ConnectDeadline.effectiveBudget(budget, start,
-                    if (exactSession) anchorReadyBy ?: EngineBudgetHint.readyBy(s.attemptId) else EngineBudgetHint.readyBy(s.attemptId),
+                    if (exactSession) (if (s.attemptId == anchorAttempt) ConnectDeadline.latestReadyBy(anchorReadyBy, currentReadyBy)
+                        else anchorReadyBy ?: currentReadyBy)
+                    else currentReadyBy,
                     manual = exactSession)
                 if (!ConnectDeadline.expired(s.status, engineProfile, start, now, effective)) continue
                 s.attemptId?.let { fired += it }
@@ -2455,6 +2465,8 @@ class RayVpnService : VpnService() {
             // set before the core starts, and cleared for every other connection.
             runCatching { prepareCloudflareSplit(requestedProfile, smart || !exactSession, settings) }.onFailure {
                 com.example.vpn.connections.CloudflareSplit.stop()
+                // V1.0.5: the relay-over-Lantern pick cannot reach its relay without the hop: that is the pick's failure.
+                if (it is CancellationException || it is com.example.vpn.connections.CloudflareSplit.RelayHopUnavailable) throw it
                 XrayLogManager.w("VPN", "Cloudflare sites: split not prepared (${it.javaClass.simpleName})")
             }
             val startResult = if (activeEngine is NativeTunVpnEngine) {
@@ -2779,7 +2791,8 @@ class RayVpnService : VpnService() {
                 if (decision == ManualCheckFailure.Decision.FAIL_NOW) {
                     val seconds = (System.currentTimeMillis() - pickStartedAt) / 1000
                     val message = (if (com.example.vpn.connections.CloudflareRelayRuntime.handles(requestedProfile))
-                        com.example.vpn.connections.CloudflareRelayRuntime.failureMessage(stage.name, seconds)
+                        com.example.vpn.connections.CloudflareRelayRuntime.failureMessage(stage.name, seconds,
+                            lanternPick = com.example.vpn.connections.CloudflareSplit.isSplitPick(requestedProfile.id))
                         else ManualCheckFailure.message(pickName, stage.name, seconds, retried = manualSameEngineRetries > 0)) +
                         failureNotice(afterFailedConnect()).let { if (it.isBlank()) "" else " $it" }
                     XrayLogManager.e("VPN", "$pickName: no traffic after the check; your pick ends now (${seconds}s).")
@@ -2915,6 +2928,15 @@ class RayVpnService : VpnService() {
                 }
             }.getOrNull() else null
             pinnedRestartNote = null
+            // V1.0.5: the one-tap offer is logged, so a device test can tell "not offered" from "offered but not seen".
+            val offered = suggestion?.second?.label() ?: chainSuggestion?.name ?: lanternOffer?.name
+            if (offered != null) {
+                XrayLogManager.i("VPN", "Your pick failed; offering \"${com.example.core.SecretRedactor.redact(offered)}\" " +
+                    "with one tap on Home (it starts only if you tap it).")
+            } else if (psiphonDirectStartFailed && exactSession) {
+                XrayLogManager.i("VPN", "Direct Psiphon pick failed; Psiphon over Lantern is not offered " +
+                    "(unavailable in this build or already tried in this Connect).")
+            }
             updateState(_vpnState.value.copy(
                 status = ConnectionStatus.FAILED,
                 errorMessage = e.localizedMessage ?: "Unknown connection failure",
@@ -3690,6 +3712,10 @@ class RayVpnService : VpnService() {
                     // The carrier test already started the engine (build 177: "ready within 15s" after a silent 33.6 s test).
                     com.example.vpn.diagnostics.EngineStages.record(engine.id, "engine starting",
                         ConnectDeadline.carrierChosenText(System.currentTimeMillis() - carrierTestStartedAt))
+                    // V1.0.5 (Build 184 device test): Serverless + Lantern's carrier test ended at 45 s and the deadline fired
+                    // 0.6 s later, before the traffic check ran. The user's own pick keeps the traffic check's time after
+                    // its engine is ready ([ConnectDeadline.readyAfterCarrierTest]).
+                    if (exactSession) EngineBudgetHint.announceUntil(ConnectDeadline.readyAfterCarrierTest(System.currentTimeMillis()))
                     return
                 }
                 if (exactSession) EngineBudgetHint.announce(readyMs)
@@ -5781,9 +5807,21 @@ class RayVpnService : VpnService() {
                     ?.takeIf { it.effectiveFingerprint == r.profileFingerprint && com.example.vpn.sidecar.BuiltinExitNode.eligible(it) }
             }
         }.getOrNull()
+        // V1.0.5: Cloudflare TLS filtered here (cf=0 known on this network, or the relay's own TLS already failed here):
+        // the "Cloudflare relay + Lantern" pick reaches the relay through Lantern as well (CloudflareSplit.Plan.relayOverLantern).
+        val cfFiltered = runCatching {
+            val net = com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService)
+            val now = System.currentTimeMillis()
+            val last = com.example.vpn.smart.NetworkCapabilityDetector.last
+            val fresh = com.example.vpn.smart.SmartConnectPlan.freshReading(last, net, now) != null
+            com.example.vpn.connections.CloudflareFilterMemory.knownNow(net,
+                freshFiltered = com.example.vpn.smart.SmartConnectPlan.cloudflareBlocked(last, net, now),
+                freshReachable = fresh && last?.cloudflareReachable == true, now = now) ||
+                com.example.vpn.connections.CloudflareRelayRuntime.failedHere(com.example.vpn.connections.BuiltinMethodMemory.network())
+        }.getOrDefault(false)
         val plan = split.decide(requested.id, smartChose,
             lanternAvailable = runCatching { com.example.vpn.sidecar.LanternRelayHop.available() }.getOrDefault(false),
-            ownServerVerified = ownServer != null)
+            ownServerVerified = ownServer != null, cloudflareFiltered = cfFiltered)
         val workDir = java.io.File(noBackupFilesDir, "engines/cf-split").apply { mkdirs() }
         split.begin(plan,
             ownServer = { ownServer?.let { com.example.xray.XrayConfigBuilder.outboundFor(it) } },
@@ -5804,6 +5842,20 @@ class RayVpnService : VpnService() {
             com.example.vpn.diagnostics.EngineStages.record(split.ENGINE_LABEL, split.STAGE, it,
                 error = plan.mode == com.example.vpn.connections.CloudflareSplit.Mode.SPLIT &&
                     plan.second == com.example.vpn.connections.CloudflareSplit.Second.NONE)
+        }
+        if (!plan.relayOverLantern) return
+        // V1.0.5: the relay carries nothing until its Lantern hop is ready: wait for it here (the traffic check would
+        // otherwise fail at once and restart the hop), bounded, ended by the user's Stop or a newer attempt.
+        val owner = connectJob
+        showForegroundNotification("Cloudflare relay + Lantern: starting Lantern…")
+        when (val wait = split.awaitLantern(split.LANTERN_WAIT_MS, cancelled = { owner?.isActive == false || !StopFence.admits() })) {
+            com.example.vpn.connections.CloudflareSplit.Wait.Ready ->
+                XrayLogManager.i("VPN", "Cloudflare relay + Lantern: Lantern is ready; the relay is reached through it.")
+            com.example.vpn.connections.CloudflareSplit.Wait.Cancelled -> throw CancellationException("Connect attempt stopped")
+            is com.example.vpn.connections.CloudflareSplit.Wait.Failed ->
+                throw com.example.vpn.connections.CloudflareSplit.RelayHopUnavailable(wait.reason)
+            com.example.vpn.connections.CloudflareSplit.Wait.TimedOut ->
+                throw com.example.vpn.connections.CloudflareSplit.RelayHopUnavailable(com.example.vpn.sidecar.LanternRelayHop.NOT_READY)
         }
     }
 

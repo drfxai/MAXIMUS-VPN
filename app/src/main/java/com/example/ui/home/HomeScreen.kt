@@ -542,6 +542,16 @@ fun HomeScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 24.dp).testTag("home_failure_reason")
             )
+            // V1.0.5 (Build 184 device test): the one-tap offer ("Connect with Psiphon over Lantern") was only in the error
+            // card far below the fold, so after a failed Psiphon pick it never showed on screen. It sits under the reason too.
+            HomeFailure.offer(connectionState)?.let { (offerId, offerName) ->
+                TextButton(
+                    onClick = { vpnViewModel.connectSuggested(context, offerId) { onRequestVpnPermission() } },
+                    modifier = Modifier.testTag("home_failure_offer")
+                ) {
+                    Text(stringResource(R.string.ui_connect_with_verified, offerName), color = earthAccent, fontSize = 13.sp)
+                }
+            }
         } else {
             Text(
                 text = if (earthMode == EarthMode.CONNECTING) stringResource(R.string.ui_tap_the_button_to_stop, stringResource(com.example.ui.language.UiText.status(connectionState))) else stringResource(R.string.ui_tap_the_button_to_connect),

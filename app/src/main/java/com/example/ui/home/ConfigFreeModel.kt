@@ -107,6 +107,18 @@ internal object HomeFailure {
     /** Build 183: a mode switch releases a failure left by the previous mode. Pure. */
     fun releaseOnSwitch(from: com.example.data.model.OperationalMode, to: com.example.data.model.OperationalMode): Boolean = from != to
 
+    /**
+     * V1.0.5: the one-tap offer a FAILED state carries (the profile id and its name: Psiphon over Lantern after a failed
+     * direct Psiphon pick, Lantern after a failed Aether pick), shown under the header's reason; null when there is none.
+     * Never started by itself: only the user's tap connects it. Pure.
+     */
+    fun offer(state: ConnectionState): Pair<String, String>? {
+        if (state.status != ConnectionStatus.FAILED) return null
+        val id = state.suggestedProfileId?.takeIf { it.isNotBlank() } ?: return null
+        val name = state.suggestedProfileName?.takeIf { it.isNotBlank() } ?: return null
+        return id to name
+    }
+
     /** The message up to its first sentence end (or [MAX_REASON] characters). */
     fun short(message: String?): String? {
         val text = message?.trim()?.takeIf { it.isNotEmpty() } ?: return null

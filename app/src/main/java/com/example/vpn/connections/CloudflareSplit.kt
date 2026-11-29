@@ -21,13 +21,22 @@ object CloudflareSplit {
     const val TAG = "cf-sites"
     const val STAGE = "split route"
     const val ENGINE_LABEL = "cloudflare-relay"
+    /** The relay's outbound in the Xray config (XrayConfigBuilder's main outbound). */
+    const val RELAY_TAG = "proxy"
+    /** V1.0.5: how long the relay-over-Lantern pick waits for its Lantern hop (Radiance start plus its Cloudflare check). */
+    const val LANTERN_WAIT_MS = 60_000L
 
     enum class Second { LANTERN, OWN_SERVER, NONE }
 
     /** OFF: not a relay connection. SPLIT: Cloudflare addresses go to [Plan.second]. BLOCK: plain relay pick, they fail at once. */
     enum class Mode { OFF, SPLIT, BLOCK }
 
-    data class Plan(val mode: Mode, val second: Second = Second.NONE)
+    /**
+     * [relayOverLantern] (V1.0.5): the explicit "Cloudflare relay + Lantern" pick on a network that filters Cloudflare TLS
+     * (Build 184 device test, Irancell, cf=0: the relay's own TLS failed on ports 443, 2053, 8443 and 2096): the relay
+     * itself is dialled through the Lantern hop as well, so the pick no longer needs a direct TLS handshake with Cloudflare.
+     */
+    data class Plan(val mode: Mode, val second: Second = Second.NONE, val relayOverLantern: Boolean = false)
 
     fun isRelay(id: String?): Boolean = id == BuiltinConnections.ConfigFreeMethod.CLOUDFLARE_RELAY.id || isSplitPick(id)
 
@@ -38,9 +47,13 @@ object CloudflareSplit {
      * [lanternAvailable]: this build carries Lantern for this phone. [ownServerVerified]: a saved server of the user's
      * carried verified traffic on this network. Pure.
      */
-    fun decide(pickId: String?, smart: Boolean, lanternAvailable: Boolean, ownServerVerified: Boolean): Plan = when {
+    fun decide(pickId: String?, smart: Boolean, lanternAvailable: Boolean, ownServerVerified: Boolean,
+               cloudflareFiltered: Boolean = false): Plan = when {
         !isRelay(pickId) -> Plan(Mode.OFF)
         !smart && !isSplitPick(pickId) -> Plan(Mode.BLOCK)
+        // V1.0.5: [cloudflareFiltered]: Cloudflare TLS is filtered on this network (cf=0 known, or the relay's TLS failed
+        // here). The user's own split pick then reaches the relay through Lantern too; Smart Connect keeps the plain relay.
+        lanternAvailable && cloudflareFiltered && !smart && isSplitPick(pickId) -> Plan(Mode.SPLIT, Second.LANTERN, relayOverLantern = true)
         lanternAvailable -> Plan(Mode.SPLIT, Second.LANTERN)
         ownServerVerified -> Plan(Mode.SPLIT, Second.OWN_SERVER)
         else -> Plan(Mode.SPLIT, Second.NONE)
@@ -51,7 +64,8 @@ object CloudflareSplit {
         Mode.OFF -> null
         Mode.BLOCK -> "Cloudflare sites: not through this pick (use \"Cloudflare relay + Lantern\" or Smart Connect)"
         Mode.SPLIT -> when (plan.second) {
-            Second.LANTERN -> "Cloudflare sites via Lantern"
+            Second.LANTERN -> if (plan.relayOverLantern) "Cloudflare TLS is filtered here: your relay and Cloudflare sites go through Lantern"
+                else "Cloudflare sites via Lantern"
             Second.OWN_SERVER -> "Cloudflare sites via your own server"
             Second.NONE -> "Cloudflare sites: no second engine here, they fail at once"
         }
@@ -84,6 +98,18 @@ object CloudflareSplit {
         }
         if (at >= old.length()) rules.put(rule)
         routing.put("rules", rules)
+        if (usable && plan.relayOverLantern) {
+            // V1.0.5: the relay's own connection rides the same Lantern hop (sockopt.dialerProxy), so its TLS to the
+            // Cloudflare edge leaves the phone inside Lantern. The ClientHello split is for a direct dial only.
+            for (i in 0 until outbounds.length()) {
+                val o = outbounds.optJSONObject(i) ?: continue
+                if (o.optString("tag") != RELAY_TAG) continue
+                val stream = o.optJSONObject("streamSettings") ?: JSONObject().also { o.put("streamSettings", it) }
+                stream.remove("finalmask")
+                val sock = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
+                sock.put("dialerProxy", TAG)
+            }
+        }
         if (usable) {
             routing.put("domainStrategy", "IPOnDemand")
             // Xray's own lookups (now one per new site name, for this rule) go through the second engine: over the
@@ -125,6 +151,8 @@ object CloudflareSplit {
         private set
     private var lantern: com.example.vpn.sidecar.BuiltinExitNode.Started? = null
     private var generation = 0
+    /** V1.0.5: why this generation's Lantern hop did not start (fixed text), for [awaitLantern]. */
+    @Volatile private var lanternFailure: Pair<Int, String>? = null
 
     /** The split for the Xray config that is about to start, or [root] unchanged. */
     fun applyActive(root: JSONObject): JSONObject {
@@ -152,7 +180,12 @@ object CloudflareSplit {
                     val started = try { startLantern(port, user, pass) } catch (e: Throwable) {
                         val reason = (e as? com.example.vpn.sidecar.BuiltinExitNode.ExitNodeFailure)?.message
                             ?.takeIf { it in com.example.vpn.sidecar.LanternRelayHop.REASONS } ?: e.javaClass.simpleName
-                        log("Cloudflare sites: Lantern did not start ($reason); they fail at once on this connection", true)
+                        // V1.0.5 (Build 184 device test): a hop the connection stopped (its relay restarted) logged "could
+                        // not reach Cloudflare", which named the wrong cause.
+                        if (current(gen)) {
+                            lanternFailure = gen to reason
+                            log(lanternFailureText(reason, plan.relayOverLantern), true)
+                        } else log(STOPPED_TEXT, false)
                         null
                     }
                     if (started != null) synchronized(this) {
@@ -177,6 +210,59 @@ object CloudflareSplit {
                     "\"Cloudflare relay + Lantern\" or use Smart Connect for them", false)
             }
         }
+    }
+
+    @Synchronized private fun current(gen: Int): Boolean = generation == gen
+
+    /** The hop of the session in progress stopped with it (a restart, Stop): not a Lantern failure. */
+    const val STOPPED_TEXT = "Cloudflare sites: the Lantern start ended with this connection attempt"
+
+    /** The log line for a Lantern hop that failed: fixed text only. Pure. */
+    fun lanternFailureText(reason: String, relayOverLantern: Boolean): String =
+        if (relayOverLantern) "Cloudflare relay + Lantern: Lantern did not start ($reason); the relay cannot be reached here without it"
+        else "Cloudflare sites: Lantern did not start ($reason); they fail at once on this connection"
+
+    /**
+     * V1.0.5: the relay-over-Lantern pick's Lantern hop did not start ([reason]: a fixed [com.example.vpn.sidecar.LanternRelayHop]
+     * reason): the pick fails with this message instead of dialling Cloudflare directly where it is filtered.
+     */
+    class RelayHopUnavailable(val reason: String) : IllegalStateException(
+        "Cloudflare relay + Lantern: Lantern did not start here ($reason); the relay cannot be reached without it. " +
+            "This network filters Cloudflare TLS: connect with Lantern / Radiance or Psiphon over Lantern, or use Smart Connect.")
+
+    /** What [awaitLantern] saw. */
+    sealed interface Wait {
+        data object Ready : Wait
+        data class Failed(val reason: String) : Wait
+        data object TimedOut : Wait
+        data object Cancelled : Wait
+    }
+
+    /**
+     * V1.0.5: for [Plan.relayOverLantern], the relay carries nothing until the Lantern hop is ready, so the connect waits
+     * for it (at most [timeoutMs], polling; [cancelled] is the user's Stop or a newer attempt). Never holds the lock while
+     * waiting, so [stop] is never blocked. [sleep] and [clock] are replaced in tests.
+     */
+    fun awaitLantern(timeoutMs: Long, cancelled: () -> Boolean, sleep: (Long) -> Unit = { Thread.sleep(it) },
+                     clock: () -> Long = { System.currentTimeMillis() }): Wait {
+        val gen = synchronized(this) { generation }
+        val start = clock()
+        while (true) {
+            if (cancelled()) return Wait.Cancelled
+            synchronized(this) {
+                if (generation != gen) return Wait.Cancelled
+                if (lantern != null) return Wait.Ready
+            }
+            lanternFailure?.takeIf { it.first == gen }?.let { return Wait.Failed(it.second) }
+            if (clock() - start >= timeoutMs) return Wait.TimedOut
+            sleep(200)
+        }
+    }
+
+    /** Test hook: the hop of the current generation is ready ([started]) or failed ([reason]). */
+    @Synchronized internal fun markForTest(started: com.example.vpn.sidecar.BuiltinExitNode.Started?, reason: String?) {
+        if (started != null) lantern = started
+        if (reason != null) lanternFailure = generation to reason
     }
 
     /** Ends the session and stops its Lantern hop. */
