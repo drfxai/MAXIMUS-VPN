@@ -3530,6 +3530,9 @@ class RayVpnService : VpnService() {
     private suspend fun startSidecar(engine: com.example.vpn.sidecar.SidecarEngine, profile: VlessProfile, settings: AppSettings,
                                      /** Automatic Aether's verified fallback on this network, when it may hand over to it. */
                                      aetherFallback: com.example.vpn.smart.VerifiedWinnerBook.Winner? = null): VlessProfile =
+        // Build 184: Shir o Khorshid's multi-CDN scan (verified TLS only) runs first, in this coroutine, so the user's Stop
+        // or a newer attempt cancels it; at most once per network per ShirokhorshidCdnRoutes.TTL_MS.
+        (if (engine.id == com.example.vpn.sidecar.ShirokhorshidSidecar.ID) scanShirokhorshidRoutes(profile) else Unit).let {
         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
             // Cancellation interrupts native readiness waits as well as the HTTPS test.
             // A plain withContext(IO) does not interrupt these blocking operations.
@@ -3653,10 +3656,6 @@ class RayVpnService : VpnService() {
             }
             if (engine.id == com.example.vpn.sidecar.CottenDnsSidecar.ID) {
                 runningProfile = prioritizeDnsTunnelResolvers(engine, runningProfile)
-            }
-            // Build 184: Shir o Khorshid's multi-CDN scan (verified TLS only), once per network per ShirokhorshidCdnRoutes.TTL_MS.
-            if (engine.id == com.example.vpn.sidecar.ShirokhorshidSidecar.ID && started == null && context.upstreamSocks == null) {
-                scanShirokhorshidRoutes(runningProfile)
             }
             // Build 178 field report: Shir o Khorshid brought no tunnel up in 120 s on Irancell. After a failed start on this
             // network the next one runs its CDN-fronted protocols only (same engine; allowed in a manual pick), and back.
@@ -3940,7 +3939,7 @@ class RayVpnService : VpnService() {
             registerWarpThroughCarrier(engine.id, process, engineContext, launch, settings)
             relayedCarrier = isRelayedCarrier(runningProfile)
             return@runInterruptible com.example.vpn.sidecar.SidecarChain.xrayProfile(runningProfile, engineContext, launch)
-    }
+    } }
 
     /**
      * Psiphon or Tor carries this connection: once it is verified, register the WireGuard WARP identities
