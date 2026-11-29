@@ -97,6 +97,22 @@ class SmartLongSearchTest {
         }
     }
 
+    private fun source(path: String): String =
+        listOf("src/main/java/com/example/$path", "app/src/main/java/com/example/$path").map { java.io.File(it) }
+            .first { it.isFile }.readText()
+
+    @Test fun theServiceAppliesTheLongerSearchAndTheRetryOnlyToSmartConnect() {
+        val service = source("vpn/RayVpnService.kt")
+        assertTrue(service.contains("SmartLongSearch.applies(listOf(engine.id),\n                smart = smartStarted, manual = exactSession)"))
+        assertTrue(service.contains("smartLongSearch = smartStarted && !exactSession"))
+        assertTrue(service.contains("SmartLongSearch.retryAfterGiveUp(smart = smartStarted, manual = manual,"))
+        assertTrue(service.contains("scheduleSmartRetry(lifecycle.current(), manual = exactSession,"))
+        // The timer ends with the user's Stop, a new Connect and Unlock.
+        assertTrue(service.split("cancelSmartRetry()").size - 1 >= 4)
+        val lab = source("vpn/lab/LabController.kt")
+        assertTrue(lab.contains("RecoveryAttemptPolicy.window(engine?.id, remaining, smartLongSearch)"))
+    }
+
     @Test fun aRetryStartsDirectPsiphonFirst() {
         assertEquals(ConfigFreeMethod.PSIPHON.id, SmartLongSearch.retryProfile { true })
         assertEquals(ConfigFreeMethod.SHIROKHORSHID.id, SmartLongSearch.retryProfile { it != ConfigFreeMethod.PSIPHON.id })
