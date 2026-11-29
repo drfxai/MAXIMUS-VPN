@@ -93,10 +93,25 @@ object CloudflareRelayRuntime {
     /**
      * Build 183: the first sentence a failed relay pick shows on Home (the header shows only the first sentence). Pure.
      */
-    fun failureMessage(stage: String, seconds: Long): String =
-        "Cloudflare relay carried no traffic here ($stage, ${seconds}s): use Smart Connect, which tries the relay with the other paths. " +
+    fun failureMessage(stage: String, seconds: Long, lanternPick: Boolean = false): String =
+        // V1.0.5 (Build 184 device test): the plain relay's TLS failed on ports 443, 2053, 8443 and 2096 with the ClientHello
+        // split. That is the network filtering Cloudflare TLS: the first sentence (Home's header) names the pick that
+        // reaches the relay through Lantern.
+        if (stage == TLS_FAILED && !lanternPick)
+            "Cloudflare relay: Cloudflare TLS looks filtered on this network ($stage, ${seconds}s); pick \"Cloudflare relay + Lantern\" " +
+                "or use Smart Connect. That pick reaches your relay through Lantern when Cloudflare TLS is filtered here. " +
+                "The next plain relay attempt tries the next of ${STEPS.size} ways (Cloudflare's ports 443, 2053, 8443 and 2096, " +
+                "with the ClientHello split) and freshly scanned clean addresses. " +
+                "You picked this connection yourself, so no other connection was started."
+        else "Cloudflare relay carried no traffic here ($stage, ${seconds}s): use Smart Connect, which tries the relay with the other paths. " +
             "The next relay attempt tries the next of ${STEPS.size} ways and freshly scanned clean addresses. " +
             "You picked this connection yourself, so no other connection was started."
+
+    /** The traffic check's stage name for a failed TLS handshake ([com.example.vpn.diagnostics.FailureStage]). */
+    const val TLS_FAILED = "TLS_HANDSHAKE_FAILED"
+
+    /** V1.0.5: a relay attempt already failed on [network] (its way moved on): Cloudflare TLS is likely filtered here. */
+    fun failedHere(network: String?): Boolean = network != null && (steps[network] ?: 0) > 0
 
     fun onResult(network: String?, profile: VlessProfile, verified: Boolean, log: (String) -> Unit) {
         runCatching { onSession()?.let { q -> if (quota == null || quota?.estimate == true) quota = q } }

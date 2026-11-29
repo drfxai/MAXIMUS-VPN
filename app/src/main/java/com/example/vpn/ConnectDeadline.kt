@@ -132,6 +132,23 @@ object ConnectDeadline {
     }
 
     /**
+     * V1.0.5: an engine whose carrier test (Serverless, Aether) handed it over ready at [readyAt]: the readiness it
+     * announces, so [effectiveBudget] keeps [VERIFY_MARGIN_MS] for the traffic check after it instead of firing between
+     * the carrier test and the check. Pure.
+     */
+    fun readyAfterCarrierTest(readyAt: Long): Long = readyAt
+
+    /**
+     * V1.0.5: the readiness a manual pick waits for: the later of the first attempt's announcement ([anchor], kept across
+     * a restart of the same pick) and the current attempt's ([current]); a later announcement is never ignored. Pure.
+     */
+    fun latestReadyBy(anchor: Long?, current: Long?): Long? = when {
+        anchor == null -> current
+        current == null -> anchor
+        else -> maxOf(anchor, current)
+    }
+
+    /**
      * The readiness window shown in "engine starting · ready within Ns": the engine's own [readyMs] for a manual pick;
      * for Smart Connect never longer than its deadline for this engine ([smartBudgetMs]). Pure.
      */

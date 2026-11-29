@@ -38,6 +38,17 @@ if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
   printf '%s\n%s\n' "$REV" "$REPO" > "$source_dir/UPSTREAM_REVISION"
 fi
 
+# V1.0.5 (Build 184 device test): every start exited with code 2 before main, printing
+#   panic: tls: ConnectionState is not equal to tls.ConnectionState: struct field count mismatch: 18 vs 17
+# The fork's vendored psiphon-tls (4944f00a8304) checks at start-up that its ConnectionState matches the Go standard
+# library's crypto/tls field by field, and Go 1.27 added a field. The release runner's setup-go exports
+# GOTOOLCHAIN=local, so common.sh's go1.26.8 default never applied and the program was linked with Go 1.27.0 (the host
+# check in .github/workflows/shirokhorshid-engine.yml forced go1.26.8, which is why it passed). The fork is built with
+# the toolchain its own go.mod pins, whatever Go is installed, and the result is checked.
+SOK_TOOLCHAIN="$(sed -n 's/^toolchain \(go1\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$source_dir/go.mod")"
+[[ "$SOK_TOOLCHAIN" =~ ^go1\.[0-9]+\.[0-9]+$ ]] || { echo "The fork's go.mod pins no toolchain (go1.X.Y)" >&2; exit 1; }
+export GOTOOLCHAIN="$SOK_TOOLCHAIN"
+
 # github.com/wlynxg/anet reaches into net.zoneCache with //go:linkname (see scripts/engines/psiphon.sh).
 BI=github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo
 mkdir -p "$OUT"
@@ -45,7 +56,12 @@ out="$(cd "$OUT" && pwd)/libshirokhorshid.so"
 (cd "$source_dir" && GOFLAGS=-mod=vendor go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -checklinkname=0 -X $BI.buildRepo=https://github.com/shirokhorshid/psiphon-tunnel-core -X $BI.buildRev=$REV" \
   -o "$out" ./ConsoleClient)
-echo "Built $out ($(wc -c < "$out") bytes) for $ABI"
+built_with="$(cd / && GOFLAGS= GOOS= GOARCH= GOARM= go version "$out" | awk '{print $NF}')"
+if [[ "$built_with" != "$SOK_TOOLCHAIN" ]]; then
+  echo "libshirokhorshid.so was linked with $built_with, not the fork's $SOK_TOOLCHAIN" >&2
+  exit 1
+fi
+echo "Built $out ($(wc -c < "$out") bytes) for $ABI with $built_with"
 
 mkdir -p "$TASK_ROOT/build/transport-offer"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=.git -C "$source_dir" \

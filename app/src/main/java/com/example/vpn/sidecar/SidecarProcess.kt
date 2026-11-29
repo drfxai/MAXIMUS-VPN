@@ -27,6 +27,10 @@ class SidecarProcess(
     private val psiphonStartup = PsiphonSidecar.StartupProgress()
     @Volatile override var startupFailure: String? = null
         private set
+    /** V1.0.5: the first crash line the program printed (a Go panic / fatal error), redacted and bounded. */
+    @Volatile private var firstCrash: String? = null
+    /** V1.0.5: the program's last output lines (redacted, bounded), for a failure that names no cause. */
+    private val outputTail = ArrayDeque<String>()
 
     /** Psiphon only: the last notices before readiness (type + sanitized fields), for the startup-failure event. */
     fun psiphonNotices(): String? = psiphonStartup.recentNotices()
@@ -74,6 +78,11 @@ class SidecarProcess(
                         startupFailure = AETHER_SCAN_EXHAUSTED
                     }
                     if (!sawReadyLine && readyLine?.containsMatchIn(line) == true) sawReadyLine = true
+                    if (firstCrash == null) crashLine(line)?.let { firstCrash = SecretRedactor.redact(it).take(MAX_DETAIL) }
+                    if (!ready && line.isNotBlank()) synchronized(outputTail) {
+                        outputTail.addLast(SecretRedactor.redact(line.trim()).take(MAX_DETAIL))
+                        while (outputTail.size > TAIL_LINES) outputTail.removeFirst()
+                    }
                     // Categorize first: a summary must not freeze an earlier, less specific cause.
                     if (name == RadianceSidecar.id) {
                         // The Android wrapper emits these fixed messages without route or account data.
@@ -144,9 +153,13 @@ class SidecarProcess(
                 return false
             }
             if (!isAlive) {
-                logThread.join(200) // Let the bounded diagnostic reader publish the exit reason.
+                // Let the bounded diagnostic reader reach the end of the output (a Go panic prints its line, then a
+                // goroutine dump, then exits): its crash line is the failure reason.
+                logThread.join(1_000)
+                val tail = synchronized(outputTail) { outputTail.toList() }
                 if (startupFailure == null) startupFailure = exitedBeforeReady(
-                    runCatching { process.exitValue() }.getOrNull(), failureHint, stopping)
+                    runCatching { process.exitValue() }.getOrNull(), if (firstCrash != null) CRASH_CATEGORY else failureHint,
+                    stopping, engineSaid(firstCrash, tail))
                 return false
             }
             if (sawReadyLine && portOpen(socksPort)) { ready = true; return true }
@@ -193,7 +206,7 @@ class SidecarProcess(
          * was already closed, which happens when the app stops it ([stopping]) since stopping closes the pipe; 143 is
          * SIGTERM. Both are the app's stop when [stopping]. Pure.
          */
-        fun exitedBeforeReady(code: Int?, hint: String?, stopping: Boolean): String {
+        fun exitedBeforeReady(code: Int?, hint: String?, stopping: Boolean, engineSaid: String? = null): String {
             if (stopping && (code == null || code == 141 || code == 143 || code == 137 || code == 0)) return STOPPED_BEFORE_READY
             val signal = when (code) {
                 141 -> " SIGPIPE: its output pipe closed"
@@ -201,8 +214,48 @@ class SidecarProcess(
                 137 -> " SIGKILL"
                 else -> ""
             }
+            val said = engineSaid?.trim()?.takeIf { it.isNotEmpty() }?.let { "; the engine said: \"${it.take(MAX_DETAIL)}\"" }.orEmpty()
             return "Engine process exited before local readiness (exit ${code ?: "unknown"}$signal, " +
-                "${hint ?: "no diagnostic category"}); inspect redacted engine logs."
+                "${hint ?: "no diagnostic category"})$said; inspect redacted engine logs."
+        }
+
+        /** The category of an exit whose output carried a [crashLine]. */
+        const val CRASH_CATEGORY = "the engine crashed at start-up: runtime panic"
+
+        /** Characters of an engine's own line kept in a failure reason. */
+        const val MAX_DETAIL = 240
+        /** Last output lines kept while a program starts. */
+        internal const val TAIL_LINES = 6
+
+        /**
+         * V1.0.5 (Build 184 device test): Shir o Khorshid exited with code 2 on every start and the reason said only "no
+         * diagnostic category": a Go panic (`panic: …`) or runtime abort (`fatal error: …`) names no failure word. Such a
+         * line, or a Rust panic, is returned trimmed; anything else is null. Pure.
+         */
+        fun crashLine(line: String): String? {
+            val t = line.trim()
+            if (t.length > 4_096) return null
+            return t.takeIf {
+                it.startsWith("panic: ") || it.startsWith("fatal error: ") || it.startsWith("SIGSEGV: ") ||
+                    RUST_PANIC.containsMatchIn(it)
+            }
+        }
+
+        private val RUST_PANIC = Regex("^thread '[^']{1,64}' panicked at ")
+        /** A Go stack frame's function line (`pkg.Func(...)`) and its file line (`/path/file.go:44 +0xd4`). */
+        private val STACK_CALL = Regex("^[\\w./@-]+\\(.*\\)$")
+        private val STACK_FILE = Regex("^[\\w./@-]+\\.go:\\d+")
+
+        /**
+         * What a failure reason quotes from an engine that exited before readiness: its crash line, else its last output
+         * line that is not part of a stack dump; null when it printed nothing usable. Pure.
+         */
+        fun engineSaid(crash: String?, tail: List<String>): String? {
+            crash?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(MAX_DETAIL) }
+            return tail.asReversed().map { it.trim() }.firstOrNull { l ->
+                l.isNotEmpty() && !l.startsWith("goroutine ") && !l.startsWith("/") && !l.startsWith("created by ") &&
+                    !STACK_CALL.matches(l) && !STACK_FILE.containsMatchIn(l) && !l.startsWith("exit status")
+            }?.take(MAX_DETAIL)
         }
 
         internal const val AETHER_SCAN_EXHAUSTED =

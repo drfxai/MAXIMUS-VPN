@@ -566,8 +566,10 @@ object ConnectionEngineRunner {
         "trying WARP through Lantern (Radiance) as the relay hop"
 
     /** One line telling the user what to do when Aether found nothing on a link whose Cloudflare TLS is filtered. */
-    const val CLOUDFLARE_FILTERED_HINT = "Cloudflare TLS is filtered on this network: connect with Lantern or Serverless; " +
-        "Smart Connect can also try saved servers, Psiphon or Tor"
+    // V1.0.5 (Build 184 device test): every direct-Cloudflare Aether pick failed at ~60 s with cf=0 while Aether over Lantern
+    // connected in 66 s; the hint names that pick first.
+    const val CLOUDFLARE_FILTERED_HINT = "Cloudflare TLS is filtered on this network: for WARP pick Aether over Lantern, " +
+        "or connect with Lantern or Serverless; Smart Connect can also try saved servers, Psiphon or Tor"
 
     /** The hint when the Lantern relay hop itself failed: "connect with Lantern" would point back at the pick. */
     const val LANTERN_HOP_HINT = "Cloudflare TLS is filtered on this network and Lantern's exit did not reach Cloudflare " +
@@ -627,6 +629,19 @@ object ConnectionEngineRunner {
                            alreadyQueued: Boolean, reverseRelay: Boolean): Boolean =
         engineId == AetherSidecar.ID && automatic && carrier == "wireguard" && handshakePassed &&
             !alreadyQueued && !reverseRelay
+
+    /**
+     * V1.0.5: Serverless + Lantern as the Serverless Direct profile it extends (the same extras without
+     * [ServerlessSidecar.KEY_LANTERN_FALLBACK]), whose verified carrier on this network it may try first; null for
+     * anything else. Pure.
+     */
+    fun serverlessDirectScopeProfile(profile: VlessProfile): VlessProfile? {
+        if (!ServerlessSidecar.handles(profile)) return null
+        val e = org.json.JSONObject(profile.extraSettings)
+        if (!e.optBoolean(ServerlessSidecar.KEY_LANTERN_FALLBACK)) return null
+        e.remove(ServerlessSidecar.KEY_LANTERN_FALLBACK)
+        return profile.copy(extraSettings = e.toString())
+    }
 
     /**
      * Serverless's automatic variant order by firewall (patterniha's v65 subscription): oob is the Hamrah-e-Aval
@@ -836,6 +851,13 @@ object ConnectionEngineRunner {
                 .map { c -> relayed(baseChoices.first { method(it) == c }, c, relayExitNode!!, relayExitRoute) } else emptyList()
         val followUps = listOfNotNull(noizeChoice, mtuChoice) + relays
         val preferred = BuiltinMethodMemory.preferred(cacheScope, baseChoices.map(::method) + followUps.map(::method))
+            // V1.0.5 (Build 184 device test): Serverless + Lantern tried fragA and fragB (16 s TLS timeouts each) before OOB,
+            // the carrier Serverless Direct had verified on this network minutes earlier, and its 45 s ran out. Read-only:
+            // the carrier verified for Serverless Direct here leads when this pick has none of its own.
+            ?: if (automatic) serverlessDirectScopeProfile(profile)?.let { direct ->
+                BuiltinMethodMemory.preferred(methodScope(networkKey, engine.id, direct, settings.dnsServer), baseChoices.map(::method))
+                    ?.also { record(it, "queue", "START", "verified for Serverless Direct on this network: tried first") }
+            } else null
         val recentlyFailed = BuiltinMethodMemory.recentlyFailed(cacheScope)
         // Build 184: what each tunnel type and noise setting scored on this network (AetherRouteScores). Without a method
         // verified most recently, a noise follow-up whose score beats every carrier leads instead of waiting its turn.
