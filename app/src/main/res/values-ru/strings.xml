@@ -1864,6 +1864,7 @@
     <string name="connect_deadline_reason_exhausted">другие подключения тоже не передали трафик</string>
     <string name="connect_deadline_reason_none_left">других встроенных подключений для проверки не осталось</string>
     <string name="connect_deadline_notification">Подключение не удалось: нет трафика в пределах лимита времени</string>
+    <string name="smart_retry_running">Умное подключение: снова пробуем Psiphon и Shir o Khorshid (%1$d из %2$d)…</string>
     <string name="ui_connection_stages">Этапы подключения</string>
     <string name="ui_connection_stages_hint">Что делал каждый движок при подключении, новые внизу</string>
     <string name="ui_connection_stages_empty">Этапы появятся здесь, когда начнётся подключение.</string>

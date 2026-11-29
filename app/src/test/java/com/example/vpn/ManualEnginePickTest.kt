@@ -142,7 +142,8 @@ class ManualEnginePickTest {
         val service = source("vpn/RayVpnService.kt")
         assertTrue(service.contains("ManualEnginePick.manual(smart = smart, exact = intent?.getBooleanExtra(EXTRA_EXACT, false) == true)"))
         assertTrue(service.contains("manualPick = manualPick)"))
-        assertTrue(service.contains("ConnectDeadline.budgetMs(it, manual = exactSession)"))
+        // Build 184: Smart Connect's longer Psiphon / Shir o Khorshid budget never reaches a manual pick (SmartLongSearch).
+        assertTrue(service.contains("ConnectDeadline.budgetMs(it, manual = exactSession, smart = smartStarted)"))
         assertTrue(service.contains("ManualEnginePick.savedServerRelay(manual = exactSession"))
         assertTrue(service.contains("ManualEnginePick.lanternHop(manual = exactSession"))
         assertTrue(service.contains("ConnectDeadline.GiveUpReason.MANUAL_PICK -> com.example.R.string.connect_deadline_reason_manual"))

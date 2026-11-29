@@ -91,6 +91,8 @@ class RayVpnService : VpnService() {
         private const val SUBSCRIPTION_REFRESH_DELAY_MS = 5_000L
         /** How long a connect may spend in the LAB's fast recovery before it reports no verified path. */
         internal const val FAST_RECOVERY_MS = 300_000L
+        /** How often a Smart Connect retry ([scheduleSmartRetry]) checks whether its attempt ended. */
+        private const val SMART_RETRY_POLL_MS = 2_000L
         // The agent's last resort: revive dead Cloudflare-fronted configs. Bounded so a failed connect
         // does not hang; revival keeps the winning recipe for next time even if this run is cut short.
         internal const val CONFIG_REVIVE_MS = 60_000L
@@ -575,6 +577,8 @@ class RayVpnService : VpnService() {
                 powerButtonSession = intent?.getBooleanExtra(EXTRA_POWER_BUTTON, false) == true
                 manualSameEngineRetries = 0
                 smartStarted = smart
+                smartRetries = 0
+                cancelSmartRetry()
                 connectJob?.cancel()
                 // Engines of the attempt this Connect replaces stop now, so the new attempt does not wait behind them.
                 com.example.vpn.sidecar.EngineReaper.stopAll()
@@ -630,6 +634,7 @@ class RayVpnService : VpnService() {
                 connectJob = null
                 deadlineJob?.cancel()
                 deadlineJob = null
+                cancelSmartRetry()
                 // Show the stop at once, and end every engine still starting, so the cancelled attempt
                 // unwinds immediately instead of after its current round of tests (see Abandonable).
                 if (_vpnState.value.status != ConnectionStatus.DISCONNECTED) {
@@ -722,7 +727,8 @@ class RayVpnService : VpnService() {
                         anchorReadyBy = null
                     }
                     // A manual pick of direct Psiphon also gets the time its own region rotation needs.
-                    budget = profile?.let { runCatching { ConnectDeadline.budgetMs(it, manual = exactSession) }.getOrNull() }
+                    // Build 184: Smart Connect gives direct Psiphon and Shir o Khorshid the longer search (SmartLongSearch).
+                    budget = profile?.let { runCatching { ConnectDeadline.budgetMs(it, manual = exactSession, smart = smartStarted) }.getOrNull() }
                         ?: ConnectDeadline.ENGINE_MS
                     engineProfile = profile == null || runCatching { com.example.vpn.sidecar.Sidecars.isEngineProfile(profile) }.getOrDefault(true)
                     unverifiedSince = null
@@ -861,6 +867,80 @@ class RayVpnService : VpnService() {
                         if (locked2) connectionMutex.unlock()
                     }
                 }
+            }
+        }
+    }
+
+    /** Build 184: the automatic Psiphon / Shir o Khorshid retry after a failed Smart search ([com.example.vpn.smart.SmartLongSearch]). */
+    private var smartRetryJob: Job? = null
+    /** Retries [smartRetryJob] started since the user's last Connect. */
+    @Volatile private var smartRetries = 0
+
+    private fun cancelSmartRetry() {
+        smartRetryJob?.cancel()
+        smartRetryJob = null
+    }
+
+    /**
+     * Build 184: Smart Connect's search for the Connect with [ticket] ended without a connection. While the session stays
+     * Smart Connect's and the service stays up (traffic protection kept), direct Psiphon (its own ladder goes on to Shir
+     * o Khorshid) is tried again every [com.example.vpn.smart.SmartLongSearch.RETRY_INTERVAL_MS], at most
+     * [com.example.vpn.smart.SmartLongSearch.MAX_RETRIES] times since the user's Connect. Each retry is one attempt: when
+     * it fails (its deadline, or a failed start) the next one waits its interval; no new fallback ladder runs. The
+     * user's Stop, a new Connect or a mode switch (a newer ticket) ends the timer, and a verified connection ends it too;
+     * nothing runs for a manual pick. Only a delay waits between retries: no engine runs and no request is sent meanwhile.
+     * Idempotent: a give-up during a retry leaves the running timer to schedule the next one.
+     */
+    private fun scheduleSmartRetry(ticket: Long, manual: Boolean, exitLocked: Boolean) {
+        if (!lifecycle.isCurrent(ticket) || !StopFence.admits(ticket)) return
+        if (smartRetryJob?.isActive == true) return
+        if (!com.example.vpn.smart.SmartLongSearch.retryAfterGiveUp(smart = smartStarted, manual = manual,
+                exitLocked = exitLocked, serviceStays = protectionRequested, retriesSoFar = smartRetries)) return
+        val search = com.example.vpn.smart.SmartLongSearch
+        smartRetryJob = serviceScope.launch {
+            while (isActive && smartRetries < search.MAX_RETRIES) {
+                val retry = smartRetries + 1
+                XrayLogManager.i("SMART", search.scheduledText(retry))
+                com.example.vpn.diagnostics.EngineStages.record("smart", "retry scheduled",
+                    "in ${search.RETRY_INTERVAL_MS / 60_000} min ($retry of ${search.MAX_RETRIES})")
+                delay(search.RETRY_INTERVAL_MS)
+                fun current() = lifecycle.isCurrent(ticket) && StopFence.admits(ticket)
+                if (!search.retryDue(smart = smartStarted, manual = exactSession, current = current(),
+                        status = _vpnState.value.status) || connectJob?.isActive == true) return@launch
+                val next = search.RETRY_PROFILES.firstNotNullOfOrNull { fallbackProfile(it) } ?: return@launch
+                if (!current() || !protectionRequested) return@launch
+                smartRetries = retry
+                deadlineTried.clear()
+                deadlineTried += next.id
+                // One attempt: when it runs out of time the deadline gives up at once instead of a new fallback ladder.
+                deadlineFallbacks = ConnectDeadline.MAX_FALLBACKS
+                val nextName = com.example.core.SecretRedactor.redact(next.name)
+                XrayLogManager.i("SMART", "Smart Connect retry $retry of ${search.MAX_RETRIES}: $nextName.")
+                com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.diagnostics.EngineStages.engineOf(next), "retry",
+                    "Smart Connect retry $retry of ${search.MAX_RETRIES}")
+                runCatching {
+                    com.example.vpn.diagnostics.events.EventLog.event("smart.retry", attributes = mapOf(
+                        "retry" to retry.toString(), "profile" to next.id))
+                }
+                withContext(AttemptTicket(ticket)) {
+                    runCatching { showForegroundNotification(getString(com.example.R.string.smart_retry_running, retry, search.MAX_RETRIES)) }
+                }
+                val attempt = serviceScope.launch(AttemptTicket(ticket)) { settleConnect(ticket) {
+                    connect(next, smart = false, ticket = ticket)
+                } }
+                connectJob = attempt
+                armConnectDeadline(ticket)
+                // Wait for this retry's outcome: verified traffic ends the timer; a failure (the attempt ended and the state
+                // says FAILED) goes round to the next interval.
+                while (isActive) {
+                    delay(SMART_RETRY_POLL_MS)
+                    if (!current()) return@launch
+                    val status = _vpnState.value.status
+                    if (status == ConnectionStatus.CONNECTED || status == ConnectionStatus.DEGRADED ||
+                        status == ConnectionStatus.DISCONNECTED) return@launch
+                    if (status == ConnectionStatus.FAILED && connectJob?.isActive != true) break
+                }
+                if (!protectionRequested) return@launch
             }
         }
     }
@@ -1974,7 +2054,8 @@ class RayVpnService : VpnService() {
                         com.example.RayApplication.instance.lab.fastRecovery(skipRefs + exclude + requestedProfile.id + userProfile.id + frozenWide(), deadline,
                             engineWindow = { test -> engineWindow(test) }, mode = settings.operationalMode,
                             resolveForRecovery = { p -> if (isLiteralIp(p.address)) p else resolveEndpoint(p) },
-                            heldBackAether = deferredAether) { step ->
+                            heldBackAether = deferredAether,
+                            smartLongSearch = smartStarted && !exactSession) { step ->
                             tracker.note(com.example.vpn.smart.SearchStage.RECOVERY, step)
                             showForegroundNotification(step)
                         }
@@ -3027,6 +3108,47 @@ class RayVpnService : VpnService() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+        // Build 184: a failed Smart Connect search tries Psiphon / Shir o Khorshid again later (SmartLongSearch).
+        scheduleSmartRetry(lifecycle.current(), manual = exactSession,
+            exitLocked = settings != null && com.example.vpn.safety.OperatingModePolicy.of(settings.operationalMode).lockExit)
+    }
+
+    /**
+     * Build 184: before a direct Shir o Khorshid start with CDN fronting, the multi-CDN scan of this network
+     * ([com.example.vpn.connections.ShirokhorshidCdnRoutes]): Fastly, Akamai, CloudFront, Bunny and Cloudflare fronts,
+     * full certificate verification, at most [com.example.vpn.connections.ShirokhorshidCdnRoutes.SCAN_BUDGET_MS]. Skipped
+     * while this network's routes are fresh, and for Cloudflare where this network proxies Cloudflare TLS by name. The
+     * engine reads the result when it builds its config. Cancelled with the connect (the user's Stop, a newer attempt).
+     */
+    private suspend fun scanShirokhorshidRoutes(profile: VlessProfile) {
+        val routes = com.example.vpn.connections.ShirokhorshidCdnRoutes
+        val options = runCatching { com.example.vpn.sidecar.ShirokhorshidSidecar.Options.read(profile) }.getOrNull() ?: return
+        if (!routes.applies(options, chained = false)) return
+        val network = runCatching { com.example.vpn.connections.BuiltinMethodMemory.network() }.getOrNull()
+        if (!routes.needsScan(network) || !kotlinx.coroutines.currentCoroutineContext().isActive) return
+        val skip = if (runCatching { com.example.RayApplication.instance.cleanIpCache.sniProxied(ledgerNetwork()) }.getOrNull() == true)
+            setOf(com.example.vpn.cleanip.Cdn.CLOUDFLARE) else emptySet()
+        com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.sidecar.ShirokhorshidSidecar.ID, "cdn scan",
+            "verified handshakes to ${routes.FRONTS.filter { it.cdn !in skip }.joinToString { it.cdn.label }} · " +
+                "at most ${routes.SCAN_BUDGET_MS / 1000}s")
+        val startedAt = System.currentTimeMillis()
+        val found = withTimeoutOrNull(routes.SCAN_BUDGET_MS) {
+            routes.scan(skip = skip, preferred = routes.rememberedEdges(network))
+        }
+        val seconds = (System.currentTimeMillis() - startedAt) / 1000
+        if (found == null) {
+            // Nothing is recorded, so the next start here scans again.
+            XrayLogManager.w("VPN", "Shir o Khorshid: the multi-CDN scan did not finish within ${routes.SCAN_BUDGET_MS / 1000}s; " +
+                "the core's own CDN scan runs as before.")
+            return
+        }
+        routes.record(network, found)
+        XrayLogManager.i("VPN", "Shir o Khorshid: multi-CDN scan (${seconds}s, certificates verified): ${routes.describe(found)}.")
+        runCatching {
+            com.example.vpn.diagnostics.events.EventLog.event("shirokhorshid.cdn_scan", attributes = mapOf(
+                "routes" to found.joinToString(",") { it.cdn.name.lowercase() }, "seconds" to seconds.toString()),
+                result = if (found.isEmpty()) "NONE" else "OK")
+        }
     }
 
     /**
@@ -3408,6 +3530,9 @@ class RayVpnService : VpnService() {
     private suspend fun startSidecar(engine: com.example.vpn.sidecar.SidecarEngine, profile: VlessProfile, settings: AppSettings,
                                      /** Automatic Aether's verified fallback on this network, when it may hand over to it. */
                                      aetherFallback: com.example.vpn.smart.VerifiedWinnerBook.Winner? = null): VlessProfile =
+        // Build 184: Shir o Khorshid's multi-CDN scan (verified TLS only) runs first, in this coroutine, so the user's Stop
+        // or a newer attempt cancels it; at most once per network per ShirokhorshidCdnRoutes.TTL_MS.
+        (if (engine.id == com.example.vpn.sidecar.ShirokhorshidSidecar.ID) scanShirokhorshidRoutes(profile) else Unit).let {
         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
             // Cancellation interrupts native readiness waits as well as the HTTPS test.
             // A plain withContext(IO) does not interrupt these blocking operations.
@@ -3550,6 +3675,12 @@ class RayVpnService : VpnService() {
                 }
             }
             var launch = started?.launch ?: engine.prepare(runningProfile, settings, engineContext)
+            // Build 184: under Smart Connect a direct Psiphon or Shir o Khorshid start searches up to 3 minutes
+            // (SmartLongSearch); the user's own pick and chain hops keep their windows.
+            val smartLong = started == null && com.example.vpn.smart.SmartLongSearch.applies(listOf(engine.id),
+                smart = smartStarted, manual = exactSession) && context.upstreamSocks == null
+            if (smartLong) launch = launch.copy(readyTimeoutMs = com.example.vpn.smart.SmartLongSearch.engineWindowMs(
+                launch.readyTimeoutMs, engine.id, smart = true, manual = false))
             showForegroundNotification("Starting the ${engine.id} engine...")
             // One number for the stage text and the connect deadline (build 176: "ready within 120s" while the deadline
             // cut the attempt at 40-60 s). A manual pick gets the engine's own window, announced to the deadline
@@ -3564,7 +3695,7 @@ class RayVpnService : VpnService() {
                 if (exactSession) EngineBudgetHint.announce(readyMs)
                 com.example.vpn.diagnostics.EngineStages.record(engine.id, "engine starting",
                     ConnectDeadline.startingText(engine.id, readyMs, manual = exactSession,
-                        smartBudgetMs = runCatching { ConnectDeadline.budgetMs(profile) }.getOrDefault(ConnectDeadline.ENGINE_MS),
+                        smartBudgetMs = runCatching { ConnectDeadline.budgetMs(profile, manual = false, smart = smartStarted) }.getOrDefault(ConnectDeadline.ENGINE_MS),
                         manualBudgetMs = runCatching { ConnectDeadline.budgetMs(profile, manual = true) }.getOrDefault(ConnectDeadline.ENGINE_MS)))
             }
 
@@ -3602,7 +3733,10 @@ class RayVpnService : VpnService() {
                 val knownBlocked = exactSession && com.example.vpn.connections.PsiphonChainMemory.isDirect(profile) &&
                     com.example.vpn.connections.PsiphonChainMemory.preferChain(regionNetwork)
                 val total = com.example.vpn.sidecar.PsiphonRegionPlan.totalBudget(userRegion, launch.readyTimeoutMs,
-                    manual = exactSession, knownBlocked = knownBlocked)
+                    manual = exactSession, knownBlocked = knownBlocked).let { planned ->
+                        if (smartLong) com.example.vpn.smart.SmartLongSearch.engineWindowMs(planned, engine.id, smart = true, manual = false)
+                        else planned
+                    }
                 if (knownBlocked) XrayLogManager.i("VPN", "Psiphon: " + com.example.vpn.connections.PsiphonChainMemory.describe(regionNetwork) +
                     "; your direct Psiphon pick still gets its full ${total / 1000}s; Psiphon over Lantern is offered only if it fails.")
                 recordStarting(total)
@@ -3805,7 +3939,7 @@ class RayVpnService : VpnService() {
             registerWarpThroughCarrier(engine.id, process, engineContext, launch, settings)
             relayedCarrier = isRelayedCarrier(runningProfile)
             return@runInterruptible com.example.vpn.sidecar.SidecarChain.xrayProfile(runningProfile, engineContext, launch)
-    }
+    } }
 
     /**
      * Psiphon or Tor carries this connection: once it is verified, register the WireGuard WARP identities
@@ -5392,6 +5526,7 @@ class RayVpnService : VpnService() {
         lifecycle.newIntent()
         exactSession = false
         smartStarted = false
+        cancelSmartRetry()
         pinnedRestartNote = null
         connectJob?.cancel()
         com.example.vpn.sidecar.EngineReaper.stopAll()

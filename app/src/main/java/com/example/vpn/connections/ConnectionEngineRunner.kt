@@ -581,6 +581,10 @@ object ConnectionEngineRunner {
      * The order the methods are tried in: a method verified here first, then WireGuard when Cloudflare TLS
      * is filtered but UDP answers, then the rest, with methods that failed here in the last half hour last.
      */
+    /** The noise setting [candidate] runs with ("auto", or the follow-up's obfuscation profile), for [AetherRouteScores]. */
+    internal fun routeNoise(candidate: VlessProfile): String =
+        runCatching { AetherSettings.read(ProfileExtras.read(candidate)).noize }.getOrDefault("auto").ifBlank { "auto" }
+
     fun order(methods: List<String>, preferred: String?, preferWireGuard: Boolean, recentlyFailed: Set<String>,
               irancell: Boolean = false, mci: Boolean = false, cfV6: Boolean = false): List<String> =
         methods.withIndex().sortedWith(compareBy<IndexedValue<String>>({
@@ -832,12 +836,24 @@ object ConnectionEngineRunner {
                 .map { c -> relayed(baseChoices.first { method(it) == c }, c, relayExitNode!!, relayExitRoute) } else emptyList()
         val followUps = listOfNotNull(noizeChoice, mtuChoice) + relays
         val preferred = BuiltinMethodMemory.preferred(cacheScope, baseChoices.map(::method) + followUps.map(::method))
-        val choices = followUps.firstOrNull { method(it) == preferred }?.let { listOf(it) + baseChoices } ?: baseChoices
+        val recentlyFailed = BuiltinMethodMemory.recentlyFailed(cacheScope)
+        // Build 184: what each tunnel type and noise setting scored on this network (AetherRouteScores). Without a method
+        // verified most recently, a noise follow-up whose score beats every carrier leads instead of waiting its turn.
+        val routeScores = if (engine.id == AetherSidecar.ID && automatic) AetherRouteScores.scores(networkKey) else emptyMap()
+        val noiseByMethod = (baseChoices + followUps).associate { method(it) to routeNoise(it) }
+        val noiseOf = { m: String -> noiseByMethod[m] ?: "auto" }
+        val scoredLead = if (preferred == null) AetherRouteScores.leadingFollowUp(followUps.map(::method).filter { it !in recentlyFailed },
+            baseChoices.map(::method), routeScores, noiseOf) else null
+        val leading = preferred ?: scoredLead
+        val choices = followUps.firstOrNull { method(it) == leading }?.let { listOf(it) + baseChoices } ?: baseChoices
         // Keep a previously HTTPS-verified method first. Without such evidence, try WG
         // before long MASQUE gateway scans when fresh physical-link probes show that
         // ordinary Cloudflare TLS is unreachable but UDP is answering.
-        val recentlyFailed = BuiltinMethodMemory.recentlyFailed(cacheScope)
-        val rank = order(choices.map(::method), preferred, preferWireGuard, recentlyFailed, irancell = onIrancell, mci = onMci, cfV6 = cfV6)
+        val rank = AetherRouteScores.reorder(
+            order(choices.map(::method), leading, preferWireGuard, recentlyFailed, irancell = onIrancell, mci = onMci, cfV6 = cfV6),
+            routeScores, leading, noiseOf, demoted = recentlyFailed)
+        if (routeScores.isNotEmpty()) record("ladder", "scores", "INFO", "best here: " + AetherRouteScores.describe(routeScores) +
+            " · order " + rank.take(4).joinToString(" → "))
         val reverseRelay = engine.id == AetherSidecar.ID &&
             AetherSettings.read(ProfileExtras.read(profile)).let { it.tor == "reverse" || it.psiphon == "reverse" }
         // Irancell: restrict this ladder to HTTP/2 with a bounded extra variant for manual runs.
@@ -951,6 +967,8 @@ object ConnectionEngineRunner {
         fun failed(name: String, candidate: VlessProfile) {
             // A fingerprint picked for Auto failed here: the next attempt on this network moves on to the next one.
             AetherFingerprintBook.record(networkKey, candidate, verified = false)
+            if (engine.id == AetherSidecar.ID && automatic)
+                AetherRouteScores.record(networkKey, AetherRouteScores.Route(name, routeNoise(candidate)), verified = false)
             // Build 181: a picked MASQUE name that failed (another site's certificate breaks the pin) is skipped next time.
             ProfileExtras.read(candidate).optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }?.let {
                 AetherSniProbe.recordFailure(networkKey, it)
@@ -977,15 +995,15 @@ object ConnectionEngineRunner {
             else -> ordered
         })
         // Irancell: WARP through a saved server is the background relay's job, after a saved server is verified.
-        var relayQueued = irancellHttp2 || relayOnly || recheckOnly && relays.isNotEmpty() || preferred in setOf(WIREGUARD_RELAY, H2_RELAY)
+        var relayQueued = irancellHttp2 || relayOnly || recheckOnly && relays.isNotEmpty() || leading in setOf(WIREGUARD_RELAY, H2_RELAY)
         if (recheckOnly && !relayOnly) ordered.filter { it !in queue }.forEach {
             record(method(it), "queue", "SKIP", if (relayQueued) "WARP data was blocked on this network recently; trying WARP through a verified saved server"
                 else "WARP data was blocked on this network recently; one quick recheck of ${method(ordered.first())} only")
         }
         var warpInWarpQueued = recheckOnly || irancellHttp2
         var lanternQueued = lanternOnly
-        var noizeQueued = recheckOnly || irancellHttp2 || preferred == WIREGUARD_NOIZE
-        var mtuQueued = recheckOnly || irancellHttp2 || preferred == WIREGUARD_MTU
+        var noizeQueued = recheckOnly || irancellHttp2 || leading == WIREGUARD_NOIZE
+        var mtuQueued = recheckOnly || irancellHttp2 || leading == WIREGUARD_MTU
         val ladderBudget = effectiveLadderBudgetMs(ladderBudgetMs(engine.id, automatic, metered, onIrancell, preferWireGuard),
             cfManualBudget)
         val ladderStartedAt = System.currentTimeMillis()
@@ -1199,6 +1217,8 @@ object ConnectionEngineRunner {
                     ?.let { "stopped " + it.joinToString(", ") }.orEmpty())
                 record(w.name, "https", "PASS")
                 AetherFingerprintBook.record(networkKey, w.candidate, verified = true)
+                if (engine.id == AetherSidecar.ID && automatic)
+                    AetherRouteScores.record(networkKey, AetherRouteScores.Route(w.name, routeNoise(w.candidate)), verified = true)
                 ProfileExtras.read(w.candidate).optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }
                     ?.let { AetherSniProbe.recordSuccess(networkKey, it) }
                 if (engine.id == AetherSidecar.ID && automatic) rememberCleanH2(w.name, w.candidate, networkKey, raceStartedAt, ::record)
@@ -1388,6 +1408,8 @@ object ConnectionEngineRunner {
                 if (result.traffic && process.isAlive) {
                     record(name, "https", "PASS")
                     AetherFingerprintBook.record(networkKey, candidate, verified = true)
+                    if (engine.id == AetherSidecar.ID && automatic)
+                        AetherRouteScores.record(networkKey, AetherRouteScores.Route(name, routeNoise(candidate)), verified = true)
                     extras.optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }?.let { AetherSniProbe.recordSuccess(networkKey, it) }
                     if (engine.id == AetherSidecar.ID && automatic) rememberCleanH2(name, candidate, networkKey, attemptStartedAt, ::record)
                     if (engine.id == AetherSidecar.ID) WarpRegistrationMemory.clear(networkKey)

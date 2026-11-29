@@ -10,9 +10,11 @@ object BuiltinMethodMemory {
 
     /**
      * Build 181: the per-network memory of Smart SNI, Smart ECH, the clean-IP scanner, the Aether MASQUE name and the
-     * personal server's ECH cooldown (Settings → "Learned network data" → Clear).
+     * personal server's ECH cooldown (Settings → "Learned network data" → Clear). Build 184: also Shir o Khorshid's
+     * verified CDN routes ([ShirokhorshidCdnRoutes]) and Aether's per-network route scores ([AetherRouteScores]).
      */
-    val SMART_PREFIXES = listOf("smartSni#", "smartEch#", "smartIp#", "aetherMasqueSni#", "personalEch#")
+    val SMART_PREFIXES = listOf("smartSni#", "smartEch#", "smartIp#", "aetherMasqueSni#", "personalEch#",
+        ShirokhorshidCdnRoutes.PREFIX, AetherRouteScores.PREFIX)
 
     /** Removes every key starting with one of [prefixes]; returns how many were removed. */
     fun clearPrefixes(prefixes: List<String> = SMART_PREFIXES): Int {

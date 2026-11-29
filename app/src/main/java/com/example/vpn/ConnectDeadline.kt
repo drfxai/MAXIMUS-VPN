@@ -94,13 +94,17 @@ object ConnectDeadline {
      * [budgetMs] for [profile]; a [manual] pick of direct Psiphon also gets the time its own region rotation needs
      * ([budgetFor]).
      */
-    fun budgetMs(profile: VlessProfile, manual: Boolean): Long =
+    fun budgetMs(profile: VlessProfile, manual: Boolean, smart: Boolean = false): Long =
         budgetFor(engines(profile), manual,
-            runCatching { com.example.vpn.connections.PsiphonChainMemory.isDirect(profile) }.getOrDefault(false))
+            runCatching { com.example.vpn.connections.PsiphonChainMemory.isDirect(profile) }.getOrDefault(false), smart)
 
-    /** The budget of an attempt on [engines]; a [manual] pick of [directPsiphon] waits out its region rotation. Pure. */
-    fun budgetFor(engines: List<String>, manual: Boolean, directPsiphon: Boolean): Long {
-        val base = budgetMs(engines)
+    /**
+     * The budget of an attempt on [engines]; a [manual] pick of [directPsiphon] waits out its region rotation. Build 184:
+     * under Smart Connect ([smart]) direct Psiphon and Shir o Khorshid get [com.example.vpn.smart.SmartLongSearch.ATTEMPT_MS].
+     * Pure.
+     */
+    fun budgetFor(engines: List<String>, manual: Boolean, directPsiphon: Boolean, smart: Boolean = false): Long {
+        val base = com.example.vpn.smart.SmartLongSearch.budgetMs(budgetMs(engines), engines, smart, manual)
         return when {
             manual && directPsiphon -> maxOf(base, PSIPHON_MANUAL_MS)
             // Aether's own carrier ladder (scan, then the next carrier) before it reports anything: the engine's default
