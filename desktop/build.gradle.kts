@@ -8,20 +8,15 @@ plugins {
   id("org.jetbrains.compose") version "1.12.2"
 }
 
-/** The user-facing desktop version, e.g. 1.1.0-alpha1 (desktop/version.txt). */
-val desktopVersion = file("version.txt").readText().trim()
-/**
- * MSI needs MAJOR.MINOR.BUILD, and only a higher one upgrades in place, so the pre-release goes into BUILD:
- * X.Y.Z-alphaN -> X.Y.(100Z+N), -betaN -> X.Y.(100Z+50+N), X.Y.Z -> X.Y.(100Z+99). 1.1.0-alpha2 is 1.1.2, above
- * 1.1.0-alpha1's 1.1.0. (.github/workflows/windows-desktop.yml computes the same for setup.exe.)
- */
-val msiVersion = run {
-  val m = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)(\d+))?$""").matchEntire(desktopVersion)
-    ?: throw GradleException("desktop/version.txt must be X.Y.Z, X.Y.Z-alphaN or X.Y.Z-betaN: $desktopVersion")
-  val (major, minor, patch, kind, n) = m.destructured
-  val build = patch.toInt() * 100 + when (kind) { "alpha" -> n.toInt(); "beta" -> 50 + n.toInt(); else -> 99 }
-  "$major.$minor.$build"
+/** The desktop version, X.Y.Z (desktop/version.txt); shown as "V" + version (V1.0.1). The MSI and setup.exe use it as is. */
+val desktopVersion = file("version.txt").readText().trim().also {
+  if (!Regex("""^\d+\.\d+\.\d+$""").matches(it)) throw GradleException("desktop/version.txt must be X.Y.Z: $it")
 }
+/**
+ * The MSI's ProductVersion. Earlier test MSIs carried 1.1.x; packaging/wix/main.wxs removes ANY other version with the
+ * same upgrade code (higher or lower), so this lower 1.0.1 still replaces them.
+ */
+val msiVersion = desktopVersion
 
 group = "com.drfxai.maximus"
 version = desktopVersion
@@ -51,7 +46,7 @@ val generateBuildInfo by tasks.registering {
   doLast {
     val f = out.get().file("com/drfxai/maximus/desktop/BuildInfo.kt").asFile
     f.parentFile.mkdirs()
-    f.writeText("package com.drfxai.maximus.desktop\n\nobject BuildInfo {\n    const val VERSION = \"$v\"\n}\n")
+    f.writeText("package com.drfxai.maximus.desktop\n\nobject BuildInfo {\n    const val VERSION = \"$v\"\n    /** As the user sees it: V1.0.1. */\n    const val DISPLAY_VERSION = \"V$v\"\n}\n")
   }
 }
 // --- Shared with the Android app: one copy, in app/, compiled here as well (the Android build is unchanged) ---
@@ -180,7 +175,7 @@ val packageBrandedMsi by tasks.registering(Exec::class) {
     args(
       "--type", "msi", "--app-image", appImage.get().asFile.absolutePath, "--dest", brandedMsiDir.get().asFile.absolutePath,
       "--name", "MAXIMUS VPN", "--app-version", version, "--vendor", "DrFXAi",
-      "--description", "MAXIMUS VPN for Windows (alpha)", "--copyright", "AGPL-3.0",
+      "--description", "MAXIMUS VPN for Windows x64", "--copyright", "AGPL-3.0",
       "--license-file", project.file("../LICENSE").absolutePath, "--icon", project.file("packaging/maximus.ico").absolutePath,
       "--resource-dir", wixResources.get().asFile.absolutePath,
       "--win-dir-chooser", "--win-menu", "--win-menu-group", "MAXIMUS VPN", "--win-shortcut",
@@ -198,7 +193,7 @@ compose.desktop {
       targetFormats(TargetFormat.Msi)
       packageName = "MAXIMUS VPN"
       packageVersion = msiVersion
-      description = "MAXIMUS VPN for Windows (alpha)"
+      description = "MAXIMUS VPN for Windows x64"
       vendor = "DrFXAi"
       copyright = "AGPL-3.0"
       licenseFile.set(project.file("../LICENSE"))

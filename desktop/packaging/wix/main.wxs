@@ -2,7 +2,9 @@
 <!--
   MAXIMUS VPN: jpackage's main.wxs (openjdk/jdk21u src/jdk.jpackage/windows/classes/jdk/jpackage/internal/resources/
   main.wxs, GPL-2.0 with Classpath Exception), passed with resource-dir by desktop/build.gradle.kts. Unchanged except the
-  block marked "MAXIMUS": the brand bitmaps for the WixUI dialogs and a "Launch MAXIMUS VPN" box on the last page.
+  blocks marked "MAXIMUS": the brand bitmaps for the WixUI dialogs, a "Launch MAXIMUS VPN" box on the last page, and an
+  upgrade table that replaces ANY other installed version with the same upgrade code, older or newer (earlier test MSIs
+  were 1.1.x, above 1.0.1), instead of jpackage's optional "refuse upgrade/downgrade" errors.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
@@ -19,16 +21,6 @@
 
   <?include $(var.JpConfigDir)/overrides.wxi ?>
 
-  <?ifdef JpAllowUpgrades ?>
-    <?define JpUpgradeVersionOnlyDetectUpgrade="no"?>
-  <?else?>
-    <?define JpUpgradeVersionOnlyDetectUpgrade="yes"?>
-  <?endif?>
-  <?ifdef JpAllowDowngrades ?>
-    <?define JpUpgradeVersionOnlyDetectDowngrade="no"?>
-  <?else?>
-    <?define JpUpgradeVersionOnlyDetectDowngrade="yes"?>
-  <?endif?>
 
   <Product
     Id="$(var.JpProductCode)"
@@ -48,27 +40,23 @@
 
     <Media Id="1" Cabinet="Data.cab" EmbedCab="yes" />
 
+    <!-- MAXIMUS: replace every other version with this upgrade code. Up to and including this version (an older or a
+         rebuilt install), and above it (the earlier 1.1.x test builds). RemoveExistingProducts removes both. -->
     <Upgrade Id="$(var.JpProductUpgradeCode)">
       <UpgradeVersion
-        OnlyDetect="$(var.JpUpgradeVersionOnlyDetectUpgrade)"
+        OnlyDetect="no"
         Property="JP_UPGRADABLE_FOUND"
         Maximum="$(var.JpAppVersion)"
         MigrateFeatures="yes"
-        IncludeMaximum="$(var.JpUpgradeVersionOnlyDetectUpgrade)" />
+        IncludeMaximum="yes" />
       <UpgradeVersion
-        OnlyDetect="$(var.JpUpgradeVersionOnlyDetectDowngrade)"
+        OnlyDetect="no"
         Property="JP_DOWNGRADABLE_FOUND"
         Minimum="$(var.JpAppVersion)"
         MigrateFeatures="yes"
-        IncludeMinimum="$(var.JpUpgradeVersionOnlyDetectDowngrade)" />
+        IncludeMinimum="no" />
     </Upgrade>
-
-    <?ifndef JpAllowUpgrades ?>
-    <CustomAction Id="JpDisallowUpgrade" Error="!(loc.DisallowUpgradeErrorMessage)" />
-    <?endif?>
-    <?ifndef JpAllowDowngrades ?>
-    <CustomAction Id="JpDisallowDowngrade" Error="!(loc.DowngradeErrorMessage)" />
-    <?endif?>
+    <!-- /MAXIMUS -->
 
     <Binary Id="JpCaDll" SourceFile="wixhelper.dll"/>
 
@@ -133,12 +121,6 @@
         <Custom Action="JpSetARPURLUPDATEINFO" After="CostFinalize">Not Installed</Custom>
       <?endif?>
 
-      <?ifndef JpAllowUpgrades ?>
-      <Custom Action="JpDisallowUpgrade" After="JpFindRelatedProducts">JP_UPGRADABLE_FOUND</Custom>
-      <?endif?>
-      <?ifndef JpAllowDowngrades ?>
-      <Custom Action="JpDisallowDowngrade" After="JpFindRelatedProducts">JP_DOWNGRADABLE_FOUND</Custom>
-      <?endif?>
       <RemoveExistingProducts Before="CostInitialize"/>
       <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
     </InstallExecuteSequence>

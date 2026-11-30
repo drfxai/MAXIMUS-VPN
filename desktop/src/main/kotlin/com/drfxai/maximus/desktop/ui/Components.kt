@@ -74,7 +74,7 @@ fun ltr(s: String): String = "\u2066$s\u2069"
 fun AppMark(size: Dp = 44.dp) {
     val shape = RoundedCornerShape(12.dp)
     Box(Modifier.size(size).clip(shape).background(Color(0xFF0D0E15)).border(1.dp, AppTheme.colors.borderMedium, shape)) {
-        Res.logo?.let { Image(it, contentDescription = "Maximus VPN", modifier = Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop) }
+        Res.logo?.let { Image(it, contentDescription = "MAXIMUS VPN", modifier = Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop) }
     }
 }
 

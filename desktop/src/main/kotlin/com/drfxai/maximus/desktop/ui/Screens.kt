@@ -277,7 +277,7 @@ fun SettingsScreen(c: AppController, lang: String) {
         }
         PickerGroupLabel(S.ABOUT.t(lang))
         PickerGroupCard {
-            InfoRow("Maximus VPN ${ltr(BuildInfo.VERSION)}", S.UNSIGNED_NOTE.t(lang), Filled.Info) { AppMark(36.dp) }
+            InfoRow("${S.APP_NAME.t(lang)} ${ltr(BuildInfo.DISPLAY_VERSION)}", S.UNSIGNED_NOTE.t(lang), Filled.Info) { AppMark(36.dp) }
         }
         Spacer(Modifier.height(16.dp))
     }

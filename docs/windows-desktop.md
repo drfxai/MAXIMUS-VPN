@@ -1,7 +1,17 @@
-# MAXIMUS VPN for Windows 11 x64 (alpha)
+# MAXIMUS VPN for Windows x64
 
-Version: `desktop/version.txt` (currently `1.1.0-alpha1`). Unsigned: there is no code-signing certificate yet, so
-Windows SmartScreen may warn on the MSI and the portable app.
+The app is named **MAXIMUS VPN** in English and **ماکسیموس VPN** in Persian.
+
+Version: `desktop/version.txt` (currently `1.0.1`, shown as **V1.0.1**). Release files:
+`MAXIMUS-VPN-V1.0.1-Windows-x64.msi`, `MAXIMUS-VPN-V1.0.1-Windows-x64-Setup.exe`,
+`MAXIMUS-VPN-V1.0.1-Windows-x64-Portable.zip` and `SHA256SUMS-windows.txt`.
+
+Unsigned: there is no code-signing certificate yet, so Windows SmartScreen may warn on the installers and the portable
+app (choose *More info* → *Run anyway*).
+
+Upgrades: the MSI (fixed upgrade code `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41`) replaces any other installed version with
+that code, older or newer, so V1.0.1 (MSI ProductVersion 1.0.1) also replaces the earlier 1.1.x test MSIs. Setup.exe
+(fixed AppId) replaces an earlier Setup.exe install and uninstalls an MSI install of the app before installing.
 
 ## Layout
 
@@ -13,7 +23,7 @@ Windows SmartScreen may warn on the MSI and the portable app.
 | `scripts/radiance/build-windows.sh` | Radiance for windows/amd64. |
 | `scripts/engines/common.sh` | `ENGINE_TARGET=windows-amd64` builds `<name>.exe` with `GOOS=windows GOARCH=amd64 CGO_ENABLED=0`; Android builds (ABI) are unchanged. |
 
-Build locally: `bash scripts/windows/build-engines.sh` (Linux + Go), then `./gradlew -p desktop packageMsi` on Windows.
+Build locally: `bash scripts/windows/build-engines.sh` (Linux + Go), then `./gradlew -p desktop createDistributable packageBrandedMsi` on Windows (Setup.exe: Inno Setup 6.7, `desktop/packaging/inno/maximus.iss`).
 Tests: `./gradlew -p core test` and `./gradlew -p desktop test` (any OS).
 
 ## How a connection runs
@@ -52,11 +62,11 @@ Tests: `./gradlew -p core test` and `./gradlew -p desktop test` (any OS).
 - The Android app already has its own personal-config (servers/import/subscription) screens; this PR does not change
   them.
 
-## Not in the alpha / known limits
+## Known limits
 
 - No real Windows device test yet; CI proves build, unit tests, `sing-box check` of generated configs on Linux and
   Windows, engine executables starting, and the wintun adapter coming up on a Windows runner.
 - Psiphon's local SOCKS port has no authentication (as on Android); any local process could use it while connected.
 - The portable ZIP runs the engines from a user-writable folder; the logon helper task is therefore allowed only for
   the installed MSI under Program Files.
-- QR image import, Clash YAML, Shir o Khorshid, Aether/WARP and other Android engines are not in phase 1.
+- QR image import, Clash YAML, Shir o Khorshid, Aether/WARP and other Android engines are not in this version.

@@ -104,8 +104,8 @@ private fun Sidebar(c: AppController, lang: String, current: Screen, onSelect: (
             AppMark()
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("Maximus VPN", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
-                Text("DrFXAi • Maximus VPN Core", color = colors.primary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(S.APP_NAME.t(lang), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
+                Text("DrFXAi • MAXIMUS VPN Core", color = colors.primary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -113,8 +113,8 @@ private fun Sidebar(c: AppController, lang: String, current: Screen, onSelect: (
         Spacer(Modifier.height(14.dp))
         Screen.entries.forEach { s -> NavItem(s, s == current, lang) { onSelect(s) } }
         Spacer(Modifier.weight(1f))
-        Text("${S.VERSION.t(lang)} ${ltr(BuildInfo.VERSION)}", color = colors.textMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
-        Text(S.ALPHA_BADGE.t(lang), color = colors.primary.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
+        Text("${S.VERSION.t(lang)} ${ltr(BuildInfo.DISPLAY_VERSION)}", color = colors.textMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
+        Text(S.BUILD_BADGE.t(lang), color = colors.primary.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
     }
 }
 

@@ -865,7 +865,7 @@ and are distributed under the GNU General Public License v3.0 (full text in the 
 - The lists are compiled upstream from v2fly domain-list-community, MaxMind/IP2Location data and the
   maintainers' own Iranian domain and IP lists; see the upstream README for each source's terms.
 
-## Windows desktop app (alpha, `desktop/`)
+## Windows desktop app (Windows x64, `desktop/`)
 
 The Windows 11 x64 build (MSI and portable ZIP, produced by `.github/workflows/windows-desktop.yml`) bundles these
 separate programs next to the app; each runs as its own process and is reached only over a local port or, for

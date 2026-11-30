@@ -16,11 +16,13 @@ Two installers install the same app image (use one of them):
 - **MSI** (`packageBrandedMsi`): jpackage + WiX 3. `wix/main.wxs` is jpackage's own template with one marked block added
   (brand bitmaps, "Launch MAXIMUS VPN" on the last page); `wix/overrides.wxi.template` adds the About/Help/Update
   links. `desktop/build.gradle.kts` (task `packageBrandedMsi`) runs jpackage on the app image with them as `--resource-dir`. Upgrade code
-  `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41` is fixed so a newer MSI upgrades in place; the MSI version encodes the
-  pre-release (1.1.0-alpha2 is 1.1.2).
+  `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41` is fixed, and `main.wxs`'s upgrade table removes any other version with it,
+  older or newer, so V1.0.1 (ProductVersion 1.0.1) replaces the earlier 1.1.x test MSIs; CI checks the ProductVersion
+  and the upgrade rows, and installs an earlier MSI then the new one on the runner.
 - **Setup** (`inno/maximus.iss`, Inno Setup 6.7): forced dark style with the brand background, English and Persian
   (right-to-left), license page, install folder, desktop shortcut option, "Launch MAXIMUS VPN" at the end, and an
-  uninstaller that also removes the helper's sign-in task. AppId `{3B6C2F4E-8A1D-4C57-9E2B-6D0F4A7C1E93}` is fixed.
+  uninstaller that also removes the helper's sign-in task. AppId `{3B6C2F4E-8A1D-4C57-9E2B-6D0F4A7C1E93}` is fixed, and
+  Setup first uninstalls an MSI install of the app (any version). Persian texts and shortcuts use «ماکسیموس VPN».
 
 CI (`.github/workflows/windows-desktop.yml`) checks the MSI's tables for the bitmaps, icon, launch box and upgrade
 code, builds setup.exe, renders the UI previews (`./gradlew -p desktop renderPreviews`) and, best effort, screenshots

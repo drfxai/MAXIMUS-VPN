@@ -42,12 +42,12 @@ fun main(args: Array<String>) {
         Attempt("psiphon-over-lantern", "Psiphon over Lantern", true, 21),
     )
     val connected = HelperStatus(TunnelState.CONNECTED, "psiphon-over-lantern", "Psiphon over Lantern",
-        ExitInfo("203.0.113.42", "DE", "FRA", 86, "socks"), null, attempts, CloudflareState(0, 6), now - 754_000L, "1.1.0-alpha2")
+        ExitInfo("203.0.113.42", "DE", "FRA", 86, "socks"), null, attempts, CloudflareState(0, 6), now - 754_000L, BuildInfo.VERSION)
     val connecting = HelperStatus(TunnelState.CONNECTING, "lantern", "Lantern / Radiance", attempts = attempts.take(1), cloudflare = CloudflareState(0, 6))
     val failed = HelperStatus(TunnelState.FAILED, "psiphon", "Psiphon", failure = Failure(FailureCode.PSIPHON_NO_TUNNEL, "no tunnel in 95 s"),
         attempts = listOf(Attempt("psiphon", "Psiphon", false, 95, Failure(FailureCode.PSIPHON_NO_TUNNEL))))
     c.logs.value = listOf(
-        "MAXIMUS VPN desktop 1.1.0-alpha2, Windows 11 amd64, Java 21",
+        "MAXIMUS VPN desktop ${BuildInfo.VERSION}, Windows 11 amd64, Java 21",
         "helper: started (elevated)", "cloudflare probe: cf=0/6", "smart: trying Lantern / Radiance (60 s)",
         "lantern: no route (LANTERN_NO_ROUTE)", "smart: trying Psiphon over Lantern (120 s)",
         "psiphon: tunnel established via lantern", "verify: HTTPS trace ok, exit DE (FRA), 86 ms", "tun: MAXIMUS adapter up, routes set",

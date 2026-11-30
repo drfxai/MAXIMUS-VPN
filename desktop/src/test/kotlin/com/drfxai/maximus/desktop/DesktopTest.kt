@@ -129,4 +129,25 @@ class DesktopUiTest {
         assertEquals(0, ico[0].toInt()); assertEquals(1, ico[2].toInt())
         assertTrue("icon sizes", (ico[4].toInt() and 0xFF) >= 8)
     }
+
+    @Test fun appNameVersionAndBuildNaming() {
+        // MAXIMUS VPN in English, «ماکسیموس VPN» in Persian; version V1.0.1 from desktop/version.txt; no pre-release wording.
+        assertEquals("MAXIMUS VPN", S.APP_NAME.t("en"))
+        assertEquals("ماکسیموس VPN", S.APP_NAME.t("fa"))
+        assertEquals("Windows x64", S.BUILD_BADGE.t("en"))
+        val v = File("version.txt").readText().trim()
+        assertTrue(v, Regex("""\d+\.\d+\.\d+""").matches(v))
+        assertEquals(v, BuildInfo.VERSION)
+        assertEquals("V$v", BuildInfo.DISPLAY_VERSION)
+        val old = listOf("alpha", "آلفا", "مکسیموس", "وی‌پی‌ان", "Maximus VPN")
+        S.entries.forEach { s -> old.forEach { w -> assertFalse("${s.name}: $w", s.en.contains(w, ignoreCase = w == "alpha") || s.fa.contains(w)) } }
+        val iss = File("packaging/inno/maximus.iss").readText()
+        assertTrue(iss.contains("#define AppNameFa \"ماکسیموس VPN\""))
+        assertTrue(iss.contains("OutputBaseFilename=MAXIMUS-VPN-V{#AppVersion}-Windows-x64-Setup"))
+        assertFalse(iss.contains("alpha", ignoreCase = true))
+        // The MSI replaces any other version with the upgrade code (the earlier 1.1.x MSIs are higher than 1.0.1).
+        val wxs = File("packaging/wix/main.wxs").readText()
+        assertFalse(wxs.contains("JpDisallowDowngrade"))
+        assertTrue(wxs.contains("IncludeMinimum=\"no\"") && Regex("""OnlyDetect="yes"""").find(wxs) == null)
+    }
 }

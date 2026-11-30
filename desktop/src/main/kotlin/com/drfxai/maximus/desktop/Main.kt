@@ -1,5 +1,6 @@
 package com.drfxai.maximus.desktop
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +16,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.drfxai.maximus.desktop.helper.HelperMain
 import com.drfxai.maximus.desktop.ui.MaximusApp
 import com.drfxai.maximus.desktop.ui.Res
+import com.drfxai.maximus.desktop.ui.S
 import java.awt.Dimension
 
 fun main(args: Array<String>) {
@@ -30,12 +32,15 @@ fun main(args: Array<String>) {
     val trayIcon = Res.trayIcon?.let(::BitmapPainter) ?: windowIcon
     application {
         var visible by remember { mutableStateOf("--minimized" !in args) }
-        if (trayIcon != null) Tray(icon = trayIcon, tooltip = "MAXIMUS VPN", onAction = { visible = true }, menu = {
-            Item("MAXIMUS VPN", onClick = { visible = true })
-            Item("Exit", onClick = ::exitApplication)
+        // The app's name in the chosen language: «ماکسیموس VPN» in Persian, MAXIMUS VPN in English.
+        val lang by controller.lang.collectAsState()
+        val appName = S.APP_NAME.t(lang)
+        if (trayIcon != null) Tray(icon = trayIcon, tooltip = appName, onAction = { visible = true }, menu = {
+            Item(appName, onClick = { visible = true })
+            Item(if (lang == "fa") "خروج" else "Exit", onClick = ::exitApplication)
         })
         // Closing the window keeps the app in the tray; the tunnel stays up in the helper until Disconnect.
-        Window(onCloseRequest = { visible = false }, visible = visible, title = "MAXIMUS VPN", icon = windowIcon,
+        Window(onCloseRequest = { visible = false }, visible = visible, title = appName, icon = windowIcon,
             state = rememberWindowState(size = DpSize(1120.dp, 760.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))) {
             remember { window.minimumSize = Dimension(880, 600) }
             MaximusApp(controller)
