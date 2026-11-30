@@ -34,7 +34,7 @@ object PsiphonRegionPlan {
     /**
      * The user's own direct-Psiphon pick on a network where direct Psiphon failed recently and Psiphon over Lantern is
      * the remembered working path ([com.example.vpn.connections.PsiphonChainMemory]): one bounded try, then a fast
-     * failure that offers the chain with one tap (build 173 Irancell: direct 240 s → fail; the chain connected in 18 s).
+     * failure that offers the chain with one tap (build 173: direct 240 s → fail; the chain connected in 18 s).
      */
     const val KNOWN_BLOCKED_MS = 45_000L
     /** The leading CDN-fronted step where direct Psiphon failed recently ([initial] with frontedFirst). */
@@ -54,7 +54,7 @@ object PsiphonRegionPlan {
                     /**
                      * Psiphon's CDN-fronted meek protocols only (PsiphonSidecar.FRONTED_PROTOCOLS), never pinned to a region:
                      * the tunnel and its bootstrap ride a CDN edge instead of a Psiphon server address the carrier can
-                     * block (build 178 field report, Irancell: candidates listed, no tunnel). Same engine, so it also
+                     * block (build 178 field report: candidates listed, no tunnel). Same engine, so it also
                      * runs inside the user's own Psiphon pick.
                      */
                     val fronted: Boolean = false) {
@@ -127,7 +127,7 @@ object PsiphonRegionPlan {
             else minOf(MAX_ROTATION, order.size + 1, (leftMs / MIN_STEP_MS).toInt())
         if (count <= 0) return emptyList()
         val each = minOf(REGION_STEP_MS, leftMs / count)
-        // Build 178 field report (Irancell): any region, DE and NL over TCP all ended with candidates and no tunnel. The
+        // Build 178 field report: any region, DE and NL over TCP all ended with candidates and no tunnel. The
         // first step after a silent any region is now Psiphon's CDN-fronted meek protocols on any region (the CDN edge,
         // not a Psiphon address, is what the carrier sees); then one available region over TCP only (the old TCP retry).
         // A run that already led with the fronted step goes straight to the regions.
@@ -155,7 +155,7 @@ object PsiphonRegionPlan {
 
     /**
      * Any region listed its regions but dialed no server for [ANY_STALL_MS] ([stage] < 2: no ConnectingServer). Pure.
-     * [availableSeen] means a NON-EMPTY region list: build 174 (Irancell) cut the user's own Psiphon pick at 40 s of its
+     * [availableSeen] means a NON-EMPTY region list: build 174 cut the user's own Psiphon pick at 40 s of its
      * 95 s budget on "AvailableEgressRegions regions=0" — Psiphon had no server entries yet and was still fetching its
      * server list, so there was nothing to rotate to and the cut only ended the start early.
      */

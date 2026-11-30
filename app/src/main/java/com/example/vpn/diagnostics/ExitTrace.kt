@@ -4,7 +4,7 @@ package com.example.vpn.diagnostics
  * When the tunnel checks read the exit (Cloudflare's trace through the engine), and what the Home card then shows.
  *
  * Build 177 (Lantern / Radiance, manual pick): the card said "Netherlands" for the whole session while every trace
- * made through the tunnel, by the app's Smart Connect runs and by the phone, said ip=163.123.193.23 loc=DE. The exit was
+ * made through the tunnel, by the app's Smart Connect runs and by the phone, said ip=198.51.100.23 loc=DE. The exit was
  * read once, right at connect (an engine like Radiance can still be settling on its proxy then), and the next read was
  * ten checks later. The country and the address could also come from two different reads.
  *

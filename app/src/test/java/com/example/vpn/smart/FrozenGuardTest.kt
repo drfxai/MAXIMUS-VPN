@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Build 145 (Irancell): a server frozen at 16050 B must not come back through a stealth form or a comparison. */
+/** Build 145: a server frozen at 16050 B must not come back through a stealth form or a comparison. */
 class FrozenGuardTest {
     @Test fun aFrozenSelectedServerGetsNoStealthAlternateWhileOthersRemain() {
         assertFalse(FrozenGuard.stealthAllowed("fr5", setOf("fr5"), listOf("fr5", "de1", "nl2")))

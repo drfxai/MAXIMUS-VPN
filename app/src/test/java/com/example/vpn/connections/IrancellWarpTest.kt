@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Irancell diag 2026-11-14: WARP registration failed with a TLS handshake failure, the H3 + WireGuard race never ran
+ * Field diag 2026-11-14: WARP registration failed with a TLS handshake failure, the H3 + WireGuard race never ran
  * and H3 burned its whole 75 s window. Now: one MASQUE HTTP/2 attempt, 15 s cap, registration failure ends it.
  */
 class IrancellWarpTest {

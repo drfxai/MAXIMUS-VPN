@@ -21,7 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * V1.0.4 build 176 on-device test (2026-11-25, Samsung Z Flip3, Irancell LTE): the bugs the logs showed, one test each.
+ * V1.0.4 build 176 on-device test (2026-11-25, filtered LTE): the bugs the logs showed, one test each.
  */
 class Build176DeviceTestFixesTest {
     private val all: (String) -> Boolean = { true }

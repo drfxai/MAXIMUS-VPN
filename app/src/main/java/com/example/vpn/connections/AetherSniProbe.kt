@@ -17,7 +17,7 @@ import javax.net.ssl.X509TrustManager
  * Build 181 (3.2): a ≤10 s pre-check that picks the TLS name WARP's MASQUE handshakes send (Aether `--masque-sni`,
  * `AETHER_MASQUE_SNI`) on networks that filter Cloudflare.
  *
- * Build 180 on Irancell: a ClientHello naming `*.cloudflareclient.com` was dropped silently, while the same addresses
+ * Build 180 on a filtered mobile network: a ClientHello naming `*.cloudflareclient.com` was dropped silently, while the same addresses
  * answered other names with a ServerHello (`www.speedtest.net` @162.159.198.1, `x.cloudflare.com` @162.159.192.1).
  * Iran's SNI filter is a blocklist (net4people #630), so a random name that is no site passes too, and Cloudflare's MASQUE
  * edge answers a name it does not know with its own self-signed MASQUE certificate.
@@ -66,7 +66,7 @@ object AetherSniProbe {
 
     /**
      * A random name that is no site (passes a blocklist, gets the edge's own certificate), then the names that got a
-     * ServerHello on Irancell in Build 180, then the Zero Trust range (logged only).
+     * ServerHello on a filtered mobile network in Build 180, then the Zero Trust range (logged only).
      */
     fun candidates(random: String = randomName(), learned: List<String> = emptyList()): List<Candidate> = listOf(
         Candidate(random, "162.159.198.1"),

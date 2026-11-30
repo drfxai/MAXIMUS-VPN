@@ -30,7 +30,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Build 177 device test (V1.0.4, Z Flip3, Irancell LTE, 2026-11-26): the pure rules behind the fixes for B1–B3, B5–B9,
+ * Build 177 device test (V1.0.4, filtered LTE, 2026-11-26): the pure rules behind the fixes for B1–B3, B5–B9,
  * B11, B16, B17, B19–B21. Each test names its bug.
  */
 class Build177FixesTest {
@@ -43,18 +43,18 @@ class Build177FixesTest {
         assertTrue(ExitTrace.due(null, 0, 0))
         assertTrue(ExitTrace.due(null, 2, 0))
         assertFalse(ExitTrace.due(null, ExitTrace.FIRST_TRIES, 0))
-        assertTrue(ExitTrace.due("163.123.193.23", 0, 2))
-        assertTrue(ExitTrace.due("163.123.193.23", 0, 5))
-        assertFalse(ExitTrace.due("163.123.193.23", 0, 3))
-        assertTrue(ExitTrace.due("163.123.193.23", 0, 9))
-        assertTrue(ExitTrace.due("163.123.193.23", 0, 19))
-        assertFalse(ExitTrace.due("163.123.193.23", 0, 10))
+        assertTrue(ExitTrace.due("198.51.100.23", 0, 2))
+        assertTrue(ExitTrace.due("198.51.100.23", 0, 5))
+        assertFalse(ExitTrace.due("198.51.100.23", 0, 3))
+        assertTrue(ExitTrace.due("198.51.100.23", 0, 9))
+        assertTrue(ExitTrace.due("198.51.100.23", 0, 19))
+        assertFalse(ExitTrace.due("198.51.100.23", 0, 10))
     }
 
     @Test fun b3_countryAndAddressAlwaysComeFromTheSameTrace() {
         // Build 177: "Netherlands" stayed on the card while every trace said DE.
-        assertEquals("DE" to "163.123.193.23",
-            ExitTrace.next("NL", "163.123.193.9", LiveTunnelProbe.Exit("DE", "163.123.193.23")))
+        assertEquals("DE" to "198.51.100.23",
+            ExitTrace.next("NL", "198.51.100.9", LiveTunnelProbe.Exit("DE", "198.51.100.23")))
         assertEquals("NL" to "1.1.1.1", ExitTrace.next("NL", "1.1.1.1", null))
         assertEquals("NL" to "1.1.1.1", ExitTrace.next("NL", "1.1.1.1", LiveTunnelProbe.Exit(null, null)))
         // A read without a country never leaves an older read's country beside a new address.

@@ -3,7 +3,7 @@ package com.example.vpn.smart
 /**
  * Hard time caps and early-abort rules for the recovery engines on metered or Cloudflare-blocked networks.
  *
- * Irancell field diagnostics (build 145, cf=0): after every Xray server failed, ByeDPI spent ~22 s on four
+ * Field diagnostics (build 145, cf=0): after every Xray server failed, ByeDPI spent ~22 s on four
  * "recv: Connection timed out" replies, then Tor over WebTunnel ran for 2.5 min with every bridge dial reset
  * ("connection reset by peer" / "unrecognized reply") and bootstrap stuck at 25-30 %, while WARP waited behind
  * it and never ran before the user gave up. So, on such networks:

@@ -9,7 +9,7 @@ class ContenderPickTest {
     private fun pick(vararg c: Contender<String>) = ContenderPick.order(c.toList()).map { it.item }
 
     @Test fun aPathThatFailedARecheckGoesBehindOneThatPassedEveryRecheck() {
-        // Fastest on the first request, then cut: the pattern on Irancell.
+        // Fastest on the first request, then cut: the pattern seen on a filtered mobile network.
         val cut = Contender("cut", 0, listOf(200L, null, null))
         val steady = Contender("steady", 0, listOf(900L, 850L, 880L))
         assertEquals(listOf("steady", "cut"), pick(cut, steady))

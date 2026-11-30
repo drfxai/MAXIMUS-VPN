@@ -87,7 +87,7 @@ class UploadProbeTest {
     }
 
     /**
-     * Build 174 (Serverless on Irancell): 16 KB ok in 1.2 s, 64 KB ok in 17.0 s, then all 256 KB were written locally in
+     * Build 174 (Serverless on a filtered mobile network): 16 KB ok in 1.2 s, 64 KB ok in 17.0 s, then all 256 KB were written locally in
      * 3.7 s and no answer came within 20 s. At 64 KB per 17 s, 256 KB needs about 68 s: a slow uplink, not a stall at
      * 262144 B, and never a per-connection cap.
      */

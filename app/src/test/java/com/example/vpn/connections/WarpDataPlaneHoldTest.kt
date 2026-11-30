@@ -9,7 +9,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Build 151 (Irancell, cf=0): the account API lane passed, the gateway scan found no serving tunnel within 19 s, and
+ * Build 151 (cf=0): the account API lane passed, the gateway scan found no serving tunnel within 19 s, and
  * the same ladder ran again 23 s later; the background wireguard-relay then started while the main tunnel's bulk test
  * was still running.
  */

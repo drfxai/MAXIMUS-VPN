@@ -24,7 +24,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Build 179: priority engines after the build 178 field report (Irancell). Psiphon's CDN-fronted meek step, Shir o
+ * Build 179: priority engines after the build 178 field report. Psiphon's CDN-fronted meek step, Shir o
  * Khorshid CDN-fronted after a failed start, Aether IPv6-first with cf=0, and the two explicit chains over Lantern.
  */
 class Build179PriorityEnginesTest {

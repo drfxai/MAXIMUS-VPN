@@ -25,7 +25,7 @@ object BuiltinConnections {
             "Community Psiphon fork for Iran: Conduit, CDN fronting"),
         PSIPHON_RADIANCE("config-free-psiphon-radiance", "Psiphon over Lantern",
             "Lantern carries the connection to the Psiphon network"),
-        // Build 178 field report: Shir o Khorshid alone found no tunnel on Irancell while Psiphon over Lantern worked. An
+        // Build 178 field report: Shir o Khorshid alone found no tunnel on a filtered mobile network while Psiphon over Lantern worked. An
         // explicit, separately labelled chain; a plain Shir o Khorshid pick never goes through Lantern by itself.
         SHIROKHORSHID_RADIANCE("config-free-shirokhorshid-radiance", "Shir o Khorshid over Lantern",
             "Lantern carries the connection to Shir o Khorshid (an explicit chain)"),

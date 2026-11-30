@@ -4,7 +4,7 @@ package com.example.vpn.smart
  * The failover watchdog's strikes: failed real traffic checks (and reported tunnel errors) counted inside a sliding
  * [windowMs], not only in a row.
  *
- * Build 150 on Irancell (cell:43235): the running server answered one small request now and then while bulk
+ * Build 150 on a filtered mobile network (cellular): the running server answered one small request now and then while bulk
  * transfers were dead (download timeout, upload stalled at 16384 B). The old counter went 1/3, 2/3, then a lucky
  * small request reset it to 0 and the next failure started again at 1/3: five minutes without a failover. Here a
  * strike stays until it ages out of the window, so three failures within three minutes switch even with passes

@@ -3,7 +3,7 @@ package com.example.vpn.connections
 /**
  * Per-network memory that Cloudflare's TLS was measured filtered (cf=0) here.
  *
- * Build 179 device test (Irancell): the cf=0 reading is only "fresh" for 10 minutes
+ * Build 179 device test: the cf=0 reading is only "fresh" for 10 minutes
  * ([com.example.vpn.smart.SmartConnectPlan.READING_MAX_AGE_MS]), and an explicit WARP carrier pick does not measure it
  * again. So MASQUE-in-MASQUE (182 s) and Aether → Tor (201 s) ran without the 60 s cf=0 check the picker had promised,
  * and Smart Connect called the network "open" and led with Aether (55 s instead of 19 s, N5). A cf=0 reading (or a WARP

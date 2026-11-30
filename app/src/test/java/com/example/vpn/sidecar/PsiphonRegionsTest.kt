@@ -190,7 +190,7 @@ class PsiphonRegionsTest {
         assertTrue(book().ranked(net).isEmpty())
     }
 
-    // --- Build 173 report (Irancell cell:43235, 01:35:20–01:39:21 +0330): direct Psiphon on any region listed 27
+    // --- Build 173 report (filtered cellular network, 01:35:20–01:39:21): direct Psiphon on any region listed 27
     // regions within 0.6 s, then nothing for 120 s, then a TCP-only retry for another 120 s: 240 s before failing. ---
 
     private val reportRegions = listOf("AT", "BE", "BG", "CA", "CH", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "HU",
@@ -253,7 +253,7 @@ class PsiphonRegionsTest {
     }
 
     /**
-     * Build 174 (Irancell, the user's own Psiphon pick): "AvailableEgressRegions regions=0", no dial, and the start was cut
+     * Build 174 (the user's own Psiphon pick): "AvailableEgressRegions regions=0", no dial, and the start was cut
      * at 40 s of its 95 s budget ("abandoned early by the connection plan"). An empty region list means Psiphon is still
      * fetching its server list: nothing to rotate to, so the start keeps its whole window.
      */

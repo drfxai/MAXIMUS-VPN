@@ -8,7 +8,7 @@ import com.example.vpn.connectivity.NetworkFirewalls
  * filtered. Only Smart Connect uses it: a manual pick runs only its own engine ([com.example.vpn.ManualEnginePick]), and
  * the Lantern-carried variants run only as their own labelled picks or here, inside Smart Connect.
  *
- * Basis: Build 180 Irancell test (files/engine-test-b180) and the serverless research (Build 181):
+ * Basis: Build 180 device test (files/engine-test-b180) and the serverless research (Build 181):
  *  - HEAVY (Irancell-type: Cloudflare SNI filtered, UDP data filtered): Lantern worked in 11 s, Psiphon over Lantern too;
  *    WARP only through Lantern; Snowflake connected (slowly); Serverless only partly (and it exits at the ISP address).
  *  - WHITELIST (only domestic sites answer): Snowflake through the Google-fronted AMP cache, then Psiphon's in-proxy

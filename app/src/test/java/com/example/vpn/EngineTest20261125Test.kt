@@ -16,7 +16,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 2026-11-25 engine test (V1.0.4 build 175, Z Flip3, Irancell LTE): failing engines held the tunnel with zero internet
+ * 2026-11-25 engine test (V1.0.4 build 175, filtered LTE): failing engines held the tunnel with zero internet
  * for minutes with no timeout, no error and no fallback, and the analytics screen showed no stage. These pin the
  * connect deadline ([ConnectDeadline]) and the stage timeline ([EngineStages]).
  */

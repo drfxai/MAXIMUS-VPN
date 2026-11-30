@@ -7,7 +7,7 @@ import com.example.data.model.VlessProfile
  *
  * The ~16 KB freeze is a per-connection byte cap on the server's address: a stealth alternate (another TLS
  * fingerprint, a split handshake, ECH) still answers a small request through it, then freezes at the same byte
- * again. Build 145 on Irancell: a server frozen at 16050 B was chosen again on the next Connect through
+ * again. Build 145 on a filtered mobile network: a server frozen at 16050 B was chosen again on the next Connect through
  * "an alternate path: Firefox TLS fingerprint" and froze at 16050 B a minute later.
  *
  * A frozen server is only used when nothing else is left: no other saved server that has not frozen here.
@@ -48,7 +48,7 @@ object FrozenGuard {
     /**
      * [frozenIds] plus every server in [all] on the same IPv4 /16 as a frozen one
      * ([com.example.vpn.connectivity.DiversitySelector.traitsOf], "net:a.b.0.0/16"): the ~16 KB cap is applied per
-     * flagged hosting range. Build 151 (Irancell): after p:b9917628cc froze on 51.158.x.x, the next Smart Connect
+     * flagged hosting range. Build 151: after p:b9917628cc froze on 51.158.x.x, the next Smart Connect
      * picked p:e63b7946e8 on the same Scaleway /16 and it froze at the same 16050 B. CDN and name-based servers are
      * not grouped (one frozen Cloudflare config says nothing about the others). Pure.
      */

@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Cloudflare blocked on the network (cf=0, the Irancell field case): WARP MASQUE, Matrix Transport and Aether
+ * Cloudflare blocked on the network (cf=0, the field case): WARP MASQUE, Matrix Transport and Aether
  * still run, but after everything else; a network where Cloudflare answered (cf=1) keeps its order.
  */
 class CloudflareLastTest {

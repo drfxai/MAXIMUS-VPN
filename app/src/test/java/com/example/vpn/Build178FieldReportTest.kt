@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
-/** Build 178 field report (Irancell LTE, 2026-11-26 18:32-19:51 UTC): fixes 1-6. */
+/** Build 178 field report (filtered LTE, 2026-11-26 18:32-19:51 UTC): fixes 1-6. */
 class Build178FieldReportTest {
     @After fun reset() = StopGuard.resetForTest()
 

@@ -139,4 +139,4 @@ None of these has been run on a real phone in Iran for this release. CI covers u
 | Wi-Fi signal updates keep one LAB session | code fix; field check pending (diagnostics report counts sessions) |
 | Subscription origin blocked, tunnel works | unit-tested (signed mirror path), not field-tested |
 | Subscription unavailable, last known servers usable | unit-tested |
-| Samsung SM-F711B, Android 15 regression | NOT TESTED by CI; the user's diagnostic reports are the evidence |
+| Android 15 handset regression | NOT TESTED by CI; field diagnostic reports are the evidence |

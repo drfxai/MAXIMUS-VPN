@@ -48,7 +48,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Build 167 (Irancell cf=0, then an unmeasured non-metered network): Aether carried everything but YouTube, the
+ * Build 167 (cf=0, then an unmeasured non-metered network): Aether carried everything but YouTube, the
  * googlevideo probe failed while YouTube played, Aether waited 180 s + H3 on a network with nothing remembered, and a
  * pinned Radiance session whose bulk check stalled offered no way out.
  */

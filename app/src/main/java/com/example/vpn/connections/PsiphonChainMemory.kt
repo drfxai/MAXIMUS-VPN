@@ -7,7 +7,7 @@ import com.example.vpn.sidecar.PsiphonSidecar
  * Per-network memory of direct Psiphon failing to start, so the next connect there goes straight to Psiphon
  * chained over Lantern (Radiance), [ConfigFreeMethod.PSIPHON_RADIANCE].
  *
- * Build 170 on Irancell (metered, Samsung Android 15): direct Psiphon timed out after 120 s twice per connect
+ * Build 170 on a filtered mobile network (metered): direct Psiphon timed out after 120 s twice per connect
  * (UDP+TCP, then TCP-only) at 20:44 and 21:13 UTC, while the chain over Lantern connected at 21:12 (probe 616 ms,
  * 61 KB/s down). Each failed direct start cost four minutes. For [HOLD_MS] after such a failure on a network an
  * automatic connect to direct Psiphon there starts with the chain instead; an exact (pinned) connect still runs
@@ -58,7 +58,7 @@ object PsiphonChainMemory {
     }
 
     /**
-     * Build 173 (Irancell, 01:40 +0330): Psiphon over Lantern carried verified traffic (probe 630 ms, 53 KB/s down)
+     * Build 173 (01:40): Psiphon over Lantern carried verified traffic (probe 630 ms, 53 KB/s down)
      * minutes after direct Psiphon was silent for 240 s. Once the chain is verified on a network it stays the path
      * tried first there for [HOLD_MS], unless direct Psiphon brings a tunnel up again ([clear]).
      */

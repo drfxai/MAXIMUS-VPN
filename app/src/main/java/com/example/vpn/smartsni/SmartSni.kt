@@ -19,7 +19,7 @@ import javax.net.ssl.SSLSocketFactory
  * Build 181 (Phase 5, A): Smart SNI. Finds, per network, a TLS name (SNI) that the filter lets through to Cloudflare,
  * remembers it, uses it at once on the next connect there, and rotates to the next one when it gets blocked.
  *
- * Irancell (Build 180): TCP 443 to Cloudflare is open, but a ClientHello naming `*.cloudflareclient.com` is dropped
+ * Build 180 on a filtered mobile network: TCP 443 to Cloudflare is open, but a ClientHello naming `*.cloudflareclient.com` is dropped
  * silently (a blocklist SNI filter); other names (`www.speedtest.net`, `x.cloudflare.com`, random names) get a
  * ServerHello. DNS is poisoned, so every probe dials Cloudflare addresses directly and never resolves a name.
  *
@@ -44,7 +44,7 @@ object SmartSni {
     const val MEMORY_MS = 6 * 60 * 60_000L
     const val MAX_REMEMBERED = 12
 
-    /** Names that got a ServerHello on Irancell in Build 180. */
+    /** Names that got a ServerHello on a filtered mobile network in Build 180. */
     val LEARNED = listOf("www.speedtest.net", "x.cloudflare.com")
 
     /**

@@ -294,7 +294,7 @@ class ShirokhorshidSidecar(
             remembered: List<String> = emptyList(),
             chained: Boolean = false,
             /**
-             * Build 178 field report (Irancell): Shir o Khorshid listed 26 regions and brought no tunnel up in 120 s. After
+             * Build 178 field report: Shir o Khorshid listed 26 regions and brought no tunnel up in 120 s. After
              * such a failure on a network the next start runs only the CDN-fronted protocols (the fork's CDN meek and
              * Psiphon's fronted meek), with tactics off as the fork's own CDN mode does. Same engine, so a manual pick may.
              */
@@ -530,7 +530,7 @@ object GeoIpCidrs {
 }
 
 /**
- * Build 179 device test (Irancell): Shir o Khorshid connected a server and then sat in "the tunnel did not become ready"
+ * Build 179 device test: Shir o Khorshid connected a server and then sat in "the tunnel did not become ready"
  * for the whole 120 s, and the CDN-fronted-only form (the fork's CDN meek and Psiphon's fronted meek) only ran on the
  * *next* start. Now the same pick switches to it once, inside its own readiness window, when a server connected and no
  * tunnel followed within [STAGE3_GRACE_MS] (or by [switchAtMs]). Same engine, so a manual pick may; never inside a chain

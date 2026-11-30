@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Build 173 report (Irancell cell:43235, SM-F711B, Android 15), 01:29:59–01:35:15 +0330: Psiphon started with the power
+ * Build 173 report (filtered cellular network, Android 15), 01:29:59–01:35:15: Psiphon started with the power
  * button stayed "up" while every real check failed with SOCKS reply 1, one failure window (three strikes) every ~27 s for
  * more than five minutes; the watchdog only logged "Staying on it" and never recovered.
  */

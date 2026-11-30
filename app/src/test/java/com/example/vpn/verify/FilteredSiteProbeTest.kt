@@ -12,7 +12,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * 2026-11-25 (Irancell): Smart Connect picked Serverless Direct because www.gstatic.com answered, while YouTube and
+ * 2026-11-25: Smart Connect picked Serverless Direct because www.gstatic.com answered, while YouTube and
  * Instagram failed TLS and Telegram timed out. A path must also reach a filtered site before Smart Connect keeps it.
  */
 class FilteredSiteProbeTest {

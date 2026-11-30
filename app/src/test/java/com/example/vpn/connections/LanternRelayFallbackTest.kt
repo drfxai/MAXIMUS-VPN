@@ -26,7 +26,7 @@ import java.net.ServerSocket
 import kotlin.concurrent.thread
 
 /**
- * Build 170 (Irancell, metered, cf_quick = filtered): the user's own Aether run ("Irancell MASQUE HTTP/2: h2-split, h2")
+ * Build 170 (metered, cf_quick = filtered): the user's own Aether run ("Irancell MASQUE HTTP/2: h2-split, h2")
  * spent ~45 s per gateway scan, each "completed without a verified endpoint", the hold was remembered, and the next two
  * runs inside the hold repeated both scans and ended TLS_HANDSHAKE_FAILED, while Lantern, Serverless and Tor carried
  * traffic on the same network.
@@ -211,7 +211,7 @@ class LanternRelayFallbackTest {
     }
 
     /**
-     * Build 174 (Irancell): WARP through Lantern carried verified traffic twice, failed once on a pinned restart, and
+     * Build 174: WARP through Lantern carried verified traffic twice, failed once on a pinned restart, and
      * every later power-button press on Aether was refused for 30 min. The user's own pick tries the hop again once the
      * failure is [LanternRelayMemory.MANUAL_RETRY_AFTER_MS] old; right after the failure it is left out.
      */

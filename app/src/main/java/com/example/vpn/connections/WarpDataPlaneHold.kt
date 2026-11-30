@@ -7,7 +7,7 @@ import com.example.vpn.sidecar.SidecarProcess
  * Aether's gateway scan found no serving MASQUE tunnel while Cloudflare's TLS is filtered here (cf=0,
  * CLOUDFLARE_TLS_PATH_FAILURE).
  *
- * Build 151 on Irancell (cell, metered, cf=0): the OOB API lane passed three times and each run still ended with
+ * Build 151 on a filtered mobile network (cell, metered, cf=0): the OOB API lane passed three times and each run still ended with
  * "Aether gateway scan did not reach a serving tunnel within 19s"; an identical ladder ran again 23 s later on the same
  * network, and the background wireguard-relay started on the metered link two minutes after. For [HOLD_MS] after such
  * a failure, automatic Aether ladders (Smart Connect, the LAB recovery's Irancell WARP attempt, the deferred Aether run)

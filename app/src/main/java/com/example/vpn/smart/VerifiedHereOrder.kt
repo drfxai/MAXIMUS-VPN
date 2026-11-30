@@ -6,7 +6,7 @@ import com.example.vpn.engine.registry.EngineLedger
 /**
  * Smart Connect's order on a network where connections already carried verified traffic.
  *
- * Build 179 device test (Irancell, cf=0): Lantern, Psiphon over Lantern, Shir o Khorshid over Lantern and Aether over
+ * Build 179 device test (cf=0): Lantern, Psiphon over Lantern, Shir o Khorshid over Lantern and Aether over
  * Lantern carried traffic, yet Smart Connect led with Aether (55 s) and then the recovery pool in its default order.
  * What the engine ledger's per-path history ([EngineLedger.pathResults], 24 h) says verified here now goes first:
  * - every recovery candidate whose path verified here gets a stronger planner nudge ([NUDGE]) and goes first in its

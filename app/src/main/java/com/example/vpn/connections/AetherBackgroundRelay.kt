@@ -54,7 +54,7 @@ object AetherBackgroundRelay {
     /**
      * After connect the main tunnel must pass at least one real traffic check of the failover watchdog (not only the
      * connect-time request), and then [GRACE_AFTER_REAL_CHECK_MS] more, before a second engine starts beside it.
-     * Build 150: the relay started 6 s after connect on Irancell while the connected server was already failing its
+     * Build 150: the relay started 6 s after connect on a filtered mobile network while the connected server was already failing its
      * checks, and spent the metered link on a registration that had failed twice there minutes before.
      */
     const val GRACE_AFTER_REAL_CHECK_MS = 20_000L

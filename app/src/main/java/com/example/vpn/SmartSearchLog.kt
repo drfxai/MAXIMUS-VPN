@@ -3,7 +3,7 @@ package com.example.vpn
 /**
  * What a connect reports about the network assessment and Smart Connect's plan.
  *
- * Build 177 device test: every manual pick (one engine, no search) logged "Network: Irancell … open (metered)", five
+ * Build 177 device test: every manual pick (one engine, no search) logged "Network: <carrier> … open (metered)", five
  * "<transport> not tried directly: Your pick: only this connection runs" lines, and twice "Assessment: filtering looks
  * heavy", while the reading flipped between open and heavy from one connect to the next. The assessment only steers
  * Smart Connect's search, so only Smart Connect reports it ([reports]), and the same reading on the same network is

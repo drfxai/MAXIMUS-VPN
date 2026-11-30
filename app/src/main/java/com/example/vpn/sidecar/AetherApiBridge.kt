@@ -16,7 +16,7 @@ object AetherApiBridge {
     /**
      * Fixed, non-sensitive reason: both WARP account hosts failed TLS through Direct OOB and this carrier has
      * no saved identity, so the native engine would only wait out its whole window on the same blocked
-     * registration (seen on Irancell: TLS_HANDSHAKE_FAILED, then a 180 s "gateway scan" timeout). A carrier
+     * registration (seen on a filtered mobile network: TLS_HANDSHAKE_FAILED, then a 180 s "gateway scan" timeout). A carrier
      * with a saved identity still starts: Aether reuses it when the account refresh cannot be reached.
      */
     const val UNREACHABLE_WITHOUT_IDENTITY =
