@@ -1,5 +1,4 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -157,11 +156,37 @@ val prepareWixResources by tasks.registering {
     dir.resolve("overrides.wxi").writeText(src.resolve("overrides.wxi.template").readText().replace("@BRAND_DIR@", src.absolutePath))
   }
 }
-tasks.withType<AbstractJPackageTask>().configureEach {
-  if (targetFormat == TargetFormat.Msi) {
-    dependsOn(prepareWixResources)
-    // jpackage keeps the last --resource-dir; Compose's own one is empty on Windows.
-    freeArgs.addAll(wixResources.map { listOf("--resource-dir", it.asFile.absolutePath) })
+// Compose's packageMsi puts its own (empty) --resource-dir after any extra arguments, and jpackage keeps the last one,
+// so the branded MSI is made by running jpackage on the app image directly, with the same options plus ours.
+val brandedMsiDir = layout.buildDirectory.dir("compose/binaries/main/msi")
+val packageBrandedMsi by tasks.registering(Exec::class) {
+  group = "compose desktop"
+  description = "Builds the MSI from the createDistributable app image with the Maximus WiX resources (Windows only)."
+  dependsOn("createDistributable", prepareWixResources)
+  // Compose registers unzipWix (WiX 3.11 into build/wix311) late, on Windows only.
+  dependsOn(tasks.matching { it.name == "unzipWix" })
+  val appImage = layout.buildDirectory.dir("compose/binaries/main/app/MAXIMUS VPN")
+  val wixBin = layout.buildDirectory.dir("wix311")
+  val version = msiVersion
+  inputs.dir(appImage)
+  inputs.dir(wixResources)
+  outputs.dir(brandedMsiDir)
+  val exe = if (System.getProperty("os.name").startsWith("Windows")) "jpackage.exe" else "jpackage"
+  executable = File(System.getProperty("java.home"), "bin/$exe").absolutePath
+  doFirst {
+    brandedMsiDir.get().asFile.apply { deleteRecursively(); mkdirs() }
+    val wix = wixBin.get().asFile
+    if (wix.isDirectory) environment("PATH", wix.absolutePath + File.pathSeparator + System.getenv("PATH"))
+    args(
+      "--type", "msi", "--app-image", appImage.get().asFile.absolutePath, "--dest", brandedMsiDir.get().asFile.absolutePath,
+      "--name", "MAXIMUS VPN", "--app-version", version, "--vendor", "DrFXAi",
+      "--description", "MAXIMUS VPN for Windows (alpha)", "--copyright", "AGPL-3.0",
+      "--license-file", project.file("../LICENSE").absolutePath, "--icon", project.file("packaging/maximus.ico").absolutePath,
+      "--resource-dir", wixResources.get().asFile.absolutePath,
+      "--win-dir-chooser", "--win-menu", "--win-menu-group", "MAXIMUS VPN", "--win-shortcut",
+      // Stable so a later MSI upgrades this one in place (same as compose.desktop below).
+      "--win-upgrade-uuid", "6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41", "--verbose",
+    )
   }
 }
 

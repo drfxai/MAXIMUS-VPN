@@ -13,9 +13,9 @@ Everything here is made from the Android app's own artwork, so the two apps look
 
 Two installers install the same app image (use one of them):
 
-- **MSI** (`packageMsi`): jpackage + WiX 3. `wix/main.wxs` is jpackage's own template with one marked block added
+- **MSI** (`packageBrandedMsi`): jpackage + WiX 3. `wix/main.wxs` is jpackage's own template with one marked block added
   (brand bitmaps, "Launch MAXIMUS VPN" on the last page); `wix/overrides.wxi.template` adds the About/Help/Update
-  links. `desktop/build.gradle.kts` passes them with `--resource-dir`. Upgrade code
+  links. `desktop/build.gradle.kts` (task `packageBrandedMsi`) runs jpackage on the app image with them as `--resource-dir`. Upgrade code
   `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41` is fixed so a newer MSI upgrades in place; the MSI version encodes the
   pre-release (1.1.0-alpha2 is 1.1.2).
 - **Setup** (`inno/maximus.iss`, Inno Setup 6.7): forced dark style with the brand background, English and Persian

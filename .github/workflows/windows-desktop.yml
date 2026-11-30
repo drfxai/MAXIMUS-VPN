@@ -192,7 +192,8 @@ jobs:
           Write-Output "adapter: $($adapter.InterfaceDescription)"
       - name: Package MSI and app image
         shell: pwsh
-        run: ./gradlew.bat --no-daemon -p desktop packageMsi createDistributable; if ($LASTEXITCODE) { exit 1 }
+        # packageBrandedMsi: jpackage on the app image with the Maximus WiX resources (desktop/build.gradle.kts).
+        run: ./gradlew.bat --no-daemon -p desktop createDistributable packageBrandedMsi; if ($LASTEXITCODE) { exit 1 }
       - name: MSI carries the Maximus branding (bitmaps, icon, launch box, ARP links)
         shell: pwsh
         run: |
