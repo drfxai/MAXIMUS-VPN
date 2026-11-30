@@ -1,0 +1,27 @@
+# Windows packaging and brand assets
+
+Everything here is made from the Android app's own artwork, so the two apps look the same:
+
+| File | Made by | From |
+| --- | --- | --- |
+| `maximus.ico` (16-256 px) | `scripts/windows/make-brand.py` | `app/src/main/res/drawable/ic_maximus_logo.jpg` (launcher artwork; the helmet alone below 64 px) |
+| `wix/dialog.bmp` (493x312), `wix/banner.bmp` (493x58) | same | launcher artwork + `drawable-nodpi/img_maximus_emblem.webp` |
+| `inno/back-*.png`, `inno/wizard-*.png`, `inno/small-*.png` | same | same |
+| `../src/main/resources/brand/*.png` | same | launcher artwork (window, taskbar, tray) |
+| `../src/main/resources/fonts/MaximusUI-*.ttf` | `scripts/windows/build-ui-fonts.py` | Inter (`app/src/main/res/font`) + Noto Sans Arabic |
+| `../src/main/kotlin/.../ui/icons/MaterialIcons.kt` | `scripts/windows/icons.py` | Material icons the Android app uses |
+
+Two installers install the same app image (use one of them):
+
+- **MSI** (`packageMsi`): jpackage + WiX 3. `wix/main.wxs` is jpackage's own template with one marked block added
+  (brand bitmaps, "Launch MAXIMUS VPN" on the last page); `wix/overrides.wxi.template` adds the About/Help/Update
+  links. `desktop/build.gradle.kts` passes them with `--resource-dir`. Upgrade code
+  `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41` is fixed so a newer MSI upgrades in place; the MSI version encodes the
+  pre-release (1.1.0-alpha2 is 1.1.2).
+- **Setup** (`inno/maximus.iss`, Inno Setup 6.7): forced dark style with the brand background, English and Persian
+  (right-to-left), license page, install folder, desktop shortcut option, "Launch MAXIMUS VPN" at the end, and an
+  uninstaller that also removes the helper's sign-in task. AppId `{3B6C2F4E-8A1D-4C57-9E2B-6D0F4A7C1E93}` is fixed.
+
+CI (`.github/workflows/windows-desktop.yml`) checks the MSI's tables for the bitmaps, icon, launch box and upgrade
+code, builds setup.exe, renders the UI previews (`./gradlew -p desktop renderPreviews`) and, best effort, screenshots
+the installers and the app on the runner's desktop (artifacts `desktop-ui-previews`, `windows-screenshots`).

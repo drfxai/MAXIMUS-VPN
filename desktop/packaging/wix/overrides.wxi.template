@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MAXIMUS VPN: jpackage overrides (desktop/build.gradle.kts fills @BRAND_DIR@). -->
+<Include>
+  <?define MaximusBrandDir = "@BRAND_DIR@" ?>
+  <?define JpAboutURL = "https://github.com/drfxai/MAXIMUS-VPN" ?>
+  <?define JpHelpURL = "https://github.com/drfxai/MAXIMUS-VPN/issues" ?>
+  <?define JpUpdateURL = "https://github.com/drfxai/MAXIMUS-VPN/releases" ?>
+</Include>

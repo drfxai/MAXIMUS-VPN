@@ -1,6 +1,6 @@
 name: Windows desktop (alpha)
 # MAXIMUS VPN for Windows 11 x64: shared core tests, engines cross-built for windows/amd64, the Compose Desktop app,
-# and the unsigned MSI + portable ZIP + SHA256SUMS as workflow artifacts. It never creates a release or a tag; the
+# and the unsigned MSI + branded Setup (setup.exe) + portable ZIP + SHA256SUMS as workflow artifacts, with UI previews. It never creates a release or a tag; the
 # Android release workflow (release.yml) is separate and unchanged. Only a manual run with `release_tag` set attaches
 # the MSI, the portable ZIP and SHA256SUMS-windows.txt to that EXISTING V*.*.* release (publish job).
 on:
@@ -18,6 +18,13 @@ on:
       - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
       - 'app/src/main/java/com/example/vpn/connections/CloudflareRanges.kt'
       - 'app/src/main/java/com/example/vpn/connections/PsiphonFallbackLadder.kt'
+      - 'app/src/main/java/com/example/ui/theme/**'
+      - 'app/src/main/java/com/example/ui/home/EarthGlobe.kt'
+      - 'app/src/main/java/com/example/ui/home/EarthPlaces.kt'
+      - 'app/src/main/assets/earth_land.bin'
+      - 'app/src/main/res/drawable/ic_maximus_logo.jpg'
+      - 'app/src/main/res/values/strings.xml'
+      - 'app/src/main/res/values-fa/strings.xml'
       - '.github/workflows/windows-desktop.yml'
   pull_request:
     paths:
@@ -32,11 +39,18 @@ on:
       - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
       - 'app/src/main/java/com/example/vpn/connections/CloudflareRanges.kt'
       - 'app/src/main/java/com/example/vpn/connections/PsiphonFallbackLadder.kt'
+      - 'app/src/main/java/com/example/ui/theme/**'
+      - 'app/src/main/java/com/example/ui/home/EarthGlobe.kt'
+      - 'app/src/main/java/com/example/ui/home/EarthPlaces.kt'
+      - 'app/src/main/assets/earth_land.bin'
+      - 'app/src/main/res/drawable/ic_maximus_logo.jpg'
+      - 'app/src/main/res/values/strings.xml'
+      - 'app/src/main/res/values-fa/strings.xml'
       - '.github/workflows/windows-desktop.yml'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing release tag (V*.*.*) to attach the Windows MSI/ZIP to; empty = build only'
+        description: 'Existing release tag (V*.*.*) to attach the Windows MSI/setup.exe/ZIP to; empty = build only'
         type: string
         required: false
         default: ''
@@ -139,6 +153,14 @@ jobs:
       - name: Unit tests (core and desktop) on Windows
         shell: pwsh
         run: ./gradlew.bat --no-daemon -p core test; if ($LASTEXITCODE) { exit 1 }; ./gradlew.bat --no-daemon -p desktop test; if ($LASTEXITCODE) { exit 1 }
+      - name: Render the desktop UI to PNG (every screen, Persian and English)
+        shell: pwsh
+        run: ./gradlew.bat --no-daemon -p desktop renderPreviews; if ($LASTEXITCODE) { exit 1 }; Get-ChildItem desktop/build/previews
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-ui-previews
+          path: desktop/build/previews/
+          if-no-files-found: error
       - name: Engines start on Windows
         shell: pwsh
         run: |
@@ -171,6 +193,58 @@ jobs:
       - name: Package MSI and app image
         shell: pwsh
         run: ./gradlew.bat --no-daemon -p desktop packageMsi createDistributable; if ($LASTEXITCODE) { exit 1 }
+      - name: MSI carries the Maximus branding (bitmaps, icon, launch box, ARP links)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem -Recurse desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1).FullName
+          $wi = New-Object -ComObject WindowsInstaller.Installer
+          $db = $wi.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $wi, @($msi, 0))
+          function Q($sql) {
+            $v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($sql))
+            $v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null) | Out-Null
+            $out = @()
+            while ($r = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)) { $out += $r.GetType().InvokeMember('StringData', 'GetProperty', $null, $r, 1) }
+            $out
+          }
+          $bin = Q "SELECT Name FROM Binary"; "Binary: $($bin -join ', ')"
+          $props = @{}
+          foreach ($p in 'WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT','ARPPRODUCTICON','Manufacturer','ProductName','UpgradeCode') {
+            $props[$p] = Q "SELECT Value FROM Property WHERE Property='$p'"; "$p = $($props[$p])"
+          }
+          $icons = Q "SELECT Name FROM Icon"; "Icon: $($icons -join ', ')"
+          $ca = Q "SELECT Action FROM CustomAction WHERE Action='MaximusLaunchApp'"; "CustomAction: $ca"
+          if (-not ($bin -contains 'WixUI_Bmp_Banner') -or -not ($bin -contains 'WixUI_Bmp_Dialog')) { throw 'WixUI bitmaps missing' }
+          if ($props['WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT'] -ne 'Launch MAXIMUS VPN') { throw 'launch checkbox missing' }
+          if (-not $props['ARPPRODUCTICON']) { throw 'ARP icon missing' }
+          if ($props['UpgradeCode'] -ne '{6F3A8F0E-4D2B-4B7E-9D61-2A5C3E9B7A41}') { throw "upgrade code changed: $($props['UpgradeCode'])" }
+          if (-not $ca) { throw 'launch custom action missing' }
+          # The banner/dialog bitmaps must be ours, not WiX's defaults: compare sizes with the committed files.
+          $exp = (Get-Item desktop/packaging/wix/dialog.bmp).Length
+          $v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Data FROM Binary WHERE Name='WixUI_Bmp_Dialog'"))
+          $v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null) | Out-Null
+          $r = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)
+          $got = $r.GetType().InvokeMember('DataSize', 'GetProperty', $null, $r, 1)
+          "dialog bitmap: $got bytes (committed $exp)"
+          if ($got -ne $exp) { throw 'the MSI dialog bitmap is not the Maximus one' }
+      - name: Branded Setup (Inno Setup 6.7, Persian and English)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install innosetup --version 6.7.1 -y --no-progress --allow-downgrade
+          if ($LASTEXITCODE) { exit 1 }
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          $v = (Get-Content desktop/version.txt -Raw).Trim()
+          # Same numeric version as the MSI (desktop/build.gradle.kts): X.Y.Z-alphaN -> X.Y.(100Z+N), -betaN -> +50+N, final -> +99.
+          if ($v -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)(\d+))?$') { throw "bad version $v" }
+          $b = [int]$Matches[3] * 100 + $(if ($Matches[4] -eq 'alpha') { [int]$Matches[5] } elseif ($Matches[4] -eq 'beta') { 50 + [int]$Matches[5] } else { 99 })
+          $n = "$($Matches[1]).$($Matches[2]).$b"
+          "numeric version: $n"
+          $app = (Get-ChildItem -Directory desktop/build/compose/binaries/main/app | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force build/windows-setup | Out-Null
+          & $iscc /Qp "/DAppVersion=$v" "/DNumericVersion=$n" "/DAppImageDir=$app" "/DOutDir=$((Resolve-Path build/windows-setup).Path)" desktop/packaging/inno/maximus.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem build/windows-setup
       - name: Portable ZIP, MSI and SHA256SUMS
         id: dist
         shell: pwsh
@@ -181,9 +255,10 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $msi = Get-ChildItem -Recurse desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
           Copy-Item $msi.FullName "$out/MAXIMUS-VPN-$v-windows-x64.msi"
+          Copy-Item "build/windows-setup/MAXIMUS-VPN-$v-windows-x64-setup.exe" "$out/MAXIMUS-VPN-$v-windows-x64-setup.exe"
           $app = Get-ChildItem -Directory desktop/build/compose/binaries/main/app | Select-Object -First 1
           Compress-Archive -Path $app.FullName -DestinationPath "$out/MAXIMUS-VPN-$v-windows-x64-portable.zip"
-          "This alpha is NOT code-signed (no signing certificate yet); Windows SmartScreen may warn." | Set-Content "$out/UNSIGNED.txt"
+          "This alpha is NOT code-signed (no signing certificate yet); Windows SmartScreen may warn. setup.exe and the MSI install the same app; use one of them." | Set-Content "$out/UNSIGNED.txt"
           Push-Location $out
           Get-ChildItem -File | Where-Object Name -ne 'SHA256SUMS' | ForEach-Object {
             '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $_.Name).Hash.ToLower(), $_.Name
@@ -197,6 +272,49 @@ jobs:
           name: MAXIMUS-VPN-${{ env.VERSION }}-windows-x64
           path: build/windows-dist/
           if-no-files-found: error
+      - name: Screenshots of Setup, the MSI and the app on the runner desktop
+        # Best effort: needs the runner's interactive desktop; the build does not depend on it.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $shots = New-Item -ItemType Directory -Force build/windows-screenshots
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save((Join-Path $shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+          }
+          function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k) }
+          $setup = (Get-ChildItem build/windows-dist/*-setup.exe).FullName
+          foreach ($lang in 'en', 'fa') {
+            $p = Start-Process $setup -ArgumentList "/LANG=$lang" -PassThru
+            Start-Sleep 8; Shot "setup-$lang-1-welcome"
+            Keys '{ENTER}'; Start-Sleep 3; Shot "setup-$lang-2-license"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Get-Process | Where-Object { $_.ProcessName -like 'MAXIMUS-VPN*setup*' -or $_.ProcessName -like 'is-*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+          }
+          $msi = (Get-ChildItem build/windows-dist/*.msi).FullName
+          $m = Start-Process msiexec.exe -ArgumentList "/i `"$msi`"" -PassThru
+          Start-Sleep 10; Shot 'msi-1-welcome'
+          Keys '{ENTER}'; Start-Sleep 3; Shot 'msi-2-license'
+          Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+          $exe = (Get-ChildItem -Recurse desktop/build/compose/binaries/main/app -Filter 'MAXIMUS VPN.exe' | Select-Object -First 1).FullName
+          $a = Start-Process $exe -PassThru
+          Start-Sleep 20; Shot 'app-home'
+          Stop-Process -Id $a.Id -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $shots
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-screenshots
+          path: build/windows-screenshots/
+          if-no-files-found: ignore
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -207,7 +325,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    name: Attach MSI/ZIP to an existing release
+    name: Attach MSI/setup.exe/ZIP to an existing release
     needs: desktop
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
     runs-on: ubuntu-latest
@@ -242,13 +360,14 @@ jobs:
           test -n "$V"
           cd dist
           msi="MAXIMUS-VPN-$V-windows-x64.msi"
+          setup="MAXIMUS-VPN-$V-windows-x64-setup.exe"
           zip="MAXIMUS-VPN-$V-windows-x64-portable.zip"
-          test -s "$msi" && test -s "$zip" && test -s SHA256SUMS
+          test -s "$msi" && test -s "$setup" && test -s "$zip" && test -s SHA256SUMS
           # Android's SHA256SUMS on the release stays untouched: the Windows sums go in their own file,
-          # listing only the two files uploaded here.
-          tr -d '\r' < SHA256SUMS | grep -E "  ($msi|$zip)\$" > SHA256SUMS-windows.txt
-          test "$(wc -l < SHA256SUMS-windows.txt)" -eq 2
+          # listing only the three files uploaded here.
+          tr -d '\r' < SHA256SUMS | grep -E "  ($msi|$setup|$zip)\$" > SHA256SUMS-windows.txt
+          test "$(wc -l < SHA256SUMS-windows.txt)" -eq 3
           sha256sum --check SHA256SUMS-windows.txt
           cat SHA256SUMS-windows.txt
-          gh release upload "$TAG" "$msi" "$zip" SHA256SUMS-windows.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$msi" "$setup" "$zip" SHA256SUMS-windows.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'

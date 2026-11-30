@@ -87,3 +87,46 @@ class DesktopTest {
         dir.deleteRecursively()
     }
 }
+
+class DesktopUiTest {
+    @Test fun androidStringsAreSharedInBothLanguages() {
+        val s = com.drfxai.maximus.desktop.ui.AndroidStrings
+        assertEquals("Not connected", s.UI_NOT_CONNECTED.en)
+        assertTrue(s.UI_NOT_CONNECTED.fa.any { it in '\u0600'..'\u06FF' })
+        // Android's \u0020 escapes and %1$s placeholders survive the generator.
+        assertTrue(s.UI_TAP_TO_STOP.en.startsWith("  ·"))
+        assertTrue(s.UI_TAP_THE_BUTTON_TO_STOP.fa.contains("%1\$s"))
+    }
+
+    @Test fun smartButtonFollowsTheTunnel() {
+        val ui = com.drfxai.maximus.desktop.ui.SmartButtonState::class
+        fun st(state: TunnelState) = com.drfxai.maximus.core.ipc.HelperStatus(state)
+        assertEquals("OFF", com.drfxai.maximus.desktop.ui.smartButtonState(null, "smart").name)
+        assertEquals("CONNECTING", com.drfxai.maximus.desktop.ui.smartButtonState(st(TunnelState.CONNECTING), "smart").name)
+        assertEquals("ON", com.drfxai.maximus.desktop.ui.smartButtonState(st(TunnelState.CONNECTED), "smart").name)
+        assertEquals("MANUAL", com.drfxai.maximus.desktop.ui.smartButtonState(st(TunnelState.CONNECTED), "lantern").name)
+        assertEquals("OFF", com.drfxai.maximus.desktop.ui.smartButtonState(st(TunnelState.FAILED), "smart").name)
+        assertTrue(ui.simpleName == "SmartButtonState")
+    }
+
+    @Test fun globeModeAndWording() {
+        assertEquals(com.example.ui.home.EarthMode.ON, com.drfxai.maximus.desktop.ui.earthMode(TunnelState.CONNECTED))
+        assertEquals(com.example.ui.home.EarthMode.CONNECTING, com.drfxai.maximus.desktop.ui.earthMode(TunnelState.CONNECTING))
+        assertEquals(com.example.ui.home.EarthMode.OFF, com.drfxai.maximus.desktop.ui.earthMode(TunnelState.KILL_SWITCH))
+        assertEquals("Click the button to connect", com.drfxai.maximus.desktop.ui.clickify("Tap the button to connect"))
+        assertEquals("\u2066203.0.113.1\u2069", com.drfxai.maximus.desktop.ui.ltr("203.0.113.1"))
+    }
+
+    @Test fun brandAssetsAndFontsAreBundled() {
+        val cl = DesktopUiTest::class.java.classLoader
+        for (p in listOf("brand/app-icon.png", "brand/tray-icon.png", "android/earth_land.bin", "android/ic_maximus_logo.jpg",
+            "fonts/MaximusUI-Regular.ttf", "fonts/MaximusUI-Medium.ttf", "fonts/MaximusUI-SemiBold.ttf", "fonts/MaximusUI-Bold.ttf", "fonts/OFL.txt")) {
+            assertTrue(p, (cl.getResourceAsStream(p)?.use { it.readBytes().size } ?: 0) > 0)
+        }
+        // The globe's land lattice decodes to thousands of points, as on Android.
+        assertTrue(com.drfxai.maximus.desktop.ui.Res.land.size > 3000)
+        val ico = File("packaging/maximus.ico").readBytes()
+        assertEquals(0, ico[0].toInt()); assertEquals(1, ico[2].toInt())
+        assertTrue("icon sizes", (ico[4].toInt() and 0xFF) >= 8)
+    }
+}
