@@ -17,7 +17,7 @@ data class ImportResult(val nodes: List<ParsedNode>, val errors: List<String>) {
  *  - one or many share links (one per line, or separated by spaces),
  *  - a base64 (standard or URL-safe, padded or not) list of share links, as most subscriptions serve,
  *  - a sing-box JSON config (its "outbounds" and "endpoints") or a single sing-box outbound object or an array of them.
- * Clash/Mihomo YAML is recognised and refused with a clear reason (not in the Windows alpha).
+ * Clash/Mihomo YAML is recognised and refused with a clear reason (not in the Windows x64 app yet).
  */
 object SubscriptionDecoder {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }

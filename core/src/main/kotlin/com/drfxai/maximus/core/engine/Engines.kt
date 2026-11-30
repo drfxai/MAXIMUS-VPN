@@ -5,7 +5,7 @@ import com.example.vpn.connections.PsiphonFallbackLadder
 import kotlinx.serialization.Serializable
 
 /**
- * The connections of the Windows alpha. The built-ins are the ones verified best on a filtered mobile network in the V1.0.4/V1.0.5
+ * The connections of the Windows x64 app. The built-ins are the ones verified best on a filtered mobile network in the V1.0.4/V1.0.5
  * device tests (Lantern/Radiance, Psiphon over Lantern); direct Psiphon is kept as the last built-in.
  */
 @Serializable
@@ -79,9 +79,9 @@ object EngineBudgets {
  *  - Smart Connect tries what carried verified traffic on this network last, then nodes that passed their last test
  *    (fastest first, when the user lets Smart Connect use nodes), then the built-ins Lantern → Psiphon over Lantern →
  *    Psiphon, then the untested nodes.
- *  - Under cf=0 (Cloudflare unreachable directly, as on Irancell), nodes that need Cloudflare directly go last.
+ *  - Under cf=0 (Cloudflare unreachable directly, as on some filtered networks), nodes that need Cloudflare directly go last.
  *  - After direct Psiphon fails, Psiphon over Lantern follows once ([PsiphonFallbackLadder]); Shir o Khorshid is not
- *    in the Windows alpha.
+ *    in the Windows x64 app.
  */
 object SmartConnectPlanner {
     val BUILT_IN_ORDER = listOf(EngineId.LANTERN, EngineId.PSIPHON_OVER_LANTERN, EngineId.PSIPHON)

@@ -1,46 +1,48 @@
 package com.drfxai.maximus.desktop
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Tray
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import com.drfxai.maximus.desktop.helper.HelperMain
 import com.drfxai.maximus.desktop.ui.MaximusApp
-
-/** A plain round mark for the tray (no icon assets in the alpha). */
-private object TrayMark : Painter() {
-    override val intrinsicSize = Size(32f, 32f)
-    override fun DrawScope.onDraw() {
-        drawCircle(Color(0xFF4FD1C5), radius = size.minDimension / 2, center = Offset(size.width / 2, size.height / 2))
-    }
-}
+import com.drfxai.maximus.desktop.ui.Res
+import com.drfxai.maximus.desktop.ui.S
+import java.awt.Dimension
 
 fun main(args: Array<String>) {
     if ("--helper" in args) {
         HelperMain.run(args)
         return
     }
+    // Smooth animation on Windows: Direct3D rendering with vsync (the Compose default, stated so it is not lost).
+    System.setProperty("skiko.vsync.enabled", "true")
     val controller = AppController()
+    // The Android launcher artwork (scripts/windows/make-brand.py): title bar, taskbar and tray.
+    val windowIcon = Res.appIcon?.let(::BitmapPainter)
+    val trayIcon = Res.trayIcon?.let(::BitmapPainter) ?: windowIcon
     application {
         var visible by remember { mutableStateOf("--minimized" !in args) }
-        Tray(icon = TrayMark, tooltip = "MAXIMUS VPN", onAction = { visible = true }, menu = {
-            Item("MAXIMUS VPN", onClick = { visible = true })
-            Item("Exit", onClick = ::exitApplication)
+        // The app's name in the chosen language: «ماکسیموس VPN» in Persian, MAXIMUS VPN in English.
+        val lang by controller.lang.collectAsState()
+        val appName = S.APP_NAME.t(lang)
+        if (trayIcon != null) Tray(icon = trayIcon, tooltip = appName, onAction = { visible = true }, menu = {
+            Item(appName, onClick = { visible = true })
+            Item(if (lang == "fa") "خروج" else "Exit", onClick = ::exitApplication)
         })
         // Closing the window keeps the app in the tray; the tunnel stays up in the helper until Disconnect.
-        Window(onCloseRequest = { visible = false }, visible = visible, title = "MAXIMUS VPN",
-            state = rememberWindowState(size = DpSize(980.dp, 680.dp))) {
+        Window(onCloseRequest = { visible = false }, visible = visible, title = appName, icon = windowIcon,
+            state = rememberWindowState(size = DpSize(1120.dp, 760.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))) {
+            remember { window.minimumSize = Dimension(880, 600) }
             MaximusApp(controller)
         }
     }

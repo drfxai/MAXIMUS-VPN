@@ -1,4 +1,4 @@
-// MAXIMUS VPN for Windows 11 x64 (alpha). A standalone Gradle build, kept out of the Android build
+// MAXIMUS VPN for Windows 11 x64 (x64). A standalone Gradle build, kept out of the Android build
 // (root settings.gradle.kts) so the Android app, its CI and its release workflow are unaffected.
 //   ./gradlew -p desktop test packageMsi createDistributable
 pluginManagement {

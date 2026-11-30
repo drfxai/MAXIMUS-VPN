@@ -865,7 +865,7 @@ and are distributed under the GNU General Public License v3.0 (full text in the 
 - The lists are compiled upstream from v2fly domain-list-community, MaxMind/IP2Location data and the
   maintainers' own Iranian domain and IP lists; see the upstream README for each source's terms.
 
-## Windows desktop app (alpha, `desktop/`)
+## Windows desktop app (Windows x64, `desktop/`)
 
 The Windows 11 x64 build (MSI and portable ZIP, produced by `.github/workflows/windows-desktop.yml`) bundles these
 separate programs next to the app; each runs as its own process and is reached only over a local port or, for
@@ -890,3 +890,14 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   full license text ships next to the DLL as `wintun-LICENSE.txt`.
 - The desktop UI uses Compose Multiplatform (JetBrains, Apache License 2.0), kotlinx.serialization and
   kotlinx.coroutines (Apache License 2.0) and JNA (Apache License 2.0 / LGPL-2.1).
+- **UI font "Maximus UI"** (`desktop/src/main/resources/fonts/`): the Android app's Inter (above) merged with
+  **Noto Sans Arabic v2.013** (Copyright 2022 The Noto Project Authors, https://github.com/notofonts/arabic), both SIL
+  Open Font License 1.1 without Reserved Font Names, by `scripts/windows/build-ui-fonts.py`; the license ships as
+  `fonts/OFL.txt`.
+- **Material icons** (`desktop/.../ui/icons/MaterialIcons.kt`): the path data of the ~40 Material icons the Android app
+  uses, from `org.jetbrains.compose.material:material-icons-{core,extended}-desktop` 1.7.3 sources (Apache License 2.0,
+  The Android Open Source Project).
+- **Installers**: the MSI is built by jpackage with WiX Toolset 3 (`desktop/packaging/wix/main.wxs` is jpackage's
+  template, GPL-2.0 with the Classpath Exception, plus the Maximus bitmaps and launch box); the Setup (`setup.exe`) is
+  built with Inno Setup 6.7 (Inno Setup License) and its unofficial Farsi translation (`desktop/packaging/inno/Farsi.isl`,
+  from jrsoftware/issrc tag `is-6_7_1`).

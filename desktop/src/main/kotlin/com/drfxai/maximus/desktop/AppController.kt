@@ -102,6 +102,9 @@ class AppController {
         } finally { busy.value = false }
     }
 
+    /** The Smart connect button: switch the selection to Smart Connect and connect. */
+    fun connectSmart() { updateSettings { it.copy(selection = "smart") }; connect() }
+
     fun disconnect() = scope.launch { runCatching { helper.call(IpcOp.DISCONNECT, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message } }
     fun verify() = scope.launch { runCatching { helper.call(IpcOp.VERIFY, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message } }
     fun refreshLogs() = scope.launch { logs.value = runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrElse { listOf("helper is not running: ${it.message}") } }
