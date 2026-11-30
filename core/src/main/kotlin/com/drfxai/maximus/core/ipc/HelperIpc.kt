@@ -40,6 +40,11 @@ data class ConnectRequest(
     val killSwitch: Boolean = false,
     /** The candidate key that carried verified traffic last time (Smart Connect tries it first). */
     val verifiedHere: String? = null,
+    /**
+     * Test mode (the installed app's --selftest): start and verify the engine through its local proxy, but do not
+     * bring up the system tunnel. Never set by the UI.
+     */
+    val engineCheckOnly: Boolean = false,
 )
 
 @Serializable

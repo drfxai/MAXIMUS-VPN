@@ -10,6 +10,7 @@ import com.drfxai.maximus.core.singbox.SingBoxConfig
 import com.drfxai.maximus.core.singbox.Upstream
 import com.drfxai.maximus.core.verify.ExitInfo
 import com.drfxai.maximus.core.verify.TrafficVerifier
+import com.drfxai.maximus.desktop.helper.HelperLog
 import com.drfxai.maximus.desktop.helper.HelperMain
 import com.drfxai.maximus.desktop.helper.LogBook
 import com.drfxai.maximus.desktop.helper.Ports
@@ -37,14 +38,40 @@ class HelperClient(private val controlDir: File = AppPaths.controlDir) {
         port()?.let { p -> runCatching { return IpcClient(p, token).call(op, connect) } }
         if (!start) throw IOException("helper is not running")
         File(controlDir, HelperMain.PORT_FILE).delete()
-        if (!Elevation.startHelper(controlDir)) throw IOException("the helper could not be started with administrator rights")
+        HelperLog.clearError(controlDir)
+        if (!Elevation.startHelper(controlDir)) throw HelperStartException(HelperStartException.Reason.REFUSED, null, logPath())
         val deadline = System.currentTimeMillis() + 60_000
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(500)
+            // The helper stopped at start-up and said why: show that, not a timeout.
+            HelperLog.readError(controlDir)?.let { throw HelperStartException(HelperStartException.Reason.CRASHED, it, logPath()) }
             val p = port() ?: continue
             runCatching { return IpcClient(p, token).call(op, connect) }
         }
-        throw IOException("the helper did not answer")
+        throw HelperStartException(HelperStartException.Reason.NO_ANSWER, HelperLog.readError(controlDir), logPath())
+    }
+
+    private fun logPath(): String = runCatching { HelperLog.file.absolutePath }.getOrDefault("%ProgramData%\\MAXIMUS VPN\\logs\\helper.log")
+}
+
+/** The helper could not be started or stopped at start-up; [detail] is its own error note, [logPath] its log. */
+class HelperStartException(val reason: Reason, val detail: String?, val logPath: String) :
+    IOException(HelperStartException.text(reason, detail, logPath, "en")) {
+    enum class Reason { REFUSED, CRASHED, NO_ANSWER }
+
+    companion object {
+        /** The message for the UI's notice bar, in [lang] (fa/en). Pure, tested. */
+        fun text(reason: Reason, detail: String?, logPath: String, lang: String): String {
+            val fa = lang == "fa"
+            val head = when (reason) {
+                Reason.REFUSED -> if (fa) "سرویس دارای دسترسی مدیر اجرا نشد (اجازهٔ UAC داده نشد یا ویندوز آن را رد کرد)." else "The administrator helper was not started (UAC was declined or Windows refused it)."
+                Reason.CRASHED -> if (fa) "سرویس دارای دسترسی مدیر هنگام شروع متوقف شد." else "The administrator helper stopped while starting."
+                Reason.NO_ANSWER -> if (fa) "سرویس دارای دسترسی مدیر در ۶۰ ثانیه پاسخ نداد." else "The administrator helper did not answer within 60 seconds."
+            }
+            val reasonLine = detail?.lineSequence()?.firstOrNull { it.isNotBlank() && !it.startsWith("log:") }?.take(240)
+            val log = if (fa) "گزارش: $logPath" else "Log: $logPath"
+            return listOfNotNull(head, reasonLine, log).joinToString("\n")
+        }
     }
 }
 

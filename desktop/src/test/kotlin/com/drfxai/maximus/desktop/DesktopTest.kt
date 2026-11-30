@@ -45,7 +45,9 @@ class DesktopTest {
         val script = cmd.last()
         assertTrue(script.startsWith("Start-Process -FilePath 'C:\\Program Files\\MAXIMUS VPN\\MAXIMUS VPN.exe'"))
         assertTrue(script.contains("-Verb RunAs"))
-        assertTrue(script.contains("o''neil"))
+        // The control directory is passed base64url-encoded (ASCII), never as a raw path.
+        assertFalse(script.contains("o''neil"))
+        assertTrue(script.contains(com.drfxai.maximus.desktop.helper.HelperArgs.CONTROL_DIR_B64))
         assertTrue(script.contains("--exit-when-idle"))
         val task = Elevation.installTaskCommand("C:\\Program Files\\MAXIMUS VPN\\MAXIMUS VPN.exe", dir)
         assertEquals(listOf("schtasks.exe", "/Create", "/F", "/TN", Elevation.TASK_NAME, "/SC", "ONLOGON", "/RL", "HIGHEST", "/TR"), task.dropLast(1))
