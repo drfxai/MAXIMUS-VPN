@@ -1,0 +1,62 @@
+# MAXIMUS VPN for Windows 11 x64 (alpha)
+
+Version: `desktop/version.txt` (currently `1.1.0-alpha1`). Unsigned: there is no code-signing certificate yet, so
+Windows SmartScreen may warn on the MSI and the portable app.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `core/` | Shared, Android-independent Kotlin/JVM core (standalone Gradle build): share-link parser, subscription decoder, sing-box JSON import, sing-box config generation (TUN and test proxy), Psiphon config, Smart Connect planner, cf=N probe, traffic verification, failure reasons, helper IPC, encrypted node store. It also compiles four pure files of the Android app from their single copy in `app/` (`SecretRedactor`, `ManualEnginePick`, `CloudflareRanges`, `PsiphonFallbackLadder`) and runs their Android unit tests, so the rules are shared without a fork. The Android build does not depend on `core/` yet. |
+| `desktop/` | Compose Multiplatform Desktop app (standalone Gradle build, `includeBuild("../core")`). Screens: Home, Connection (engine picker), Personal configs, Logs, Settings. No Servers, Panels or AI agent sections. |
+| `scripts/windows/` | `build-engines.sh` (everything below into `desktop/resources/windows`), `fetch-singbox.sh`, `fetch-wintun.sh`. |
+| `scripts/radiance/build-windows.sh` | Radiance for windows/amd64. |
+| `scripts/engines/common.sh` | `ENGINE_TARGET=windows-amd64` builds `<name>.exe` with `GOOS=windows GOARCH=amd64 CGO_ENABLED=0`; Android builds (ABI) are unchanged. |
+
+Build locally: `bash scripts/windows/build-engines.sh` (Linux + Go), then `./gradlew -p desktop packageMsi` on Windows.
+Tests: `./gradlew -p core test` and `./gradlew -p desktop test` (any OS).
+
+## How a connection runs
+
+1. The UI (normal user) writes a random 256-bit token to `%LOCALAPPDATA%\MAXIMUS VPN\control\control.token`.
+2. On Connect, if the helper is not running, the UI starts `MAXIMUS VPN.exe --helper` elevated (one UAC prompt;
+   or, optionally, a logon scheduled task with highest privileges — installed MSI only). The helper binds
+   `127.0.0.1` on a random port, writes it to `control\helper.port`, and answers only requests carrying the token
+   (constant-time compare; one JSON object per line).
+3. The helper probes direct Cloudflare reachability (cf=N), plans the attempts (Smart Connect: last verified here →
+   tested personal configs if allowed → Lantern → Psiphon over Lantern → Psiphon → untested configs; configs that need
+   Cloudflare directly go last under cf=0; a manual pick is exact and never switches; direct Psiphon failing hands
+   over to Psiphon over Lantern once).
+4. For an engine: start the sidecar (Radiance with an authenticated loopback SOCKS; Psiphon with the bundled public
+   settings, chained through Radiance for Psiphon over Lantern), wait for its ready line, and verify real traffic
+   (an HTTPS fetch of Cloudflare's trace through its SOCKS). Then start `sing-box.exe` with a TUN inbound on wintun
+   (`auto_route`, `strict_route`), DNS over HTTPS to 1.1.1.1 through the tunnel with `hijack-dns`, QUIC refused so
+   browsers use TCP, the engines' own traffic sent direct by process name, and verify again through the system
+   route. Exit IP and country come from the trace.
+5. A personal config goes straight to sing-box as the tunnel's outbound (WireGuard as a sing-box endpoint).
+6. Kill switch (Settings, off by default): when a sidecar or sing-box exits while connected, the helper replaces the
+   tunnel with a sing-box "reject everything except LAN" tunnel until the user disconnects.
+
+## Personal configs (nodes)
+
+- Add by pasting into the box (or *Import file…*): share links `vless://`, `vmess://` (v2rayN base64 JSON and URL
+  form), `trojan://`, `ss://` (SIP002, plain 2022 keys, legacy base64), `hysteria2://`/`hy2://` (obfs salamander,
+  port hopping), `tuic://`, `wireguard://`/`wg://`; a sing-box JSON config or outbound(s); a base64 or plain list; or a
+  subscription URL (`http(s)://`, refreshed from the Subscriptions list; nodes keep their test results across
+  refreshes when unchanged).
+- Things sing-box cannot carry are refused with a reason (xhttp/kcp transports, TCP HTTP header obfuscation, VLESS
+  encryption other than none, chained `detour` outbounds, legacy WireGuard outbounds, Clash YAML for now).
+- Test / Test all: sing-box runs as a local authenticated proxy (no admin) and the trace fetch gives latency and exit.
+- Edit: name and the raw sing-box outbound JSON (validated). Delete. Connect.
+- Stored in `%LOCALAPPDATA%\MAXIMUS VPN\nodes.dat`, encrypted with Windows DPAPI (current user).
+- The Android app already has its own personal-config (servers/import/subscription) screens; this PR does not change
+  them.
+
+## Not in the alpha / known limits
+
+- No real Windows device test yet; CI proves build, unit tests, `sing-box check` of generated configs on Linux and
+  Windows, engine executables starting, and the wintun adapter coming up on a Windows runner.
+- Psiphon's local SOCKS port has no authentication (as on Android); any local process could use it while connected.
+- The portable ZIP runs the engines from a user-writable folder; the logon helper task is therefore allowed only for
+  the installed MSI under Program Files.
+- QR image import, Clash YAML, Shir o Khorshid, Aether/WARP and other Android engines are not in phase 1.

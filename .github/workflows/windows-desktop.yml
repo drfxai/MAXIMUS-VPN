@@ -1,0 +1,181 @@
+name: Windows desktop (alpha)
+# MAXIMUS VPN for Windows 11 x64: shared core tests, engines cross-built for windows/amd64, the Compose Desktop app,
+# and the unsigned MSI + portable ZIP + SHA256SUMS as workflow artifacts. Never publishes a release; the Android
+# release workflow (release.yml) is separate and unchanged.
+on:
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'scripts/windows/**'
+      - 'scripts/radiance/**'
+      - 'scripts/engines/common.sh'
+      - 'scripts/engines/psiphon.sh'
+      - 'app/src/main/assets/psiphon/public-config.json'
+      - 'app/src/main/java/com/example/core/SecretRedactor.kt'
+      - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
+      - 'app/src/main/java/com/example/vpn/connections/CloudflareRanges.kt'
+      - 'app/src/main/java/com/example/vpn/connections/PsiphonFallbackLadder.kt'
+      - '.github/workflows/windows-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Shared core tests + sing-box check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Unit tests (links, subscriptions, sing-box configs, engine selection, IPC, verification)
+        run: bash gradlew --no-daemon -p core test
+      - name: Real sing-box accepts every generated config
+        run: |
+          set -euo pipefail
+          v=1.14.5
+          curl --fail --location --retry 3 -o sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-linux-amd64.tar.gz"
+          echo "ca57e405be6b7dc79a0efa91823a0cc4d81138cbe4a9aacbfd749c65e6fca3b2  sb.tgz" | sha256sum --check
+          tar xzf sb.tgz
+          n=0
+          for f in core/build/singbox-fixtures/*.json; do "./sing-box-$v-linux-amd64/sing-box" check -c "$f"; n=$((n+1)); done
+          test "$n" -ge 9
+          echo "$n configs accepted"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-test-reports
+          path: |
+            core/build/reports/tests/**
+            core/build/singbox-fixtures/**
+          if-no-files-found: ignore
+
+  engines:
+    name: Engines for windows/amd64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Build Lantern/Radiance and Psiphon, fetch pinned sing-box and wintun
+        env:
+          OUT: build/windows-engines
+          RADIANCE_SOURCE_OFFER: build/windows-source
+        run: bash scripts/windows/build-engines.sh
+      - name: Check the programs are Windows x64 executables
+        run: |
+          set -euo pipefail
+          cd build/windows-engines
+          for f in radiance.exe psiphon.exe sing-box.exe; do
+            file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*x86-64'
+          done
+          for f in wintun.dll libcronet.dll; do
+            file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*(DLL).*x86-64'
+          done
+          test -s psiphon/public-config.json
+          sha256sum radiance.exe psiphon.exe sing-box.exe libcronet.dll wintun.dll
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-engines
+          path: build/windows-engines/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-engines-source
+          path: build/windows-source/
+          if-no-files-found: warn
+
+  desktop:
+    name: Desktop app, MSI and portable ZIP
+    needs: engines
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-engines
+          path: desktop/resources/windows
+      - name: Unit tests (core and desktop) on Windows
+        shell: pwsh
+        run: ./gradlew.bat --no-daemon -p core test; if ($LASTEXITCODE) { exit 1 }; ./gradlew.bat --no-daemon -p desktop test; if ($LASTEXITCODE) { exit 1 }
+      - name: Engines start on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $e = 'desktop/resources/windows'
+          & "$e/radiance.exe" --version; if ($LASTEXITCODE) { exit 1 }
+          & "$e/sing-box.exe" version; if ($LASTEXITCODE) { exit 1 }
+          $n = 0
+          Get-ChildItem core/build/singbox-fixtures/*.json | ForEach-Object { & "$e/sing-box.exe" check -c $_.FullName; if ($LASTEXITCODE) { exit 1 }; $n++ }
+          if ($n -lt 9) { exit 1 }
+          Write-Output "$n configs accepted by sing-box.exe"
+      - name: wintun adapter comes up (no routes changed)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $e = (Resolve-Path 'desktop/resources/windows').Path
+          # The tunnel config with auto_route/strict_route off: proves wintun.dll loads and the adapter is created
+          # (the runner is elevated) without taking over the runner's own network.
+          $cfg = Get-Content core/build/singbox-fixtures/tun-socks.json -Raw | ConvertFrom-Json
+          $cfg.inbounds[0].auto_route = $false
+          $cfg.inbounds[0].strict_route = $false
+          $cfg | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/tun-smoke.json"
+          $p = Start-Process -FilePath "$e/sing-box.exe" -ArgumentList @('run','-c',"$env:RUNNER_TEMP/tun-smoke.json",'-D',"$env:RUNNER_TEMP",'--disable-color') -PassThru -NoNewWindow -RedirectStandardError "$env:RUNNER_TEMP/tun.log"
+          Start-Sleep -Seconds 8
+          $adapter = Get-NetAdapter -Name 'MAXIMUS' -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content "$env:RUNNER_TEMP/tun.log"
+          if (-not $adapter) { Write-Error 'wintun adapter MAXIMUS was not created' }
+          Write-Output "adapter: $($adapter.InterfaceDescription)"
+      - name: Package MSI and app image
+        shell: pwsh
+        run: ./gradlew.bat --no-daemon -p desktop packageMsi createDistributable; if ($LASTEXITCODE) { exit 1 }
+      - name: Portable ZIP, MSI and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = (Get-Content desktop/version.txt -Raw).Trim()
+          $out = 'build/windows-dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $msi = Get-ChildItem -Recurse desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
+          Copy-Item $msi.FullName "$out/MAXIMUS-VPN-$v-windows-x64.msi"
+          $app = Get-ChildItem -Directory desktop/build/compose/binaries/main/app | Select-Object -First 1
+          Compress-Archive -Path $app.FullName -DestinationPath "$out/MAXIMUS-VPN-$v-windows-x64-portable.zip"
+          "This alpha is NOT code-signed (no signing certificate yet); Windows SmartScreen may warn." | Set-Content "$out/UNSIGNED.txt"
+          Push-Location $out
+          Get-ChildItem -File | Where-Object Name -ne 'SHA256SUMS' | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $_.Name).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii SHA256SUMS
+          Get-Content SHA256SUMS
+          Pop-Location
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MAXIMUS-VPN-${{ env.VERSION }}-windows-x64
+          path: build/windows-dist/
+          if-no-files-found: error
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-test-reports
+          path: |
+            core/build/reports/tests/**
+            desktop/build/reports/tests/**
+          if-no-files-found: ignore

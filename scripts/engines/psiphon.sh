@@ -18,6 +18,8 @@ trap 'rm -rf "$SRC"' EXIT
 
 # ConsoleClient only wires a DNS provider in its standalone TUN mode. MAXIMUS owns
 # the Android TUN and supplies DNS from the underlying link to the SOCKS worker.
+# The Windows desktop build (ENGINE_TARGET=windows-amd64) uses Windows' own resolver and skips this patch.
+if [ "${ENGINE_TARGET:-}" != windows-amd64 ]; then
 python3 - "$SRC/ConsoleClient/main.go" <<'PYTHON'
 import pathlib
 import sys
@@ -42,6 +44,7 @@ source = source.replace(anchor, """\tif config.DNSServerGetter == nil {
 """ + anchor)
 path.write_text(source.replace('\t"io/ioutil"\n', '\t"io/ioutil"\n\t"net"\n', 1))
 PYTHON
+fi
 
 # go.mod points github.com/pion/dtls/v2 at ./replace/dtls, a nested module that the published
 # module zip does not contain. That patched copy only matters with the

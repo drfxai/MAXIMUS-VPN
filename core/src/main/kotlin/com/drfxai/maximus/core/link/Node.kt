@@ -1,0 +1,70 @@
+package com.drfxai.maximus.core.link
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/** The proxy protocols a personal config (node) can use. */
+@Serializable
+enum class NodeProtocol(val label: String) {
+    VLESS("VLESS"), VMESS("VMess"), TROJAN("Trojan"), SHADOWSOCKS("Shadowsocks"), HYSTERIA2("Hysteria2"),
+    TUIC("TUIC"), WIREGUARD("WireGuard"), SINGBOX("sing-box JSON")
+}
+
+/** Where a node came from. */
+@Serializable
+enum class NodeSource { LINK, JSON, SUBSCRIPTION }
+
+/**
+ * One parsed personal config, ready for sing-box: [outbound] is a sing-box outbound object (or, when [endpoint] is
+ * true, a sing-box endpoint object such as WireGuard), without its tag; the config builder sets the tag.
+ */
+data class ParsedNode(
+    val name: String,
+    val protocol: NodeProtocol,
+    val server: String,
+    val port: Int,
+    val outbound: JsonObject,
+    val endpoint: Boolean = false,
+    /** Uses a transport that is usually fronted by a CDN (WebSocket, gRPC, HTTPUpgrade with TLS). */
+    val cdnTransport: Boolean = false,
+)
+
+/** A stored personal config. [outbound] is the sing-box JSON of [ParsedNode.outbound] as text. */
+@Serializable
+data class Node(
+    val id: String,
+    val name: String,
+    val protocol: NodeProtocol,
+    val server: String,
+    val port: Int,
+    val outbound: String,
+    val endpoint: Boolean = false,
+    val cdnTransport: Boolean = false,
+    val source: NodeSource = NodeSource.LINK,
+    val subscriptionId: String? = null,
+    /** The share link it was imported from, kept so it can be exported again; null for JSON imports. */
+    val link: String? = null,
+    val lastTestAt: Long? = null,
+    val lastLatencyMs: Long? = null,
+    val lastTestOk: Boolean? = null,
+    val lastError: String? = null,
+)
+
+/** A subscription URL whose nodes are refreshed together. */
+@Serializable
+data class Subscription(
+    val id: String,
+    val name: String,
+    val url: String,
+    val lastUpdatedAt: Long? = null,
+    val lastError: String? = null,
+)
+
+/** The outcome of parsing one link or one JSON object. */
+sealed class ParseResult {
+    data class Ok(val node: ParsedNode) : ParseResult()
+    /** [reason] never contains credentials from the input. */
+    data class Error(val reason: String) : ParseResult()
+}
+
+class LinkParseException(message: String) : IllegalArgumentException(message)

@@ -1,0 +1,166 @@
+package com.drfxai.maximus.core.ipc
+
+import com.drfxai.maximus.core.engine.Candidate
+import com.drfxai.maximus.core.engine.CloudflareState
+import com.drfxai.maximus.core.failure.Failure
+import com.drfxai.maximus.core.verify.ExitInfo
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.IOException
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The UI ↔ privileged helper protocol: one JSON object per line over a loopback TCP connection. Every request
+ * carries the token the UI wrote to its own per-user control directory; the helper compares it in constant time and
+ * answers nothing else to a request without it. The helper binds 127.0.0.1 only.
+ */
+@Serializable
+enum class IpcOp { PING, STATUS, CONNECT, DISCONNECT, VERIFY, LOGS, INSTALL_TASK, REMOVE_TASK, SHUTDOWN }
+
+@Serializable
+data class ConnectRequest(
+    val smart: Boolean,
+    /** The manual pick; null for Smart Connect. */
+    val pick: Candidate? = null,
+    /** Personal configs Smart Connect may use (or the picked one), with their sing-box outbound JSON. */
+    val nodes: List<NodeSpec> = emptyList(),
+    val includeNodesInSmart: Boolean = false,
+    val killSwitch: Boolean = false,
+    /** The candidate key that carried verified traffic last time (Smart Connect tries it first). */
+    val verifiedHere: String? = null,
+)
+
+@Serializable
+data class NodeSpec(
+    val id: String,
+    val name: String,
+    val outbound: String,
+    val endpoint: Boolean,
+    val cdnTransport: Boolean = false,
+    val lastTestOk: Boolean? = null,
+    val lastLatencyMs: Long? = null,
+)
+
+@Serializable
+enum class TunnelState { IDLE, CONNECTING, CONNECTED, KILL_SWITCH, FAILED, DISCONNECTING }
+
+@Serializable
+data class Attempt(val candidate: String, val label: String, val ok: Boolean, val seconds: Long, val failure: Failure? = null)
+
+@Serializable
+data class HelperStatus(
+    val state: TunnelState = TunnelState.IDLE,
+    val current: String? = null,
+    val currentLabel: String? = null,
+    val exit: ExitInfo? = null,
+    val failure: Failure? = null,
+    val attempts: List<Attempt> = emptyList(),
+    val cloudflare: CloudflareState? = null,
+    val connectedSinceMs: Long? = null,
+    val helperVersion: String = "",
+    val message: String = "",
+)
+
+@Serializable
+data class IpcRequest(val token: String, val op: IpcOp, val connect: ConnectRequest? = null)
+
+@Serializable
+data class IpcResponse(val ok: Boolean, val error: String? = null, val status: HelperStatus? = null, val logs: List<String>? = null)
+
+object IpcCodec {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+    const val MAX_LINE = 1 shl 20
+
+    fun newToken(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    fun tokenMatches(expected: String, given: String): Boolean =
+        MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), given.toByteArray(Charsets.UTF_8))
+
+    fun readLine(reader: BufferedReader): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = reader.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) return sb.toString()
+            sb.append(c.toChar())
+            if (sb.length > MAX_LINE) throw IOException("IPC line too long")
+        }
+    }
+}
+
+class IpcServer(
+    private val token: String,
+    private val handler: (IpcRequest) -> IpcResponse,
+    port: Int = 0,
+) : AutoCloseable {
+    init { require(token.length >= 32) { "token too short" } }
+    private val server = ServerSocket().apply { reuseAddress = false; bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 16) }
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "ipc").apply { isDaemon = true } }
+    private val running = AtomicBoolean(true)
+    val port: Int get() = server.localPort
+
+    fun start(): IpcServer {
+        Thread({
+            while (running.get()) {
+                val s = try { server.accept() } catch (e: SocketException) { break }
+                pool.execute { serve(s) }
+            }
+        }, "ipc-accept").apply { isDaemon = true }.start()
+        return this
+    }
+
+    private fun serve(socket: Socket): Unit = socket.use { s ->
+        s.soTimeout = 30_000
+        if (!s.inetAddress.isLoopbackAddress) return@use
+        val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
+        while (true) {
+            val line = try { IpcCodec.readLine(reader) } catch (e: IOException) { null } ?: return@use
+            val response = try {
+                val req = IpcCodec.json.decodeFromString(IpcRequest.serializer(), line)
+                if (!IpcCodec.tokenMatches(token, req.token)) {
+                    writer.write(IpcCodec.json.encodeToString(IpcResponse.serializer(), IpcResponse(false, "unauthorized")) + "\n"); writer.flush()
+                    return@use
+                }
+                handler(req)
+            } catch (e: Exception) {
+                IpcResponse(false, "bad request")
+            }
+            writer.write(IpcCodec.json.encodeToString(IpcResponse.serializer(), response) + "\n")
+            writer.flush()
+        }
+    }
+
+    override fun close() {
+        running.set(false)
+        runCatching { server.close() }
+        pool.shutdownNow()
+    }
+}
+
+class IpcClient(private val port: Int, private val token: String, private val timeoutMs: Int = 10_000) {
+    fun call(op: IpcOp, connect: ConnectRequest? = null): IpcResponse {
+        Socket().use { s ->
+            s.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeoutMs)
+            s.soTimeout = timeoutMs
+            val writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
+            writer.write(IpcCodec.json.encodeToString(IpcRequest.serializer(), IpcRequest(token, op, connect)) + "\n")
+            writer.flush()
+            val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+            val line = IpcCodec.readLine(reader) ?: throw IOException("helper closed the connection")
+            return IpcCodec.json.decodeFromString(IpcResponse.serializer(), line)
+        }
+    }
+}
