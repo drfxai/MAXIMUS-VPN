@@ -49,7 +49,7 @@ object HelperMain {
         require(!token.isNullOrEmpty() && token.length >= 32) { "no control token in $controlDir" }
         val log = LogBook(fileSink = HelperLog.file)
         val runDir = File(controlDir.parentFile, "run").apply { mkdirs() }
-        val manager = ConnectionManager(EngineFiles(AppPaths.engineDir), runDir, log)
+        val manager = ConnectionManager(EngineFiles(AppPaths.engineDir), runDir, log, firewall = GatewayFirewall())
         val lastRequest = AtomicLong(System.currentTimeMillis())
         val stop = CountDownLatch(1)
         log.add("helper", "helper started; engines in ${AppPaths.engineDir}; missing: ${EngineFiles(AppPaths.engineDir).missing()}")

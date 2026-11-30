@@ -77,7 +77,16 @@ object Socks5 {
 object MiniHttps {
     const val MAX_BODY = 64 * 1024
 
-    fun get(raw: Socket?, host: String, path: String, timeoutMs: Int, port: Int = 443): String {
+    fun get(raw: Socket?, host: String, path: String, timeoutMs: Int, port: Int = 443): String =
+        request(raw, host, host, path, timeoutMs, port, MAX_BODY)
+
+    /**
+     * GET [path] over TLS to [sniHost] (certificate checked for it) with HTTP Host [hostHeader] — the same name for a
+     * normal request, a different one for a fronted request (LML's Google route: SNI www.google.com, Host
+     * t-me.translate.goog). Reads at most [maxBody] bytes; 2xx only.
+     */
+    fun request(raw: Socket?, sniHost: String, hostHeader: String, path: String, timeoutMs: Int, port: Int = 443, maxBody: Int = MAX_BODY): String {
+        val host = sniHost
         val tls: SSLSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory).let { f ->
             if (raw != null) f.createSocket(raw, host, port, true) as SSLSocket
             else (f.createSocket() as SSLSocket).also { it.connect(InetSocketAddress(host, port), timeoutMs) }
@@ -89,18 +98,41 @@ object MiniHttps {
                 endpointIdentificationAlgorithm = "HTTPS"
             }
             s.startHandshake()
-            val req = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: MAXIMUS-VPN-desktop\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+            val req = "GET $path HTTP/1.1\r\nHost: $hostHeader\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) MAXIMUS-VPN-desktop\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
             s.outputStream.write(req.toByteArray()); s.outputStream.flush()
             val inp = BufferedInputStream(s.inputStream)
             val all = ByteArrayOutputStream()
             val buf = ByteArray(8192)
-            while (true) { val r = inp.read(buf); if (r < 0) break; all.write(buf, 0, r); if (all.size() > MAX_BODY) break }
+            while (true) { val r = inp.read(buf); if (r < 0) break; all.write(buf, 0, r); if (all.size() > maxBody) break }
             val text = all.toString(Charsets.UTF_8)
             val status = text.substringBefore("\r\n")
             if (!status.matches(Regex("^HTTP/1\\.[01] 2\\d\\d.*"))) throw IOException("HTTP: ${status.take(60)}")
             val headers = text.substringBefore("\r\n\r\n").lowercase()
             val body = text.substringAfter("\r\n\r\n", "")
             return if (headers.contains("transfer-encoding: chunked")) dechunk(body) else body
+        }
+    }
+
+    /** Downloads [path] and counts the body bytes (for throughput); returns bytes read, stops at [maxBytes]. */
+    fun download(raw: Socket?, host: String, path: String, timeoutMs: Int, maxBytes: Long, port: Int = 443): Long {
+        val tls: SSLSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory).let { f ->
+            if (raw != null) f.createSocket(raw, host, port, true) as SSLSocket
+            else (f.createSocket() as SSLSocket).also { it.connect(InetSocketAddress(host, port), timeoutMs) }
+        }
+        tls.use { s ->
+            s.soTimeout = timeoutMs
+            s.sslParameters = s.sslParameters.apply { serverNames = listOf(SNIHostName(host)); endpointIdentificationAlgorithm = "HTTPS" }
+            s.startHandshake()
+            s.outputStream.write("GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: MAXIMUS-VPN-desktop\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n".toByteArray())
+            s.outputStream.flush()
+            val inp = BufferedInputStream(s.inputStream)
+            // Skip the header block.
+            var state = 0
+            while (state < 4) { val b = inp.read(); if (b < 0) throw IOException("closed in headers"); state = when { b == '\r'.code && (state == 0 || state == 2) -> state + 1; b == '\n'.code && (state == 1 || state == 3) -> state + 1; else -> 0 } }
+            var total = 0L
+            val buf = ByteArray(32 * 1024)
+            while (total < maxBytes) { val r = inp.read(buf); if (r < 0) break; total += r }
+            return total
         }
     }
 

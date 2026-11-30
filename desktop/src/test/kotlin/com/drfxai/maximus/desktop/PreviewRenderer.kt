@@ -29,6 +29,7 @@ fun main(args: Array<String>) {
     // A throwaway data directory, so previews never touch a real profile.
     System.setProperty("user.home", Files.createTempDirectory("maximus-preview").toFile().absolutePath)
     val c = AppController()
+    c.updateSettings { it.copy(wizardDone = true, checkUpdates = false) }
     val nodes = listOf(
         Node("n1", "Frankfurt · Reality", NodeProtocol.VLESS, "de1.example.com", 443, "{}", source = NodeSource.LINK, lastTestOk = true, lastLatencyMs = 84),
         Node("n2", "Amsterdam · Hysteria2", NodeProtocol.HYSTERIA2, "nl2.example.com", 8443, "{}", subscriptionId = "s1", lastTestOk = true, lastLatencyMs = 132),
@@ -47,11 +48,24 @@ fun main(args: Array<String>) {
     val failed = HelperStatus(TunnelState.FAILED, "psiphon", "Psiphon", failure = Failure(FailureCode.PSIPHON_NO_TUNNEL, "no tunnel in 95 s"),
         attempts = listOf(Attempt("psiphon", "Psiphon", false, 95, Failure(FailureCode.PSIPHON_NO_TUNNEL))))
     c.logs.value = listOf(
-        "MAXIMUS VPN desktop ${BuildInfo.VERSION}, Windows 11 amd64, Java 21",
-        "helper: started (elevated)", "cloudflare probe: cf=0/6", "smart: trying Lantern / Radiance (60 s)",
-        "lantern: no route (LANTERN_NO_ROUTE)", "smart: trying Psiphon over Lantern (120 s)",
-        "psiphon: tunnel established via lantern", "verify: HTTPS trace ok, exit DE (FRA), 86 ms", "tun: MAXIMUS adapter up, routes set",
+        "10:02:11 [helper] helper started; engines ready", "10:02:11 [helper] Cloudflare reachability cf=0/6", "10:02:12 [helper] trying Lantern / Radiance",
+        "10:02:13 [radiance] started", "10:03:10 [helper] Lantern / Radiance failed after 58s: LANTERN_NO_ROUTE", "10:03:10 [helper] trying Psiphon over Lantern",
+        "10:03:22 [psiphon] {\"noticeType\":\"Tunnels\",\"data\":{\"count\":1}}", "10:03:24 [sing-box] sing-box started (1.2s)",
+        "10:03:27 [helper] real-path check passed (YouTube and gstatic generate_204)", "10:03:27 [helper] connected via Psiphon over Lantern in 21s, exit DE",
     )
+    val connectedStats = HelperStatus(TunnelState.CONNECTED, "psiphon-over-lantern", "Psiphon over Lantern",
+        ExitInfo("203.0.113.42", "DE", "FRA", 86, "socks"), null, attempts, CloudflareState(0, 6), now - 754_000L, BuildInfo.VERSION,
+        uploadBytes = 18_400_000, downloadBytes = 412_000_000, gatewayAddress = "192.0.2.10:10808")
+    val proxyMode = connectedStats.copy(mode = com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY, localProxyPort = 10809, gatewayAddress = null)
+    c.publicIp.value = com.drfxai.maximus.core.net.PublicIp("203.0.113.42", "DE", "Germany", "Frankfurt", "AS64500", "Example Hosting")
+    c.finderResults.value = listOf(
+        com.drfxai.maximus.core.finder.ConfigFinder.Result("k1", "DE · VLESS Reality", "vless://x@a.example.com:443", "tg:example_channel", true, 142, "DE"),
+        com.drfxai.maximus.core.finder.ConfigFinder.Result("k2", "NL · Trojan WS", "trojan://x@b.example.com:443", "tg:example_channel", true, 96, "NL"),
+        com.drfxai.maximus.core.finder.ConfigFinder.Result("k3", "FI · VMess", "vmess://x", "https://sub.example.com/list", true, 310, "FI"),
+        com.drfxai.maximus.core.finder.ConfigFinder.Result("k4", "US · SS", "ss://x@c.example.com:8388", "tg:example_channel", true, 640, "US"),
+        com.drfxai.maximus.core.finder.ConfigFinder.Result("k5", "broken", "vless://x@d.example.com:443", "tg:example_channel", false, error = "timeout"),
+    ).associateBy { it.key }
+    c.cleanIps.value = listOf(com.drfxai.maximus.core.net.CleanIpFinder.Probe("104.16.12.7", true, 38), com.drfxai.maximus.core.net.CleanIpFinder.Probe("172.64.33.81", true, 44))
 
     data class Shot(val name: String, val lang: String, val screen: Screen, val status: HelperStatus?, val selection: String = "smart",
                     val w: Int = 1120, val h: Int = 760)
@@ -71,10 +85,33 @@ fun main(args: Array<String>) {
         Shot("logs-en", "en", Screen.LOGS, connected),
         Shot("settings-fa", "fa", Screen.SETTINGS, HelperStatus()),
         Shot("settings-en", "en", Screen.SETTINGS, HelperStatus()),
+        // V1.1 features
+        Shot("v11-home-connected-stats-fa", "fa", Screen.HOME, connectedStats, selection = "psiphon-over-lantern"),
+        Shot("v11-home-connected-stats-en", "en", Screen.HOME, connectedStats, selection = "psiphon-over-lantern"),
+        Shot("v11-home-system-proxy-en", "en", Screen.HOME, proxyMode, selection = "chain-psiphon-node:n1"),
+        Shot("v11-connection-chains-fa", "fa", Screen.ENGINES, HelperStatus(), selection = "chain-node-psiphon:n1", h = 1500),
+        Shot("v11-connection-chains-en", "en", Screen.ENGINES, HelperStatus(), selection = "shirokhorshid", h = 1500),
+        Shot("v11-config-finder-fa", "fa", Screen.FINDER, HelperStatus(), h = 1150),
+        Shot("v11-config-finder-en", "en", Screen.FINDER, HelperStatus(), h = 1150),
+        Shot("v11-routing-fa", "fa", Screen.ROUTING, HelperStatus(), h = 1000),
+        Shot("v11-routing-en", "en", Screen.ROUTING, HelperStatus(), h = 1000),
+        Shot("v11-settings-fa", "fa", Screen.SETTINGS, HelperStatus(), h = 1800),
+        Shot("v11-settings-en", "en", Screen.SETTINGS, HelperStatus(), h = 1800),
+        Shot("v11-logs-grouped-en", "en", Screen.LOGS, connectedStats),
+        Shot("v11-wizard-fa", "fa", Screen.HOME, HelperStatus()),
+        Shot("v11-wizard-en", "en", Screen.HOME, HelperStatus()),
     )
     val density = 1.25f
-    for (s in shots) {
-        c.updateSettings { it.copy(language = s.lang, selection = s.selection) }
+    // PREVIEW_ONLY=<prefix> renders a subset (local runs).
+    val only = System.getenv("PREVIEW_ONLY")
+    for (s in shots.filter { only == null || it.name.startsWith(only) }) {
+        c.updateSettings { it.copy(language = s.lang, selection = s.selection, wizardDone = !s.name.contains("wizard"),
+            gatewayEnabled = s.name.contains("settings"), cdnEdgeIps = if (s.name.contains("settings")) "104.16.12.7 172.64.33.81" else "",
+            routing = if (s.name.contains("routing")) com.drfxai.maximus.core.routing.RoutingSettings(rules = listOf(
+                com.drfxai.maximus.core.routing.RouteRule("ads.example.com", com.drfxai.maximus.core.routing.RouteAction.BLOCK),
+                com.drfxai.maximus.core.routing.RouteRule("bank.example", com.drfxai.maximus.core.routing.RouteAction.DIRECT),
+                com.drfxai.maximus.core.routing.RouteRule("keyword:video", com.drfxai.maximus.core.routing.RouteAction.PROXY)), appBypass = listOf("game.exe")) else it.routing) }
+        c.wizard.value = if (s.name.contains("wizard")) com.drfxai.maximus.core.net.NetworkWizard.advise(com.drfxai.maximus.core.net.NetworkWizard.Facts(0, 6, false, false, true, true)) else null
         c.status.value = s.status
         c.message.value = null
         val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen) }

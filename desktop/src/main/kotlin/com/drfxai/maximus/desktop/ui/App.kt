@@ -54,11 +54,13 @@ import com.drfxai.maximus.desktop.ui.icons.Outlined
 import com.drfxai.maximus.desktop.ui.icons.Rounded
 import com.example.ui.theme.AppTheme
 
-/** The five sections, with the Android app's own icons (filled when selected, outlined otherwise). */
+/** The sections (no Servers, Panels or AI agent), with the Android app's own icons (filled when selected, outlined otherwise). */
 enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: ImageVector) {
     HOME(S.NAV_HOME, Filled.Shield, Outlined.Shield),
     ENGINES(S.NAV_ENGINES, Filled.Hub, Outlined.Hub),
     NODES(S.NAV_NODES, Filled.Dns, Outlined.Dns),
+    FINDER(S.NAV_FINDER, Filled.Public, Filled.Public),
+    ROUTING(S.NAV_ROUTING, Filled.Tune, Filled.Tune),
     LOGS(S.NAV_LOGS, Filled.Analytics, Outlined.Analytics),
     SETTINGS(S.NAV_SETTINGS, Filled.Settings, Outlined.Settings),
 }
@@ -74,6 +76,7 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME) {
                 Box(Modifier.fillMaxHeight().width(1.dp).background(AppTheme.colors.borderSubtle))
                 Column(Modifier.fillMaxSize()) {
                     MessageBar(c, lang)
+                    WizardDialog(c, lang)
                     // Android's NavHost default: a 700 ms cross-fade between destinations.
                     AnimatedContent(screen, transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(700)) }, label = "screen") { s ->
                         Box(Modifier.fillMaxSize()) {
@@ -81,6 +84,8 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME) {
                                 Screen.HOME -> HomeScreen(c, lang) { screen = Screen.ENGINES }
                                 Screen.ENGINES -> ConnectionScreen(c, lang)
                                 Screen.NODES -> NodesScreen(c, lang)
+                                Screen.FINDER -> FinderScreen(c, lang)
+                                Screen.ROUTING -> RoutingScreen(c, lang)
                                 Screen.LOGS -> LogsScreen(c, lang)
                                 Screen.SETTINGS -> SettingsScreen(c, lang)
                             }
@@ -195,7 +200,8 @@ fun selectionLabel(sel: String, nodes: List<Node>, lang: String): String = when 
         EngineId.LANTERN -> S.LANTERN.t(lang)
         EngineId.PSIPHON_OVER_LANTERN -> S.PSIPHON_OVER_LANTERN.t(lang)
         EngineId.PSIPHON -> S.PSIPHON.t(lang)
-        else -> sel
+        EngineId.SHIROKHORSHID -> S.SHIROKHORSHID.t(lang)
+        else -> chainLabel(sel, nodes, lang) ?: sel
     }
 }
 
@@ -203,4 +209,12 @@ fun nodeTestText(n: Node, lang: String): String = when (n.lastTestOk) {
     null -> S.UNTESTED.t(lang)
     true -> "${n.lastLatencyMs} ms"
     false -> S.TEST_FAILED.t(lang)
+}
+
+/** "chain-psiphon-node:<id>" -> "Psiphon → <config name>". */
+fun chainLabel(sel: String, nodes: List<Node>, lang: String): String? {
+    val e = EngineId.entries.firstOrNull { it.isChain && sel.startsWith(it.key + ":") } ?: return null
+    val name = nodes.firstOrNull { it.id == sel.removePrefix(e.key + ":") }?.name ?: S.PERSONAL_CONFIGS.t(lang)
+    val fmt = when (e) { EngineId.CHAIN_PSIPHON_NODE -> S.CHAIN_PSIPHON_NODE; EngineId.CHAIN_NODE_PSIPHON -> S.CHAIN_NODE_PSIPHON; else -> S.CHAIN_LANTERN_NODE }
+    return String.format(fmt.t(lang), name)
 }

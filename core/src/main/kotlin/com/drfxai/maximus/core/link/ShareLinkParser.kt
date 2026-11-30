@@ -365,6 +365,9 @@ object ShareLinkParser {
         if (alpn.isNotEmpty() || forceAlpn) putJsonArray("alpn") { alpn.forEach { add(JsonPrimitive(it)) } }
         // uTLS shapes TCP TLS hellos only; QUIC protocols (Hysteria2, TUIC) use their own.
         if (!quic) fingerprint(u.q("fp"))?.let { fp -> putJsonObject("utls") { put("enabled", true); put("fingerprint", fp) } }
+        // cipherSuites ("cs" in v2rayN/PattN links): Go TLS names, colon- or comma-separated. uTLS fixes its own
+        // suites, so they apply with fp=unsafe (plain Go TLS, as PattN does for sing-box) or no fingerprint.
+        if (!quic) cipherSuites(u.q("cs", "ciphersuites", "cipher_suites"))?.let { list -> putJsonArray("cipher_suites") { list.forEach { add(JsonPrimitive(it)) } } }
         // Hysteria2 links pin the certificate's SHA-256, which sing-box cannot check. With normal certificate
         // verification the pin is only extra; with verification turned off it is the only check, so refuse then
         // rather than connect with no server authentication at all.
@@ -372,9 +375,14 @@ object ShareLinkParser {
             throw LinkParseException("certificate pinning (pinSHA256) with insecure TLS is not supported")
     }
 
+    /** Go crypto/tls cipher suite names, e.g. TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256; anything else is dropped. */
+    fun cipherSuites(raw: String?): List<String>? =
+        raw?.split(':', ',', ' ')?.map { it.trim() }?.filter { Regex("^TLS_[A-Z0-9_]{6,80}$").matches(it) }?.distinct()?.takeIf { it.isNotEmpty() }
+
     private fun fingerprint(fp: String?): String? {
         val v = fp?.lowercase()?.trim()?.ifEmpty { null } ?: return null
-        if (v == "none") return null
+        // "unsafe" (Xray/PattN): no uTLS hello at all, the standard Go TLS stack (sing-box's uTLS has no such name).
+        if (v == "none" || v == "unsafe") return null
         return if (v in FINGERPRINTS) v else "chrome"
     }
 

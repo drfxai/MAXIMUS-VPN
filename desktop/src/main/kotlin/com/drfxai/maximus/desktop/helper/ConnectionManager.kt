@@ -36,14 +36,19 @@ class EngineFiles(private val dir: File) {
     val singbox get() = File(dir, EngineId.SINGBOX)
     val wintun get() = File(dir, "wintun.dll")
     val psiphonSettings get() = File(dir, "psiphon/public-config.json")
+    val shirokhorshid get() = File(dir, EngineId.SHIROKHORSHID_EXE)
+    /** Bundled rule-sets for "Iranian sites and IPs direct" (scripts/windows/fetch-rulesets.sh). */
+    val rulesDir get() = File(dir, "rules")
+    fun rulesAvailable(): Boolean = com.drfxai.maximus.core.routing.RoutingRules.RULE_SET_FILES.values.all { File(rulesDir, it).isFile }
 
     /** The connections whose programs are all present. NODE needs only sing-box. */
     fun available(): Set<EngineId> = buildSet {
         if (!singbox.isFile) return@buildSet
         add(EngineId.NODE)
-        if (radiance.isFile) add(EngineId.LANTERN)
-        if (psiphon.isFile && psiphonSettings.isFile) add(EngineId.PSIPHON)
+        if (radiance.isFile) { add(EngineId.LANTERN); add(EngineId.CHAIN_LANTERN_NODE) }
+        if (psiphon.isFile && psiphonSettings.isFile) { add(EngineId.PSIPHON); add(EngineId.CHAIN_PSIPHON_NODE); add(EngineId.CHAIN_NODE_PSIPHON) }
         if (radiance.isFile && psiphon.isFile && psiphonSettings.isFile) add(EngineId.PSIPHON_OVER_LANTERN)
+        if (shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID)
     }
 
     fun missing(): List<String> = listOf(singbox, wintun, radiance, psiphon, psiphonSettings).filter { !it.isFile }.map { it.name }
@@ -60,7 +65,11 @@ class ConnectionManager(
     private val log: LogBook,
     private val probeCloudflare: () -> CloudflareState = { CloudflareProbe().probe() },
     private val verifier: TrafficVerifier = TrafficVerifier(),
+    private val prober: com.drfxai.maximus.core.quality.RealPathProber = com.drfxai.maximus.core.quality.RealPathProber(),
+    /** TUN mode adds a Windows Firewall rule for the LAN gateway (elevated helper); System Proxy mode cannot. */
+    private val firewall: GatewayFirewall? = null,
 ) {
+    @Volatile private var stats: com.drfxai.maximus.core.singbox.StatsApi? = null
     @Volatile private var status = HelperStatus(helperVersion = BuildInfo.VERSION)
     private val generation = AtomicInteger(0)
     private val running = ArrayList<Sidecar>()
@@ -85,13 +94,15 @@ class ConnectionManager(
         stopAll()
         deleteRunFiles()
         status = HelperStatus(helperVersion = BuildInfo.VERSION, cloudflare = status.cloudflare, attempts = status.attempts)
+        firewall?.close()
         log.add("helper", "disconnected")
         return status
     }
 
     fun verify(): HelperStatus {
         if (status.state != TunnelState.CONNECTED) return status
-        val r = verifier.direct()
+        val port = status.localProxyPort
+        val r = if (port != null) verifier.viaSocks(port, null, null) else verifier.direct()
         status = r.fold({ status.copy(exit = it, message = "verified") }, { status.copy(message = "verification failed: " + (it.message ?: "").take(120)) })
         return status
     }
@@ -122,11 +133,12 @@ class ConnectionManager(
             update(gen) { it.copy(state = TunnelState.CONNECTING, current = c.key, currentLabel = label, cloudflare = cf, attempts = attempts.toList(), message = "trying $label") }
             log.add("helper", "trying $label")
             val started = System.currentTimeMillis()
-            val outcome = tryCandidate(gen, c, nodes, req.engineCheckOnly)
+            val outcome = tryCandidate(gen, c, nodes, req)
             val seconds = (System.currentTimeMillis() - started) / 1000
             if (outcome.exit != null) {
                 attempts += Attempt(c.key, label, true, seconds)
-                update(gen) { it.copy(state = TunnelState.CONNECTED, exit = outcome.exit, failure = null, attempts = attempts.toList(), connectedSinceMs = System.currentTimeMillis(), message = "connected") }
+                update(gen) { it.copy(state = TunnelState.CONNECTED, exit = outcome.exit, failure = null, attempts = attempts.toList(), connectedSinceMs = System.currentTimeMillis(), message = "connected",
+                    mode = req.mode, localProxyPort = outcome.localProxyPort, gatewayAddress = outcome.gatewayAddress) }
                 log.add("helper", "connected via $label in ${seconds}s, exit ${outcome.exit.country ?: "?"}")
                 watch(gen, req)
                 return
@@ -145,12 +157,17 @@ class ConnectionManager(
         update(gen) { it.copy(state = TunnelState.FAILED, failure = failure, attempts = attempts, cloudflare = cf, current = null, message = "failed") }
     }
 
-    private class Outcome(val exit: ExitInfo?, val failure: Failure?)
+    private class Outcome(val exit: ExitInfo?, val failure: Failure?, val localProxyPort: Int? = null, val gatewayAddress: String? = null)
 
-    private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, engineCheckOnly: Boolean = false): Outcome {
+    private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, req: ConnectRequest): Outcome {
         val budget = EngineBudgets.seconds(c.engine).toLong()
         val deadline = System.currentTimeMillis() + budget * 1000
         fun left() = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
+        fun nodeOutbound(): Pair<JsonObject, Boolean>? {
+            val n = nodes[c.nodeId] ?: return null
+            val o = runCatching { json.parseToJsonElement(n.outbound) as JsonObject }.getOrNull() ?: return null
+            return o to n.endpoint
+        }
         val upstream: Upstream = when (c.engine) {
             EngineId.LANTERN -> {
                 val l = startLantern(gen) ?: return fail(null, timedOut = false)
@@ -158,34 +175,59 @@ class ConnectionManager(
                 verifySocks(l.port, l.user, l.pass)?.let { return Outcome(null, it) }
                 Upstream.Socks(l.port, l.user, l.pass)
             }
-            EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN -> {
-                var hop: Lantern? = null
+            EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID -> {
+                var hop: PsiphonConfig.Upstream? = null
                 if (c.engine == EngineId.PSIPHON_OVER_LANTERN) {
-                    hop = startLantern(gen) ?: return fail(null, timedOut = false)
-                    if (!hop.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(hop.sidecar, timedOut = hop.sidecar.alive())
+                    val l = startLantern(gen) ?: return fail(null, timedOut = false)
+                    if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
+                    hop = PsiphonConfig.Upstream(l.port, l.user, l.pass)
                 }
-                val port = Ports.free()
-                val settings = json.parseToJsonElement(files.psiphonSettings.readText()).jsonObject
-                PsiphonConfig.incompleteReason(settings)?.let { return Outcome(null, Failure(FailureCode.ENGINE_MISSING, it)) }
-                val data = File(runDir.parentFile, "engines/psiphon").apply { mkdirs() }
-                val cfg = PsiphonConfig.build(settings, port, data.absolutePath,
-                    upstream = hop?.let { PsiphonConfig.Upstream(it.port, it.user, it.pass) })
-                val cfgFile = File(runDir, "psiphon.json").apply { parentFile.mkdirs(); writeText(PsiphonConfig.render(cfg)) }
-                val p = start(gen, Sidecar("psiphon", listOf(files.psiphon.absolutePath, "-config", cfgFile.absolutePath), emptyMap(), data, log, PsiphonConfig.TUNNEL_UP))
-                    ?: return Outcome(null, Failure(FailureCode.CANCELLED))
-                if (!p.awaitReady(left()) { cancelled(gen) }) return fail(p, timedOut = p.alive())
+                val port = when (val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID, seconds = left())) {
+                    is PsiphonStart.Up -> r.port
+                    is PsiphonStart.Failed -> return r.outcome
+                }
                 verifySocks(port, null, null)?.let { return Outcome(null, it) }
                 Upstream.Socks(port)
             }
             EngineId.NODE -> {
-                val n = nodes[c.nodeId] ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found"))
-                val outbound = runCatching { json.parseToJsonElement(n.outbound) as JsonObject }.getOrNull()
-                    ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "outbound is not JSON"))
-                Upstream.Node(outbound, n.endpoint)
+                val (o, endpoint) = nodeOutbound() ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found or outbound is not JSON"))
+                Upstream.Node(o, endpoint)
+            }
+            EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_LANTERN_NODE -> {
+                val (o, endpoint) = nodeOutbound() ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found or outbound is not JSON"))
+                if (endpoint) return Outcome(null, Failure(FailureCode.NODE_INVALID, "WireGuard configs cannot be chained"))
+                val via = if (c.engine == EngineId.CHAIN_LANTERN_NODE) {
+                    val l = startLantern(gen) ?: return fail(null, timedOut = false)
+                    if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
+                    Upstream.Socks(l.port, l.user, l.pass)
+                } else {
+                    when (val r = startPsiphon(gen, req, null, shirokhorshid = false, seconds = minOf(left(), EngineBudgets.PSIPHON_SECONDS.toLong()))) {
+                        is PsiphonStart.Up -> Upstream.Socks(r.port)
+                        is PsiphonStart.Failed -> return r.outcome
+                    }
+                }
+                log.add("helper", "chain: personal config through ${if (c.engine == EngineId.CHAIN_LANTERN_NODE) "Lantern" else "Psiphon"}")
+                Upstream.Chain(o, via)
+            }
+            EngineId.CHAIN_NODE_PSIPHON -> {
+                val (o, endpoint) = nodeOutbound() ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found or outbound is not JSON"))
+                // The personal config as a local authenticated proxy, then Psiphon dials its servers through it.
+                val port = Ports.free(); val user = secret(12); val pass = secret(24)
+                val work = File(runDir, "chain-node").apply { mkdirs() }
+                val cfg = File(runDir, "chain-node.json").apply { writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(o, endpoint), port, user, pass))) }
+                val s = start(gen, Sidecar("chain-node", listOf(files.singbox.absolutePath, "run", "-c", cfg.absolutePath, "-D", work.absolutePath, "--disable-color"),
+                    emptyMap(), work, log, Regex("sing-box started"))) ?: return Outcome(null, Failure(FailureCode.CANCELLED))
+                if (!s.awaitReady(minOf(left(), 20)) { cancelled(gen) }) return fail(s, timedOut = s.alive())
+                verifySocks(port, user, pass)?.let { return Outcome(null, it) }
+                log.add("helper", "chain: Psiphon through the personal config")
+                when (val r = startPsiphon(gen, req, PsiphonConfig.Upstream(port, user, pass), shirokhorshid = false, seconds = left())) {
+                    is PsiphonStart.Up -> { verifySocks(r.port, null, null)?.let { return Outcome(null, it) }; Upstream.Socks(r.port) }
+                    is PsiphonStart.Failed -> return r.outcome
+                }
             }
         }
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
-        if (engineCheckOnly) {
+        if (req.engineCheckOnly) {
             // Self-test: the engine carried verified traffic through its local proxy; no system tunnel.
             log.add("helper", "engine check only: system tunnel not started")
             return when (upstream) {
@@ -194,13 +236,56 @@ class ConnectionManager(
                 else -> Outcome(null, Failure(FailureCode.NODE_INVALID, "engine check covers Lantern and Psiphon only"))
             }
         }
+        val routing = com.drfxai.maximus.core.singbox.RoutingInput(req.routing, files.rulesDir.absolutePath.takeIf { files.rulesAvailable() })
+        val gateway = req.gatewayPort?.let { com.drfxai.maximus.core.singbox.Gateway(it, username = req.gatewayUser, password = req.gatewayPass) }
+        val statsApi = com.drfxai.maximus.core.singbox.StatsApi(Ports.free(), secret(24)).also { stats = it }
+        val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX)
+        val proxyMode = req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
+        val localPort = if (proxyMode) Ports.free() else null
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
-        val tunCfg = SingBoxConfig.tun(upstream, bypassProcesses = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SINGBOX))
-        val tun = startTunnel(gen, tunCfg) ?: return Outcome(null, Failure(FailureCode.CANCELLED))
+        val cfg = if (localPort != null) SingBoxConfig.systemProxy(upstream, localPort, routing, gateway, statsApi)
+            else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi)
+        val tun = startTunnel(gen, cfg) ?: return Outcome(null, Failure(FailureCode.CANCELLED))
         if (!tun.awaitReady(20) { cancelled(gen) }) return fail(tun, timedOut = tun.alive())
-        Thread.sleep(1500) // routes and DNS settle
-        val exit = verifier.direct(timeoutMs = 12_000)
-        return exit.fold({ Outcome(it, null) }, { Outcome(null, FailureClassifier.fromVerification(it)) })
+        if (localPort == null) Thread.sleep(1500) // routes and DNS settle
+        val via = if (localPort != null) com.drfxai.maximus.core.quality.Via.Socks(localPort) else com.drfxai.maximus.core.quality.Via.System
+        val exit = if (localPort != null) verifier.viaSocks(localPort, null, null, timeoutMs = 12_000) else verifier.direct(timeoutMs = 12_000)
+        val info = exit.getOrElse { return Outcome(null, FailureClassifier.fromVerification(it)) }
+        if (req.preflight) {
+            // Real path before "Connected": real pages must load (YouTube generate_204 and one more), not just a trace.
+            prober.preflight(via)?.let { host ->
+                log.add("helper", "real-path check failed at $host")
+                return Outcome(null, Failure(FailureCode.PREFLIGHT_FAILED, host))
+            }
+            log.add("helper", "real-path check passed (YouTube and gstatic generate_204)")
+        }
+        val lan = gateway?.let { g ->
+            if (!proxyMode) firewall?.open(g.port)
+            LanGateway.address()?.let { "$it:${g.port}" }
+        }
+        return Outcome(info, null, localPort, lan)
+    }
+
+    private sealed class PsiphonStart {
+        class Up(val port: Int) : PsiphonStart()
+        class Failed(val outcome: Outcome) : PsiphonStart()
+    }
+
+    /** Psiphon (or Shir o Khorshid) with its local SOCKS port, optionally dialing through [hop]. */
+    private fun startPsiphon(gen: Int, req: ConnectRequest, hop: PsiphonConfig.Upstream?, shirokhorshid: Boolean, seconds: Long): PsiphonStart {
+        val port = Ports.free()
+        val settings = json.parseToJsonElement(files.psiphonSettings.readText()).jsonObject
+        PsiphonConfig.incompleteReason(settings)?.let { return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.ENGINE_MISSING, it))) }
+        val name = if (shirokhorshid) "shirokhorshid" else "psiphon"
+        val data = File(runDir.parentFile, "engines/$name").apply { mkdirs() }
+        val edge = if (shirokhorshid) PsiphonConfig.parseCdnEdge(req.cdnEdgeIps, req.cdnEdgeSni).getOrNull() else null
+        val cfg = PsiphonConfig.build(settings, port, data.absolutePath, region = req.psiphonRegion, upstream = hop, cdnEdge = edge, shirokhorshid = shirokhorshid)
+        val cfgFile = File(runDir, "$name.json").apply { parentFile.mkdirs(); writeText(PsiphonConfig.render(cfg)) }
+        val exe = if (shirokhorshid) files.shirokhorshid else files.psiphon
+        val p = start(gen, Sidecar(name, listOf(exe.absolutePath, "-config", cfgFile.absolutePath), emptyMap(), data, log, PsiphonConfig.TUNNEL_UP))
+            ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.CANCELLED)))
+        if (!p.awaitReady(seconds) { cancelled(gen) }) return PsiphonStart.Failed(fail(p, timedOut = p.alive()))
+        return PsiphonStart.Up(port)
     }
 
     private class Lantern(val sidecar: Sidecar, val port: Int, val user: String, val pass: String)
@@ -247,6 +332,7 @@ class ConnectionManager(
         Thread({
             while (!cancelled(gen)) {
                 Thread.sleep(2000)
+                stats?.let { api -> StatsReader.totals(api)?.let { (up, down) -> update(gen) { st -> st.copy(uploadBytes = up, downloadBytes = down) } } }
                 val dead = synchronized(this) { (running + listOfNotNull(tunnel)).firstOrNull { !it.alive() } } ?: continue
                 if (cancelled(gen)) return@Thread
                 val failure = FailureClassifier.classify(dead.name, dead.exitCode, dead.lastLines(), timedOut = false)
@@ -278,14 +364,21 @@ class ConnectionManager(
     }
 
     private fun deleteRunFiles() {
-        listOf("sing-box.json", "psiphon.json").forEach { File(runDir, it).delete() }
+        listOf("sing-box.json", "psiphon.json", "shirokhorshid.json", "chain-node.json").forEach { File(runDir, it).delete() }
     }
 
-    private fun label(c: Candidate, nodes: Map<String, NodeSpec>): String = when (c.engine) {
-        EngineId.LANTERN -> "Lantern / Radiance"
-        EngineId.PSIPHON_OVER_LANTERN -> "Psiphon over Lantern"
-        EngineId.PSIPHON -> "Psiphon"
-        EngineId.NODE -> nodes[c.nodeId]?.name ?: "personal config"
+    private fun label(c: Candidate, nodes: Map<String, NodeSpec>): String {
+        val node = nodes[c.nodeId]?.name ?: "personal config"
+        return when (c.engine) {
+            EngineId.LANTERN -> "Lantern / Radiance"
+            EngineId.PSIPHON_OVER_LANTERN -> "Psiphon over Lantern"
+            EngineId.PSIPHON -> "Psiphon"
+            EngineId.SHIROKHORSHID -> "Shir o Khorshid"
+            EngineId.NODE -> node
+            EngineId.CHAIN_PSIPHON_NODE -> "Psiphon → $node"
+            EngineId.CHAIN_NODE_PSIPHON -> "$node → Psiphon"
+            EngineId.CHAIN_LANTERN_NODE -> "Lantern → $node"
+        }
     }
 
     private fun secret(n: Int): String {

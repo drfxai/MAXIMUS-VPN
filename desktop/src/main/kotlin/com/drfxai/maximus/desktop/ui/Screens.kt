@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -61,7 +62,7 @@ import java.io.File
 
 /** A page: the accent wash behind, a centred column of at most 760 dp. */
 @Composable
-private fun Page(scroll: Boolean = true, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun Page(scroll: Boolean = true, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize().background(accentWash(AppTheme.colors.primary)), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 760.dp).fillMaxSize().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -99,6 +100,22 @@ fun ConnectionScreen(c: AppController, lang: String) {
             PickerDivider()
             ConfigMethodRow(S.PSIPHON.t(lang), AndroidStrings.PICKER_DESC_PSIPHON.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Shield, accent,
                 settings.selection == EngineId.PSIPHON.key, { pick(EngineId.PSIPHON.key) })
+            PickerDivider()
+            ConfigMethodRow(S.SHIROKHORSHID.t(lang), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
+                settings.selection == EngineId.SHIROKHORSHID.key, { pick(EngineId.SHIROKHORSHID.key) })
+        }
+        PickerGroupLabel(S.CHAINS.t(lang), S.CHAINS_HINT.t(lang))
+        PickerGroupCard {
+            if (book.nodes.isEmpty()) ConfigMethodRow(S.CHAINS.t(lang), S.CHAIN_NEEDS_NODE.t(lang), Filled.Link, colors.textMuted, onClick = null)
+            var first = true
+            book.nodes.take(6).forEach { n ->
+                listOf(EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_NODE_PSIPHON, EngineId.CHAIN_LANTERN_NODE).forEach { e ->
+                    if (!first) PickerDivider(); first = false
+                    val key = "${e.key}:${n.id}"
+                    ConfigMethodRow(chainLabel(key, book.nodes, lang) ?: key, "${n.protocol.label} · " + S.MANUAL_HINT.t(lang), Filled.Link, accent,
+                        settings.selection == key, { pick(key) })
+                }
+            }
         }
         PickerGroupLabel(S.PERSONAL_CONFIGS.t(lang), book.nodes.size.toString())
         PickerGroupCard {
@@ -214,11 +231,17 @@ private fun EditDialog(c: AppController, n: Node, lang: String, close: () -> Uni
 /** Logs: the Android console card (consoleBackground, monospace) with refresh, diagnostics and copy. */
 @Composable
 fun LogsScreen(c: AppController, lang: String) {
-    val logs by c.logs.collectAsState()
+    val all by c.logs.collectAsState()
     val colors = AppTheme.colors
-    LaunchedEffect(Unit) { c.refreshLogs() }
+    var group by remember { mutableStateOf<String?>(null) }
+    var live by remember { mutableStateOf(true) }
+    LaunchedEffect(live) { c.refreshLogs(); while (live) { kotlinx.coroutines.delay(2000); c.refreshLogs() } }
+    val groups = all.groupingBy { logSource(it) }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }
+    val logs = if (group == null) all else all.filter { logSource(it) == group }
     Page(scroll = false) {
         PageHeader(S.NAV_LOGS.t(lang), S.LOGS_TITLE.t(lang)) {
+            Chip("● " + S.LOG_LIVE.t(lang), live) { live = !live }
+            Spacer(Modifier.width(8.dp))
             RoundIconButton(Filled.Refresh, S.REFRESH.t(lang)) { c.refreshLogs() }
             Spacer(Modifier.width(8.dp))
             RoundIconButton(Filled.BugReport, S.DIAGNOSTICS.t(lang)) { c.diagnostics() }
@@ -227,7 +250,10 @@ fun LogsScreen(c: AppController, lang: String) {
                 Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(logs.joinToString("\n")), null)
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip("${S.LOG_ALL.t(lang)} · ${all.size}", group == null) { group = null }
+            groups.forEach { (g, n) -> Chip("$g · $n", group == g) { group = g } }
+        }
         val shape = RoundedCornerShape(16.dp)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             SelectionContainer {
@@ -279,6 +305,7 @@ fun SettingsScreen(c: AppController, lang: String) {
         PickerGroupCard {
             InfoRow("${S.APP_NAME.t(lang)} ${ltr(BuildInfo.DISPLAY_VERSION)}", S.UNSIGNED_NOTE.t(lang), Filled.Info) { AppMark(36.dp) }
         }
+        FeatureSettings(c, lang)
         Spacer(Modifier.height(16.dp))
     }
 }

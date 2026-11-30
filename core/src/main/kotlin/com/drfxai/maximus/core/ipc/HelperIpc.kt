@@ -45,7 +45,25 @@ data class ConnectRequest(
      * bring up the system tunnel. Never set by the UI.
      */
     val engineCheckOnly: Boolean = false,
+    /** Iranian sites direct, user rules, App Bypass, ping direct. */
+    val routing: com.drfxai.maximus.core.routing.RoutingSettings = com.drfxai.maximus.core.routing.RoutingSettings(),
+    /** Mobile/LAN Gateway port, or null when off (the default). */
+    val gatewayPort: Int? = null,
+    val gatewayUser: String? = null,
+    val gatewayPass: String? = null,
+    /** Psiphon / Shir o Khorshid exit country (ISO code), empty for any. */
+    val psiphonRegion: String = "",
+    /** Shir o Khorshid CDN edge IPs/CIDRs and SNI names (text as the user typed it). */
+    val cdnEdgeIps: String = "",
+    val cdnEdgeSni: String = "",
+    /** Real-path preflight (YouTube generate_204 + one more through the tunnel) before Connected. */
+    val preflight: Boolean = true,
+    val mode: ConnectionMode = ConnectionMode.TUN,
 )
+
+/** How system traffic reaches the tunnel. */
+@Serializable
+enum class ConnectionMode { TUN, SYSTEM_PROXY }
 
 @Serializable
 data class NodeSpec(
@@ -76,6 +94,13 @@ data class HelperStatus(
     val connectedSinceMs: Long? = null,
     val helperVersion: String = "",
     val message: String = "",
+    /** Live totals from sing-box's stats API (bytes), and the LAN gateway address when it is on. */
+    val uploadBytes: Long? = null,
+    val downloadBytes: Long? = null,
+    val gatewayAddress: String? = null,
+    val mode: ConnectionMode = ConnectionMode.TUN,
+    /** System Proxy mode: the loopback port Windows' proxy settings point at. */
+    val localProxyPort: Int? = null,
 )
 
 @Serializable
