@@ -4,7 +4,10 @@
   main.wxs, GPL-2.0 with Classpath Exception), passed with resource-dir by desktop/build.gradle.kts. Unchanged except the
   blocks marked "MAXIMUS": the brand bitmaps for the WixUI dialogs, a "Launch MAXIMUS VPN" box on the last page, and an
   upgrade table that replaces ANY other installed version with the same upgrade code, older or newer (earlier test MSIs
-  were 1.1.x, above 1.0.1), instead of jpackage's optional "refuse upgrade/downgrade" errors.
+  were 1.1.x, above 1.0.1), instead of jpackage's optional "refuse upgrade/downgrade" errors. The product code is
+  "*" (a new one per build) instead of jpackage's, which is derived from name and version: an updated build with the
+  same version (V1.0.1 again) must be a new product for the upgrade table to replace the old one; with the same
+  product code msiexec refused it with 1638 ("another version of this product is already installed").
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
@@ -23,7 +26,7 @@
 
 
   <Product
-    Id="$(var.JpProductCode)"
+    Id="*"
     Name="$(var.JpAppName)"
     Language="$(var.JpProductLanguage)"
     Version="$(var.JpAppVersion)"
