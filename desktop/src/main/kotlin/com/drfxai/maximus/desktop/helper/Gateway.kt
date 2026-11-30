@@ -39,3 +39,18 @@ object StatsReader {
         c.inputStream.use { TrafficFormat.parseTotals(it.readNBytes(256 * 1024).toString(Charsets.UTF_8)) }
     }.getOrNull()
 }
+
+/** The Windows DNS client cache. */
+object WindowsDns {
+    fun flushCommand() = listOf("ipconfig", "/flushdns")
+
+    /** Best effort; a no-op off Windows. */
+    fun flush() {
+        if (!com.drfxai.maximus.desktop.AppPaths.isWindows) return
+        runCatching {
+            val p = ProcessBuilder(flushCommand()).redirectErrorStream(true).start()
+            p.inputStream.readBytes()
+            p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+}

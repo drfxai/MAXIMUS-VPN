@@ -65,7 +65,10 @@ class ConnectionManager(
     private val log: LogBook,
     private val probeCloudflare: () -> CloudflareState = { CloudflareProbe().probe() },
     private val verifier: TrafficVerifier = TrafficVerifier(),
-    private val prober: com.drfxai.maximus.core.quality.RealPathProber = com.drfxai.maximus.core.quality.RealPathProber(),
+    /** Clears Windows' DNS cache once the TUN is up, so no answer from before the tunnel (a filtered network's
+     *  block-page address) is reused by the helper's checks or by the browser. */
+    private val flushDns: () -> Unit = WindowsDns::flush,
+    private val prober: com.drfxai.maximus.core.quality.RealPathProber = com.drfxai.maximus.core.quality.RealPathProber(onStaleDns = flushDns),
     /** TUN mode adds a Windows Firewall rule for the LAN gateway (elevated helper); System Proxy mode cannot. */
     private val firewall: GatewayFirewall? = null,
 ) {
@@ -247,15 +250,20 @@ class ConnectionManager(
             else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi)
         val tun = startTunnel(gen, cfg) ?: return Outcome(null, Failure(FailureCode.CANCELLED))
         if (!tun.awaitReady(20) { cancelled(gen) }) return fail(tun, timedOut = tun.alive())
-        if (localPort == null) Thread.sleep(1500) // routes and DNS settle
+        if (localPort == null) {
+            // Routes and DNS settle; answers cached before the tunnel (often a filtered network's block-page address,
+            // which the tunnel would send direct as a LAN address) are dropped.
+            runCatching(flushDns)
+            Thread.sleep(1500)
+        }
         val via = if (localPort != null) com.drfxai.maximus.core.quality.Via.Socks(localPort) else com.drfxai.maximus.core.quality.Via.System
         val exit = if (localPort != null) verifier.viaSocks(localPort, null, null, timeoutMs = 12_000) else verifier.direct(timeoutMs = 12_000)
         val info = exit.getOrElse { return Outcome(null, FailureClassifier.fromVerification(it)) }
         if (req.preflight) {
             // Real path before "Connected": real pages must load (YouTube generate_204 and one more), not just a trace.
-            prober.preflight(via)?.let { host ->
-                log.add("helper", "real-path check failed at $host")
-                return Outcome(null, Failure(FailureCode.PREFLIGHT_FAILED, host))
+            prober.preflightDetailed(via)?.let { f ->
+                log.add("helper", "real-path check failed at $f")
+                return Outcome(null, Failure(FailureCode.PREFLIGHT_FAILED, f.toString()))
             }
             log.add("helper", "real-path check passed (YouTube and gstatic generate_204)")
         }

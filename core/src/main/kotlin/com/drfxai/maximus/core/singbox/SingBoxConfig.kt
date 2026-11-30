@@ -74,9 +74,17 @@ object SingBoxConfig {
         routing: RoutingInput? = null,
         gateway: Gateway? = null,
         stats: StatsApi? = null,
+        /**
+         * Whether the upstream carries IPv6 destinations. Off by default: Lantern's and Psiphon's local SOCKS and most
+         * personal configs reach IPv4 only, and a browser that is handed AAAA answers and an IPv6 route into the TUN
+         * opens IPv6 connections that hang inside the proxy (YouTube in Chrome never loads). Off = DNS answers IPv4
+         * only and IPv6 connections into the TUN are refused at once, so every app falls back to IPv4. IPv6 still
+         * enters the TUN (it never leaves beside it), as on Android (VpnRoutePolicy).
+         */
+        ipv6: Boolean = false,
     ): JsonObject = buildJsonObject {
         putJsonObject("log") { put("level", logLevel); put("timestamp", true) }
-        put("dns", dns(upstream, remoteDns))
+        put("dns", dns(upstream, remoteDns, ipv6))
         putJsonArray("inbounds") {
             if (gateway != null && upstream !is Upstream.Block) add(gatewayInbound(gateway))
             add(buildJsonObject {
@@ -104,11 +112,8 @@ object SingBoxConfig {
                         put("outbound", DIRECT_TAG)
                     })
                     add(buildJsonObject { put("ip_is_private", true); put("outbound", DIRECT_TAG) })
+                    tunGuards(ipv6).forEach { add(it) }
                     routing?.let { r -> routingRules(r, tunMode = true).forEach { add(it) } }
-                    if (upstream is Upstream.Socks && !upstream.udp) {
-                        // The engine's SOCKS has no UDP: refuse QUIC at once so browsers fall back to TCP.
-                        add(buildJsonObject { put("network", "udp"); put("port", 443); put("action", "reject") })
-                    }
                 }
             }
             if (upstream !is Upstream.Block) routing?.let { r -> ruleSetsFor(r)?.let { put("rule_set", it) } }
@@ -132,12 +137,13 @@ object SingBoxConfig {
         stats: StatsApi? = null,
         logLevel: String = "info",
         remoteDns: String = REMOTE_DNS,
+        ipv6: Boolean = false,
     ): JsonObject {
         require(listenPort in 1..65535)
         require(upstream !is Upstream.Block)
         return buildJsonObject {
             putJsonObject("log") { put("level", logLevel); put("timestamp", true) }
-            put("dns", dns(upstream, remoteDns))
+            put("dns", dns(upstream, remoteDns, ipv6))
             putJsonArray("inbounds") {
                 add(buildJsonObject {
                     put("type", "mixed"); put("tag", "system-proxy-in")
@@ -208,7 +214,18 @@ object SingBoxConfig {
         }
     }
 
-    private fun dns(upstream: Upstream, remoteDns: String): JsonObject = buildJsonObject {
+    /**
+     * TUN rules before the user's routing: refuse IPv6 (unless the upstream carries it) and QUIC (UDP 443) with an
+     * immediate reset / ICMP unreachable, so browsers fall back to IPv4 and TCP at once instead of hanging. QUIC over
+     * a SOCKS engine has no UDP at all, and over a personal config it is often throttled; Chrome, Edge and the
+     * YouTube app all retry over TCP (the v2rayN / sing-box "block QUIC" practice).
+     */
+    fun tunGuards(ipv6: Boolean): List<JsonObject> = buildList {
+        if (!ipv6) add(buildJsonObject { putJsonArray("ip_cidr") { add(JsonPrimitive("::/0")) }; put("action", "reject") })
+        add(buildJsonObject { put("network", "udp"); put("port", 443); put("action", "reject") })
+    }
+
+    private fun dns(upstream: Upstream, remoteDns: String, ipv6: Boolean = false): JsonObject = buildJsonObject {
         putJsonArray("servers") {
             if (upstream !is Upstream.Block) add(buildJsonObject {
                 put("type", "https"); put("tag", "remote"); put("server", remoteDns); put("detour", PROXY_TAG)
@@ -217,7 +234,8 @@ object SingBoxConfig {
             add(buildJsonObject { put("type", "local"); put("tag", "local") })
         }
         put("final", if (upstream is Upstream.Block) "local" else "remote")
-        put("strategy", "prefer_ipv4")
+        // ipv4_only: AAAA questions get an empty answer, so no app picks an IPv6 address the upstream cannot reach.
+        put("strategy", if (ipv6) "prefer_ipv4" else "ipv4_only")
     }
 
     private fun kotlinx.serialization.json.JsonObjectBuilder.outboundsAndEndpoints(upstream: Upstream) {

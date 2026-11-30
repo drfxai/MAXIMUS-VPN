@@ -87,8 +87,10 @@ jobs:
           tar xzf sb.tgz
           n=0
           for f in core/build/singbox-fixtures/*.json; do "./sing-box-$v-linux-amd64/sing-box" check -c "$f"; n=$((n+1)); done
-          test "$n" -ge 14
+          test "$n" -ge 16
           echo "$n configs accepted"
+      - name: A REALITY personal config passes the real-path preflight; IPv6 is refused at once
+        run: bash scripts/windows/reality-preflight-live.sh "$PWD/sing-box-1.14.5-linux-amd64/sing-box"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
