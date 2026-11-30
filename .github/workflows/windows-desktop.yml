@@ -1,8 +1,24 @@
 name: Windows desktop (alpha)
 # MAXIMUS VPN for Windows 11 x64: shared core tests, engines cross-built for windows/amd64, the Compose Desktop app,
-# and the unsigned MSI + portable ZIP + SHA256SUMS as workflow artifacts. Never publishes a release; the Android
-# release workflow (release.yml) is separate and unchanged.
+# and the unsigned MSI + portable ZIP + SHA256SUMS as workflow artifacts. It never creates a release or a tag; the
+# Android release workflow (release.yml) is separate and unchanged. Only a manual run with `release_tag` set attaches
+# the MSI, the portable ZIP and SHA256SUMS-windows.txt to that EXISTING V*.*.* release (publish job).
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'scripts/windows/**'
+      - 'scripts/radiance/**'
+      - 'scripts/engines/common.sh'
+      - 'scripts/engines/psiphon.sh'
+      - 'app/src/main/assets/psiphon/public-config.json'
+      - 'app/src/main/java/com/example/core/SecretRedactor.kt'
+      - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
+      - 'app/src/main/java/com/example/vpn/connections/CloudflareRanges.kt'
+      - 'app/src/main/java/com/example/vpn/connections/PsiphonFallbackLadder.kt'
+      - '.github/workflows/windows-desktop.yml'
   pull_request:
     paths:
       - 'core/**'
@@ -18,10 +34,16 @@ on:
       - 'app/src/main/java/com/example/vpn/connections/PsiphonFallbackLadder.kt'
       - '.github/workflows/windows-desktop.yml'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag (V*.*.*) to attach the Windows MSI/ZIP to; empty = build only'
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: windows-desktop-${{ github.ref }}
+  group: windows-desktop-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -101,6 +123,8 @@ jobs:
     needs: engines
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.dist.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -148,6 +172,7 @@ jobs:
         shell: pwsh
         run: ./gradlew.bat --no-daemon -p desktop packageMsi createDistributable; if ($LASTEXITCODE) { exit 1 }
       - name: Portable ZIP, MSI and SHA256SUMS
+        id: dist
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -166,6 +191,7 @@ jobs:
           Get-Content SHA256SUMS
           Pop-Location
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MAXIMUS-VPN-${{ env.VERSION }}-windows-x64
@@ -179,3 +205,50 @@ jobs:
             core/build/reports/tests/**
             desktop/build/reports/tests/**
           if-no-files-found: ignore
+
+  publish:
+    name: Attach MSI/ZIP to an existing release
+    needs: desktop
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Tag must be V*.*.* and its release must already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^V[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release_tag '$TAG' is not a V*.*.* tag"; exit 1
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease > release.json; then
+            echo "::error::no release for tag $TAG; this workflow never creates releases"; exit 1
+          fi
+          cat release.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MAXIMUS-VPN-${{ needs.desktop.outputs.version }}-windows-x64
+          path: dist
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          V: ${{ needs.desktop.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$V"
+          cd dist
+          msi="MAXIMUS-VPN-$V-windows-x64.msi"
+          zip="MAXIMUS-VPN-$V-windows-x64-portable.zip"
+          test -s "$msi" && test -s "$zip" && test -s SHA256SUMS
+          # Android's SHA256SUMS on the release stays untouched: the Windows sums go in their own file,
+          # listing only the two files uploaded here.
+          tr -d '\r' < SHA256SUMS | grep -E "  ($msi|$zip)\$" > SHA256SUMS-windows.txt
+          test "$(wc -l < SHA256SUMS-windows.txt)" -eq 2
+          sha256sum --check SHA256SUMS-windows.txt
+          cat SHA256SUMS-windows.txt
+          gh release upload "$TAG" "$msi" "$zip" SHA256SUMS-windows.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
