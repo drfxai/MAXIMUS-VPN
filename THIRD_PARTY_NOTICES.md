@@ -864,3 +864,29 @@ and are distributed under the GNU General Public License v3.0 (full text in the 
 - `scripts/fetch-geofiles.sh` re-downloads them and checks each against the release's `.sha256sum` file and the pinned hash.
 - The lists are compiled upstream from v2fly domain-list-community, MaxMind/IP2Location data and the
   maintainers' own Iranian domain and IP lists; see the upstream README for each source's terms.
+
+## Windows desktop app (alpha, `desktop/`)
+
+The Windows 11 x64 build (MSI and portable ZIP, produced by `.github/workflows/windows-desktop.yml`) bundles these
+separate programs next to the app; each runs as its own process and is reached only over a local port or, for
+wintun, through its published API. None is linked into the MAXIMUS code.
+
+- **Radiance (Lantern)**, commit `051b4de9077337cd81fea5b6c1ab50e602959387` of https://github.com/getlantern/radiance,
+  GNU General Public License v3.0. Built for windows/amd64 by `scripts/radiance/build-windows.sh` (same commit and
+  the same authenticated-listener source change as the Android build). The complete corresponding source, including
+  that change and vendored dependencies, is produced by CI as `Radiance-windows-source.tar.gz` (workflow artifact
+  `windows-engines-source`).
+- **Psiphon tunnel-core**, the same commit and module checksum as the Android build above, GPL-3.0, built for
+  windows/amd64 by `ENGINE_TARGET=windows-amd64 scripts/engines/psiphon.sh` (without the Android link-DNS change).
+  The bundled `psiphon/public-config.json` network settings are issued by Psiphon Inc.
+- **sing-box 1.14.5**, GNU General Public License v3.0 or later: the unmodified official `sing-box.exe` and
+  `libcronet.dll` from `sing-box-1.14.5-windows-amd64.zip` (SHA-256
+  `b935f7b38bffcc1f600165e79e5d0c2d58b547942ac1b6cf61a27b5447c089e7`, fetched by `scripts/windows/fetch-singbox.sh`).
+  Source: https://github.com/SagerNet/sing-box/releases/tag/v1.14.5; its license ships as `sing-box-LICENSE.txt`.
+- **Wintun 0.14.1** (`wintun.dll`, amd64), Copyright © WireGuard LLC, from https://www.wintun.net/builds/wintun-0.14.1.zip
+  (SHA-256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`, fetched by
+  `scripts/windows/fetch-wintun.sh`). Redistributed unmodified under the Wintun **Prebuilt Binaries License**, which
+  permits distribution alongside software that uses Wintun only through its API (`wintun.h`), as sing-box does. The
+  full license text ships next to the DLL as `wintun-LICENSE.txt`.
+- The desktop UI uses Compose Multiplatform (JetBrains, Apache License 2.0), kotlinx.serialization and
+  kotlinx.coroutines (Apache License 2.0) and JNA (Apache License 2.0 / LGPL-2.1).

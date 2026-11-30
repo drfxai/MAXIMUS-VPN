@@ -1,0 +1,106 @@
+package com.drfxai.maximus.desktop
+
+import com.drfxai.maximus.core.engine.EngineId
+import com.drfxai.maximus.core.ipc.ConnectRequest
+import com.drfxai.maximus.core.ipc.IpcClient
+import com.drfxai.maximus.core.ipc.IpcOp
+import com.drfxai.maximus.core.ipc.IpcResponse
+import com.drfxai.maximus.core.link.Node
+import com.drfxai.maximus.core.singbox.SingBoxConfig
+import com.drfxai.maximus.core.singbox.Upstream
+import com.drfxai.maximus.core.verify.ExitInfo
+import com.drfxai.maximus.core.verify.TrafficVerifier
+import com.drfxai.maximus.desktop.helper.HelperMain
+import com.drfxai.maximus.desktop.helper.LogBook
+import com.drfxai.maximus.desktop.helper.Ports
+import com.drfxai.maximus.desktop.helper.Sidecar
+import com.drfxai.maximus.desktop.win.Elevation
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.util.UUID
+
+/** UI-side link to the privileged helper: starts it elevated when it is not running, then talks IPC. */
+class HelperClient(private val controlDir: File = AppPaths.controlDir) {
+    private val token = HelperMain.ensureToken(controlDir)
+
+    private fun port(): Int? = File(controlDir, HelperMain.PORT_FILE).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+
+    fun reachable(): Boolean = runCatching { call(IpcOp.PING, start = false).ok }.getOrDefault(false)
+
+    /** Calls the helper; when [start] and it is not running, starts it (UAC prompt) and waits up to 60 s. */
+    fun call(op: IpcOp, connect: ConnectRequest? = null, start: Boolean = true): IpcResponse {
+        port()?.let { p -> runCatching { return IpcClient(p, token).call(op, connect) } }
+        if (!start) throw IOException("helper is not running")
+        File(controlDir, HelperMain.PORT_FILE).delete()
+        if (!Elevation.startHelper(controlDir)) throw IOException("the helper could not be started with administrator rights")
+        val deadline = System.currentTimeMillis() + 60_000
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(500)
+            val p = port() ?: continue
+            runCatching { return IpcClient(p, token).call(op, connect) }
+        }
+        throw IOException("the helper did not answer")
+    }
+}
+
+/** Latency / connect test of one node, without admin rights: sing-box as a local proxy, then Cloudflare's trace. */
+class NodeTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX), private val log: LogBook = LogBook(200)) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun test(node: Node, timeoutSeconds: Long = 15): Result<ExitInfo> {
+        if (!singbox.isFile) return Result.failure(IOException("sing-box.exe is missing"))
+        val outbound = runCatching { json.parseToJsonElement(node.outbound) as JsonObject }.getOrElse { return Result.failure(IOException("invalid outbound JSON")) }
+        val port = Ports.free(); val user = UUID.randomUUID().toString().take(8); val pass = UUID.randomUUID().toString()
+        val dir = File(AppPaths.userDir, "test/${node.id.take(36)}").apply { mkdirs() }
+        val cfg = File(dir, "test.json")
+        cfg.writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(outbound, node.endpoint), port, user, pass)))
+        val s = Sidecar("test", listOf(singbox.absolutePath, "run", "-c", cfg.absolutePath, "-D", dir.absolutePath, "--disable-color"),
+            emptyMap(), dir, log, Regex("sing-box started"))
+        return try {
+            s.start()
+            if (!s.awaitReady(timeoutSeconds) { false }) Result.failure(IOException(s.lastLines().lastOrNull() ?: "sing-box did not start"))
+            else TrafficVerifier().viaSocks(port, user, pass, timeoutMs = (timeoutSeconds * 1000).toInt())
+        } finally {
+            s.stop(); cfg.delete()
+        }
+    }
+}
+
+/** Fetches a subscription URL (through whatever route the system has, so through the tunnel when connected). */
+object SubscriptionFetcher {
+    fun fetch(url: String, timeoutMs: Int = 20_000): String {
+        val c = URI(url).toURL().openConnection() as HttpURLConnection
+        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+        c.instanceFollowRedirects = true
+        // Panels pick the base64 share-link format for v2rayN-compatible clients.
+        c.setRequestProperty("User-Agent", "v2rayN/7.10 MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
+        try {
+            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+            val bytes = c.inputStream.use { it.readNBytes(4 * 1024 * 1024 + 1) }
+            if (bytes.size > 4 * 1024 * 1024) throw IOException("subscription is larger than 4 MiB")
+            return String(bytes, Charsets.UTF_8)
+        } finally { c.disconnect() }
+    }
+}
+
+@Serializable
+data class DesktopSettings(
+    val language: String = "fa",
+    val killSwitch: Boolean = false,
+    val includeNodesInSmart: Boolean = false,
+    /** "smart", an engine key, or "node:<id>". */
+    val selection: String = "smart",
+    val verifiedHere: String? = null,
+) {
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
+        private val file get() = File(AppPaths.userDir, "settings.json")
+        fun load(): DesktopSettings = runCatching { json.decodeFromString(serializer(), file.readText()) }.getOrDefault(DesktopSettings())
+        fun save(s: DesktopSettings) { file.writeText(json.encodeToString(serializer(), s)) }
+    }
+}
