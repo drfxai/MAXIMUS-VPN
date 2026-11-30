@@ -70,9 +70,11 @@ class DesktopTest {
         File(dir, "sing-box.exe").writeText("x")
         assertEquals(setOf(EngineId.NODE), files.available())
         File(dir, "radiance.exe").writeText("x")
-        assertEquals(setOf(EngineId.NODE, EngineId.LANTERN), files.available())
+        assertEquals(setOf(EngineId.NODE, EngineId.LANTERN, EngineId.CHAIN_LANTERN_NODE), files.available())
         File(dir, "psiphon.exe").writeText("x")
         File(dir, "psiphon").mkdirs(); File(dir, "psiphon/public-config.json").writeText("{}")
+        assertEquals(EngineId.entries.toSet() - EngineId.SHIROKHORSHID, files.available())
+        File(dir, "shirokhorshid.exe").writeText("x")
         assertEquals(EngineId.entries.toSet(), files.available())
         dir.deleteRecursively()
     }

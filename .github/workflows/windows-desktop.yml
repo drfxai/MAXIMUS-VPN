@@ -75,7 +75,9 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Unit tests (links, subscriptions, sing-box configs, engine selection, IPC, verification)
-        run: bash gradlew --no-daemon -p core test
+        run: |
+          RULES_OUT=core/build/singbox-fixtures/rules bash scripts/windows/fetch-rulesets.sh
+          bash gradlew --no-daemon -p core test
       - name: Real sing-box accepts every generated config
         run: |
           set -euo pipefail
@@ -85,7 +87,7 @@ jobs:
           tar xzf sb.tgz
           n=0
           for f in core/build/singbox-fixtures/*.json; do "./sing-box-$v-linux-amd64/sing-box" check -c "$f"; n=$((n+1)); done
-          test "$n" -ge 9
+          test "$n" -ge 14
           echo "$n configs accepted"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

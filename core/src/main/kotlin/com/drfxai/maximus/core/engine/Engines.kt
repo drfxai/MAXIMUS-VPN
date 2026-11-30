@@ -13,20 +13,37 @@ enum class EngineId(val key: String) {
     LANTERN("lantern"),
     PSIPHON_OVER_LANTERN("psiphon-lantern"),
     PSIPHON("psiphon"),
+    /** Shir o Khorshid: the community Psiphon fork for Iran (CDN-fronted meek scan, optional CDN edge IPs). */
+    SHIROKHORSHID("shirokhorshid"),
     /** A personal config (node), carried by sing-box itself. */
-    NODE("node");
+    NODE("node"),
+    /** Chains (a personal config is needed): Psiphon first, the personal config through it. */
+    CHAIN_PSIPHON_NODE("chain-psiphon-node"),
+    /** The personal config first, Psiphon through it (Psiphon's exit). */
+    CHAIN_NODE_PSIPHON("chain-node-psiphon"),
+    /** Lantern first, the personal config through it. */
+    CHAIN_LANTERN_NODE("chain-lantern-node");
+
+    /** True for connections that carry a personal config (a candidate then names its node). */
+    val needsNode: Boolean get() = this == NODE || this == CHAIN_PSIPHON_NODE || this == CHAIN_NODE_PSIPHON || this == CHAIN_LANTERN_NODE
+    val isChain: Boolean get() = this == CHAIN_PSIPHON_NODE || this == CHAIN_NODE_PSIPHON || this == CHAIN_LANTERN_NODE
 
     /** The sidecar programs this connection starts, in start order (sing-box always runs as the tunnel). */
     val sidecars: List<String> get() = when (this) {
         LANTERN -> listOf(RADIANCE)
         PSIPHON_OVER_LANTERN -> listOf(RADIANCE, PSIPHON_EXE)
         PSIPHON -> listOf(PSIPHON_EXE)
+        SHIROKHORSHID -> listOf(SHIROKHORSHID_EXE)
         NODE -> emptyList()
+        CHAIN_PSIPHON_NODE -> listOf(PSIPHON_EXE)
+        CHAIN_NODE_PSIPHON -> listOf(SINGBOX, PSIPHON_EXE)
+        CHAIN_LANTERN_NODE -> listOf(RADIANCE)
     }
 
     companion object {
         const val RADIANCE = "radiance.exe"
         const val PSIPHON_EXE = "psiphon.exe"
+        const val SHIROKHORSHID_EXE = "shirokhorshid.exe"
         const val SINGBOX = "sing-box.exe"
         fun fromKey(key: String): EngineId? = entries.firstOrNull { it.key == key }
     }
@@ -35,8 +52,12 @@ enum class EngineId(val key: String) {
 /** One attempt Smart Connect (or a manual pick) will make. */
 @Serializable
 data class Candidate(val engine: EngineId, val nodeId: String? = null) {
-    init { require((engine == EngineId.NODE) == (nodeId != null)) { "a node candidate needs a node id, and only it" } }
-    val key: String get() = if (nodeId != null) "node:$nodeId" else engine.key
+    init { require(engine.needsNode == (nodeId != null)) { "a node candidate needs a node id, and only it" } }
+    val key: String get() = when {
+        nodeId == null -> engine.key
+        engine == EngineId.NODE -> "node:$nodeId"
+        else -> "${engine.key}:$nodeId"
+    }
 }
 
 /** What the planner knows about a personal config. */
@@ -63,12 +84,17 @@ object EngineBudgets {
     /** Direct Psiphon on a filtered network (V1.0.5 used 95 s). */
     const val PSIPHON_SECONDS = 95
     const val NODE_SECONDS = 25
+    /** Shir o Khorshid's CDN scan can take longer than plain Psiphon on a heavily filtered network. */
+    const val SHIROKHORSHID_SECONDS = 120
 
     fun seconds(engine: EngineId): Int = when (engine) {
         EngineId.LANTERN -> LANTERN_SECONDS
         EngineId.PSIPHON_OVER_LANTERN -> PSIPHON_OVER_LANTERN_SECONDS
         EngineId.PSIPHON -> PSIPHON_SECONDS
+        EngineId.SHIROKHORSHID -> SHIROKHORSHID_SECONDS
         EngineId.NODE -> NODE_SECONDS
+        EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_NODE_PSIPHON -> PSIPHON_SECONDS + NODE_SECONDS
+        EngineId.CHAIN_LANTERN_NODE -> LANTERN_SECONDS + NODE_SECONDS
     }
 }
 
@@ -80,8 +106,8 @@ object EngineBudgets {
  *    (fastest first, when the user lets Smart Connect use nodes), then the built-ins Lantern → Psiphon over Lantern →
  *    Psiphon, then the untested nodes.
  *  - Under cf=0 (Cloudflare unreachable directly, as on some filtered networks), nodes that need Cloudflare directly go last.
- *  - After direct Psiphon fails, Psiphon over Lantern follows once ([PsiphonFallbackLadder]); Shir o Khorshid is not
- *    in the Windows x64 app.
+ *  - After direct Psiphon fails, Psiphon over Lantern follows once ([PsiphonFallbackLadder]). Shir o Khorshid and the
+ *    chains are manual picks (Smart Connect's order is unchanged).
  */
 object SmartConnectPlanner {
     val BUILT_IN_ORDER = listOf(EngineId.LANTERN, EngineId.PSIPHON_OVER_LANTERN, EngineId.PSIPHON)
@@ -98,7 +124,11 @@ object SmartConnectPlanner {
         val manual = ManualEnginePick.manual(smart = smart, exact = pick != null)
         if (manual) {
             val p = pick!!
-            val ok = if (p.engine == EngineId.NODE) nodes.any { it.id == p.nodeId } else p.engine in available
+            val ok = when {
+                p.engine == EngineId.NODE -> nodes.any { it.id == p.nodeId }
+                p.engine.isChain -> nodes.any { it.id == p.nodeId } && p.engine in available
+                else -> p.engine in available
+            }
             return if (ok) listOf(p) else emptyList()
         }
         val builtIns = BUILT_IN_ORDER.filter { it in available }.map { Candidate(it) }

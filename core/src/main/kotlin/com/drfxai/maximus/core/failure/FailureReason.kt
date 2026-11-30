@@ -20,6 +20,8 @@ enum class FailureCode {
     TLS_FAILED,
     DNS_FAILED,
     HELPER_UNAVAILABLE,
+    /** The tunnel carried a trace but real pages (YouTube generate_204 + one more) did not load through it. */
+    PREFLIGHT_FAILED,
     CANCELLED,
     UNKNOWN,
 }

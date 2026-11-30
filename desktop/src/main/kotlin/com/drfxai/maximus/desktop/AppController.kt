@@ -53,15 +53,64 @@ class AppController {
     val lang: StateFlow<String> get() = languageFlow
     private val languageFlow = MutableStateFlow(settings.value.language)
 
+    // --- System Proxy mode runs the engines in this (non-elevated) process ---
+    private val proxyLog = com.drfxai.maximus.desktop.helper.LogBook(fileSink = File(AppPaths.userDir, "logs/proxy-mode.log"))
+    private val local by lazy { com.drfxai.maximus.desktop.helper.ConnectionManager(EngineFiles(AppPaths.engineDir), File(AppPaths.userDir, "run-proxy").apply { mkdirs() }, proxyLog) }
+    @Volatile private var localActive = false
+    @Volatile private var proxyApplied: Int? = null
+
+    // --- Features: public IP, config finder, clean IPs, updates, wizard ---
+    val publicIp = MutableStateFlow<com.drfxai.maximus.core.net.PublicIp?>(null)
+    val finderResults = MutableStateFlow<Map<String, com.drfxai.maximus.core.finder.ConfigFinder.Result>>(emptyMap())
+    val finderRunning = MutableStateFlow(false)
+    val finderProgress = MutableStateFlow(0 to 0)
+    private val finderStop = java.util.concurrent.atomic.AtomicBoolean(false)
+    val cleanIps = MutableStateFlow<List<com.drfxai.maximus.core.net.CleanIpFinder.Probe>>(emptyList())
+    val cleanRunning = MutableStateFlow(false)
+    private val cleanStop = java.util.concurrent.atomic.AtomicBoolean(false)
+    val update = MutableStateFlow<com.drfxai.maximus.core.update.UpdateCheck.Offer?>(null)
+    val updateState = MutableStateFlow<String?>(null)
+    val wizard = MutableStateFlow<com.drfxai.maximus.core.net.NetworkWizard.Advice?>(null)
+    val wizardRunning = MutableStateFlow(false)
+
     init {
+        // A System Proxy left pointing at us by a crash is put back first.
+        runCatching { com.drfxai.maximus.desktop.win.SystemProxy.recoverAfterCrash() }
+        com.drfxai.maximus.desktop.win.SystemProxy.installShutdownHook()
         // Poll the helper only while it already runs; never start it (no UAC prompt) just to show status.
         scope.launch {
+            var lastState: TunnelState? = null
             while (isActive) {
-                val s = runCatching { helper.call(IpcOp.STATUS, start = false).status }.getOrNull()
-                if (s != null) onStatus(s)
+                val s = if (localActive) local.status() else runCatching { helper.call(IpcOp.STATUS, start = false).status }.getOrNull()
+                if (s != null) {
+                    onStatus(s)
+                    if (localActive) syncSystemProxy(s)
+                    if (s.state == TunnelState.CONNECTED && lastState != TunnelState.CONNECTED) refreshPublicIp(s.localProxyPort)
+                    if (s.state != TunnelState.CONNECTED && lastState == TunnelState.CONNECTED) publicIp.value = null
+                    lastState = s.state
+                }
                 delay(1000)
             }
         }
+        if (settings.value.checkUpdates) scope.launch { delay(8000); checkUpdate(silent = true) }
+    }
+
+    /** System Proxy mode: Windows points at the local port only while connected; anything else puts it back. */
+    private fun syncSystemProxy(s: HelperStatus) {
+        val port = s.localProxyPort
+        if (s.state == TunnelState.CONNECTED && port != null) {
+            if (proxyApplied != port && com.drfxai.maximus.desktop.win.SystemProxy.apply(port, settings.value.routing.iranDirect)) proxyApplied = port
+        } else if (proxyApplied != null && s.state != TunnelState.CONNECTING) {
+            com.drfxai.maximus.desktop.win.SystemProxy.restore(); proxyApplied = null
+        }
+    }
+
+    fun refreshPublicIp(port: Int? = status.value?.localProxyPort) = scope.launch { publicIp.value = PublicIpService.lookup(port) }
+
+    /** Called on Exit: disconnect a System Proxy session and restore the settings. */
+    fun shutdown() {
+        if (localActive) runCatching { local.disconnect() }
+        runCatching { com.drfxai.maximus.desktop.win.SystemProxy.restore() }
     }
 
     private fun onStatus(s: HelperStatus) {
@@ -81,19 +130,43 @@ class AppController {
 
     private fun spec(n: Node) = NodeSpec(n.id, n.name, n.outbound, n.endpoint, n.cdnTransport, n.lastTestOk, n.lastLatencyMs)
 
+    /** "chain-psiphon-node:<id>" etc. */
+    private fun chainCandidate(sel: String): Candidate? {
+        val engine = EngineId.entries.firstOrNull { it.isChain && sel.startsWith(it.key + ":") } ?: return null
+        return Candidate(engine, sel.removePrefix(engine.key + ":"))
+    }
+
     fun connect() = scope.launch {
         busy.value = true
         try {
-            val sel = settings.value.selection
-            val nodes = book.value.nodes
-            val req = when {
-                sel == "smart" -> ConnectRequest(true, null, nodes.map(::spec), settings.value.includeNodesInSmart, settings.value.killSwitch, settings.value.verifiedHere)
+            val st = settings.value
+            val sel = st.selection
+            var nodes = book.value.nodes
+            // Quality-based Smart Connect: test personal configs in parallel through real tunnels (page load + speed)
+            // and hand them to the planner best first.
+            if (sel == "smart" && st.includeNodesInSmart && st.qualitySmart && nodes.isNotEmpty()) nodes = qualityOrder(nodes)
+            val base = when {
+                sel == "smart" -> ConnectRequest(true, null, nodes.map(::spec), st.includeNodesInSmart, st.killSwitch, st.verifiedHere)
                 sel.startsWith("node:") -> {
                     val id = sel.removePrefix("node:")
-                    ConnectRequest(false, Candidate(EngineId.NODE, id), nodes.filter { it.id == id }.map(::spec), false, settings.value.killSwitch)
+                    ConnectRequest(false, Candidate(EngineId.NODE, id), nodes.filter { it.id == id }.map(::spec), false, st.killSwitch)
                 }
-                else -> ConnectRequest(false, Candidate(EngineId.fromKey(sel) ?: EngineId.LANTERN), emptyList(), false, settings.value.killSwitch)
+                chainCandidate(sel) != null -> {
+                    val c = chainCandidate(sel)!!
+                    ConnectRequest(false, c, nodes.filter { it.id == c.nodeId }.map(::spec), false, st.killSwitch)
+                }
+                else -> ConnectRequest(false, Candidate(EngineId.fromKey(sel) ?: EngineId.LANTERN), emptyList(), false, st.killSwitch)
             }
+            val req = base.copy(routing = st.routing, gatewayPort = st.gatewayPort.takeIf { st.gatewayEnabled }, psiphonRegion = st.psiphonRegion,
+                cdnEdgeIps = st.cdnEdgeIps, cdnEdgeSni = st.cdnEdgeSni, preflight = st.preflight, mode = st.mode,
+                // Kill switch is a TUN feature (it blocks at the adapter); System Proxy mode cannot enforce it.
+                killSwitch = st.killSwitch && st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN)
+            if (st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) {
+                localActive = true
+                onStatus(local.connect(req))
+                return@launch
+            }
+            localActive = false
             val r = helper.call(IpcOp.CONNECT, req)
             r.status?.let(::onStatus)
             if (!r.ok) message.value = r.error
@@ -107,9 +180,121 @@ class AppController {
     /** The Smart connect button: switch the selection to Smart Connect and connect. */
     fun connectSmart() { updateSettings { it.copy(selection = "smart") }; connect() }
 
-    fun disconnect() = scope.launch { runCatching { helper.call(IpcOp.DISCONNECT, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message } }
-    fun verify() = scope.launch { runCatching { helper.call(IpcOp.VERIFY, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message } }
-    fun refreshLogs() = scope.launch { logs.value = runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrElse { listOf("helper is not running: ${it.message}") } }
+    fun disconnect() = scope.launch {
+        if (localActive) { onStatus(local.disconnect()); com.drfxai.maximus.desktop.win.SystemProxy.restore(); proxyApplied = null; localActive = false; return@launch }
+        runCatching { helper.call(IpcOp.DISCONNECT, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message }
+    }
+    fun verify() = scope.launch {
+        if (localActive) { onStatus(local.verify()); return@launch }
+        runCatching { helper.call(IpcOp.VERIFY, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message }
+    }
+    fun refreshLogs() = scope.launch {
+        val proxy = proxyLog.tail(500)
+        val helperLines = runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrNull()
+        // Neither the helper nor System Proxy mode has anything: keep the last lines on screen.
+        if (helperLines == null && proxy.isEmpty()) { if (logs.value.isEmpty()) logs.value = listOf("helper is not running"); return@launch }
+        logs.value = (helperLines.orEmpty() + proxy).sortedBy { it.take(8) }
+    }
+
+    /** Personal configs re-ordered by a parallel quality test (best real page load + throughput first). */
+    private fun qualityOrder(nodes: List<Node>): List<Node> {
+        val results = java.util.concurrent.ConcurrentHashMap<String, com.drfxai.maximus.core.quality.QualitySample>()
+        val tt = TunnelTester()
+        parallel(nodes.take(24), 6, java.util.concurrent.atomic.AtomicBoolean(false), { n: Node, o: TunnelTester.Outcome ->
+            results[n.id] = o.quality ?: com.drfxai.maximus.core.quality.QualitySample(false, failedProbe = o.error) }) { n -> tt.test(n.outbound, n.endpoint, quality = true, timeoutSeconds = 12) }
+        val ranked = com.drfxai.maximus.core.quality.QualityScore.rank(nodes.mapNotNull { n -> results[n.id]?.let { n to it } })
+        val now = System.currentTimeMillis()
+        val updated = ranked.map { (n, q) -> n.copy(lastTestAt = now, lastTestOk = q.ok, lastLatencyMs = q.latencyMs, lastError = if (q.ok) null else "real-path: ${q.failedProbe}") }
+        runCatching { updated.forEach { store.replace(it) } }
+        book.value = store.load()
+        return updated + nodes.filter { it.id !in results.keys }
+    }
+
+    // --- Config finder ---
+    fun startFinder(maxSources: Int = 60) = scope.launch {
+        if (finderRunning.value) return@launch
+        finderStop.set(false); finderRunning.value = true
+        try {
+            val sources = settings.value.finderSources.map { com.drfxai.maximus.core.finder.ConfigFinder.Source(it) }.filter { it.valid }
+                .ifEmpty { com.drfxai.maximus.core.finder.ConfigFinder.defaultSources() }.take(maxSources)
+            val found = java.util.concurrent.ConcurrentHashMap<String, com.drfxai.maximus.core.finder.ConfigFinder.Candidate>()
+            parallel(sources, 4, finderStop, { _: com.drfxai.maximus.core.finder.ConfigFinder.Source, list: List<com.drfxai.maximus.core.finder.ConfigFinder.Candidate> ->
+                list.forEach { found.putIfAbsent(it.key, it) } }) { src ->
+                com.drfxai.maximus.core.finder.ConfigFinder.candidates(com.drfxai.maximus.core.finder.ConfigFinder.extractLinks(FinderFetcher.fetch(src)), src.spec)
+            }
+            val todo = found.values.filter { it.key !in finderResults.value.keys }.take(400)
+            finderProgress.value = 0 to todo.size
+            val tt = TunnelTester()
+            parallel(todo, 8, finderStop, { c: com.drfxai.maximus.core.finder.ConfigFinder.Candidate, o: TunnelTester.Outcome ->
+                val r = com.drfxai.maximus.core.finder.ConfigFinder.Result(c.key, c.name, c.link, c.source, o.exit != null, o.exit?.latencyMs, o.exit?.country, System.currentTimeMillis(), o.error)
+                synchronized(finderResults) { finderResults.value = finderResults.value + (r.key to r) }
+                finderProgress.value = (finderProgress.value.first + 1) to finderProgress.value.second
+            }) { c -> tt.test(c.outbound, c.endpoint, quality = false, timeoutSeconds = 10) }
+        } catch (e: Exception) { message.value = "config finder: ${e.message}" } finally { finderRunning.value = false }
+    }
+
+    /** Stop keeps every result that finished. */
+    fun stopFinder() { finderStop.set(true) }
+
+    fun retestFinder() = scope.launch {
+        if (finderRunning.value) return@launch
+        finderStop.set(false); finderRunning.value = true
+        try {
+            val list = finderResults.value.values.toList()
+            finderProgress.value = 0 to list.size
+            val tt = TunnelTester()
+            parallel(list, 8, finderStop, { old: com.drfxai.maximus.core.finder.ConfigFinder.Result, o: TunnelTester.Outcome ->
+                val r = old.copy(ok = o.exit != null, latencyMs = o.exit?.latencyMs, country = o.exit?.country ?: old.country, testedAtMs = System.currentTimeMillis(), error = o.error)
+                synchronized(finderResults) { finderResults.value = finderResults.value + (r.key to r) }
+                finderProgress.value = (finderProgress.value.first + 1) to finderProgress.value.second
+            }) { r ->
+                val cand = com.drfxai.maximus.core.finder.ConfigFinder.candidates(listOf(r.link), r.source).firstOrNull()
+                if (cand == null) TunnelTester.Outcome(null, null, "invalid") else tt.test(cand.outbound, cand.endpoint, false, 10)
+            }
+        } finally { finderRunning.value = false }
+    }
+
+    /** Adds a found config to the personal configs (only on the user's request). */
+    fun addFound(key: String) { finderResults.value[key]?.let { import(it.link) } }
+
+    // --- Clean Cloudflare IPs ---
+    fun startCleanIps(count: Int = 150) = scope.launch {
+        if (cleanRunning.value) return@launch
+        cleanStop.set(false); cleanRunning.value = true; cleanIps.value = emptyList()
+        try {
+            CleanIpScanner.scan(count, 16, cleanStop) { p -> synchronized(cleanIps) { cleanIps.value = com.drfxai.maximus.core.net.CleanIpFinder.rank(cleanIps.value + p) } }
+        } finally { cleanRunning.value = false }
+    }
+    fun stopCleanIps() { cleanStop.set(true) }
+    /** Puts the best clean IPs into Shir o Khorshid's CDN edge box. */
+    fun useCleanIpsForCdnEdge(n: Int = 10) { val ips = cleanIps.value.take(n).joinToString(" ") { it.ip }; if (ips.isNotEmpty()) updateSettings { it.copy(cdnEdgeIps = ips) } }
+
+    // --- Updates ---
+    fun checkUpdate(silent: Boolean = false) = scope.launch {
+        runCatching { UpdateService.check(preferSetup = !installedByMsi()) }
+            .onSuccess { update.value = it; if (!silent) updateState.value = if (it == null) "none" else null }
+            .onFailure { if (!silent) updateState.value = "error: ${it.message}" }
+    }
+    fun installUpdate() = scope.launch {
+        val offer = update.value ?: return@launch
+        runCatching { UpdateService.download(offer) { done, total -> updateState.value = "${done * 100 / total.coerceAtLeast(1)}%" } }
+            .onSuccess { updateState.value = "verified"; UpdateService.launch(it) }
+            .onFailure { updateState.value = "error: ${it.message}" }
+    }
+    private fun installedByMsi(): Boolean = AppPaths.launcher?.let { File(File(it).parentFile, "unins000.exe").isFile.not() } ?: true
+
+    // --- Quick-start wizard ---
+    fun runWizard() = scope.launch {
+        wizardRunning.value = true
+        try { wizard.value = com.drfxai.maximus.core.net.NetworkWizard.advise(WizardProbe.facts(book.value.nodes.isNotEmpty())) } finally { wizardRunning.value = false }
+    }
+    fun applyWizard() {
+        val a = wizard.value ?: return
+        updateSettings { it.copy(selection = a.selection, wizardDone = true,
+            mode = if (a.mode == com.drfxai.maximus.core.net.NetworkWizard.Mode.TUN) com.drfxai.maximus.core.ipc.ConnectionMode.TUN else com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) }
+        wizard.value = null
+    }
+    fun skipWizard() { updateSettings { it.copy(wizardDone = true) }; wizard.value = null }
 
     fun setHelperTask(enabled: Boolean) = scope.launch {
         runCatching { helper.call(if (enabled) IpcOp.INSTALL_TASK else IpcOp.REMOVE_TASK) }

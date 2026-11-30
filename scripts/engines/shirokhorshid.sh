@@ -18,6 +18,12 @@ REV=520f37c980df6909830ad541b42c305e648ed60d   # "cdn gates relaxed" (2026-06-18
 PATCH="$TASK_ROOT/scripts/engines/psiphon-link-dns.py"
 patch_hash=$(sha256sum "$PATCH" | cut -c1-12)
 source_dir="$TASK_ROOT/build/shirokhorshid-source-${REV:0:12}-$patch_hash"
+# The Windows desktop build (ENGINE_TARGET=windows-amd64) uses Windows' own resolver, like psiphon.sh: no DNS patch.
+WINDOWS=""
+if [[ "${ENGINE_TARGET:-}" == windows-amd64 ]]; then
+  WINDOWS=1
+  source_dir="$TASK_ROOT/build/shirokhorshid-source-${REV:0:12}-windows"
+fi
 
 if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
   rm -rf "$source_dir"
@@ -33,8 +39,10 @@ if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
   test "$(git -C "$source_dir" rev-parse HEAD)" = "$REV"
   test -f "$source_dir/vendor/modules.txt"
   grep -q '^module github.com/Psiphon-Labs/psiphon-tunnel-core$' "$source_dir/go.mod"
-  python3 "$PATCH" "$source_dir/ConsoleClient/main.go"
-  cp "$PATCH" "$source_dir/MAXIMUS_PATCH.py"
+  if [[ -z "$WINDOWS" ]]; then
+    python3 "$PATCH" "$source_dir/ConsoleClient/main.go"
+    cp "$PATCH" "$source_dir/MAXIMUS_PATCH.py"
+  fi
   printf '%s\n%s\n' "$REV" "$REPO" > "$source_dir/UPSTREAM_REVISION"
 fi
 
@@ -47,12 +55,24 @@ fi
 # the toolchain its own go.mod pins, whatever Go is installed, and the result is checked.
 SOK_TOOLCHAIN="$(sed -n 's/^toolchain \(go1\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$source_dir/go.mod")"
 [[ "$SOK_TOOLCHAIN" =~ ^go1\.[0-9]+\.[0-9]+$ ]] || { echo "The fork's go.mod pins no toolchain (go1.X.Y)" >&2; exit 1; }
+# SOK_GO_TOOLCHAIN (Windows build) may raise the PATCH release only, within the fork's own go1.X line, for security
+# fixes (e.g. go1.26.9+ for GO-2026-6607): psiphon-tls checks crypto/tls field by field, which is stable within a line.
+if [[ -n "${SOK_GO_TOOLCHAIN:-}" ]]; then
+  pin_line="${SOK_TOOLCHAIN%.*}"; want_line="${SOK_GO_TOOLCHAIN%.*}"
+  pin_patch="${SOK_TOOLCHAIN##*.}"; want_patch="${SOK_GO_TOOLCHAIN##*.}"
+  if [[ "$want_line" == "$pin_line" && "$want_patch" -ge "$pin_patch" ]]; then
+    SOK_TOOLCHAIN="$SOK_GO_TOOLCHAIN"
+  else
+    echo "SOK_GO_TOOLCHAIN=$SOK_GO_TOOLCHAIN is not a later patch of the fork's $SOK_TOOLCHAIN; keeping the pin" >&2
+  fi
+fi
 export GOTOOLCHAIN="$SOK_TOOLCHAIN"
 
 # github.com/wlynxg/anet reaches into net.zoneCache with //go:linkname (see scripts/engines/psiphon.sh).
 BI=github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo
 mkdir -p "$OUT"
 out="$(cd "$OUT" && pwd)/libshirokhorshid.so"
+[[ -n "$WINDOWS" ]] && out="$(cd "$OUT" && pwd)/shirokhorshid.exe"
 (cd "$source_dir" && GOFLAGS=-mod=vendor go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -checklinkname=0 -X $BI.buildRepo=https://github.com/shirokhorshid/psiphon-tunnel-core -X $BI.buildRev=$REV" \
   -o "$out" ./ConsoleClient)
@@ -63,6 +83,9 @@ if [[ "$built_with" != "$SOK_TOOLCHAIN" ]]; then
 fi
 echo "Built $out ($(wc -c < "$out") bytes) for $ABI with $built_with"
 
-mkdir -p "$TASK_ROOT/build/transport-offer"
+offer_dir="${SOK_SOURCE_OFFER:-$TASK_ROOT/build/transport-offer}"
+offer_name=Shirokhorshid-source.tar.gz
+[[ -n "$WINDOWS" ]] && offer_name=Shirokhorshid-windows-source.tar.gz
+mkdir -p "$offer_dir"
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=.git -C "$source_dir" \
-  -czf "$TASK_ROOT/build/transport-offer/Shirokhorshid-source.tar.gz" .
+  -czf "$offer_dir/$offer_name" .

@@ -123,6 +123,22 @@ data class DesktopSettings(
     /** "smart", an engine key, or "node:<id>". */
     val selection: String = "smart",
     val verifiedHere: String? = null,
+    /** TUN (all apps, admin) or Windows System Proxy (no admin; apps that honour the system proxy). */
+    val mode: com.drfxai.maximus.core.ipc.ConnectionMode = com.drfxai.maximus.core.ipc.ConnectionMode.TUN,
+    val routing: com.drfxai.maximus.core.routing.RoutingSettings = com.drfxai.maximus.core.routing.RoutingSettings(),
+    /** Mobile/LAN Gateway: off by default. */
+    val gatewayEnabled: Boolean = false,
+    val gatewayPort: Int = 10808,
+    val psiphonRegion: String = "",
+    val cdnEdgeIps: String = "",
+    val cdnEdgeSni: String = "",
+    val preflight: Boolean = true,
+    /** Smart Connect orders personal configs by a parallel real-path quality test first. */
+    val qualitySmart: Boolean = true,
+    val wizardDone: Boolean = false,
+    /** Config finder sources (`tg:<channel>` or https URLs); empty = the bundled channel list. */
+    val finderSources: List<String> = emptyList(),
+    val checkUpdates: Boolean = true,
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }

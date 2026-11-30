@@ -42,7 +42,27 @@ object PsiphonConfig {
 
     data class Upstream(val port: Int, val username: String?, val password: String?)
 
-    fun build(networkSettings: JsonObject, socksPort: Int, dataDir: String, region: String = "", upstream: Upstream? = null): JsonObject {
+    /**
+     * Shir o Khorshid's CDN edge option (its FrontedMeekCDNScanSpec): IPv4 addresses or CIDRs of CDN edges to try for
+     * fronted meek, and optional SNI names. Plain Psiphon ignores these fields.
+     */
+    data class CdnEdge(val ips: List<String>, val sniNames: List<String> = emptyList())
+
+    /** Parses the user's CDN edge box (IPv4/CIDR, space/comma/line separated, max 100); null when empty or invalid. */
+    fun parseCdnEdge(ipsText: String, sniText: String = ""): Result<CdnEdge?> {
+        fun split(t: String) = t.split(Regex("[\\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val ips = split(ipsText); val names = split(sniText).map { it.lowercase().trimEnd('.') }
+        if (ips.size > 100 || names.size > 100) return Result.failure(IllegalArgumentException("at most 100 addresses or names"))
+        val v4 = Regex("^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)(/([0-9]|[12][0-9]|3[0-2]))?$")
+        ips.firstOrNull { !v4.matches(it) }?.let { return Result.failure(IllegalArgumentException("not an IPv4 address or CIDR: $it")) }
+        val host = Regex("^(?!-)[a-z0-9-]{1,63}(?<!-)(\\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
+        names.firstOrNull { !host.matches(it) }?.let { return Result.failure(IllegalArgumentException("not a host name: $it")) }
+        if (names.isNotEmpty() && ips.isEmpty()) return Result.failure(IllegalArgumentException("custom SNI names need at least one CDN edge IP"))
+        return Result.success(if (ips.isEmpty()) null else CdnEdge(ips, names))
+    }
+
+    fun build(networkSettings: JsonObject, socksPort: Int, dataDir: String, region: String = "", upstream: Upstream? = null,
+              cdnEdge: CdnEdge? = null, shirokhorshid: Boolean = false): JsonObject {
         require(socksPort in 1..65535)
         val map = LinkedHashMap(networkSettings.filterKeys { it.lowercase() !in LOCAL_FIELDS })
         map["LocalSocksProxyPort"] = JsonPrimitive(socksPort)
@@ -64,6 +84,14 @@ object PsiphonConfig {
             map["UpstreamProxyURL"] = JsonPrimitive("socks5://${auth}127.0.0.1:${upstream.port}")
             // Our own local hop (Lantern) is the upstream, so every server entry source may be dialed through it.
             map["UpstreamProxyAllowAllServerEntrySources"] = JsonPrimitive(true)
+        }
+        if (shirokhorshid) {
+            map.keys.removeAll { it.equals("FrontedMeekCDNScanSpec", true) || it.equals("FrontedMeekCDNScanUseBuiltInSpec", true) }
+            map["FrontedMeekCDNScanUseBuiltInSpec"] = JsonPrimitive(true)
+            if (cdnEdge != null) map["FrontedMeekCDNScanSpec"] = kotlinx.serialization.json.buildJsonObject {
+                put("IPCandidates", JsonArray(cdnEdge.ips.map(::JsonPrimitive)))
+                if (cdnEdge.sniNames.isNotEmpty()) put("SNIServerNames", JsonArray(cdnEdge.sniNames.map(::JsonPrimitive)))
+            }
         }
         return JsonObject(map)
     }

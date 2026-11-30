@@ -94,6 +94,7 @@ fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
     val settings by c.settings.collectAsState()
     val book by c.book.collectAsState()
     val busy by c.busy.collectAsState()
+    val publicIp by c.publicIp.collectAsState()
     val state = status?.state ?: TunnelState.IDLE
     val mode = earthMode(state)
     val colors = AppTheme.colors
@@ -139,6 +140,10 @@ fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             MethodCard(settings.selection, selectionLabel(settings.selection, book.nodes, lang), status?.exit?.latencyMs, lang, onChangeMethod)
+            if (status?.state == TunnelState.CONNECTED) {
+                Spacer(Modifier.height(10.dp)); StatsCard(status, lang)
+                Spacer(Modifier.height(10.dp)); PublicIpCard(publicIp, status, lang) { c.refreshPublicIp() }
+            }
             RouteCard(status, lang, onVerify = { c.verify() })
             FailureCard(status, lang)
             AttemptsCard(status, lang)
@@ -285,7 +290,8 @@ fun methodIcon(selection: String) = when {
         EngineId.LANTERN -> Filled.Lightbulb
         EngineId.PSIPHON_OVER_LANTERN -> Rounded.Layers
         EngineId.PSIPHON -> Filled.Shield
-        else -> Filled.Public
+        EngineId.SHIROKHORSHID -> Filled.Cloud
+        else -> if (EngineId.entries.any { it.isChain && selection.startsWith(it.key + ":") }) Filled.Link else Filled.Public
     }
 }
 

@@ -58,7 +58,7 @@ private fun ui(args: Array<String>) {
         val appName = S.APP_NAME.t(lang)
         if (trayIcon != null) Tray(icon = trayIcon, tooltip = appName, onAction = { visible = true }, menu = {
             Item(appName, onClick = { visible = true })
-            Item(if (lang == "fa") "خروج" else "Exit", onClick = ::exitApplication)
+            Item(if (lang == "fa") "خروج" else "Exit", onClick = { controller.shutdown(); exitApplication() })
         })
         // Closing the window keeps the app in the tray; the tunnel stays up in the helper until Disconnect.
         Window(onCloseRequest = { visible = false }, visible = visible, title = appName, icon = windowIcon,

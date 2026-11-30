@@ -908,3 +908,44 @@ wintun, through its published API. None is linked into the MAXIMUS code.
 https://github.com/NDISCOVER/Cinzel) sets the "MAXIMUS VPN" wordmark in the Windows installer images made by
 `scripts/windows/make-brand.py`. The font itself is not shipped in the app or the installers; licence text in
 `scripts/windows/brand-fonts/OFL.txt`.
+
+## Windows desktop features: config finder, routing, flags, proxy mode, chains, gateway (2026-11-30)
+
+- **Config finder channel list** (`core/src/main/resources/finder/telegram-channels.txt`, 400 public Telegram channel
+  names): taken from the bounded list in
+  [LML VPN v1.0.2-preview](https://github.com/nukesamp-crypto/LML-VPN/blob/bae910488862635db93a6811f25ca8e55066ba12/desktop/lib/telegram-channels.cjs)
+  (GPL-3.0, commit `bae910488862635db93a6811f25ca8e55066ba12`), which LML derives in part from these MIT-licensed lists;
+  their licence texts are in `licenses/config-finder/`:
+  - BlackKnight, copyright © 2025 SoroushImanian,
+    [channel.php at 942ab4f80dc7](https://github.com/mrspennydoye/BlackKnight/blob/942ab4f80dc7ca736aecfc00f2d6158c7b370156/channel.php)
+    (`BLACKKNIGHT-MIT.txt`);
+  - Telegram V2Ray Configs Collector, copyright © 2025 Mohamadᶠᵍ,
+    [telegram_channels.json at 9d67b020a5e1](https://github.com/mohamadfg-dev/telegram-v2ray-configs-collector/blob/9d67b020a5e14aa58f4d43e077a4db006620997f/telegram_channels.json)
+    (`TELEGRAM-COLLECTOR-MIT.txt`);
+  - Telegram Configs Collector, copyright © 2023 Soroush Mirzaei,
+    [telegram channels.json at 2213d0221fb9](https://github.com/0xjavid/telegram-configs-collector/blob/2213d0221fb9103d63eb7b6665e687b04bc3a9fd/telegram%20channels.json)
+    (`SOROUSH-COLLECTOR-MIT.txt`).
+  The finder's method (public channel preview pages `t.me/s/<channel>` fetched through Google's translate proxy host,
+  every candidate tested in its own isolated core before it is kept) follows LML's config search; no LML code was
+  copied (MAXIMUS is GPL-3.0 as well). Channels and the configs they post are independently operated and untrusted;
+  Google may see the requested channel names.
+- **flag-icons 7.5.0**, MIT, copyright © 2013 Panayiotis Lipiridis and contributors,
+  https://github.com/lipis/flag-icons/tree/v7.5.0: the 4×3 SVG flags in `desktop/src/main/resources/flags/`,
+  unmodified. Licence: `licenses/flags/FLAG-ICONS-MIT.txt`.
+- **geoip rule-set** `geoip-ir.srs` from
+  [SagerNet/sing-geoip at 66c864fcfe15](https://github.com/SagerNet/sing-geoip/tree/66c864fcfe1535549e0658569cb514dbd35756ba)
+  (SHA-256 `c32fcd6d71efeb283f36ce255511b0327ff5b4780c2a856e530b7495d83c50a2`, fetched by
+  `scripts/windows/fetch-rulesets.sh`). Its data is built from MaxMind GeoLite2 Country (via Dreamacro/maxmind-geoip):
+  *This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.* Distributed under
+  Creative Commons Attribution-ShareAlike 4.0 (`licenses/routing/GEOIP-CC-BY-SA-4.0.txt`); MaxMind's GeoLite End User
+  License Agreement, which incorporates CC BY-SA 4.0, also applies to GeoLite data.
+- **geosite rule-set** `geosite-category-ir.srs` from
+  [SagerNet/sing-geosite at 1ae348bfa409](https://github.com/SagerNet/sing-geosite/tree/1ae348bfa40900bb34003b9e01c5f9d085fc0f6b)
+  (SHA-256 `1466772407db3baad2ad3ecfcb9d020ff428c91cc4a57f27d1c207c4594dfb19`), generated from
+  v2fly/domain-list-community, MIT, copyright © 2018-2019 V2Ray (`licenses/routing/GEOSITE-MIT.txt`).
+- **PattN behaviour reference**: [patterniha/PattN at 75e5cd6](https://github.com/patterniha/PattN/tree/75e5cd6a3f59b59f8e07c5064e707701821b8d52)
+  (GPL-3.0, a v2rayN fork) was read as a reference only, no code copied: system-proxy mode beside TUN mode, proxy
+  chains (dialer-proxy front hop), the per-link TLS options already listed in the patterniha section above, and
+  `fp=unsafe` meaning plain Go TLS. The LAN gateway (sharing the local mixed proxy with devices on the same network,
+  off by default) and the "Iranian sites and IPs direct" routing switch follow the same v2rayN/PattN behaviour.
+- **Cinzel**: see the Cinzel section above (SIL Open Font License 1.1, installer artwork only).
