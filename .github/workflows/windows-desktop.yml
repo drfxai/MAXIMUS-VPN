@@ -314,8 +314,15 @@ jobs:
           $v = (Get-Content desktop/version.txt -Raw).Trim()
           $wi = New-Object -ComObject WindowsInstaller.Installer
           function Installed {
-            $codes = $wi.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $wi, @('{6F3A8F0E-4D2B-4B7E-9D61-2A5C3E9B7A41}'))
-            @($codes | ForEach-Object { $wi.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $wi, @($_, 'VersionString')) })
+            # Installer.RelatedProducts is a StringList: read it by Count/Item (piping it hands over the list itself).
+            $list = $wi.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $wi, @('{6F3A8F0E-4D2B-4B7E-9D61-2A5C3E9B7A41}'))
+            $n = [int]$list.GetType().InvokeMember('Count', 'GetProperty', $null, $list, $null)
+            $out = @()
+            for ($i = 0; $i -lt $n; $i++) {
+              $code = [string]$list.GetType().InvokeMember('Item', 'GetProperty', $null, $list, @($i))
+              $out += [string]$wi.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $wi, @($code, 'VersionString'))
+            }
+            $out
           }
           function Msi($a) { $p = Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru; if ($p.ExitCode -notin 0, 3010) { throw "msiexec $a exited $($p.ExitCode)" } }
           # The earlier test MSI (product version 1.1.0) from the V1.0.5 release, while it is still there.
