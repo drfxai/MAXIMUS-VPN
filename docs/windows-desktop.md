@@ -29,7 +29,11 @@ Tests: `./gradlew -p core test` and `./gradlew -p desktop test` (any OS).
 ## How a connection runs
 
 1. The UI (normal user) writes a random 256-bit token to `%LOCALAPPDATA%\MAXIMUS VPN\control\control.token`.
-2. On Connect, if the helper is not running, the UI starts `MAXIMUS VPN.exe --helper` elevated (one UAC prompt;
+2. On Connect, if the helper is not running, the UI starts `MAXIMUS VPN.exe --helper --control-dir-b64 <dir>` elevated
+   (the control folder as base64url of its UTF-8 path, because the jpackage launcher hands arguments to the JVM in the
+   ANSI code page and a non-ASCII user folder used to arrive as `?`, ending in a bare "Failed to launch JVM" box; the
+   helper now never lets an error escape: it writes `%ProgramData%\MAXIMUS VPN\logs\helper.log` and
+   `control\helper.error`, and the UI shows the reason and the log path; one UAC prompt;
    or, optionally, a logon scheduled task with highest privileges — installed MSI only). The helper binds
    `127.0.0.1` on a random port, writes it to `control\helper.port`, and answers only requests carrying the token
    (constant-time compare; one JSON object per line).

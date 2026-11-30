@@ -901,3 +901,10 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   template, GPL-2.0 with the Classpath Exception, plus the Maximus bitmaps and launch box); the Setup (`setup.exe`) is
   built with Inno Setup 6.7 (Inno Setup License) and its unofficial Farsi translation (`desktop/packaging/inno/Farsi.isl`,
   from jrsoftware/issrc tag `is-6_7_1`).
+
+## Cinzel typeface (SIL Open Font License 1.1) — Windows installer artwork only
+
+`scripts/windows/brand-fonts/Cinzel.ttf` (google/fonts `ofl/cinzel`, Copyright 2020 The Cinzel Project Authors,
+https://github.com/NDISCOVER/Cinzel) sets the "MAXIMUS VPN" wordmark in the Windows installer images made by
+`scripts/windows/make-brand.py`. The font itself is not shipped in the app or the installers; licence text in
+`scripts/windows/brand-fonts/OFL.txt`.

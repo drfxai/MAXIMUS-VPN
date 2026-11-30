@@ -307,7 +307,7 @@ jobs:
           name: MAXIMUS-VPN-V${{ env.VERSION }}-Windows-x64
           path: build/windows-dist/
           if-no-files-found: error
-      - name: Upgrade test (an earlier 1.1.x MSI install is replaced by the MSI, then by Setup.exe)
+      - name: Reinstall test (the published V1.0.1 build is replaced in place by this V1.0.1 build, MSI and Setup.exe)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -320,45 +320,122 @@ jobs:
             $out = @()
             for ($i = 0; $i -lt $n; $i++) {
               $code = [string]$list.GetType().InvokeMember('Item', 'GetProperty', $null, $list, @($i))
-              $out += [string]$wi.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $wi, @($code, 'VersionString'))
+              $out += [pscustomobject]@{ Code = $code; Version = [string]$wi.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $wi, @($code, 'VersionString')) }
             }
             $out
           }
           function Msi($a) { $p = Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru; if ($p.ExitCode -notin 0, 3010) { throw "msiexec $a exited $($p.ExitCode)" } }
-          # The earlier test MSI (product version 1.1.0) from the V1.0.5 release, while it is still there.
-          # Backslashes only: msiexec cannot open a path with forward slashes (1619).
-          $old = Join-Path $env:RUNNER_TEMP 'old-1.1.0.msi'
-          $url = 'https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-1.1.0-alpha1-windows-x64.msi'
-          try { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } catch { $old = $null }
-          if (-not $old) {
-            Write-Output "::warning::the earlier 1.1.0 MSI is no longer downloadable; install-upgrade test skipped (the Upgrade table check above still applies)"
-            exit 0
-          }
           $msi = (Resolve-Path build/windows-dist/*.msi).Path
           $setup = (Resolve-Path build/windows-dist/*-Setup.exe).Path
-          "earlier MSI: $((Get-Item $old).Length) bytes"
-          # 1) Earlier MSI, then the new MSI: only the new version is left.
-          Msi "/i `"$old`" /qn /norestart"
-          $before = @(Installed); "installed before: $($before -join ', ')"
-          if (-not ($before -contains '1.1.0')) { throw 'the earlier 1.1.0 MSI did not install' }
+          $exe = "$env:ProgramFiles\MAXIMUS VPN\MAXIMUS VPN.exe"
+          $jar = { (Get-ChildItem "$env:ProgramFiles\MAXIMUS VPN\app\*.jar" | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName).Hash }) -join ',' }
+          # The build already on the release (same version number, earlier build), while it is there.
+          # Backslashes only: msiexec cannot open a path with forward slashes (1619).
+          $old = Join-Path $env:RUNNER_TEMP "published-V$v.msi"
+          $url = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-V$v-Windows-x64.msi"
+          try { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } catch { $old = $null }
+          if ($old) {
+            # 1) Published MSI, then this MSI: one product left, a new product code, this build's files.
+            Msi "/i `"$old`" /qn /norestart"
+            $before = @(Installed); "installed before: $($before | ForEach-Object { "$($_.Version) $($_.Code)" })"
+            if ($before.Count -ne 1) { throw 'the published MSI did not install' }
+            $oldJar = & $jar
+            Msi "/i `"$msi`" /qn /norestart"
+            $after = @(Installed); "installed after: $($after | ForEach-Object { "$($_.Version) $($_.Code)" })"
+            if ($after.Count -ne 1 -or $after[0].Version -ne $v) { throw "expected exactly one $v install, got $($after.Count)" }
+            if ($after[0].Code -eq $before[0].Code) { throw 'this MSI has the same product code as the published one: same-version reinstall would only repair' }
+            $newJar = & $jar
+            if ($newJar -eq $oldJar) { Write-Output '::warning::app jars are identical to the published build' } else { 'app files replaced by this build' }
+            Msi "/x `"$msi`" /qn /norestart"
+            if (@(Installed).Count -ne 0) { throw 'this MSI did not uninstall' }
+          } else {
+            Write-Output "::warning::no published V$v MSI to reinstall over; checking this MSI twice instead"
+          }
+          # 2) The same MSI build installed, then a rebuilt-identical reinstall (/i again) must not fail.
           Msi "/i `"$msi`" /qn /norestart"
-          $after = @(Installed); "installed after the new MSI: $($after -join ', ')"
-          if (($after.Count -ne 1) -or ($after[0] -ne $v)) { throw "expected only $v installed, got: $($after -join ', ')" }
-          Msi "/x `"$msi`" /qn /norestart"
-          if (@(Installed).Count -ne 0) { throw 'the new MSI did not uninstall' }
-          # 2) Earlier MSI, then Setup.exe: Setup removes the MSI install and installs the app.
-          Msi "/i `"$old`" /qn /norestart"
-          if (-not (@(Installed) -contains '1.1.0')) { throw 'the earlier 1.1.0 MSI did not install (2nd time)' }
-          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:RUNNER_TEMP\setup.log" -Wait -PassThru
-          Get-Content "$env:RUNNER_TEMP\setup.log" | Select-String -Pattern 'MSI|msiexec|Installation process succeeded' | ForEach-Object { $_.Line }
+          Msi "/i `"$msi`" /qn /norestart REINSTALL=ALL REINSTALLMODE=amus"
+          if (@(Installed).Count -ne 1) { throw 'repeat install left more than one product' }
+          # 3) Setup.exe over the MSI install: Setup removes the MSI install and installs the app.
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:RUNNER_TEMP\setup1.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Setup.exe exited $($p.ExitCode)" }
-          $left = @(Installed); "MSI installs left after Setup.exe: $($left.Count)"
-          if ($left.Count -ne 0) { throw "Setup.exe left the MSI install in place: $($left -join ', ')" }
-          if (-not (Test-Path "$env:ProgramFiles\MAXIMUS VPN\MAXIMUS VPN.exe")) { throw 'Setup.exe did not install the app' }
+          if (@(Installed).Count -ne 0) { throw 'Setup.exe left the MSI install in place' }
+          if (-not (Test-Path $exe)) { throw 'Setup.exe did not install the app' }
+          # 4) Setup.exe again over itself (same AppId, same version): overwrites in place.
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:RUNNER_TEMP\setup2.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup.exe (again) exited $($p.ExitCode)" }
+          $n = @(Get-ChildItem "$env:ProgramFiles\MAXIMUS VPN\unins*.exe").Count
+          "uninstallers after two Setup runs: $n"
+          Get-Content "$env:RUNNER_TEMP\setup2.log" | Select-String -Pattern 'Installation process succeeded|Previous' | ForEach-Object { $_.Line }
           $u = Get-ChildItem "$env:ProgramFiles\MAXIMUS VPN\unins*.exe" | Select-Object -First 1
           $q = Start-Process $u.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           "uninstall exit $($q.ExitCode)"
           Start-Sleep 5
+      - name: Installed app starts its elevated helper (exactly as Connect does) and the helper answers; Psiphon engine check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = (Get-Content desktop/version.txt -Raw).Trim()
+          $exe = "$env:ProgramFiles\MAXIMUS VPN\MAXIMUS VPN.exe"
+          function Msi($a) { $p = Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru; if ($p.ExitCode -notin 0, 3010) { throw "msiexec $a exited $($p.ExitCode)" } }
+          function Windows { Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "  window: [$($_.ProcessName)] $($_.MainWindowTitle)" } }
+          function StopApp { Get-Process 'MAXIMUS VPN' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
+          # A user folder with Persian letters and spaces (built from code points so the script's encoding cannot matter).
+          $fa = -join ([char[]](0x06A9, 0x0627, 0x0631, 0x0628, 0x0631, 0x0020, 0x062A, 0x0633, 0x062A, 0x06CC))
+          # --- Root cause on the published build: its helper launch with a Persian control path vs an ASCII one ---
+          $old = Join-Path $env:RUNNER_TEMP "published-V$v.msi"
+          $url = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-V$v-Windows-x64.msi"
+          try { if (-not (Test-Path $old)) { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } } catch { $old = $null }
+          if ($old) {
+            Msi "/i `"$old`" /qn /norestart"
+            foreach ($case in @(@{ Name = 'ascii'; Dir = "$env:RUNNER_TEMP\mx ascii\control" }, @{ Name = 'persian'; Dir = "$env:RUNNER_TEMP\$fa\MAXIMUS VPN\control" })) {
+              New-Item -ItemType Directory -Force $case.Dir | Out-Null
+              Set-Content -NoNewline -Encoding ascii (Join-Path $case.Dir 'control.token') ('a' * 64)
+              Remove-Item (Join-Path $case.Dir 'helper.port') -ErrorAction SilentlyContinue
+              # The published app's own launch: Start-Process ... -ArgumentList '--helper --control-dir "<dir>" --exit-when-idle' -Verb RunAs
+              $argLine = "--helper --control-dir `"$($case.Dir)`" --exit-when-idle"
+              Start-Process -FilePath $exe -ArgumentList $argLine -Verb RunAs -WindowStyle Hidden
+              $up = $false
+              for ($i = 0; $i -lt 40 -and -not $up; $i++) { Start-Sleep 1; $up = Test-Path (Join-Path $case.Dir 'helper.port') }
+              "published V$v helper, $($case.Name) control path: helper.port written = $up"
+              Windows
+              StopApp
+            }
+            Msi "/x `"$old`" /qn /norestart"
+          } else { Write-Output '::warning::published MSI not downloadable; root-cause comparison skipped' }
+          # --- This build ---
+          $msi = (Resolve-Path build/windows-dist/*.msi).Path
+          Msi "/i `"$msi`" /qn /norestart"
+          $results = Join-Path $env:RUNNER_TEMP 'selftest'
+          New-Item -ItemType Directory -Force $results | Out-Null
+          # The UI's per-user folder under a Persian, spaced path (LOCALAPPDATA for the app process only).
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\$fa\AppData\Local"
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $r1 = Join-Path $results 'helper.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "`"$r1`"" -Wait -PassThru
+          Get-Content $r1
+          Windows
+          if ($p.ExitCode -ne 0) { throw "helper self-test failed (exit $($p.ExitCode)); see $r1" }
+          if (-not (Select-String -Path $r1 -Pattern "^helper_version=$([regex]::Escape($v))$" -Quiet)) { throw 'the helper did not report this version' }
+          $log = "$env:ProgramData\MAXIMUS VPN\logs\helper.log"
+          if (-not (Test-Path $log)) { throw "the helper log $log is missing" }
+          Get-Content $log -Tail 20
+          # Connect smoke: Psiphon started by the elevated helper and verified through its local proxy (no system tunnel).
+          $r2 = Join-Path $results 'psiphon.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "`"$r2`"", '--connect', 'psiphon' -Wait -PassThru
+          Get-Content $r2
+          if (-not (Select-String -Path $r2 -Pattern '^helper_ping=true$' -Quiet)) { throw 'the helper did not answer for the connect smoke' }
+          if (-not (Select-String -Path $r2 -Pattern '\[psiphon\] started' -Quiet)) { throw 'the helper did not start psiphon.exe' }
+          if ($p.ExitCode -ne 0) { Write-Output '::warning::Psiphon did not finish its engine check on this runner network (helper and engine start passed)' }
+          StopApp
+          Msi "/x `"$msi`" /qn /norestart"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helper-selftest
+          path: |
+            ${{ runner.temp }}/selftest/
+            C:/ProgramData/MAXIMUS VPN/logs/
+          if-no-files-found: ignore
       - name: Screenshots of Setup, the MSI and the app on the runner desktop
         # Best effort: needs the runner's interactive desktop; the build does not depend on it.
         continue-on-error: true

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Windows brand assets, made from the Android app's own artwork (single source of truth):
 
-  app/src/main/res/drawable/ic_maximus_logo.jpg        the launcher artwork (helmet + wordmark)
   app/src/main/res/drawable-nodpi/img_maximus_emblem.webp  the gold-ring emblem (cyan eyes)
 
 Writes (committed, so CI needs no image tooling):
@@ -20,7 +19,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RES = os.path.join(ROOT, "app", "src", "main", "res")
-LOGO = os.path.join(RES, "drawable", "ic_maximus_logo.jpg")
 EMBLEM = os.path.join(RES, "drawable-nodpi", "img_maximus_emblem.webp")
 PKG = os.path.join(ROOT, "desktop", "packaging")
 BRAND = os.path.join(ROOT, "desktop", "src", "main", "resources", "brand")
@@ -36,26 +34,14 @@ IVORY = (250, 247, 240)
 random.seed(7)
 
 
-def rounded_mask(size, radius_frac):
-    k = 4
-    m = Image.new("L", (size * k, size * k), 0)
-    ImageDraw.Draw(m).rounded_rectangle([0, 0, size * k - 1, size * k - 1], radius=int(size * k * radius_frac), fill=255)
-    return m.resize((size, size), Image.LANCZOS)
-
-
-def launcher_icon(size):
-    """The Android legacy launcher look: the full artwork in a rounded square (>= 64 px), or the helmet alone below
-    that, where the wordmark would be unreadable."""
-    src = Image.open(LOGO).convert("RGB")
-    if size <= 48:
-        src = src.crop((150, 0, 950, 800))
-    img = src.resize((size, size), Image.LANCZOS)
+def emblem_icon(size):
+    """App/exe/tray icon: the round emblem, transparent outside the ring; slightly sharpened at small sizes."""
+    e = emblem(size)
     if size <= 32:
-        img = ImageEnhance.Sharpness(img).enhance(1.6)
-        img = ImageEnhance.Contrast(img).enhance(1.15)
-    out = img.convert("RGBA")
-    out.putalpha(rounded_mask(size, 0.22 if size >= 64 else 0.2))
-    return out
+        rgb = ImageEnhance.Contrast(ImageEnhance.Sharpness(e.convert("RGB")).enhance(1.6)).enhance(1.15).convert("RGBA")
+        rgb.putalpha(e.getchannel("A"))
+        e = rgb
+    return e
 
 
 def emblem(size):
@@ -63,12 +49,61 @@ def emblem(size):
     return e.resize((size, size), Image.LANCZOS)
 
 
+FONT = os.path.join(os.path.dirname(__file__), "brand-fonts", "Cinzel.ttf")  # OFL-1.1, brand-fonts/OFL.txt
+
+
 def wordmark(width):
-    """The gold MAXIMUS VPN lettering, cut from the launcher artwork, with its dark backdrop kept."""
-    src = Image.open(LOGO).convert("RGB")
-    w = src.crop((20, 770, 1004, 905))
-    h = int(w.height * width / w.width)
-    return w.resize((width, h), Image.LANCZOS)
+    """MAXIMUS VPN set as type (Cinzel Bold, OFL), not cut from the raster artwork: drawn 4x larger and reduced so it
+    stays crisp at every size, gold gradient like the artwork, letter-spaced, transparent around the letters."""
+    from PIL import ImageFont
+    k = 4
+    W = width * k
+    text = "MAXIMUS VPN"
+    size = 200
+    def measure(sz):
+        f = ImageFont.truetype(FONT, sz)
+        f.set_variation_by_name("Bold")
+        track = sz * 0.08
+        widths = [f.getlength(c) for c in text]
+        return f, track, sum(widths) + track * (len(text) - 1), widths
+    f, track, total, widths = measure(size)
+    size = int(size * W * 0.96 / total)
+    f, track, total, widths = measure(size)
+    asc, desc = f.getmetrics()
+    H = int((asc + desc) * 1.25)
+    mask = Image.new("L", (W, H), 0)
+    md = ImageDraw.Draw(mask)
+    x = (W - total) / 2
+    for c, cw in zip(text, widths):
+        md.text((x, H * 0.08), c, font=f, fill=255)
+        x += cw + track
+    bbox = mask.getbbox()
+    top, bottom = bbox[1], bbox[3]
+    grad = Image.new("RGBA", (W, H))
+    gp = ImageDraw.Draw(grad)
+    stops = [(0.0, (255, 236, 170)), (0.45, GOLD_LIGHT), (0.62, GOLD), (1.0, (150, 104, 38))]
+    for y in range(H):
+        t = min(1.0, max(0.0, (y - top) / max(1, bottom - top)))
+        for (a, ca), (b, cb) in zip(stops, stops[1:]):
+            if a <= t <= b:
+                u = (t - a) / (b - a)
+                col = tuple(int(ca[i] + (cb[i] - ca[i]) * u) for i in range(3))
+                break
+        gp.line([(0, y), (W, y)], fill=col + (255,))
+    letters = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    letters.paste(grad, (0, 0), mask)
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow.paste((0, 0, 0, 170), (0, 0), mask.filter(ImageFilter.GaussianBlur(k * 3)))
+    out = Image.alpha_composite(shadow, letters)
+    out = out.crop((0, max(0, top - k * 8), W, min(H, bottom + k * 8)))
+    return out.resize((width, max(1, out.height // k)), Image.LANCZOS)
+
+
+def soft_glow(w, h, cx, cy, r, col, alpha):
+    """A radial glow that fades to fully transparent well inside the image, so it never shows an edge."""
+    g = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(g).ellipse([cx - r, cy - r, cx + r, cy + r], fill=col + (alpha,))
+    return g.filter(ImageFilter.GaussianBlur(r / 2.2))
 
 
 def space(w, h, seed=1, orbits=True, stars=True, glow_at=(0.85, 0.85)):
@@ -115,24 +150,26 @@ def halo(img, cx, cy, r, col, alpha):
     return Image.alpha_composite(img, g.filter(ImageFilter.GaussianBlur(r / 2.5)))
 
 
-def side_panel(w, h):
-    """Tall dark panel: emblem with a cyan/gold halo above the gold wordmark."""
-    img = space(w, h, seed=3, glow_at=(0.5, 0.38))
-    es = int(w * 0.86)
-    cx, cy = w // 2, int(h * 0.38)
-    img = halo(img, cx, cy, int(es * 0.55), CYAN, 60)
-    img = halo(img, cx, cy, int(es * 0.45), GOLD, 50)
-    e = emblem(es)
-    img.alpha_composite(e, (cx - es // 2, cy - es // 2))
-    wm = wordmark(int(w * 0.9)).convert("RGBA")
-    # fade the wordmark's rectangular backdrop into the panel
-    mask = Image.new("L", wm.size, 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([0, 0, wm.width - 1, wm.height - 1], radius=wm.height // 2, fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(wm.height / 6))
-    wm.putalpha(mask)
-    img.alpha_composite(wm, ((w - wm.width) // 2, int(h * 0.70)))
+def side_content(w, h, text=True):
+    """The Welcome/Finished art with a TRANSPARENT background: the emblem (already round, alpha outside the ring) with
+    a soft glow, and the wordmark set as type. Inno draws it over the wizard's own background image, so there is no
+    panel, box or seam (WizardImageBackColor=none)."""
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    es = int(w * 0.80)
+    cx, cy = w // 2, int(h * 0.40)
+    img = Image.alpha_composite(img, soft_glow(w, h, cx, cy, int(es * 0.40), CYAN, 46))
+    img = Image.alpha_composite(img, soft_glow(w, h, cx, cy, int(es * 0.34), GOLD, 40))
+    img.alpha_composite(emblem(es), (cx - es // 2, cy - es // 2))
+    if text:
+        wm = wordmark(int(w * 0.88))
+        img.alpha_composite(wm, ((w - wm.width) // 2, int(cy + es * 0.5 + h * 0.06)))
     return img
+
+
+def side_panel(w, h):
+    """Opaque panel for the MSI dialog bitmap (BMP, no transparency): brand space + the same transparent art."""
+    img = space(w, h, seed=3, glow_at=(0.5, 0.38))
+    return Image.alpha_composite(img, side_content(w, h))
 
 
 def save_bmp(img, path):
@@ -146,11 +183,13 @@ def main():
 
     # Multi-resolution icon (PNG-compressed 256 entry, BMP below; Windows picks per DPI).
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    icons = [launcher_icon(s) for s in sizes]
+    icons = [emblem_icon(s) for s in sizes]
     icons[-1].save(os.path.join(PKG, "maximus.ico"), format="ICO", sizes=[(s, s) for s in sizes], append_images=icons[:-1])
 
-    launcher_icon(256).save(os.path.join(BRAND, "app-icon.png"))
-    launcher_icon(32).save(os.path.join(BRAND, "tray-icon.png"))
+    emblem_icon(256).save(os.path.join(BRAND, "app-icon.png"))
+    emblem_icon(32).save(os.path.join(BRAND, "tray-icon.png"))
+    # The sidebar/header mark: the round emblem with transparency (no square tile, no box).
+    emblem(192).save(os.path.join(BRAND, "emblem.png"), optimize=True)
 
     # WixUI dialog (Welcome / Exit): dark brand panel on the left, light page where WiX draws its black text.
     dlg = Image.new("RGBA", (493, 312), IVORY + (255,))
@@ -175,22 +214,26 @@ def main():
             gp[x, y] = int(255 * min(1.0, x / 60))
     strip.putalpha(grad)
     ban.alpha_composite(strip, (353, 0))
-    badge = launcher_icon(48)
-    ban.alpha_composite(badge, (493 - 48 - 6, 5))
+    badge = emblem(50)
+    ban.alpha_composite(badge, (493 - 50 - 5, 3))
     d = ImageDraw.Draw(ban)
     d.line([(0, 56), (493, 56)], fill=GOLD, width=2)
     save_bmp(ban, os.path.join(PKG, "wix", "banner.bmp"))
 
     # Inno Setup (6.7+, WizardStyle=modern dark): full-window background at the three common DPI sizes,
     # the left image of the Welcome/Finished pages and the small top-right image.
-    for (w, h) in [(596, 432), (994, 720), (1272, 922)]:
+    # Sizes from the Inno Setup 6.6+ tables (100/125/150/175/200/225/250 % DPI); Setup picks the closest.
+    inno = os.path.join(PKG, "inno")
+    for f in os.listdir(inno):
+        if f.endswith(".png") and f.split("-")[0] in ("back", "wizard", "small"):
+            os.remove(os.path.join(inno, f))
+    for (w, h) in [(596, 432), (796, 576), (994, 720), (1193, 864), (1272, 922), (1471, 1066), (1630, 1148)]:
         bg = space(w, h, seed=11, glow_at=(0.92, 0.95))
-        bg.convert("RGB").save(os.path.join(PKG, "inno", f"back-{w}.png"), optimize=True)
-    for scale, (w, h) in [(100, (164, 314)), (150, (246, 471)), (200, (328, 628)), (250, (410, 785))]:
-        side_panel(w, h).convert("RGB").save(os.path.join(PKG, "inno", f"wizard-{scale}.png"), optimize=True)
-    for scale, s in [(100, 58), (150, 87), (200, 116), (250, 145)]:
-        e = emblem(s)
-        e.save(os.path.join(PKG, "inno", f"small-{scale}.png"))
+        bg.convert("RGB").save(os.path.join(inno, f"back-{w}.png"), optimize=True)
+    for (w, h) in [(202, 386), (269, 515), (336, 643), (403, 772), (430, 824), (498, 953), (534, 1022)]:
+        side_content(w, h).save(os.path.join(inno, f"wizard-{w}.png"), optimize=True)
+    for s in [58, 77, 97, 116, 124, 143, 159]:
+        emblem(s).save(os.path.join(inno, f"small-{s}.png"), optimize=True)
     print("brand assets written")
 
 

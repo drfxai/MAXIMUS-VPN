@@ -42,8 +42,9 @@ object Elevation {
         return sb.toString()
     }
 
+    /** The helper's arguments; the control directory travels ASCII-safe (see HelperArgs). */
     fun helperArgs(controlDir: File, exitWhenIdle: Boolean): List<String> =
-        listOfNotNull("--helper", "--control-dir", controlDir.absolutePath, if (exitWhenIdle) "--exit-when-idle" else null)
+        com.drfxai.maximus.desktop.helper.HelperArgs.build(controlDir, exitWhenIdle)
 
     /** powershell.exe arguments that start [exe] elevated and hidden with [args]. */
     fun elevatedCommand(exe: String, args: List<String>): List<String> {

@@ -9,10 +9,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Bounded, redacted log shared by the helper and its sidecars. */
-class LogBook(private val max: Int = 2000) {
+class LogBook(private val max: Int = 2000, private val fileSink: File? = null) {
     private val lines = ArrayDeque<String>()
     @Synchronized fun add(source: String, line: String) {
         val text = "${java.time.LocalTime.now().withNano(0)} [$source] ${SecretRedactor.redact(line).take(800)}"
+        fileSink?.let { HelperLog.append(text, it) }
         lines.addLast(text)
         while (lines.size > max) lines.removeFirst()
     }

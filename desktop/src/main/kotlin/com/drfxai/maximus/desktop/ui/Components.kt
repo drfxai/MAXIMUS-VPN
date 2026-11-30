@@ -72,9 +72,9 @@ fun ltr(s: String): String = "\u2066$s\u2069"
 /** The app mark: the launcher artwork in a 12 dp rounded square (Android Home's top bar). */
 @Composable
 fun AppMark(size: Dp = 44.dp) {
-    val shape = RoundedCornerShape(12.dp)
-    Box(Modifier.size(size).clip(shape).background(Color(0xFF0D0E15)).border(1.dp, AppTheme.colors.borderMedium, shape)) {
-        Res.logo?.let { Image(it, contentDescription = "MAXIMUS VPN", modifier = Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop) }
+    // The round emblem with its own transparency: no tile, border or box behind it.
+    Box(Modifier.size(size)) {
+        (Res.emblem ?: Res.logo)?.let { Image(it, contentDescription = "MAXIMUS VPN", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
 

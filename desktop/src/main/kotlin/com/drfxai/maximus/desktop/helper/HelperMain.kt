@@ -22,12 +22,32 @@ object HelperMain {
     const val PORT_FILE = "helper.port"
     private const val IDLE_EXIT_MS = 10 * 60 * 1000L
 
-    fun run(args: Array<String>) {
-        val controlDir = args.indexOf("--control-dir").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }?.let(::File) ?: AppPaths.controlDir
-        val exitWhenIdle = "--exit-when-idle" in args
+    /**
+     * Entry point for `--helper`. Nothing may escape main: an uncaught exception makes the jpackage launcher show a
+     * bare "Failed to launch JVM" box. Errors go to the helper log and to <control dir>/helper.error for the UI, and
+     * the process ends with System.exit so the launcher shows nothing.
+     */
+    fun main(args: Array<String>) {
+        val controlDir = runCatching { HelperArgs.controlDir(args) }.getOrNull() ?: AppPaths.controlDir
+        val code = try {
+            HelperLog.append("${java.time.Instant.now()} helper ${com.drfxai.maximus.desktop.BuildInfo.VERSION} starting")
+            runCatching { HelperLog.clearError(controlDir) }
+            run(args, controlDir)
+            0
+        } catch (t: Throwable) {
+            val logPath = HelperLog.file.absolutePath
+            HelperLog.append("${java.time.Instant.now()} helper stopped: " + HelperLog.stackTrace(t))
+            runCatching { File(controlDir, HelperLog.ERROR_FILE).writeText(HelperLog.errorNote(t, logPath), Charsets.UTF_8) }
+            2
+        }
+        kotlin.system.exitProcess(code)
+    }
+
+    fun run(args: Array<String>, controlDir: File = HelperArgs.controlDir(args) ?: AppPaths.controlDir) {
+        val exitWhenIdle = HelperArgs.EXIT_WHEN_IDLE in args
         val token = File(controlDir, TOKEN_FILE).takeIf { it.isFile }?.readText()?.trim()
         require(!token.isNullOrEmpty() && token.length >= 32) { "no control token in $controlDir" }
-        val log = LogBook()
+        val log = LogBook(fileSink = HelperLog.file)
         val runDir = File(controlDir.parentFile, "run").apply { mkdirs() }
         val manager = ConnectionManager(EngineFiles(AppPaths.engineDir), runDir, log)
         val lastRequest = AtomicLong(System.currentTimeMillis())

@@ -97,6 +97,8 @@ class AppController {
             val r = helper.call(IpcOp.CONNECT, req)
             r.status?.let(::onStatus)
             if (!r.ok) message.value = r.error
+        } catch (e: HelperStartException) {
+            message.value = HelperStartException.text(e.reason, e.detail, e.logPath, languageFlow.value)
         } catch (e: Exception) {
             message.value = e.message
         } finally { busy.value = false }

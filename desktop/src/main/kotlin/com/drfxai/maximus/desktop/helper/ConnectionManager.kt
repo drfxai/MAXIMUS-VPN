@@ -122,7 +122,7 @@ class ConnectionManager(
             update(gen) { it.copy(state = TunnelState.CONNECTING, current = c.key, currentLabel = label, cloudflare = cf, attempts = attempts.toList(), message = "trying $label") }
             log.add("helper", "trying $label")
             val started = System.currentTimeMillis()
-            val outcome = tryCandidate(gen, c, nodes)
+            val outcome = tryCandidate(gen, c, nodes, req.engineCheckOnly)
             val seconds = (System.currentTimeMillis() - started) / 1000
             if (outcome.exit != null) {
                 attempts += Attempt(c.key, label, true, seconds)
@@ -147,7 +147,7 @@ class ConnectionManager(
 
     private class Outcome(val exit: ExitInfo?, val failure: Failure?)
 
-    private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>): Outcome {
+    private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, engineCheckOnly: Boolean = false): Outcome {
         val budget = EngineBudgets.seconds(c.engine).toLong()
         val deadline = System.currentTimeMillis() + budget * 1000
         fun left() = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
@@ -185,6 +185,15 @@ class ConnectionManager(
             }
         }
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
+        if (engineCheckOnly) {
+            // Self-test: the engine carried verified traffic through its local proxy; no system tunnel.
+            log.add("helper", "engine check only: system tunnel not started")
+            return when (upstream) {
+                is Upstream.Socks -> verifier.viaSocks(upstream.port, upstream.username, upstream.password)
+                    .fold({ Outcome(it, null) }, { Outcome(null, FailureClassifier.fromVerification(it)) })
+                else -> Outcome(null, Failure(FailureCode.NODE_INVALID, "engine check covers Lantern and Psiphon only"))
+            }
+        }
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
         val tunCfg = SingBoxConfig.tun(upstream, bypassProcesses = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SINGBOX))
         val tun = startTunnel(gen, tunCfg) ?: return Outcome(null, Failure(FailureCode.CANCELLED))

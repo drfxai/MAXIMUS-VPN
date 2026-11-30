@@ -13,6 +13,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.drfxai.maximus.desktop.helper.HelperArgs
+import com.drfxai.maximus.desktop.helper.HelperLog
 import com.drfxai.maximus.desktop.helper.HelperMain
 import com.drfxai.maximus.desktop.ui.MaximusApp
 import com.drfxai.maximus.desktop.ui.Res
@@ -20,10 +22,29 @@ import com.drfxai.maximus.desktop.ui.S
 import java.awt.Dimension
 
 fun main(args: Array<String>) {
-    if ("--helper" in args) {
-        HelperMain.run(args)
+    if (HelperArgs.HELPER in args) {
+        HelperMain.main(args)
         return
     }
+    if (SelfTest.ARG in args) {
+        SelfTest.main(args)
+        return
+    }
+    try {
+        ui(args)
+    } catch (t: Throwable) {
+        // Never the launcher's bare "Failed to launch JVM": log it and say where the log is.
+        val log = java.io.File(AppPaths.userDir, "logs/app.log")
+        HelperLog.append("${java.time.Instant.now()} app stopped: " + HelperLog.stackTrace(t), log)
+        runCatching {
+            javax.swing.JOptionPane.showMessageDialog(null, "MAXIMUS VPN could not start.\n${t.javaClass.simpleName}: ${t.message.orEmpty().take(300)}\n\nLog: ${log.absolutePath}",
+                "MAXIMUS VPN", javax.swing.JOptionPane.ERROR_MESSAGE)
+        }
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun ui(args: Array<String>) {
     // Smooth animation on Windows: Direct3D rendering with vsync (the Compose default, stated so it is not lost).
     System.setProperty("skiko.vsync.enabled", "true")
     val controller = AppController()

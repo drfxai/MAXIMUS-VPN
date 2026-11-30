@@ -35,6 +35,7 @@ object Res {
     val land: List<FloatArray> by lazy { EarthData.landDots(bytes("android/earth_land.bin")) }
     val logo: ImageBitmap? by lazy { image("android/ic_maximus_logo.jpg") }
     val appIcon: ImageBitmap? by lazy { image("brand/app-icon.png") }
+    val emblem: ImageBitmap? by lazy { image("brand/emblem.png") }
     val trayIcon: ImageBitmap? by lazy { image("brand/tray-icon.png") }
 }
 

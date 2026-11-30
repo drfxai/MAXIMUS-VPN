@@ -56,15 +56,16 @@ CloseApplications=yes
 ShowLanguageDialog=yes
 ; Show the Welcome page (off by default in Inno 6) so the app name greets the user.
 DisableWelcomePage=no
-; Maximus look: forced dark style, the brand space backdrop on every page, the emblem panel on Welcome/Finished
-; and the emblem top-right on inner pages (images from scripts/windows/make-brand.py).
+; Maximus look: forced dark style and the brand space backdrop on every page. The Welcome/Finished emblem and the
+; small top-right emblem are TRANSPARENT PNGs drawn straight onto that backdrop (back colour none), so there is no panel
+; or seam; the wordmark is set as type (Cinzel, OFL). Sizes follow Inno 6.6+'s DPI tables (scripts/windows/make-brand.py).
 WizardStyle=modern dark includetitlebar
 WizardBackColor=#090A0F
-WizardBackImageFile=back-596.png,back-994.png,back-1272.png
-WizardImageFile=wizard-100.png,wizard-150.png,wizard-200.png,wizard-250.png
-WizardImageBackColor=#090A0F
-WizardSmallImageFile=small-100.png,small-150.png,small-200.png,small-250.png
-WizardSmallImageBackColor=#090A0F
+WizardBackImageFile=back-596.png,back-796.png,back-994.png,back-1193.png,back-1272.png,back-1471.png,back-1630.png
+WizardImageFile=wizard-202.png,wizard-269.png,wizard-336.png,wizard-403.png,wizard-430.png,wizard-498.png,wizard-534.png
+WizardImageBackColor=none
+WizardSmallImageFile=small-58.png,small-77.png,small-97.png,small-116.png,small-124.png,small-143.png,small-159.png
+WizardSmallImageBackColor=none
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
