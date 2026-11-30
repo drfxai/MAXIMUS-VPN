@@ -319,15 +319,17 @@ jobs:
           }
           function Msi($a) { $p = Start-Process msiexec.exe -ArgumentList $a -Wait -PassThru; if ($p.ExitCode -notin 0, 3010) { throw "msiexec $a exited $($p.ExitCode)" } }
           # The earlier test MSI (product version 1.1.0) from the V1.0.5 release, while it is still there.
-          $old = "$env:RUNNER_TEMP/old.msi"
+          # Backslashes only: msiexec cannot open a path with forward slashes (1619).
+          $old = Join-Path $env:RUNNER_TEMP 'old-1.1.0.msi'
           $url = 'https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-1.1.0-alpha1-windows-x64.msi'
           try { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } catch { $old = $null }
           if (-not $old) {
             Write-Output "::warning::the earlier 1.1.0 MSI is no longer downloadable; install-upgrade test skipped (the Upgrade table check above still applies)"
             exit 0
           }
-          $msi = (Get-ChildItem build/windows-dist/*.msi).FullName
-          $setup = (Get-ChildItem build/windows-dist/*-Setup.exe).FullName
+          $msi = (Resolve-Path build/windows-dist/*.msi).Path
+          $setup = (Resolve-Path build/windows-dist/*-Setup.exe).Path
+          "earlier MSI: $((Get-Item $old).Length) bytes"
           # 1) Earlier MSI, then the new MSI: only the new version is left.
           Msi "/i `"$old`" /qn /norestart"
           $before = @(Installed); "installed before: $($before -join ', ')"
