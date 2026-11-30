@@ -80,7 +80,9 @@ jobs:
           for f in radiance.exe psiphon.exe sing-box.exe; do
             file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*x86-64'
           done
-          file wintun.dll | grep -q 'PE32+ executable (DLL).*x86-64'
+          for f in wintun.dll libcronet.dll; do
+            file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*(DLL).*x86-64'
+          done
           test -s psiphon/public-config.json
           sha256sum radiance.exe psiphon.exe sing-box.exe libcronet.dll wintun.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
