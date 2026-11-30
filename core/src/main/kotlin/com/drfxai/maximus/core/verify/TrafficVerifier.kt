@@ -155,7 +155,7 @@ class TrafficVerifier(
 
 /**
  * cf=N detection: TLS handshakes with Cloudflare edges straight from the local network (no tunnel). cf=0 (none
- * reached) is the Irancell condition under which every direct-Cloudflare engine failed in the device tests.
+ * reached) is the filtered-network condition under which every direct-Cloudflare engine failed in the device tests.
  */
 class CloudflareProbe(
     private val edges: List<Pair<String, String>> = DEFAULT_EDGES,

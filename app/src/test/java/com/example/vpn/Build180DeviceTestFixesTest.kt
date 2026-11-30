@@ -16,7 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Build 181: the fixes for the Build 180 device test on Irancell (A2–A7; A1 is in LanternRelayFallbackTest). */
+/** Build 181: the fixes for the Build 180 device test on a filtered mobile network (A2–A7; A1 is in LanternRelayFallbackTest). */
 class Build180DeviceTestFixesTest {
     @After fun tearDown() = EngineStages.resetForTest()
 

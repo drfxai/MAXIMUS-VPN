@@ -220,7 +220,7 @@ class SmartConnectPlanTest {
         SmartConnectPlan.deferAether(cf, aether, smart, force, lockExit, verifiedHere, alreadyLast)
 
     @Test fun smartConnectHoldsAnAutomaticAetherLeadBackOnlyWhenCloudflareIsBlocked() {
-        // The field case: Irancell cf=0, Smart Connect led with Aether and lost ~2m20s before saved servers ran.
+        // The field case: cf=0, Smart Connect led with Aether and lost ~2m20s before saved servers ran.
         assertTrue(deferAether())
         // cf=1 (or unmeasured): Aether keeps its place.
         assertFalse(deferAether(cf = false))

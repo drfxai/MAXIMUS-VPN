@@ -5,7 +5,7 @@ import com.example.vpn.connections.PsiphonFallbackLadder
 import kotlinx.serialization.Serializable
 
 /**
- * The connections of the Windows alpha. The built-ins are the ones verified best on Irancell in the V1.0.4/V1.0.5
+ * The connections of the Windows alpha. The built-ins are the ones verified best on a filtered mobile network in the V1.0.4/V1.0.5
  * device tests (Lantern/Radiance, Psiphon over Lantern); direct Psiphon is kept as the last built-in.
  */
 @Serializable

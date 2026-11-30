@@ -53,7 +53,7 @@ class PsiphonChainMemoryTest {
     }
 
     @Test fun aVerifiedChainOverLanternGoesFirstOnItsNetworkUntilDirectCarriesTrafficAgain() {
-        // Build 173: direct Psiphon silent for 240 s, Psiphon over Lantern verified in 18 s on cell:43235.
+        // Build 173: direct Psiphon silent for 240 s, Psiphon over Lantern verified in 18 s on the test cellular network.
         val net = "cell:43235"
         PsiphonChainMemory.recordChainVerified(net, now = 10_000)
         assertTrue(PsiphonChainMemory.preferChain(net, now = 20_000))

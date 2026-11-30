@@ -26,7 +26,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * V1.0.5: fixes from the V1.0.4 Build 184 on-device engine test (2026-11-29, Samsung Z Flip3, Irancell LTE).
+ * V1.0.5: fixes from the V1.0.4 Build 184 on-device engine test (2026-11-29, filtered LTE).
  */
 class V105EngineFixesTest {
     @After fun reset() {

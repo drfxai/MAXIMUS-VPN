@@ -142,7 +142,7 @@ data class TrafficEvidence(
     }
 
     /**
-     * Build 150 (Irancell): the graded upload stalled at exactly 16384 B with no grade confirmed and the download
+     * Build 150: the graded upload stalled at exactly 16384 B with no grade confirmed and the download
      * timed out before its first ~16 KB arrived. Small requests still passed, so nothing switched for minutes. The
      * upload's 16 KB stall is the cap itself and the download carried nothing at all: freeze evidence, and since a
      * download that moves nothing gives a same-server rescue nothing to work with, the freeze failover moves on.

@@ -2638,7 +2638,7 @@ class RayVpnService : VpnService() {
                     }
                 }
             }
-            // 2026-11-25 (Irancell): Smart Connect called Serverless Direct working because www.gstatic.com answered, while
+            // 2026-11-25: Smart Connect called Serverless Direct working because www.gstatic.com answered, while
             // YouTube and Instagram failed TLS and Telegram timed out for 8 minutes. An automatic pick, and any path that
             // exits at the ISP's own address, must also reach a filtered site before it counts (FilteredSiteProbe).
             var filteredBlocked = false
@@ -3004,7 +3004,7 @@ class RayVpnService : VpnService() {
                 return@withContext
             }
             // Direct Psiphon never brought a tunnel up here: try Shir o Khorshid (Conduit, CDN fronting), then Psiphon
-            // chained over Lantern, before giving up (build 170 Irancell: direct timed out twice while the chain
+            // chained over Lantern, before giving up (build 170: direct timed out twice while the chain
             // connected at once). PsiphonFallbackLadder decides; the chain goes straight next where it is verified.
             val shirokhorshidFallbackFailed = shirokhorshidStartFailed && PSIPHON_LADDER_MARKER in exclude
             if ((psiphonDirectStartFailed || shirokhorshidFallbackFailed) && configured != null) {
@@ -3679,7 +3679,7 @@ class RayVpnService : VpnService() {
             if (engine.id == com.example.vpn.sidecar.CottenDnsSidecar.ID) {
                 runningProfile = prioritizeDnsTunnelResolvers(engine, runningProfile)
             }
-            // Build 178 field report: Shir o Khorshid brought no tunnel up in 120 s on Irancell. After a failed start on this
+            // Build 178 field report: Shir o Khorshid brought no tunnel up in 120 s on a filtered mobile network. After a failed start on this
             // network the next one runs its CDN-fronted protocols only (same engine; allowed in a manual pick), and back.
             if (engine.id == com.example.vpn.sidecar.ShirokhorshidSidecar.ID && started == null && context.upstreamSocks == null) {
                 val shirNet = runCatching { com.example.vpn.connections.BuiltinMethodMemory.network() }.getOrNull()

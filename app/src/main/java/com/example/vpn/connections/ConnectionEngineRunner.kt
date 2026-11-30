@@ -220,7 +220,7 @@ object ConnectionEngineRunner {
 
     /**
      * The user's own Aether pick on a network where Cloudflare is known to be filtered (cf_quick = filtered or a fresh
-     * cf=0 reading). Build 178 field report (Irancell): such picks ran 2-3 minute gateway scans (H2 220 s ladder, MIM,
+     * cf=0 reading). Build 178 field report: such picks ran 2-3 minute gateway scans (H2 220 s ladder, MIM,
      * WireGuard + MTU retry) that all ended "gateway scan completed without a verified endpoint" while the app already
      * knew cf=0. The pick still runs only Aether, never another engine; it gets one short, honest check.
      */
@@ -245,7 +245,7 @@ object ConnectionEngineRunner {
     fun cfV6First(engineId: String, automatic: Boolean, cloudflareBlocked: Boolean, ipv4Only: Boolean,
                   irancell: Boolean, mci: Boolean, relayOnly: Boolean,
                   /**
-                   * Build 179 device test: the IPv6-first attempt never ran on Irancell, the network it was added for: this
+                   * Build 179 device test: the IPv6-first attempt never ran on a filtered mobile network, the network it was added for: this
                    * gate excluded Irancell and the Irancell ladder pinned every carrier to IPv4. The user's own Aether pick
                    * on Irancell now tries MASQUE H2 over IPv6 first (capped at [IRANCELL_V6_MS]); Smart Connect keeps its
                    * single short IPv4 attempt there.
@@ -924,7 +924,7 @@ object ConnectionEngineRunner {
             record(method(profile), "warp-data", "SKIP", why)
             throw NoVerifiedPath(listOf(why), null)
         }
-        // Build 170 (Irancell, cf_quick = filtered): the user's own Aether run repeated both 45 s gateway scans three
+        // Build 170 (cf_quick = filtered): the user's own Aether run repeated both 45 s gateway scans three
         // times inside the hold, each ending TLS_HANDSHAKE_FAILED. With Cloudflare still filtered the direct scans are
         // skipped: WARP goes through Lantern when it can, otherwise the run fails at once and names what works here.
         val lanternOnly = holdRefuses(manual) && held && manual && cloudflareBlocked && !relayOnly && lanternChoice != null

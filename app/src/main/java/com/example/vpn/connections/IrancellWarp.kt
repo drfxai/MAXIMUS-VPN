@@ -9,7 +9,7 @@ import com.example.vpn.sidecar.AetherSidecar
 /**
  * Automatic WARP (Aether) on Irancell: one short MASQUE-over-HTTP/2 attempt, then the next Smart Connect stage. A manual run can try a second H2 variant.
  *
- * Irancell diagnostics (2026-11-14): the WARP identity registration failed with a TLS handshake failure, so the
+ * Field diagnostics (2026-11-14): the WARP identity registration failed with a TLS handshake failure, so the
  * H3 + WireGuard race never ran (it needs both identities stored) and H3 then waited out its whole 75 s window.
  * WARP's WireGuard mode is blocked in Iran and MASQUE H3 is UDP; neither is started here any more. The bundled
  * Aether (2.4.0) registers through the API's second name and two Cloudflare edge addresses when the first name

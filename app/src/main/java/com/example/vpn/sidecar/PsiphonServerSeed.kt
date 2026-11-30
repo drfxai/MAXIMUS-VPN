@@ -5,7 +5,7 @@ import java.io.File
 /**
  * Gives Shir o Khorshid the Psiphon servers this phone already knows.
  *
- * Build 175 report (Irancell cell:43235): Shir o Khorshid printed only NetworkID, ListeningSocksProxyPort and
+ * Build 175 report (filtered cellular network): Shir o Khorshid printed only NetworkID, ListeningSocksProxyPort and
  * `AvailableEgressRegions []`, then nothing for 120 s, while Psiphon over Lantern had a tunnel in about 2 s. An empty
  * region list is the core saying its data store holds no server entry: the fork keeps its own data store
  * (engines/shirokhorshid/data), empty on first use, and the remote server list it would fetch is filtered on that link.

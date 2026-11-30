@@ -80,7 +80,7 @@ class RecoveryEngineCapsTest {
     }
 
     @Test fun unnamedFailuresCountOnlyWhenTheBridgeIsUnambiguous() {
-        // Both seeds resolved to the same front address (the Irancell field case): an unnamed reset counts for both.
+        // Both seeds resolved to the same front address (the field case): an unnamed reset counts for both.
         val same = RecoveryEngineCaps.TorWatch(startedAt = 0)
         same.bridge("$wt1 addr=198.51.100.7:443"); same.bridge("$wt2 addr=198.51.100.7:443")
         repeat(3) { same.saw("read: connection reset by peer", it.toLong()) }

@@ -33,7 +33,7 @@ object CloudflareSplit {
 
     /**
      * [relayOverLantern] (V1.0.5): the explicit "Cloudflare relay + Lantern" pick on a network that filters Cloudflare TLS
-     * (Build 184 device test, Irancell, cf=0: the relay's own TLS failed on ports 443, 2053, 8443 and 2096): the relay
+     * (Build 184 device test, cf=0: the relay's own TLS failed on ports 443, 2053, 8443 and 2096): the relay
      * itself is dialled through the Lantern hop as well, so the pick no longer needs a direct TLS handshake with Cloudflare.
      */
     data class Plan(val mode: Mode, val second: Second = Second.NONE, val relayOverLantern: Boolean = false)

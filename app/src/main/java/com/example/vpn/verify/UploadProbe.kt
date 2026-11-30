@@ -42,7 +42,7 @@ data class UploadProbe(
         /**
          * [g] was written in full and only the reference's answer timed out, while a smaller grade confirmed here says
          * the uplink is too slow for [g] to be answered in its time: a slow path, not a transfer that stopped part-way.
-         * Build 174 (Serverless on Irancell): 64 KB confirmed in 17 s, so 256 KB needed about 68 s; it was "stalled
+         * Build 174 (Serverless on a filtered mobile network): 64 KB confirmed in 17 s, so 256 KB needed about 68 s; it was "stalled
          * after 262144 B" in 20 s, and that count (the grade's own size) was then read as a per-connection cap. A grade
          * with no smaller confirmed one (the ~16 KB freeze) is never reclassified. Pure.
          */

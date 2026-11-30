@@ -4,7 +4,7 @@ package com.example.vpn.automation
  * Lets an upkeep run measure the phone's own network while this app's VPN service holds only its traffic-blocking
  * interface.
  *
- * Build 174 report (Irancell cell:43235): after a failed connect the service keeps that interface up (fail-closed)
+ * Build 174 report (filtered cellular network): after a failed connect the service keeps that interface up (fail-closed)
  * until the user presses Disconnect, and every upkeep run (CONNECT_FAILED, VPN_STOPPED, NETWORK_CHANGED) saw "a VPN"
  * and skipped every measuring task with VPN_ACTIVE, exactly when fresh resolvers and DNS-tunnel paths were needed.
  *

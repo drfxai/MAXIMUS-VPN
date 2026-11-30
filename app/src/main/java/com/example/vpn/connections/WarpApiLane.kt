@@ -8,7 +8,7 @@ import org.json.JSONObject
 /**
  * Aether's WARP account API lanes on Iranian mobile networks (Irancell, Hamrah-e-Aval).
  *
- * Field problem (Irancell, 2026-11-15): every WARP start failed with "WARP API registration failed (account
+ * Field problem (2026-11-15): every WARP start failed with "WARP API registration failed (account
  * bootstrap or refresh timed out after 14s)" even with the ClientHello fragmented and the compatible TLS retry.
  * The separately built Aether executable (AGPL-3.0, scripts/connections/aether/maximus_api_lane.rs, adapted from
  * UAC SNI Spoofer's oob.rs/relay.rs) can race, for each account call, Aether's own call against an OOB/urgent-byte

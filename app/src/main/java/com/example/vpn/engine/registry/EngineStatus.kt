@@ -216,7 +216,7 @@ class EngineLedger(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     /**
-     * Build 179 device test (N4): seven picks carried traffic on Irancell and the LAB still said "Nothing verified on this
+     * Build 179 device test (N4): seven picks carried traffic on the test network and the LAB still said "Nothing verified on this
      * network yet", Diagnostics named only the active engine and the Home card said "not tested yet" for picks that had
      * just failed. Each connection the user (or Smart Connect) ran is also kept under its path key ([pathKey]: the engine,
      * the carrier and every hop of a chain, so "Psiphon over Lantern" is not "Psiphon"), and [pathResults] lists the last

@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Build 150 (Irancell): strikes went 1/3, 2/3, then a lucky small request reset them; five minutes, no failover. */
+/** Build 150: strikes went 1/3, 2/3, then a lucky small request reset them; five minutes, no failover. */
 class StrikeWindowTest {
     private var now = 0L
     private fun window() = StrikeWindow(clock = { now })

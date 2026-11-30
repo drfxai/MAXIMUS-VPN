@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * The stages a connect went through, engine by engine, with the errors on the way: shown on the Connection analytics
  * screen while connecting, and written to the app log (which also goes to logcat).
  *
- * 2026-11-25 engine test (V1.0.4 build 175, Irancell LTE): Aether, Psiphon, Shir o Khorshid, Lantern and MASQUE HTTP/2
+ * 2026-11-25 engine test (V1.0.4 build 175, filtered LTE): Aether, Psiphon, Shir o Khorshid, Lantern and MASQUE HTTP/2
  * each held the tunnel for minutes with no internet, the analytics screen said only "CONNECTING", and logcat had no line
  * from the app. Every published state change now leaves an entry here ([onStateChange]); the service adds the steps
  * a state does not show (engine start, deadline, fallback, filtered-site check) with [record].

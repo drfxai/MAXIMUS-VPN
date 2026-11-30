@@ -96,7 +96,7 @@ object UnlockDnsHealth {
     enum class ControlVerdict { OK, OK_OVER_TCP, OK_BY_ROOT, HIJACKED }
 
     /**
-     * Build 179 device test (Irancell): all four Unlock servers were "hijacked" in 33-63 ms, which was the network, not
+     * Build 179 device test: all four Unlock servers were "hijacked" in 33-63 ms, which was the network, not
      * the servers: one.one.one.one is answered with a filter address on the way. The control now passes when
      * - the UDP answer is the name's own ([OK]);
      * - the server's own answer over TCP/53 is ([OK_OVER_TCP]): UDP is rewritten on the path, so the server is asked

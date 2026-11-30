@@ -7,7 +7,7 @@ import com.example.vpn.connections.BuiltinConnections
 /**
  * How long one connect attempt may go without verified traffic, and what happens then.
  *
- * 2026-11-25 engine test (V1.0.4 build 175, Irancell LTE, manual picks from Advanced options): Aether / WARP held the
+ * 2026-11-25 engine test (V1.0.4 build 175, filtered LTE, manual picks from Advanced options): Aether / WARP held the
  * tunnel with zero internet for 7+ minutes, Psiphon, Shir o Khorshid, Lantern and MASQUE HTTP/2 for the whole 3-minute
  * window, with no timeout, no error and no fallback, while Psiphon over Lantern worked in 11 s and Tor in ~127 s.
  *
@@ -236,7 +236,7 @@ object ConnectDeadline {
 /**
  * The user's own pick of an engine whose first traffic check failed before it ever carried traffic.
  *
- * Build 179 device test (Irancell, Kill Switch off): Psiphon reported a tunnel at 7 s, the check failed at 28 s
+ * Build 179 device test (Kill Switch off): Psiphon reported a tunnel at 7 s, the check failed at 28 s
  * (PROXY_HANDSHAKE_FAILED) and the session went to "tunnel up, no traffic" with the failover watchdog: three more
  * checks, a wait, a restart, a second 95 s start. For 2.5 minutes the VPN held every app's traffic while Home said
  * "Not connected", and the pick failed at 168 s against "ready within 95s". Now, at once: one restart of the same engine

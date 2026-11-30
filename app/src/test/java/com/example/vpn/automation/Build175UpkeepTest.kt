@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Build 175 report (Irancell cell:43235): the upkeep never measured anything. While connected (Serverless, the app left
+ * Build 175 report (filtered cellular network): the upkeep never measured anything. While connected (Serverless, the app left
  * out of its own VPN) NETWORK_CHANGED and VPN_STOPPED were skipped with VPN_ACTIVE; and the VPN_STOPPED run 30 s after
  * each Disconnect found the user's next connect already starting and skipped everything, with no retry.
  */

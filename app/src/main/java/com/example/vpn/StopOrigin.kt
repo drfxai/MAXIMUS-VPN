@@ -1,7 +1,7 @@
 package com.example.vpn
 
 /**
- * Who asked for a Stop. Build 178 field report (Irancell LTE): four sessions went PREPARING → DISCONNECTING about
+ * Who asked for a Stop. Build 178 field report (filtered LTE): four sessions went PREPARING → DISCONNECTING about
  * 1-1.7 s after the Connect tap (Smart Connect leading with Lantern or Psiphon, and a Lantern pick) and a manual Tor
  * session went VPN_INTERFACE_ESTABLISHED → DISCONNECTING after 11 s, each with no failure reason. Every DISCONNECTING
  * comes from the service's Stop (ACTION_DISCONNECT) or a mode switch to or from Unlock, neither of which said who asked.

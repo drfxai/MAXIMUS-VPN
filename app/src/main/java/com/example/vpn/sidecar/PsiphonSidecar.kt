@@ -373,7 +373,7 @@ class PsiphonSidecar(
          * Whether direct Psiphon's TCP-only retry is skipped after the first start: the chain over Lantern is allowed for
          * this connect ([chainAllowed]) and the first start already dialed at least [TCP_DIALS_BEFORE_CHAIN] TCP
          * servers with none connecting and no upstream error. The retry would only repeat those protocols for another
-         * 120 s; build 170 on Irancell failed both starts (4 min) while the chain connected at once. Pure.
+         * 120 s; build 170 on a filtered mobile network failed both starts (4 min) while the chain connected at once. Pure.
          */
         internal fun skipTcpRetry(first: StartupDials, chainAllowed: Boolean): Boolean =
             chainAllowed && first.connected == 0 && first.upstreamErrors == 0 && first.tcp >= TCP_DIALS_BEFORE_CHAIN
@@ -567,7 +567,7 @@ class PsiphonSidecar(
             config.put("ClientPlatform", "Android")
             config.put("EmitDiagnosticNetworkParameters", false)
             // Establishment pacing is left to psiphon-tunnel-core's defaults (10 workers, 2 s pause) and the
-            // network's tactics. #258 forced 16 (12 in a chain) workers and a 1 s pause; on Irancell (build 170,
+            // network's tactics. #258 forced 16 (12 in a chain) workers and a 1 s pause; on a filtered mobile network (build 170,
             // metered) direct Psiphon then never brought a tunnel up within 120 s, twice per connect, while the
             // same core chained over Lantern connected at once. config.go recommends omitting the pool size.
             // Nothing here overrides a build's own values for these fields.

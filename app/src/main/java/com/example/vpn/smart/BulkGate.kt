@@ -7,7 +7,7 @@ import com.example.vpn.verify.FREEZE_MIN_BYTES
  * A cheap bulk download before Smart Connect calls a server its winner, on networks where one small request proves
  * too little.
  *
- * Build 151 (Irancell, metered, cf=0): stage D "verified 25/2" picked p:b9917628cc on one 638 ms request; the
+ * Build 151 (metered, cf=0): stage D "verified 25/2" picked p:b9917628cc on one 638 ms request; the
  * background check a minute later saw the download stop at 16050 B and the upload at 16384 B. The next session's
  * stage D picked p:e63b7946e8 (same /16) the same way and it froze at the same byte. Here, on a metered network or
  * one with a ~16 KB freeze on record, the server that just passed its small request must also carry

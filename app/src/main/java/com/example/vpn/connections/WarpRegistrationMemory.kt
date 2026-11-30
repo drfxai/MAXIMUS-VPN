@@ -4,7 +4,7 @@ package com.example.vpn.connections
  * Per-network memory of a failed WARP account registration (the API timed out, TLS failed, rate limited: see
  * [com.example.vpn.sidecar.AetherApiBridge.bootstrapBlocked]).
  *
- * Build 150 on Irancell (cell:43235, metered): registration timed out after ~14 s at 17:25:32, again at 17:26:11
+ * Build 150 on a filtered mobile network (cellular, metered): registration timed out after ~14 s at 17:25:32, again at 17:26:11
  * on the same network, and the background relay started 6 s after connect and failed the same registration at
  * 17:27:36. Each attempt cost mobile data and time while nothing about the network had changed. For [HOLD_MS]
  * after a failure here, the Aether ladder skips every carrier that would need a new registration (a carrier with

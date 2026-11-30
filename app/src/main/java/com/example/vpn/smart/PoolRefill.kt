@@ -4,7 +4,7 @@ package com.example.vpn.smart
  * Smart Connect skips servers that failed a real request on this network moments ago
  * ([com.example.vpn.connectivity.PathEligibility.RECENTLY_FAILED]). When that would leave fewer than [MIN_CANDIDATES]
  * to test, the oldest-skipped ones come back (servers not frozen here first), so a Connect never ends up testing
- * nothing: build 145 on Irancell "Skipped 28 servers that failed here moments ago" then "Testing 0 other servers".
+ * nothing: build 145 on a filtered mobile network "Skipped 28 servers that failed here moments ago" then "Testing 0 other servers".
  * Pure.
  */
 object PoolRefill {

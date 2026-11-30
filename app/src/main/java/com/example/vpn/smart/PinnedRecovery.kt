@@ -3,7 +3,7 @@ package com.example.vpn.smart
 /**
  * A pinned session (the power button without fallback) whose tunnel stopped carrying traffic.
  *
- * Build 173 report (Irancell cell:43235, Samsung SM-F711B, Android 15), 01:29:59–01:35:15 +0330: Psiphon started with
+ * Build 173 report (filtered cellular network, Android 15 test phone), 01:29:59–01:35:15: Psiphon started with
  * the power button was up, but every real traffic check failed with "SOCKS reply 1" (the engine could not reach the
  * target), three strikes every ~27 s for more than five minutes. The watchdog only logged "Staying on it: it was
  * connected with the power button" each time and never recovered; the user had to stop and start by hand.

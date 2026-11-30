@@ -3,7 +3,7 @@ package com.example.vpn.verify
 /**
  * A request to sites filtered in Iran, through the route under test, before Smart Connect calls a path working.
  *
- * 2026-11-25 (V1.0.4 build 175, Irancell LTE): Smart Connect picked Serverless Direct. Its small request
+ * 2026-11-25 (V1.0.4 build 175, filtered LTE): Smart Connect picked Serverless Direct. Its small request
  * (www.gstatic.com/generate_204, not filtered) passed, so it counted as verified, yet YouTube and Instagram failed their
  * TLS handshakes and Telegram timed out for 8 minutes. A path is now also asked for YouTube's generate_204 and Telegram
  * Web; any HTTP answer after a verified TLS handshake (certificate and name checked by [TrafficCheck]) passes, since

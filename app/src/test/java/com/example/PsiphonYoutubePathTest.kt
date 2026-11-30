@@ -28,7 +28,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * Psiphon carried Telegram but not YouTube (build 165, Irancell). Psiphon's local proxy is SOCKS CONNECT only,
+ * Psiphon carried Telegram but not YouTube (build 165). Psiphon's local proxy is SOCKS CONNECT only,
  * so QUIC must end inside Xray, app DNS must not depend on UDP or a resolver round trip through Psiphon, and
  * nothing may be split-tunneled around Psiphon.
  */

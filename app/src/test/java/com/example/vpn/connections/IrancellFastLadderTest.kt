@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
-/** Build 140 on Irancell: ~7 minutes of full WARP scans after WireGuard showed the data block; no prewarm line. */
+/** Build 140 on a filtered mobile network: ~7 minutes of full WARP scans after WireGuard showed the data block; no prewarm line. */
 class IrancellFastLadderTest {
     private val store = mutableMapOf<String, String>()
 

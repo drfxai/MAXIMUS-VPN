@@ -15,7 +15,7 @@ import javax.net.ssl.SSLSocketFactory
  * gateway scan, the TLS to Cloudflare and the tunnel itself leave the phone inside Lantern's protocol instead of as
  * Cloudflare TLS that the carrier filters.
  *
- * Build 170 on Irancell (metered, cf_quick = filtered): every direct gateway scan ended "completed without a verified
+ * Build 170 on a filtered mobile network (metered, cf_quick = filtered): every direct gateway scan ended "completed without a verified
  * endpoint" while Lantern, Serverless and Tor carried traffic on the same network. The session runner uses this hop
  * only for the user's own Aether run when Cloudflare is filtered and no saved server is verified here for the
  * saved-server relay ([com.example.vpn.connections.ConnectionEngineRunner.lanternRelayEligible]).
@@ -69,7 +69,7 @@ object LanternRelayHop {
     @Volatile var lastPreflight: Preflight? = null
 
     /**
-     * Build 180 on Irancell: Aether over Lantern failed in 22.5 s with "could not reach Cloudflare" while a curl through
+     * Build 180 on a filtered mobile network: Aether over Lantern failed in 22.5 s with "could not reach Cloudflare" while a curl through
      * Lantern to the same hosts completed TLS, and Build 179 had connected through the same code. One 12 s handshake
      * right after Radiance reports ready raced Lantern's own outbound selection. The preflight now tries
      * [PREFLIGHT_HOSTS] in up to [PREFLIGHT_ROUNDS] rounds within [PREFLIGHT_BUDGET_MS], pausing between rounds, and

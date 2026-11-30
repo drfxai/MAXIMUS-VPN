@@ -100,7 +100,7 @@ class PsiphonSidecarTest {
             val direct = PsiphonSidecar.buildConfig(JSONObject(settings).put("ClientAPILevel", 1), "", 40123, dir)
             assertEquals("Android", direct.getString("ClientPlatform"))
             assertFalse(direct.has("ClientAPILevel"))
-            // #258 forced 16/12 workers and a 1 s pause; build 170 on Irancell never got a direct tunnel.
+            // #258 forced 16/12 workers and a 1 s pause; build 170 on a filtered mobile network never got a direct tunnel.
             assertFalse(direct.has("ConnectionWorkerPoolSize"))
             assertFalse(direct.has("EstablishTunnelPausePeriodSeconds"))
             assertTrue(direct.getBoolean("EmitDiagnosticNotices"))

@@ -1,7 +1,7 @@
 package com.example.vpn.sidecar
 
 /**
- * Snowflake's rendezvous ladder (Build 181). Build 180 shipped only the CDN77 domain-fronted rendezvous; on Irancell
+ * Snowflake's rendezvous ladder (Build 181). Build 180 shipped only the CDN77 domain-fronted rendezvous; on a filtered mobile network
  * Snowflake connected in 131 s. Tor's anti-censorship team recommends the AMP cache rendezvous (fronted by Google,
  * which "tends to be allowlisted") for Iran, with Amazon SQS and a Netlify-fronted broker as further ways in
  * (Tor forum, "Tor not working in Iran", 2026-01-29; anti-censorship notes 2026-02-05).

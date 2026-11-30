@@ -55,7 +55,7 @@ class UnlockDnsHealthTest {
     }
 
     @Test fun aControlNameFilteredOnTheNetworkIsNotTheServersFaultWhenTheRootControlIsCorrect() {
-        // Build 179 device test (Irancell): all four servers were "hijacked" in 33-63 ms because one.one.one.one is
+        // Build 179 device test: all four servers were "hijacked" in 33-63 ms because one.one.one.one is
         // answered with a filter address on this network.
         val probe = FakeProbe(mapOf(
             ("143.20.64.55" to control) to Lookup(listOf("10.10.34.35"), 33),

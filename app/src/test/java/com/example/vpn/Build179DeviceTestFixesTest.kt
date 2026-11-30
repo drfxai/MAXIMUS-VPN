@@ -28,7 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** Build 179 device test on Irancell (files/engine-test-b179): the pure rules behind each fix. */
+/** Build 179 device test on a filtered mobile network (files/engine-test-b179): the pure rules behind each fix. */
 class Build179DeviceTestFixesTest {
     private val store = HashMap<String, String>()
     private lateinit var previousRead: (String) -> String?

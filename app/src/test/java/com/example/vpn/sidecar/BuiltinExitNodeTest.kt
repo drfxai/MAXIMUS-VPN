@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * WARP through a verified saved server (wireguard-relay / h2-relay) failed in ~47 ms with "engine process could
- * not start" on build 140 (Irancell, VMess over a CDN). The exit hop never started its process: building the
+ * not start" on build 140 (VMess over a CDN). The exit hop never started its process: building the
  * saved server's outbound threw before it.
  */
 class BuiltinExitNodeTest {

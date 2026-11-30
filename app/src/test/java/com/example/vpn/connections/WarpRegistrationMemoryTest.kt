@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** Build 150 (Irancell): WARP registration timed out three times in two minutes on the same network. */
+/** Build 150: WARP registration timed out three times in two minutes on the same network. */
 class WarpRegistrationMemoryTest {
     private val store = HashMap<String, String>()
     private lateinit var previousRead: (String) -> String?

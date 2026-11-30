@@ -18,7 +18,7 @@ object LanternRelayMemory {
 
     /**
      * The user's own Aether pick tries the hop again this long after it failed, inside [HOLD_MS] (automatic runs still
-     * wait out the hold). Build 174 (Irancell): WARP through Lantern carried verified traffic twice, failed once on a
+     * wait out the hold). Build 174: WARP through Lantern carried verified traffic twice, failed once on a
      * pinned restart, and every later press of the power button on Aether for 30 min was refused at once.
      */
     const val MANUAL_RETRY_AFTER_MS = 5 * 60_000L

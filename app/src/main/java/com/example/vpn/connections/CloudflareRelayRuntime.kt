@@ -35,7 +35,7 @@ object CloudflareRelayRuntime {
     }
 
     /**
-     * Build 183 (Build 182 device test, Irancell, cf=0): the relay's TLS to the scanned clean edge failed after ~11 s
+     * Build 183 (Build 182 device test, cf=0): the relay's TLS to the scanned clean edge failed after ~11 s
      * (TLS_HANDSHAKE_FAILED) on both attempts: the relay's own name (SNI) is what the filter drops, whichever edge is
      * dialled. Each failed attempt on a network moves to the next way of carrying the same verified TLS: the Irancell
      * ClientHello split ([com.example.vpn.connectivity.IranHelloSplit.DEEP_MASK]) and Cloudflare's other HTTPS ports.

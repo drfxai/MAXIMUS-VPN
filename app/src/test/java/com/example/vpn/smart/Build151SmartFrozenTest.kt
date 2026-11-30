@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Build 151 (Samsung SM-F711B, Irancell metered, cf=0), replayed:
+ * Build 151 (metered cellular, cf=0), replayed:
  * - 16:35:44 stage D picked p:b9917628cc (51.158.x.x) on one small request; it froze at 16050 B / 16384 B.
  * - 16:37:40 a new session started with that server selected; stage D then picked p:e63b7946e8 on the same /16,
  *   which froze at the same byte.

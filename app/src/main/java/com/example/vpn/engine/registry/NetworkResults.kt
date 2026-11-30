@@ -3,7 +3,7 @@ package com.example.vpn.engine.registry
 /**
  * What each connection did on the phone's current network, in words, for the screens that used to show nothing
  * (build 179 device test, N4): the LAB's "Best verified strategy" said "Nothing verified on this network yet" after
- * seven picks carried traffic on Irancell, Diagnostics named only the active engine, and the Home card said
+ * seven picks carried traffic on the test network, Diagnostics named only the active engine, and the Home card said
  * "not tested yet" on picks that had just failed. Reads [EngineLedger.pathResults]; pure, so it is unit-tested.
  */
 object NetworkResults {

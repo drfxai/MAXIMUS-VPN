@@ -11,7 +11,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Irancell 2026-11-15: "WARP API registration failed (account bootstrap or refresh timed out after 14s)" on every
+ * Field report 2026-11-15: "WARP API registration failed (account bootstrap or refresh timed out after 14s)" on every
  * start, with the ClientHello fragmented and the compatible TLS retry. The engine's account API lanes (OOB ClientHello,
  * the user's Worker relay) are switched on for Iranian mobile networks; the app only decides and logs.
  */
