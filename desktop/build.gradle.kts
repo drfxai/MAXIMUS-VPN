@@ -77,6 +77,14 @@ val sharedAndroidStrings = listOf(
   "ui_disconnecting", "ui_close", "ui_methods", "ui_picker_new", "ui_picker_engine", "ui_picker_relay_networks",
   "ui_picker_relay_networks_hint", "ui_choose_a_built_in_connection", "ui_connect_without_a_config",
   "picker_desc_psiphon", "picker_desc_psiphon_radiance", "picker_desc_radiance", "nav_settings", "nav_tunnel",
+  // Logs (the Android DiagnosticsScreen)
+  "ui_diagnostics_telemetry", "ui_real_time_engine_logs_error", "ui_test_end_to_end_vpn", "ui_testing_tunneled_internet",
+  "ui_test_dns_path_leak_status", "ui_engine_telemetry", "ui_report_error", "ui_export_report", "ui_copy_full_report",
+  "ui_core_engine", "ui_tunnel_ip", "ui_active_node", "ui_latency", "ui_privacy_mode", "ui_subsystem_health", "ui_ui_engine",
+  "ui_run_audit", "ui_search_logs_traces", "ui_logs_copied_to_clipboard", "ui_no_logs_matching_current_filter",
+  "ui_no_log_entries_captured_yet", "ui_full_report_copied_to_clipboard", "ui_report_an_error", "ui_issue_title",
+  "ui_description_error_log", "ui_submit_report", "ui_submit_error_details_for_ui", "ui_e_g_handshake_failed_screen",
+  "ui_describe_what_happened_or_paste", "ui_error_report_submitted_logged_to", "ui_testing_vpn_dns",
 )
 val generateAndroidStrings by tasks.registering {
   val out = layout.buildDirectory.dir("generated/android-strings")

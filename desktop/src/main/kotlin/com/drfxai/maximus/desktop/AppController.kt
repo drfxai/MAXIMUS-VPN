@@ -189,12 +189,79 @@ class AppController {
         runCatching { helper.call(IpcOp.VERIFY, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message }
     }
     fun refreshLogs() = scope.launch {
+        val lines = liveLines() ?: run { if (logs.value.isEmpty()) logs.value = listOf("helper is not running"); return@launch }
+        // The user folder, account and PC name never reach the screen (also for lines from an older helper).
+        logs.value = com.drfxai.maximus.core.log.LogPrivacy.redactAll(lines, LogFiles.identity).filter { it !in logsHidden }
+    }
+
+    /** The helper's and System Proxy mode's recent lines, or null when neither has any. */
+    internal fun liveLines(): List<String>? {
         val proxy = proxyLog.tail(500)
         val helperLines = runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrNull()
-        // Neither the helper nor System Proxy mode has anything: keep the last lines on screen.
-        if (helperLines == null && proxy.isEmpty()) { if (logs.value.isEmpty()) logs.value = listOf("helper is not running"); return@launch }
-        logs.value = (helperLines.orEmpty() + proxy).sortedBy { it.take(8) }
+        if (helperLines == null && proxy.isEmpty()) return null
+        return (helperLines.orEmpty() + proxy).sortedBy { it.take(8) }
     }
+
+    /** Lines the user cleared from the screen (the files keep them for the exported log). */
+    @Volatile private var logsHidden: Set<String> = emptySet()
+    fun clearLogs() { logsHidden = logsHidden + logs.value; logs.value = emptyList() }
+
+    /** A line the user writes (Report Error), kept with the logs as [REPORT]. */
+    fun reportIssue(title: String, description: String) {
+        proxyLog.add("REPORT", title + if (description.isNotBlank()) " — " + description.replace('\n', ' ') else "")
+        refreshLogs()
+    }
+
+    /** Run Audit: the diagnostic summary written into the log as [audit] lines (shown, and kept for the export). */
+    fun runAudit() = scope.launch {
+        diagnosticLines().forEach { proxyLog.add("audit", it) }
+        refreshLogs()
+    }
+
+    val tunnelTest = MutableStateFlow<Pair<Boolean, String>?>(null)
+    val tunnelTestRunning = MutableStateFlow(false)
+    val dnsTest = MutableStateFlow<String?>(null)
+    val dnsTestRunning = MutableStateFlow(false)
+
+    /** End-to-end: a real HTTPS fetch through the connection (as Verify), shown on the Logs screen. */
+    fun testTunnel() = scope.launch {
+        tunnelTestRunning.value = true
+        val s = runCatching { if (localActive) local.verify() else helper.call(IpcOp.VERIFY, start = false).status }.getOrNull()
+        s?.let(::onStatus)
+        val exit = s?.exit
+        tunnelTest.value = if (s?.state == TunnelState.CONNECTED && exit != null && s.message == "verified")
+            true to "Tunnel traffic verified • exit ${exit.country ?: "?"} • ${exit.latencyMs} ms"
+        else false to "Tunnel test failed • " + (s?.message ?: "not connected")
+        tunnelTestRunning.value = false
+    }
+
+    /** DNS path: names must resolve (through the tunnel when it is up) to public IPv4 addresses, no AAAA, no filtered answer. */
+    fun testDnsPath() = scope.launch {
+        dnsTestRunning.value = true
+        dnsTest.value = LogFiles.dnsPath()
+        dnsTestRunning.value = false
+    }
+
+    /** The redacted log file (zip, or text when [target] ends in .txt). */
+    fun exportLogs(target: File, onDone: (Boolean) -> Unit = {}) = scope.launch {
+        val ok = runCatching { LogFiles.export(target, this@AppController.diagnosticLines(), liveLines().orEmpty(), book.value) }.isSuccess
+        onDone(ok)
+    }
+
+    /** Share: the zip in the user's Documents\MAXIMUS VPN folder, put on the clipboard as a file, folder opened. */
+    fun shareLogs(onDone: (Boolean) -> Unit = {}) = scope.launch {
+        val ok = runCatching {
+            val f = File(LogFiles.shareDir(), com.drfxai.maximus.core.log.LogExport.defaultName(java.time.LocalDateTime.now()))
+            LogFiles.export(f, diagnosticLines(), liveLines().orEmpty(), book.value)
+            LogFiles.reveal(f)
+        }.isSuccess
+        onDone(ok)
+    }
+
+    /** The full report for the clipboard (Copy full report): summary and live log, redacted for export. */
+    fun fullReport(): String = com.drfxai.maximus.core.log.LogExport.text(LogFiles.header(), listOf(
+        com.drfxai.maximus.core.log.LogExport.Part("Summary", diagnosticLines()),
+        com.drfxai.maximus.core.log.LogExport.Part("Live log", liveLines().orEmpty())), LogFiles.identity(book.value))
 
     /** Personal configs re-ordered by a parallel quality test (best real page load + throughput first). */
     private fun qualityOrder(nodes: List<Node>): List<Node> {
@@ -378,8 +445,15 @@ class AppController {
     }
 
     fun diagnostics() = scope.launch {
+        val lines = diagnosticLines()
+        logs.value = com.drfxai.maximus.core.log.LogPrivacy.redactAll(lines + listOf("") +
+            runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrDefault(emptyList()), LogFiles.identity)
+    }
+
+    internal fun diagnosticLines(): List<String> {
         val files = EngineFiles(AppPaths.engineDir)
-        val lines = buildList {
+        val s = status.value
+        return buildList {
             add("MAXIMUS VPN desktop ${BuildInfo.VERSION}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
             add("engines: ${AppPaths.engineDir}")
             add("available: ${files.available().joinToString { it.key }}")
@@ -387,7 +461,9 @@ class AppController {
             add("helper running: ${helper.reachable()}")
             add("Cloudflare direct: ${CloudflareProbe().probe().label}")
             add("node store: ${if (AppPaths.isWindows) "DPAPI (current user)" else "plain (non-Windows dev)"}, ${book.value.nodes.size} nodes")
+            add("state: ${s?.state ?: "IDLE"}, mode: ${s?.mode ?: settings.value.mode}, via: ${s?.currentLabel ?: "-"}, exit: ${s?.exit?.country ?: "-"}")
+            s?.failure?.let { add("last failure: ${it.code} ${it.detail}") }
+            s?.attempts?.forEach { a -> add("attempt: ${a.label} ${if (a.ok) "ok" else "failed"} in ${a.seconds}s ${a.failure?.code ?: ""}") }
         }
-        logs.value = lines + listOf("") + runCatching { helper.call(IpcOp.LOGS, start = false).logs.orEmpty() }.getOrDefault(emptyList())
     }
 }

@@ -49,6 +49,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drfxai.maximus.core.engine.EngineId
 import com.drfxai.maximus.core.link.Node
+import com.drfxai.maximus.core.ipc.TunnelState
+import com.drfxai.maximus.core.log.LogLines
+import com.drfxai.maximus.core.log.LogPrivacy
+import com.drfxai.maximus.desktop.LogFiles
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import com.drfxai.maximus.desktop.AppController
 import com.drfxai.maximus.desktop.BuildInfo
 import com.drfxai.maximus.desktop.ui.icons.Filled
@@ -228,50 +237,284 @@ private fun EditDialog(c: AppController, n: Node, lang: String, close: () -> Uni
         dismissButton = { TextButton(onClick = close) { Text(S.CANCEL.t(lang), color = colors.textSecondary) } })
 }
 
-/** Logs: the Android console card (consoleBackground, monospace) with refresh, diagnostics and copy. */
+/**
+ * Logs: the Android DiagnosticsScreen (title, end-to-end and DNS tests, ENGINE TELEMETRY actions, the telemetry grid,
+ * subsystem health, filter chips with counts, search + copy + clear, the console). Desktop additions: the redacted log
+ * file can be saved (zip or .txt) or sent (copied as a file, folder opened). Every line is redacted before it is shown.
+ */
 @Composable
 fun LogsScreen(c: AppController, lang: String) {
-    val all by c.logs.collectAsState()
+    val raw by c.logs.collectAsState()
+    val status by c.status.collectAsState()
+    val tunnelTest by c.tunnelTest.collectAsState()
+    val tunnelTestRunning by c.tunnelTestRunning.collectAsState()
+    val dnsPath by c.dnsTest.collectAsState()
+    val dnsTestRunning by c.dnsTestRunning.collectAsState()
     val colors = AppTheme.colors
-    var group by remember { mutableStateOf<String?>(null) }
-    var live by remember { mutableStateOf(true) }
-    LaunchedEffect(live) { c.refreshLogs(); while (live) { kotlinx.coroutines.delay(2000); c.refreshLogs() } }
-    val groups = all.groupingBy { logSource(it) }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }
-    val logs = if (group == null) all else all.filter { logSource(it) == group }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf<LogLines.Category?>(null) }
+    var showReport by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { c.refreshLogs(); while (true) { kotlinx.coroutines.delay(2000); c.refreshLogs() } }
+    val logs = remember(raw) { LogPrivacy.redactAll(raw, LogFiles.identity) }
+    val cats = remember(logs) { logs.map { LogLines.categories(it) } }
+    val connected = status?.state == TunnelState.CONNECTED
+    val listState = rememberLazyListState()
+
+    if (showReport) ReportErrorDialog(lang, { showReport = false }) { title, desc ->
+        c.reportIssue(title, desc); c.message.value = AndroidStrings.UI_ERROR_REPORT_SUBMITTED_LOGGED_TO.t(lang); showReport = false
+    }
+
     Page(scroll = false) {
-        PageHeader(S.NAV_LOGS.t(lang), S.LOGS_TITLE.t(lang)) {
-            Chip("● " + S.LOG_LIVE.t(lang), live) { live = !live }
-            Spacer(Modifier.width(8.dp))
-            RoundIconButton(Filled.Refresh, S.REFRESH.t(lang)) { c.refreshLogs() }
-            Spacer(Modifier.width(8.dp))
-            RoundIconButton(Filled.BugReport, S.DIAGNOSTICS.t(lang)) { c.diagnostics() }
-            Spacer(Modifier.width(8.dp))
-            RoundIconButton(Filled.ContentCopy, S.COPY.t(lang)) {
-                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(logs.joinToString("\n")), null)
+        Column {
+            Text(AndroidStrings.UI_DIAGNOSTICS_TELEMETRY.t(lang), color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(AndroidStrings.UI_REAL_TIME_ENGINE_LOGS_ERROR.t(lang), color = colors.textSecondary, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        DiagButton(if (tunnelTestRunning) AndroidStrings.UI_TESTING_TUNNELED_INTERNET.t(lang) else AndroidStrings.UI_TEST_END_TO_END_VPN.t(lang),
+            enabled = !tunnelTestRunning, bold = true) { c.testTunnel() }
+        tunnelTest?.let { (ok, text) ->
+            Text(ltr(text), color = if (ok) colors.statusConnected else colors.statusError, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        DiagButton(if (dnsTestRunning) AndroidStrings.UI_TESTING_VPN_DNS.t(lang) else AndroidStrings.UI_TEST_DNS_PATH_LEAK_STATUS.t(lang),
+            enabled = connected && !dnsTestRunning) { c.testDnsPath() }
+        Text(S.LOG_DNS_HINT.t(lang), color = colors.textSecondary, fontSize = 11.sp)
+        dnsPath?.let { Text(ltr(it), color = colors.textSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
+        Spacer(Modifier.height(10.dp))
+
+        Text(AndroidStrings.UI_ENGINE_TELEMETRY.t(lang), color = colors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = if (lang == "fa") 0.sp else 1.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiagActionButton(AndroidStrings.UI_REPORT_ERROR.t(lang), Filled.BugReport, colors.statusError, outlined = true, modifier = Modifier.weight(1f)) { showReport = true }
+            DiagActionButton(S.LOG_EXPORT_FILE.t(lang), Filled.SaveAlt, colors.primary, outlined = false, modifier = Modifier.weight(1f)) {
+                saveLogDialog()?.let { f -> c.exportLogs(f) { ok -> c.message.value = (if (ok) S.LOG_SAVED else S.LOG_EXPORT_FAILED).t(lang) } }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("${S.LOG_ALL.t(lang)} · ${all.size}", group == null) { group = null }
-            groups.forEach { (g, n) -> Chip("$g · $n", group == g) { group = g } }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiagActionButton(AndroidStrings.UI_COPY_FULL_REPORT.t(lang), Filled.ContentCopy, colors.primary, outlined = true, modifier = Modifier.weight(1f)) {
+                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(c.fullReport()), null)
+                c.message.value = AndroidStrings.UI_FULL_REPORT_COPIED_TO_CLIPBOARD.t(lang)
+            }
+            DiagActionButton(S.LOG_SHARE_FILE.t(lang), Filled.Share, colors.primary, outlined = true, modifier = Modifier.weight(1f)) {
+                c.shareLogs { ok -> c.message.value = (if (ok) S.LOG_SHARE_READY else S.LOG_EXPORT_FAILED).t(lang) }
+            }
         }
-        val shape = RoundedCornerShape(16.dp)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            SelectionContainer {
-                LazyColumn(Modifier.fillMaxSize().clip(shape).background(colors.consoleBackground).border(1.dp, colors.borderSubtle, shape).padding(14.dp)) {
-                    if (logs.isEmpty()) item { Text("—", color = colors.textMuted, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
-                    items(logs) { line ->
-                        val tint = when {
-                            line.contains("error", true) || line.contains("fail", true) -> colors.statusError
-                            line.contains("warn", true) -> colors.statusWarning
-                            line.contains("verified", true) || line.contains("connected", true) -> colors.statusConnected
-                            else -> colors.textLight
+        Spacer(Modifier.height(10.dp))
+
+        // Telemetry grid (Android: VpnService, Core Engine, Tunnel IP / Active Node, Latency, Privacy Mode).
+        val gridShape = RoundedCornerShape(14.dp)
+        Column(Modifier.fillMaxWidth().clip(gridShape).background(colors.surfaceCard).border(1.dp, colors.borderSubtle, gridShape).padding(14.dp)) {
+            val tun = connected && status?.mode != com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GridCell(S.LOG_HELPER.t(lang), if (connected) S.LOG_ACTIVE.t(lang) else S.LOG_IDLE.t(lang), if (connected) colors.statusConnected else colors.textMuted, Modifier.weight(1f))
+                GridCell(AndroidStrings.UI_CORE_ENGINE.t(lang), if (connected) "sing-box" else S.LOG_STANDBY.t(lang), if (connected) colors.primary else colors.textMuted, Modifier.weight(1f))
+                GridCell(AndroidStrings.UI_TUNNEL_IP.t(lang), if (tun) "172.19.0.1" else S.LOG_NONE.t(lang), colors.textPrimary, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GridCell(AndroidStrings.UI_ACTIVE_NODE.t(lang), status?.currentLabel?.takeIf { connected } ?: S.LOG_DISCONNECTED.t(lang), colors.textPrimary, Modifier.weight(1f))
+                val ms = status?.exit?.latencyMs?.takeIf { connected && it > 0 }
+                GridCell(AndroidStrings.UI_LATENCY.t(lang), ms?.let { "${it}ms" } ?: "N/A", if ((ms ?: 999) < 200) colors.statusConnected else colors.statusWarning, Modifier.weight(1f))
+                GridCell(AndroidStrings.UI_PRIVACY_MODE.t(lang), S.LOG_REDACTED.t(lang), colors.statusConnected, Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Subsystem health bar with Run Audit (adds the diagnostic summary to the log).
+        val barShape = RoundedCornerShape(12.dp)
+        Row(Modifier.fillMaxWidth().clip(barShape).background(colors.surfaceElevated).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Filled.HealthAndSafety, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Column {
+                    Text(AndroidStrings.UI_SUBSYSTEM_HEALTH.t(lang), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    val engine = (status?.state ?: TunnelState.IDLE).name
+                    Text(AndroidStrings.UI_UI_ENGINE.t(lang).replace("%1\$s", "OK").replace("%2\$s", engine), fontSize = 10.sp, color = colors.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { c.runAudit() }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Filled.CheckCircle, null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(AndroidStrings.UI_RUN_AUDIT.t(lang), fontSize = 11.sp, color = colors.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Filter chips with live counts.
+        val chips = listOf<Pair<LogLines.Category?, String>>(null to S.LOG_ALL.t(lang), LogLines.Category.ERRORS to S.LOG_FILTER_ERRORS.t(lang),
+            LogLines.Category.VPN to S.LOG_FILTER_VPN.t(lang), LogLines.Category.SERVER to S.LOG_FILTER_SERVER.t(lang), LogLines.Category.UI to S.LOG_FILTER_UI.t(lang))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            chips.forEach { (cat, label) ->
+                val n = if (cat == null) logs.size else cats.count { cat in it }
+                val sel = filter == cat
+                val shape = RoundedCornerShape(8.dp)
+                Box(Modifier.clip(shape).background(if (sel) colors.primary.copy(alpha = 0.2f) else colors.surfaceCard)
+                    .border(1.dp, if (sel) colors.primary else colors.borderSubtle, shape).clickable { filter = cat }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text("$label (${ltr(n.toString())})", color = if (sel) colors.primary else colors.textMuted, fontSize = 10.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Search + copy + clear.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val shape = RoundedCornerShape(10.dp)
+            Box(Modifier.weight(1f).height(42.dp).clip(shape).background(colors.surfaceCard).border(1.dp, colors.borderSubtle, shape).padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Filled.Search, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text(AndroidStrings.UI_SEARCH_LOGS_TRACES.t(lang), color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = colors.textPrimary, fontSize = 12.sp, fontFamily = MaximusFont),
+                            cursorBrush = SolidColor(colors.primary), modifier = Modifier.fillMaxWidth())
+                    }
+                    if (query.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Filled.Clear, "Clear search", tint = colors.textMuted, modifier = Modifier.size(16.dp).clickable { query = "" })
+                    }
+                }
+            }
+            SquareIconButton(Filled.ContentCopy, S.COPY.t(lang), colors.primary) {
+                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(logs.joinToString("\n")), null)
+                c.message.value = AndroidStrings.UI_LOGS_COPIED_TO_CLIPBOARD.t(lang)
+            }
+            SquareIconButton(Filled.Delete, "Clear logs", colors.statusError) { c.clearLogs() }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        val display = remember(logs, cats, query, filter) {
+            logs.indices.filter { i -> (query.isBlank() || logs[i].contains(query, ignoreCase = true)) && (filter == null || filter in cats[i]) }.map { logs[it] }
+        }
+        LaunchedEffect(display.size) { if (display.isNotEmpty()) listState.scrollToItem(display.size - 1) }
+        val shape = RoundedCornerShape(14.dp)
+        Box(Modifier.fillMaxWidth().weight(1f).clip(shape).background(colors.consoleBackground).border(1.dp, colors.borderSubtle, shape)) {
+            if (display.isEmpty()) {
+                Text(if (query.isNotBlank() || filter != null) AndroidStrings.UI_NO_LOGS_MATCHING_CURRENT_FILTER.t(lang) else AndroidStrings.UI_NO_LOG_ENTRIES_CAPTURED_YET.t(lang),
+                    color = colors.textMuted, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(16.dp))
+            } else CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                SelectionContainer {
+                    LazyColumn(Modifier.fillMaxSize().padding(12.dp), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(display) { line ->
+                            Text(line, color = logTone(line), fontSize = 11.sp, fontFamily = FontFamily.Monospace, lineHeight = 15.sp)
                         }
-                        Text(line, color = tint, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                 }
             }
         }
     }
+}
+
+/** The Android console colours per line. */
+@Composable
+private fun logTone(line: String): androidx.compose.ui.graphics.Color {
+    val c = AppTheme.colors
+    return when (LogLines.tone(line)) {
+        LogLines.Tone.REPORT -> androidx.compose.ui.graphics.Color(0xFF38BDF8)
+        LogLines.Tone.FATAL -> androidx.compose.ui.graphics.Color(0xFFFF3366)
+        LogLines.Tone.ERROR -> c.statusError
+        LogLines.Tone.WARN -> c.statusWarning
+        LogLines.Tone.CONFIG -> c.metricDownload
+        LogLines.Tone.TUNNEL -> c.primary
+        LogLines.Tone.SERVER -> androidx.compose.ui.graphics.Color(0xFF818CF8)
+        LogLines.Tone.UI -> androidx.compose.ui.graphics.Color(0xFFFBBF24)
+        LogLines.Tone.PLAIN -> if (c.isDark) c.textSecondary else androidx.compose.ui.graphics.Color(0xFF94A3B8)
+    }
+}
+
+/** Full-width 40 dp test button (Android: surfaceElevated, primary 12 sp text). */
+@Composable
+private fun DiagButton(text: String, enabled: Boolean, bold: Boolean = false, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    androidx.compose.material3.Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.surfaceElevated, disabledContainerColor = c.surfaceElevated.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().height(40.dp)) {
+        Text(text, color = if (enabled) c.primary else c.primary.copy(alpha = 0.45f), fontSize = 12.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** 42 dp action button: outlined (Report Error, Copy) or filled surfaceElevated (Export), icon 15 dp, 12 sp bold. */
+@Composable
+private fun DiagActionButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, outlined: Boolean,
+                             modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+    if (outlined) androidx.compose.material3.OutlinedButton(onClick, modifier.height(42.dp), shape = RoundedCornerShape(10.dp), contentPadding = pad,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.borderMedium),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = tint), content = content)
+    else androidx.compose.material3.Button(onClick, modifier.height(42.dp), shape = RoundedCornerShape(10.dp), contentPadding = pad,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.surfaceElevated), content = content)
+}
+
+@Composable
+private fun GridCell(title: String, value: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    Column(modifier) {
+        Text(title, color = AppTheme.colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(value, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SquareIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.size(42.dp).clip(shape).background(c.surfaceCard).border(1.dp, c.borderSubtle, shape).clickable(onClickLabel = description, onClick = onClick),
+        contentAlignment = Alignment.Center) { Icon(icon, description, tint = tint, modifier = Modifier.size(18.dp)) }
+}
+
+/** Report Error (Android ReportIssueDialog): a title and a description, kept in the log as [REPORT]. */
+@Composable
+private fun ReportErrorDialog(lang: String, onDismiss: () -> Unit, onSubmit: (String, String) -> Unit) {
+    val c = AppTheme.colors
+    var title by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = c.primary, unfocusedBorderColor = c.borderSubtle,
+        focusedTextColor = c.textPrimary, unfocusedTextColor = c.textPrimary)
+    AlertDialog(onDismissRequest = onDismiss, containerColor = c.surfaceCard,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Filled.BugReport, null, tint = c.statusError, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(AndroidStrings.UI_REPORT_AN_ERROR.t(lang), color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(Modifier.width(460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(AndroidStrings.UI_SUBMIT_ERROR_DETAILS_FOR_UI.t(lang), fontSize = 12.sp, color = c.textSecondary)
+                OutlinedTextField(title, { title = it }, label = { Text(AndroidStrings.UI_ISSUE_TITLE.t(lang), fontSize = 11.sp) },
+                    placeholder = { Text(AndroidStrings.UI_E_G_HANDSHAKE_FAILED_SCREEN.t(lang), fontSize = 11.sp) }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                OutlinedTextField(desc, { desc = it }, label = { Text(AndroidStrings.UI_DESCRIPTION_ERROR_LOG.t(lang), fontSize = 11.sp) },
+                    placeholder = { Text(AndroidStrings.UI_DESCRIBE_WHAT_HAPPENED_OR_PASTE.t(lang), fontSize = 11.sp) }, minLines = 2, maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+            }
+        },
+        confirmButton = { PrimaryButton(AndroidStrings.UI_SUBMIT_REPORT.t(lang), enabled = title.isNotBlank()) { onSubmit(title.trim(), desc.trim()) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(AndroidStrings.UI_CANCEL.t(lang), color = c.textMuted) } })
+}
+
+/** Windows Save dialog for the log file; a name ending in .txt saves one text file, anything else a zip. */
+private fun saveLogDialog(): java.io.File? {
+    val d = FileDialog(null as Frame?, "MAXIMUS VPN", FileDialog.SAVE)
+    d.directory = LogFiles.shareDir().absolutePath
+    d.file = com.drfxai.maximus.core.log.LogExport.defaultName(java.time.LocalDateTime.now())
+    d.setFilenameFilter { _, name -> name.endsWith(".zip", true) || name.endsWith(".txt", true) }
+    d.isVisible = true
+    val name = d.file ?: return null
+    val fixed = if (name.endsWith(".zip", true) || name.endsWith(".txt", true)) name else "$name.zip"
+    return java.io.File(d.directory, fixed)
 }
 
 /** Settings: the Android Settings groups (20 dp rounded, icon tiles, switches, choice rows with the filled check). */
