@@ -27,8 +27,13 @@ object PsiphonConfig {
         "SplitTunnelOwnRegion", "SplitTunnelRegions",
     ).map { it.lowercase() }.toSet()
 
-    /** The notice Psiphon prints once at least one tunnel is up. */
-    val TUNNEL_UP = Regex("\"Tunnels\".*\"count\":\\s*[1-9]")
+    /**
+     * The notice Psiphon prints once at least one tunnel is up: `{"data":{"count":1},"noticeType":"Tunnels",...}`.
+     * The count comes before the notice type, so the old pattern ("Tunnels" then "count") never matched: on the real-PC
+     * test (2026-12-01) Psiphon and Shir o Khorshid over Lantern had an ActiveTunnel in about 2 s, yet the helper waited out
+     * the whole budget and reported PSIPHON_NO_TUNNEL / ENGINE_TIMEOUT. Matches either field order.
+     */
+    val TUNNEL_UP = Regex("^(?=.*\"noticeType\":\\s*\"Tunnels\")(?=.*\"count\":\\s*[1-9]).*")
 
     /** Null when the settings can run Psiphon; otherwise why not. */
     fun incompleteReason(settings: JsonObject): String? {
