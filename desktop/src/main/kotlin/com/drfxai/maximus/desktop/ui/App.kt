@@ -66,10 +66,11 @@ enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: Image
 }
 
 @Composable
-fun MaximusApp(c: AppController, initial: Screen = Screen.HOME) {
+fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: SettingsPage? = null) {
     val lang by c.lang.collectAsState()
+    val settings by c.settings.collectAsState()
     var screen by remember { mutableStateOf(initial) }
-    MaximusTheme(lang) {
+    MaximusTheme(lang, dark = settings.darkTheme) {
         Surface(Modifier.fillMaxSize(), color = AppTheme.colors.background) {
             Row(Modifier.fillMaxSize()) {
                 Sidebar(c, lang, screen) { screen = it }
@@ -87,7 +88,7 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME) {
                                 Screen.FINDER -> FinderScreen(c, lang)
                                 Screen.ROUTING -> RoutingScreen(c, lang)
                                 Screen.LOGS -> LogsScreen(c, lang)
-                                Screen.SETTINGS -> SettingsScreen(c, lang)
+                                Screen.SETTINGS -> SettingsScreen(c, lang, settingsPage, onOpenRouting = { screen = Screen.ROUTING }, onOpenLogs = { screen = Screen.LOGS })
                             }
                         }
                     }
@@ -171,11 +172,12 @@ private fun MessageBar(c: AppController, lang: String) {
         val m = msg.orEmpty()
         Row(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp).clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF2A2116)).border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .background(if (colors.isDark) Color(0xFF2A2116) else Color(0xFFFFF4E0))
+                .border(1.dp, Color(0xFFFFB74D).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Filled.Info, null, tint = Color(0xFFFFB74D), modifier = Modifier.size(20.dp))
+            Icon(Filled.Info, null, tint = if (colors.isDark) Color(0xFFFFB74D) else Color(0xFFB45309), modifier = Modifier.size(20.dp))
             Text(m, Modifier.weight(1f), color = colors.textPrimary, fontSize = 13.sp)
             Icon(Rounded.Close, contentDescription = AndroidStrings.UI_CLOSE.t(lang), tint = colors.textSecondary,
                 modifier = Modifier.size(28.dp).clip(CircleShape).clickable { c.message.value = null }.padding(5.dp))

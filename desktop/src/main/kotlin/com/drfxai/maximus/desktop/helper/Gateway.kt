@@ -10,7 +10,8 @@ import java.net.URI
 
 /** The Mobile/LAN Gateway's address as LAN devices see it. */
 object LanGateway {
-    fun address(): String? = runCatching {
+    /** Previews set maximus.preview.lanAddress to a documentation address so no real LAN address is ever rendered. */
+    fun address(): String? = System.getProperty("maximus.preview.lanAddress") ?: runCatching {
         val list = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isVirtual }
             .flatMap { ni -> ni.inetAddresses.toList().map { (ni.displayName ?: ni.name) to it } }
         LanAddress.pick(list)

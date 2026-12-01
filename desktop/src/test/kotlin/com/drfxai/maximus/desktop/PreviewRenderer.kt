@@ -16,6 +16,7 @@ import com.drfxai.maximus.core.store.NodeBook
 import com.drfxai.maximus.core.verify.ExitInfo
 import com.drfxai.maximus.desktop.ui.MaximusApp
 import com.drfxai.maximus.desktop.ui.Screen
+import com.drfxai.maximus.desktop.ui.SettingsPage
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Files
@@ -28,6 +29,7 @@ fun main(args: Array<String>) {
     val out = File(args.firstOrNull() ?: "build/previews").apply { mkdirs() }
     // A throwaway data directory, so previews never touch a real profile.
     System.setProperty("user.home", Files.createTempDirectory("maximus-preview").toFile().absolutePath)
+    System.setProperty("maximus.preview.lanAddress", "192.0.2.10") // documentation range (RFC 5737), never the machine's own
     val c = AppController()
     c.updateSettings { it.copy(wizardDone = true, checkUpdates = false) }
     val nodes = listOf(
@@ -72,7 +74,7 @@ fun main(args: Array<String>) {
     c.cleanIps.value = listOf(com.drfxai.maximus.core.net.CleanIpFinder.Probe("104.16.12.7", true, 38), com.drfxai.maximus.core.net.CleanIpFinder.Probe("172.64.33.81", true, 44))
 
     data class Shot(val name: String, val lang: String, val screen: Screen, val status: HelperStatus?, val selection: String = "smart",
-                    val w: Int = 1120, val h: Int = 760)
+                    val w: Int = 1120, val h: Int = 760, val page: com.drfxai.maximus.desktop.ui.SettingsPage? = null, val dark: Boolean = true)
     val shots = listOf(
         Shot("home-disconnected-fa", "fa", Screen.HOME, HelperStatus()),
         Shot("home-connecting-fa", "fa", Screen.HOME, connecting),
@@ -106,12 +108,44 @@ fun main(args: Array<String>) {
         Shot("v12-logs-en", "en", Screen.LOGS, connectedStats, h = 1100),
         Shot("v11-wizard-fa", "fa", Screen.HOME, HelperStatus()),
         Shot("v11-wizard-en", "en", Screen.HOME, HelperStatus()),
+        // V1.3 Android parity: the Settings hub and pages, the light theme and the Home theme switch
+        Shot("v13-settings-hub-fa", "fa", Screen.SETTINGS, HelperStatus(), h = 980),
+        Shot("v13-settings-hub-en", "en", Screen.SETTINGS, HelperStatus(), h = 980),
+        Shot("v13-settings-hub-light-fa", "fa", Screen.SETTINGS, HelperStatus(), h = 980, dark = false),
+        Shot("v13-settings-hub-light-en", "en", Screen.SETTINGS, HelperStatus(), h = 980, dark = false),
+        Shot("v13-settings-connection-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.CONNECTION),
+        Shot("v13-settings-connection-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.CONNECTION),
+        Shot("v13-settings-privacy-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.PRIVACY),
+        Shot("v13-settings-privacy-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.PRIVACY),
+        Shot("v13-settings-anticensorship-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ANTI_CENSORSHIP),
+        Shot("v13-settings-anticensorship-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ANTI_CENSORSHIP),
+        Shot("v13-settings-sharing-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.SHARING),
+        Shot("v13-settings-sharing-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.SHARING),
+        Shot("v13-settings-appearance-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.APPEARANCE),
+        Shot("v13-settings-appearance-light-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.APPEARANCE, dark = false),
+        Shot("v13-settings-updates-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.UPDATES),
+        Shot("v13-settings-updates-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.UPDATES),
+        Shot("v13-settings-engines-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ENGINES),
+        Shot("v13-settings-engines-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ENGINES),
+        Shot("v13-settings-diagnostics-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.DIAGNOSTICS),
+        Shot("v13-settings-diagnostics-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.DIAGNOSTICS),
+        Shot("v13-settings-windows-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.WINDOWS),
+        Shot("v13-settings-windows-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.WINDOWS),
+        Shot("v13-settings-about-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ABOUT),
+        Shot("v13-settings-about-en", "en", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ABOUT),
+        Shot("v13-home-connected-fa", "fa", Screen.HOME, connectedStats, selection = "psiphon-lantern"),
+        Shot("v13-home-connected-light-fa", "fa", Screen.HOME, connectedStats, selection = "psiphon-lantern", dark = false),
+        Shot("v13-home-disconnected-light-en", "en", Screen.HOME, HelperStatus(), dark = false),
+        Shot("v13-home-failed-light-en", "en", Screen.HOME, failed, selection = "psiphon", dark = false),
+        Shot("v13-connection-light-fa", "fa", Screen.ENGINES, HelperStatus(), dark = false),
+        Shot("v13-logs-light-en", "en", Screen.LOGS, connectedStats, h = 1100, dark = false),
     )
     val density = 1.25f
     // PREVIEW_ONLY=<prefix> renders a subset (local runs).
     val only = System.getenv("PREVIEW_ONLY")
     for (s in shots.filter { only == null || it.name.startsWith(only) }) {
-        c.updateSettings { it.copy(language = s.lang, selection = s.selection, wizardDone = !s.name.contains("wizard"),
+        c.updateSettings { it.copy(language = s.lang, selection = s.selection, wizardDone = !s.name.contains("wizard"), darkTheme = s.dark,
+            killSwitch = s.name.startsWith("v13-settings"), psiphonRegion = if (s.name.startsWith("v13-settings")) "DE" else "",
             gatewayEnabled = s.name.contains("settings"), cdnEdgeIps = if (s.name.contains("settings")) "104.16.12.7 172.64.33.81" else "",
             routing = if (s.name.contains("routing")) com.drfxai.maximus.core.routing.RoutingSettings(rules = listOf(
                 com.drfxai.maximus.core.routing.RouteRule("ads.example.com", com.drfxai.maximus.core.routing.RouteAction.BLOCK),
@@ -122,7 +156,8 @@ fun main(args: Array<String>) {
         c.tunnelTest.value = if (s.name.startsWith("v12-logs")) true to "Tunnel traffic verified • exit DE • 86 ms" else null
         c.dnsTest.value = if (s.name.startsWith("v12-logs")) "DNS OK • 3/3 names public IPv4 • no IPv6 • 41 ms" else null
         c.message.value = null
-        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen) }
+        c.updateState.value = if (s.name.startsWith("v13-settings")) "none" else null
+        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen, s.page) }
         // Run the animations (globe rotation, fades, pulses) for 2.5 s of scene time before the capture.
         var t = 0L
         repeat(150) { scene.render(t); t += 16_666_667L }

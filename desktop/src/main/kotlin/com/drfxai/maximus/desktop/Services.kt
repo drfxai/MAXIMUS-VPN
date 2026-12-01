@@ -139,7 +139,12 @@ data class DesktopSettings(
     /** Config finder sources (`tg:<channel>` or https URLs); empty = the bundled channel list. */
     val finderSources: List<String> = emptyList(),
     val checkUpdates: Boolean = true,
+    /** Dark (default) or light theme, the Android app's two palettes (Settings > Appearance, or the sun/moon switch on Home). */
+    val darkTheme: Boolean = true,
 ) {
+    /** Settings > Diagnostics > Reset all settings: defaults again, keeping the language, theme and first-run state. */
+    fun reset(): DesktopSettings = DesktopSettings(language = language, darkTheme = darkTheme, wizardDone = wizardDone, selection = selection)
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
         private val file get() = File(AppPaths.userDir, "settings.json")

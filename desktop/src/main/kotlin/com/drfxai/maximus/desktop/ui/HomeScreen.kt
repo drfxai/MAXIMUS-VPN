@@ -154,20 +154,24 @@ fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
             }
         }
         if (wide) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            // Top padding leaves the row of the theme switch (top end) clear, as the Android top bar does.
+            Row(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 64.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(Modifier.weight(1.1f).fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center, content = hero)
                 Column(Modifier.weight(1f).widthIn(max = 520.dp).fillMaxSize().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center, content = details)
             }
         } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 64.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 hero()
                 Spacer(Modifier.height(16.dp))
                 Column(Modifier.widthIn(max = 560.dp), content = details)
             }
         }
+        // The Android Home top bar's sun/moon theme switch, at the top end.
+        ThemeToggleSwitch(settings.darkTheme, { dark -> c.updateSettings { it.copy(darkTheme = dark) } },
+            Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 20.dp))
     }
 }
 
@@ -320,7 +324,7 @@ private fun FailureCard(status: HelperStatus?, lang: String) {
     val f = status?.failure?.takeIf { status.state == TunnelState.FAILED || status.state == TunnelState.KILL_SWITCH }
     AnimatedVisibility(f != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val failure = f ?: return@AnimatedVisibility
-        Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(14.dp), color = Color(0xFF241416),
+        Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(14.dp), color = if (colors.isDark) Color(0xFF241416) else Color(0xFFFFF1F2),
             border = BorderStroke(1.dp, colors.statusError.copy(alpha = 0.4f))) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
                 Icon(Filled.Warning, null, tint = colors.statusError, modifier = Modifier.size(20.dp))

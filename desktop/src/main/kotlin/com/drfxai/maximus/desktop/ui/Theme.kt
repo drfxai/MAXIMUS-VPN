@@ -66,11 +66,11 @@ val LocalLang = staticCompositionLocalOf { "fa" }
 
 /**
  * The Android app's theme (com.example.ui.theme: AppColors, the Material colour scheme and Typography, shared source)
- * with the bundled font, and right-to-left layout for Persian.
+ * with the bundled font, right-to-left layout for Persian, and the dark or light palette (Settings > Appearance).
  */
 @Composable
-fun MaximusTheme(lang: String, content: @Composable () -> Unit) {
-    MyApplicationTheme(darkTheme = true) {
+fun MaximusTheme(lang: String, dark: Boolean = true, content: @Composable () -> Unit) {
+    MyApplicationTheme(darkTheme = dark) {
         val base = MaterialTheme.typography
         val typography = remember(lang, base) { base.withFont(MaximusFont, lang == "fa") }
         MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typography) {

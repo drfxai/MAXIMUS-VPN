@@ -12,7 +12,12 @@ want=[('filled','Shield'),('outlined','Shield'),('filled','Hub'),('outlined','Hu
 ('filled','Tune'),('filled','Refresh'),('filled','ContentCopy'),('filled','Delete'),('filled','Edit'),('filled','Speed'),
 ('filled','FileOpen'),('filled','Warning'),('filled','CheckCircle'),('filled','Language'),('filled','Lock'),('filled','Public'),
 ('rounded','Close'),('filled','Add'),('filled','Info'),('filled','BugReport'),('filled','RssFeed'),('filled','Error'),('filled','PlayArrow'),('filled','Stop'),('filled','Check'),('filled','Timer'),('filled','Notifications'),('filled','RestartAlt'),
-('filled','Share'),('filled','Search'),('filled','Clear'),('filled','HealthAndSafety'),('filled','SaveAlt'),('filled','FolderOpen')]
+('filled','Share'),('filled','Search'),('filled','Clear'),('filled','HealthAndSafety'),('filled','SaveAlt'),('filled','FolderOpen'),
+# Android parity (Settings hub and pages, theme toggle)
+('filled','DarkMode'),('filled','WbSunny'),('filled','LightMode'),('filled','Palette'),('filled','SystemUpdate'),('filled','Memory'),
+('filled','Terminal'),('filled','VpnLock'),('filled','Security'),('filled','Route'),('filled','WifiTethering'),('filled','Translate'),
+('filled','ExpandMore'),('filled','Code'),('filled','PlayCircle'),('filled','Groups'),('filled','Download'),('filled','Favorite'),
+('automirrored/filled','ArrowBack'),('automirrored/filled','KeyboardArrowRight'),('automirrored/filled','OpenInNew')]
 out=['''/*
  * Copyright 2024 The Android Open Source Project
  *
@@ -43,8 +48,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-private inline fun materialIcon(name: String, block: ImageVector.Builder.() -> ImageVector.Builder): ImageVector =
-    ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+private inline fun materialIcon(name: String, autoMirror: Boolean = false, block: ImageVector.Builder.() -> ImageVector.Builder): ImageVector =
+    ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f, autoMirror = autoMirror)
         .block().build()
 
 private inline fun ImageVector.Builder.materialPath(fillAlpha: Float = 1f, strokeAlpha: Float = 1f,
@@ -55,16 +60,18 @@ private inline fun ImageVector.Builder.materialPath(fillAlpha: Float = 1f, strok
 groups={}
 for style,name in want:
     s=open(base+f'{style}/{name}.kt').read()
-    m=re.search(r'materialIcon\(name = "([^"]+)"\) \{\n(.*?)\n        \}\n        return', s, re.S)
+    m=re.search(r'materialIcon\(name = "([^"]+)"(,\s*autoMirror = true)?\) \{\n(.*?)\n        \}\n        return', s, re.S)
     assert m, (style,name)
-    body=m.group(2)
-    assert 'autoMirror' not in s
+    body=m.group(3)
+    # Auto-mirrored icons (arrows) flip in right-to-left layouts, as on Android.
+    assert bool(m.group(2)) == style.startswith('automirrored'), (style,name)
     groups.setdefault(style,[]).append((name,m.group(1),body))
 for style,items in groups.items():
-    obj=style.capitalize()
+    obj={'automirrored/filled':'AutoMirroredFilled'}.get(style, style.capitalize())
     out.append(f'\nobject {obj} {{')
     for name,full,body in items:
         body='\n'.join(('    '+l[8:] if l.startswith('        ') else l) for l in body.split('\n'))
-        out.append(f'    val {name}: ImageVector by lazy {{\n        materialIcon("{full}") {{\n{body}\n            this\n        }}\n    }}')
+        mirror=', autoMirror = true' if style.startswith('automirrored') else ''
+        out.append(f'    val {name}: ImageVector by lazy {{\n        materialIcon("{full}"{mirror}) {{\n{body}\n            this\n        }}\n    }}')
     out.append('}')
 open(sys.argv[1],'w').write('\n'.join(out)+'\n')

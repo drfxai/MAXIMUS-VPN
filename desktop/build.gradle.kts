@@ -58,6 +58,7 @@ val sharedAndroidUi = listOf(
   "com/example/ui/theme/Type.kt",
   "com/example/ui/home/EarthGlobe.kt",
   "com/example/ui/home/EarthPlaces.kt",
+  "com/example/ui/popups/BrandIcons.kt",
 )
 val syncSharedUi by tasks.registering(Sync::class) {
   from(androidMain.resolve("java")) { include(sharedAndroidUi) }
@@ -85,6 +86,19 @@ val sharedAndroidStrings = listOf(
   "ui_no_log_entries_captured_yet", "ui_full_report_copied_to_clipboard", "ui_report_an_error", "ui_issue_title",
   "ui_description_error_log", "ui_submit_report", "ui_submit_error_details_for_ui", "ui_e_g_handshake_failed_screen",
   "ui_describe_what_happened_or_paste", "ui_error_report_submitted_logged_to", "ui_testing_vpn_dns",
+  // Settings hub and pages (the Android SettingsHub, SettingsPages and SettingsComponents) and the Home theme switch
+  "ui_settings", "ui_maximus_vpn_v", "ui_network_2", "ui_protection", "ui_app_tools", "ui_connection", "ui_routing_dns",
+  "ui_privacy_security", "ui_anti_censorship", "ui_appearance", "ui_app_updates", "ui_engine_updates", "ui_diagnostics",
+  "ui_about_community", "ui_sharing", "settings_chip_checking", "settings_chip_update_ready", "settings_chip_retry",
+  "settings_chip_up_to_date", "settings_chip_check", "settings_hub_dark", "settings_hub_light", "settings_hub_update_checking",
+  "settings_hub_update_available", "settings_hub_update_unavailable", "settings_hub_update_current", "settings_hub_engines",
+  "settings_hub_diagnostics", "settings_hub_about", "ui_back", "a11y_selected", "ui_theme", "ui_dark", "ui_easy_on_the_eyes_at",
+  "ui_light", "ui_bright_and_high_contrast", "ui_you_can_also_switch_with", "settings_language", "ui_connection_engines",
+  "ui_engine_inventory", "ui_included_in_the_app", "ui_unavailable_on_this_device", "ui_checking", "ui_review_app_update",
+  "ui_retry_update_check", "ui_check_for_updates", "ui_engine", "ui_live_logs_telemetry", "ui_connection_events_engine_output_and",
+  "ui_reset_all_settings", "ui_restore_routing_and_engine_settings", "ui_version", "ui_developer", "ui_engines", "ui_protocols",
+  "ui_community", "ui_news_updates_and_community", "ui_tutorials_and_guides", "ui_source_code_issues_and_contributions",
+  "ui_kill_switch", "ui_advanced", "a11y_theme_dark_active", "a11y_theme_light_active", "a11y_light_theme", "a11y_dark_theme",
 )
 val generateAndroidStrings by tasks.registering {
   val out = layout.buildDirectory.dir("generated/android-strings")
