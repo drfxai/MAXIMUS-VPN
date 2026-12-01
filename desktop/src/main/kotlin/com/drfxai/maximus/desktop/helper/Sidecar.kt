@@ -1,6 +1,5 @@
 package com.drfxai.maximus.desktop.helper
 
-import com.example.core.SecretRedactor
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -9,10 +8,15 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Bounded, redacted log shared by the helper and its sidecars. */
-class LogBook(private val max: Int = 2000, private val fileSink: File? = null) {
+class LogBook(private val max: Int = 2000, private val fileSink: File? = null,
+              private val identity: com.drfxai.maximus.core.log.LogPrivacy.Identity = defaultIdentity) {
+    companion object {
+        /** Secrets AND the Windows user folder, account and PC name are removed before a line is kept or written. */
+        val defaultIdentity: com.drfxai.maximus.core.log.LogPrivacy.Identity by lazy { com.drfxai.maximus.core.log.LogPrivacy.Identity.current() }
+    }
     private val lines = ArrayDeque<String>()
     @Synchronized fun add(source: String, line: String) {
-        val text = "${java.time.LocalTime.now().withNano(0)} [$source] ${SecretRedactor.redact(line).take(800)}"
+        val text = "${java.time.LocalTime.now().withNano(0)} [$source] ${com.drfxai.maximus.core.log.LogPrivacy.redact(line, identity).take(800)}"
         fileSink?.let { HelperLog.append(text, it) }
         lines.addLast(text)
         while (lines.size > max) lines.removeFirst()
@@ -52,7 +56,7 @@ class Sidecar(
             p.inputStream.bufferedReader(Charsets.UTF_8).useLines { seq ->
                 seq.forEach { line ->
                     log.add(name, line)
-                    synchronized(tail) { tail.addLast(SecretRedactor.redact(line).take(400)); while (tail.size > 30) tail.removeFirst() }
+                    synchronized(tail) { tail.addLast(com.drfxai.maximus.core.log.LogPrivacy.redact(line, LogBook.defaultIdentity).take(400)); while (tail.size > 30) tail.removeFirst() }
                     if (readyLatch.count > 0 && readyWhen.containsMatchIn(line)) readyLatch.countDown()
                 }
             }

@@ -28,6 +28,7 @@ object HelperMain {
      * the process ends with System.exit so the launcher shows nothing.
      */
     fun main(args: Array<String>) {
+        noDnsCache()
         val controlDir = runCatching { HelperArgs.controlDir(args) }.getOrNull() ?: AppPaths.controlDir
         val code = try {
             HelperLog.append("${java.time.Instant.now()} helper ${com.drfxai.maximus.desktop.BuildInfo.VERSION} starting")
@@ -41,6 +42,15 @@ object HelperMain {
             2
         }
         kotlin.system.exitProcess(code)
+    }
+
+    /**
+     * The helper's checks must see the tunnel's DNS, never an answer the JVM cached before the tunnel came up (a
+     * filtered network's block-page address made the YouTube check fail within seconds). Set before any lookup.
+     */
+    fun noDnsCache() {
+        java.security.Security.setProperty("networkaddress.cache.ttl", "0")
+        java.security.Security.setProperty("networkaddress.cache.negative.ttl", "0")
     }
 
     fun run(args: Array<String>, controlDir: File = HelperArgs.controlDir(args) ?: AppPaths.controlDir) {

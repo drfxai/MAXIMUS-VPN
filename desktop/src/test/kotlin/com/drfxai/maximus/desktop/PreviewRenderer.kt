@@ -52,6 +52,10 @@ fun main(args: Array<String>) {
         "10:02:13 [radiance] started", "10:03:10 [helper] Lantern / Radiance failed after 58s: LANTERN_NO_ROUTE", "10:03:10 [helper] trying Psiphon over Lantern",
         "10:03:22 [psiphon] {\"noticeType\":\"Tunnels\",\"data\":{\"count\":1}}", "10:03:24 [sing-box] sing-box started (1.2s)",
         "10:03:27 [helper] real-path check passed (YouTube and gstatic generate_204)", "10:03:27 [helper] connected via Psiphon over Lantern in 21s, exit DE",
+        // A made-up user folder: the Logs screen must show it redacted (C:\Users\<user>\...).
+        "10:03:28 [helper] helper started; engines in C:\\Users\\Example Person\\AppData\\Local\\MAXIMUS VPN\\app",
+        "10:03:29 [sing-box] WARN outbound/socks[proxy]: dial tcp [2001:db8::10]:443: i/o timeout",
+        "10:03:30 [sing-box] ERROR connection: open outbound connection: context deadline exceeded",
     )
     val connectedStats = HelperStatus(TunnelState.CONNECTED, "psiphon-over-lantern", "Psiphon over Lantern",
         ExitInfo("203.0.113.42", "DE", "FRA", 86, "socks"), null, attempts, CloudflareState(0, 6), now - 754_000L, BuildInfo.VERSION,
@@ -98,6 +102,8 @@ fun main(args: Array<String>) {
         Shot("v11-settings-fa", "fa", Screen.SETTINGS, HelperStatus(), h = 1800),
         Shot("v11-settings-en", "en", Screen.SETTINGS, HelperStatus(), h = 1800),
         Shot("v11-logs-grouped-en", "en", Screen.LOGS, connectedStats),
+        Shot("v12-logs-fa", "fa", Screen.LOGS, connectedStats, h = 1100),
+        Shot("v12-logs-en", "en", Screen.LOGS, connectedStats, h = 1100),
         Shot("v11-wizard-fa", "fa", Screen.HOME, HelperStatus()),
         Shot("v11-wizard-en", "en", Screen.HOME, HelperStatus()),
     )
@@ -113,6 +119,8 @@ fun main(args: Array<String>) {
                 com.drfxai.maximus.core.routing.RouteRule("keyword:video", com.drfxai.maximus.core.routing.RouteAction.PROXY)), appBypass = listOf("game.exe")) else it.routing) }
         c.wizard.value = if (s.name.contains("wizard")) com.drfxai.maximus.core.net.NetworkWizard.advise(com.drfxai.maximus.core.net.NetworkWizard.Facts(0, 6, false, false, true, true)) else null
         c.status.value = s.status
+        c.tunnelTest.value = if (s.name.startsWith("v12-logs")) true to "Tunnel traffic verified • exit DE • 86 ms" else null
+        c.dnsTest.value = if (s.name.startsWith("v12-logs")) "DNS OK • 3/3 names public IPv4 • no IPv6 • 41 ms" else null
         c.message.value = null
         val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen) }
         // Run the animations (globe rotation, fades, pulses) for 2.5 s of scene time before the capture.
