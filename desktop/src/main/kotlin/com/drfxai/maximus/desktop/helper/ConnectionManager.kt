@@ -41,6 +41,19 @@ class EngineFiles(private val dir: File) {
     val rulesDir get() = File(dir, "rules")
     fun rulesAvailable(): Boolean = com.drfxai.maximus.core.routing.RoutingRules.RULE_SET_FILES.values.all { File(rulesDir, it).isFile }
 
+    /**
+     * Radiance (Lantern) gets remote rule-sets (geoip-ir and others) in its server config, downloaded "direct"; on a
+     * filtered network that download fails (DNS EOF) and Lantern's routing breaks. Its Windows build swaps a remote
+     * rule-set for the bundled `<tag>.srs` in this folder when that file exists, and keeps it remote otherwise.
+     */
+    fun radianceRuleSetEnv(): Map<String, String> =
+        if (rulesDir.isDirectory) mapOf(RULESET_DIR_ENV to rulesDir.absolutePath) else emptyMap()
+
+    companion object {
+        /** Read by scripts/radiance/maximus_rulesets.go in the Windows Radiance build. */
+        const val RULESET_DIR_ENV = "MAXIMUS_RULESET_DIR"
+    }
+
     /** The connections whose programs are all present. NODE needs only sing-box. */
     fun available(): Set<EngineId> = buildSet {
         if (!singbox.isFile) return@buildSet
@@ -348,7 +361,7 @@ class ConnectionManager(
         val s = start(gen, Sidecar("radiance", listOf(files.radiance.absolutePath), mapOf(
             "RADIANCE_SOCKS_ADDRESS" to "127.0.0.1:$port", "MAXIMUS_SOCKS_USER" to user, "MAXIMUS_SOCKS_PASS" to pass,
             "RADIANCE_DATA_PATH" to data.absolutePath,
-        ), data, log, Regex("MAXIMUS_RADIANCE_READY"))) ?: return null
+        ) + files.radianceRuleSetEnv(), data, log, Regex("MAXIMUS_RADIANCE_READY"))) ?: return null
         return Lantern(s, port, user, pass)
     }
 

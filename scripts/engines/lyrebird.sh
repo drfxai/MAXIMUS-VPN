@@ -7,7 +7,7 @@
 # License: BSD-3-Clause, with GPL-3.0 parts (see THIRD_PARTY_NOTICES.md). It runs as its own process,
 # started by Tor. Source: https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
 set -euo pipefail
-# lyrebird 0.10.0 needs go >= 1.26.10 (its go.mod); common.sh keeps go1.26.8 for the others.
+# lyrebird 0.10.0 needs go >= 1.26.10 (its go.mod); common.sh's default (go1.26.11) is newer.
 export GOTOOLCHAIN=go1.26.10
 . "$(dirname "$0")/common.sh"
 

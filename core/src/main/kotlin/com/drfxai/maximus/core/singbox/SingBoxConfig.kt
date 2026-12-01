@@ -188,8 +188,12 @@ object SingBoxConfig {
     private fun ruleSetsFor(r: RoutingInput): JsonArray? =
         com.drfxai.maximus.core.routing.RoutingRules.ruleSets(r.settings, r.ruleSetDir).takeIf { it.isNotEmpty() }
 
-    /** A loopback mixed (SOCKS5/HTTP) proxy through one node, for latency and connect tests without TUN or admin. */
-    fun proxy(upstream: Upstream, listenPort: Int, username: String, password: String, logLevel: String = "warn"): JsonObject {
+    /**
+     * A loopback mixed (SOCKS5/HTTP) proxy through one node, for latency and connect tests without TUN or admin.
+     * Log level info: the desktop app waits for sing-box's "sing-box started" line, which sing-box prints at INFO, so a
+     * quieter level (warn) printed nothing and every node test and chain start waited out its timeout.
+     */
+    fun proxy(upstream: Upstream, listenPort: Int, username: String, password: String, logLevel: String = "info"): JsonObject {
         require(listenPort in 1..65535)
         require(upstream !is Upstream.Block)
         return buildJsonObject {

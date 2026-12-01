@@ -113,6 +113,8 @@ class AppController {
     /** Called on Exit: disconnect a System Proxy session and restore the settings. */
     fun shutdown() {
         runCatching { s3.stopLab(); s3.cancelProtocols(); tester.stopAll() }
+        // Smart Connect quality ordering, the config finder and benchmarks run their own test sing-box processes.
+        runCatching { TunnelTester.stopAll() }
         if (localActive) runCatching { local.disconnect() }
         runCatching { com.drfxai.maximus.desktop.win.SystemProxy.restore() }
     }
