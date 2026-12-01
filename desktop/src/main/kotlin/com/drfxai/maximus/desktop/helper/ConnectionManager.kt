@@ -71,7 +71,19 @@ class ConnectionManager(
     private val prober: com.drfxai.maximus.core.quality.RealPathProber = com.drfxai.maximus.core.quality.RealPathProber(onStaleDns = flushDns),
     /** TUN mode adds a Windows Firewall rule for the LAN gateway (elevated helper); System Proxy mode cannot. */
     private val firewall: GatewayFirewall? = null,
+    /**
+     * Where Radiance and Psiphon keep their state. The helper (TUN) and the UI's System Proxy manager must not share
+     * one: a second Radiance or Psiphon on the same data directory fails to start its tunnel (real-PC test,
+     * 2026-12-01: the self-test's Lantern failed with LANTERN_NO_ROUTE while the app's own Lantern ran).
+     */
+    private val engineData: File = File(runDir.parentFile, "engines"),
 ) {
+    private companion object {
+        /** How long Lantern may take after its ready line to carry the first verified request. */
+        const val LANTERN_VERIFY_SECONDS = 30L
+        const val VERIFY_RETRY_MS = 2_000L
+    }
+
     @Volatile private var stats: com.drfxai.maximus.core.singbox.StatsApi? = null
     @Volatile private var status = HelperStatus(helperVersion = BuildInfo.VERSION)
     private val generation = AtomicInteger(0)
@@ -206,7 +218,7 @@ class ConnectionManager(
             EngineId.LANTERN -> {
                 val l = startLantern(gen) ?: return fail(null, timedOut = false)
                 if (!l.sidecar.awaitReady(left()) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
-                verifySocks(l.port, l.user, l.pass)?.let { return Outcome(null, it) }
+                verifySocksUntil(gen, l.sidecar, l.port, l.user, l.pass, minOf(left(), LANTERN_VERIFY_SECONDS))?.let { return Outcome(null, it) }
                 Upstream.Socks(l.port, l.user, l.pass)
             }
             EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID -> {
@@ -316,7 +328,7 @@ class ConnectionManager(
         val settings = json.parseToJsonElement(files.psiphonSettings.readText()).jsonObject
         PsiphonConfig.incompleteReason(settings)?.let { return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.ENGINE_MISSING, it))) }
         val name = if (shirokhorshid) "shirokhorshid" else "psiphon"
-        val data = File(runDir.parentFile, "engines/$name").apply { mkdirs() }
+        val data = File(engineData, name).apply { mkdirs() }
         val edge = if (shirokhorshid) PsiphonConfig.parseCdnEdge(req.cdnEdgeIps, req.cdnEdgeSni).getOrNull() else null
         val cfg = PsiphonConfig.build(settings, port, data.absolutePath, region = req.psiphonRegion, upstream = hop, cdnEdge = edge, shirokhorshid = shirokhorshid)
         val cfgFile = File(runDir, "$name.json").apply { parentFile.mkdirs(); writeText(PsiphonConfig.render(cfg)) }
@@ -331,7 +343,7 @@ class ConnectionManager(
 
     private fun startLantern(gen: Int): Lantern? {
         val port = Ports.free(); val user = secret(12); val pass = secret(24)
-        val data = File(runDir.parentFile, "engines/radiance").apply { mkdirs() }
+        val data = File(engineData, "radiance").apply { mkdirs() }
         val s = start(gen, Sidecar("radiance", listOf(files.radiance.absolutePath), mapOf(
             "RADIANCE_SOCKS_ADDRESS" to "127.0.0.1:$port", "MAXIMUS_SOCKS_USER" to user, "MAXIMUS_SOCKS_PASS" to pass,
             "RADIANCE_DATA_PATH" to data.absolutePath,
@@ -360,6 +372,30 @@ class ConnectionManager(
 
     private fun verifySocks(port: Int, user: String?, pass: String?): Failure? =
         verifier.viaSocks(port, user, pass).exceptionOrNull()?.let { FailureClassifier.fromVerification(it) }
+
+    /**
+     * Radiance prints its ready line when its local SOCKS listens, before it has fetched its config and picked a
+     * server, so the first request through it often fails (real-PC test, 2026-12-01: TLS_FAILED 3 s after ready,
+     * while the same network carried Lantern in the app). Retry until traffic passes, the engine exits, the
+     * connection is cancelled, or [seconds] run out; the last failure is the reason.
+     */
+    private fun verifySocksUntil(gen: Int, s: Sidecar, port: Int, user: String?, pass: String?, seconds: Long): Failure? {
+        val deadline = System.currentTimeMillis() + seconds * 1000
+        var last: Failure?
+        var tries = 0
+        while (true) {
+            tries++
+            last = verifySocks(port, user, pass) ?: run {
+                if (tries > 1) log.add("helper", "${s.name}: traffic verified on try $tries")
+                return null
+            }
+            if (cancelled(gen)) return Failure(FailureCode.CANCELLED)
+            if (!s.alive() || System.currentTimeMillis() + VERIFY_RETRY_MS >= deadline) break
+            Thread.sleep(VERIFY_RETRY_MS)
+        }
+        log.add("helper", "${s.name}: traffic check failed after $tries tries: ${last?.code}")
+        return last
+    }
 
     private fun fail(s: Sidecar?, timedOut: Boolean): Outcome {
         if (s == null) return Outcome(null, Failure(FailureCode.CANCELLED))
