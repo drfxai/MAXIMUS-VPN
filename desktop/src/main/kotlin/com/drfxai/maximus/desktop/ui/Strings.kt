@@ -11,6 +11,7 @@ enum class S(val en: String, val fa: String) {
     NAV_ENGINES("Connection", "اتصال"),
     NAV_NODES("Personal configs", "کانفیگ‌های شخصی"),
     NAV_LOGS("Logs", "گزارش‌ها"),
+    NAV_LAB("LAB", "LAB"),
     NAV_SETTINGS("Settings", "تنظیمات"),
     CONNECT("Connect", "اتصال"),
     DISCONNECT("Disconnect", "قطع اتصال"),

@@ -22,7 +22,13 @@ want=[('filled','Shield'),('outlined','Shield'),('filled','Hub'),('outlined','Hu
 ('filled','EmojiEvents'),('outlined','EmojiEvents'),('filled','FileDownload'),('filled','ContentPaste'),('filled','QrCodeScanner'),
 ('filled','Image'),('filled','Sync'),('filled','Pause'),('filled','Replay'),('filled','DeleteOutline'),('filled','ErrorOutline'),
 ('filled','Verified'),('filled','VerifiedUser'),('filled','CloudDownload'),('filled','InstallDesktop'),('filled','AutoAwesome'),
-('filled','Close'),('automirrored/filled','ArrowForward')]
+('filled','Close'),('automirrored/filled','ArrowForward'),
+# Android parity stage 3 (Unlock mode, modes, LAB, Free configs, VIP, Protocols, analytics, Secret chat, browser, editor, share)
+('rounded','Key'),('filled','AutoFixHigh'),('filled','Android'),('outlined','ChatBubbleOutline'),('filled','Science'),('outlined','Science'),
+('filled','Insights'),('filled','CellTower'),('filled','MonitorHeart'),('filled','Healing'),('filled','TravelExplore'),
+('filled','WorkspacePremium'),('outlined','WorkspacePremium'),('filled','Fingerprint'),('filled','QrCode'),('filled','ExpandLess'),
+('filled','Star'),('filled','Person'),('filled','Wifi'),('filled','Timeline'),('filled','Visibility'),('filled','PersonAdd'),
+('filled','LockOpen'),('filled','Layers'),('filled','Tag')]
 out=['''/*
  * Copyright 2024 The Android Open Source Project
  *

@@ -43,12 +43,18 @@ dependencies {
 val generateBuildInfo by tasks.registering {
   val out = layout.buildDirectory.dir("generated/buildinfo")
   val v = desktopVersion
+  // The free config list's public key (DER, base64): the public half of the HUB_SIGNING_KEY secret, as in the Android
+  // release build. Empty without the secret, and then the free list is refused as unsigned (the Android rule).
+  val hubKey = System.getenv("HUB_PUBLIC_KEY").orEmpty().trim()
+  require(hubKey.all { it.isLetterOrDigit() || it in "+/=" }) { "HUB_PUBLIC_KEY must be base64" }
   inputs.property("version", v)
+  inputs.property("hubKey", hubKey)
   outputs.dir(out)
   doLast {
     val f = out.get().file("com/drfxai/maximus/desktop/BuildInfo.kt").asFile
     f.parentFile.mkdirs()
-    f.writeText("package com.drfxai.maximus.desktop\n\nobject BuildInfo {\n    const val VERSION = \"$v\"\n    /** As the user sees it: V1.0.1. */\n    const val DISPLAY_VERSION = \"V$v\"\n}\n")
+    f.writeText("package com.drfxai.maximus.desktop\n\nobject BuildInfo {\n    const val VERSION = \"$v\"\n    /** As the user sees it: V1.0.1. */\n    const val DISPLAY_VERSION = \"V$v\"\n" +
+      "    /** The free config list's signing key (public half, DER base64); empty in builds without it. */\n    const val HUB_PUBLIC_KEY = \"$hubKey\"\n}\n")
   }
 }
 // --- Shared with the Android app: one copy, in app/, compiled here as well (the Android build is unchanged) ---
@@ -118,7 +124,10 @@ val generateAndroidStrings by tasks.registering {
   val out = layout.buildDirectory.dir("generated/android-strings")
   val en = androidMain.resolve("res/values/strings.xml")
   val fa = androidMain.resolve("res/values-fa/strings.xml")
-  val keys = sharedAndroidStrings
+  // Stage 3 keys live in a file (one per line), merged with the list above; duplicates are dropped.
+  val stage3 = rootDir.resolve("shared-android-strings-stage3.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+  val keys = (sharedAndroidStrings + stage3).distinct()
+  inputs.file(rootDir.resolve("shared-android-strings-stage3.txt"))
   inputs.files(en, fa)
   inputs.property("keys", keys)
   outputs.dir(out)

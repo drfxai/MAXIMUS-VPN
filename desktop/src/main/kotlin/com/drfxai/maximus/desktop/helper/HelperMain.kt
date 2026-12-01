@@ -60,6 +60,8 @@ object HelperMain {
         val log = LogBook(fileSink = HelperLog.file)
         val runDir = File(controlDir.parentFile, "run").apply { mkdirs() }
         val manager = ConnectionManager(EngineFiles(AppPaths.engineDir), runDir, log, firewall = GatewayFirewall())
+        // An Unlock DNS session that did not end cleanly (crash, power loss) left the adapters on the loopback forwarder.
+        runCatching { DnsAdapters.restore(runDir, UnlockSession::powershell) }
         val lastRequest = AtomicLong(System.currentTimeMillis())
         val stop = CountDownLatch(1)
         log.add("helper", "helper started; engines in ${AppPaths.engineDir}; missing: ${EngineFiles(AppPaths.engineDir).missing()}")

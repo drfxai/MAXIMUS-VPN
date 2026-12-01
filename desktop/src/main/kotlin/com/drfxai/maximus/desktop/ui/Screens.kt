@@ -149,7 +149,7 @@ fun protocolChip(n: Node): String = when (n.protocol.label) {
 
 /** Personal configs: paste box, import buttons, subscriptions and the list with test / connect / edit / delete. */
 @Composable
-fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}) {
+fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, onEdit: (Node?) -> Unit = {}, onShare: (Node?) -> Unit = {}) {
     val book by c.book.collectAsState()
     val testing by c.testing.collectAsState()
     val settings by c.settings.collectAsState()
@@ -161,6 +161,10 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}) {
         Spacer(Modifier.height(4.dp))
         ConfigHubChips(lang, onImport = { onOpen(Screen.IMPORT) }, onSubscriptions = { onOpen(Screen.SUBSCRIPTIONS) },
             onBenchmark = { onOpen(Screen.BENCHMARK) }, onTop10 = { onOpen(Screen.TOP10) })
+        Spacer(Modifier.height(8.dp))
+        // Stage 3: the rest of the Android Nodes hub (add, scan, share, free configs, VIP, protocols).
+        ConfigHubChips2(lang, freeOn = settings.freeConfigs, onAdd = { onEdit(null) }, onScan = { onOpen(Screen.SCAN) }, onShare = { onShare(null) },
+            onFree = { onOpen(Screen.FREE) }, onVip = { onOpen(Screen.VIP) }, onProtocols = { onOpen(Screen.PROTOCOLS) })
         Spacer(Modifier.height(12.dp))
         MaximusCard(corner = 20.dp) {
             OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp),
@@ -204,7 +208,8 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}) {
                         RoundIconButton(Filled.PowerSettingsNew, S.CONNECT_THIS.t(lang), colors.statusConnected) {
                             c.updateSettings { it.copy(selection = "node:${n.id}") }; c.connect()
                         }
-                        RoundIconButton(Filled.Edit, S.EDIT.t(lang)) { editing = n }
+                        if (!n.link.isNullOrBlank()) RoundIconButton(Filled.Share, S3.SHARE.t(lang)) { onShare(n) }
+                        RoundIconButton(Filled.Edit, S.EDIT.t(lang)) { if (n.link != null && com.drfxai.maximus.core.link.ConfigDraft.fromLink(n.link!!) != null) onEdit(n) else editing = n }
                         RoundIconButton(Filled.Delete, S.DELETE.t(lang), colors.statusError) { c.delete(n.id) }
                     })
             }

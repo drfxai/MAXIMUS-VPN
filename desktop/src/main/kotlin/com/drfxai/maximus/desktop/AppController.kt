@@ -73,6 +73,9 @@ class AppController {
     val wizard = MutableStateFlow<com.drfxai.maximus.core.net.NetworkWizard.Advice?>(null)
     val wizardRunning = MutableStateFlow(false)
 
+    /** Android parity stage 3: Unlock mode, Free configs, VIP, Protocols, LAB, analytics, Secret chat, GOD browser. */
+    val s3 = Stage3(this, scope, store, tester)
+
     init {
         // A System Proxy left pointing at us by a crash is put back first.
         runCatching { com.drfxai.maximus.desktop.win.SystemProxy.recoverAfterCrash() }
@@ -144,7 +147,17 @@ class AppController {
             var nodes = book.value.nodes
             // Quality-based Smart Connect: test personal configs in parallel through real tunnels (page load + speed)
             // and hand them to the planner best first.
-            if (sel == "smart" && st.includeNodesInSmart && st.qualitySmart && nodes.isNotEmpty()) nodes = qualityOrder(nodes)
+            // Subscription presets: countries Smart Connect must not pick from a subscription (unknown locations stay).
+            if (sel == "smart") {
+                val excluded = book.value.subscriptions.associate { it.id to it.excludedCountries.toSet() }
+                nodes = nodes.filter { n -> com.drfxai.maximus.core.hub.SubscriptionPresets.autoSelectable(n, n.subscriptionId?.let { excluded[it] }.orEmpty()) }
+            }
+            val opMode = st.operatingMode
+            if (opMode == com.drfxai.maximus.core.modes.OperatingMode.TRADE && st.tradePin == null) {
+                message.value = com.drfxai.maximus.desktop.ui.S3.TRADE_NEEDS_PIN.t(languageFlow.value); return@launch
+            }
+            if (opMode == com.drfxai.maximus.core.modes.OperatingMode.GOD && nodes.isNotEmpty() && st.qualitySmart) nodes = qualityOrder(nodes)
+            else if (sel == "smart" && st.includeNodesInSmart && st.qualitySmart && nodes.isNotEmpty()) nodes = qualityOrder(nodes)
             val base = when {
                 sel == "smart" -> ConnectRequest(true, null, nodes.map(::spec), st.includeNodesInSmart, st.killSwitch, st.verifiedHere)
                 sel.startsWith("node:") -> {
@@ -161,7 +174,13 @@ class AppController {
                 cdnEdgeIps = st.cdnEdgeIps, cdnEdgeSni = st.cdnEdgeSni, preflight = st.preflight, mode = st.mode,
                 // Kill switch is a TUN feature (it blocks at the adapter); System Proxy mode cannot enforce it.
                 killSwitch = st.killSwitch && st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN)
-            if (st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) {
+                .let { r -> if (opMode == com.drfxai.maximus.core.modes.OperatingMode.DAILY) r else
+                    com.drfxai.maximus.core.modes.ModePolicy.apply(opMode, r.copy(nodes = book.value.nodes.map(::spec).let { all -> if (opMode == com.drfxai.maximus.core.modes.OperatingMode.GOD) nodes.map(::spec) else all }), st.tradePin, st.ghostHop) }
+                .let { r -> if (r.mode == com.drfxai.maximus.core.ipc.ConnectionMode.DNS_UNLOCK) r.copy(unlock = s3.unlockRequest()) else r }
+            if (req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.DNS_UNLOCK && req.unlock?.servers.isNullOrEmpty()) {
+                message.value = com.drfxai.maximus.desktop.ui.S3.UNLOCK_NONE.t(languageFlow.value); return@launch
+            }
+            if (req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) {
                 localActive = true
                 onStatus(local.connect(req))
                 return@launch
@@ -459,6 +478,13 @@ class AppController {
     fun cancelBenchmark() { benchStop.set(true); benchPaused.value = false }
 
     /** Top 10 "Connect": that personal config as the manual pick, then connect. */
+    /** The Home mode switch; a change while connected applies at the next connect (as on Android, a re-tap does nothing). */
+    fun setOperatingMode(m: com.drfxai.maximus.core.modes.OperatingMode) {
+        if (settings.value.operatingMode == m) return
+        updateSettings { it.copy(operatingMode = m) }
+        if (m == com.drfxai.maximus.core.modes.OperatingMode.UNLOCK && settings.value.unlock.checks.isEmpty()) s3.recheckUnlock()
+    }
+
     fun connectNode(id: String) { updateSettings { it.copy(selection = "node:$id") }; connect() }
 
     // --- Import from a QR code image (a screenshot or photo of a share-link QR code) ---

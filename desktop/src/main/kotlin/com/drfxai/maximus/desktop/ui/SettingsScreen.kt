@@ -157,7 +157,7 @@ fun SettingsScreen(c: AppController, lang: String, initialPage: SettingsPage? = 
         label = "settingsPage"
     ) { current ->
         when (current) {
-            null -> SettingsHub(settings, update, selectionName, lang, open, reviewUpdate)
+            null -> SettingsHub(settings, update, selectionName, lang, open, reviewUpdate) { on -> c.updateSettings { it.copy(freeConfigs = on) } }
             SettingsPage.CONNECTION -> ConnectionSettingsPage(c, settings, lang, back)
             SettingsPage.ROUTING_DNS -> LaunchedEffect(Unit) { page = null; onOpenRouting() }
             SettingsPage.SHARING -> SharingSettingsPage(c, settings, lang, back)
@@ -175,11 +175,17 @@ fun SettingsScreen(c: AppController, lang: String, initialPage: SettingsPage? = 
 
 @Composable
 private fun SettingsHub(settings: DesktopSettings, update: UpdateUi, selectionName: String, lang: String,
-                        onOpen: (SettingsPage) -> Unit, onUpdateChip: () -> Unit) {
+                        onOpen: (SettingsPage) -> Unit, onUpdateChip: () -> Unit, onFreeConfigs: (Boolean) -> Unit = {}) {
     val hub = { p: SettingsPage -> hubText(settings, p, update, selectionName, lang) }
     SettingsPageColumn {
         Spacer(Modifier.height(16.dp))
         HubHeader(update, lang, onUpdateChip)
+        // The Android hub's first switch: Free configs on or off (the list is never fetched while off).
+        Spacer(Modifier.height(12.dp))
+        SettingsGroup {
+            SettingsSwitchRow(AndroidStrings.UI_FREE_CONFIGS_2.t(lang), settings.freeConfigs, onFreeConfigs,
+                subtitle = AndroidStrings.UI_SHOW_FREE_MAXIMUS_SERVERS_IN.t(lang), icon = Filled.Public)
+        }
 
         SettingsSectionLabel(AndroidStrings.UI_NETWORK_2.t(lang))
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -316,6 +322,30 @@ private fun PrivacySettingsPage(c: AppController, s: DesktopSettings, lang: Stri
             SettingsDivider()
             SettingsSwitchRow(S.PREFLIGHT.t(lang), s.preflight, { v -> c.updateSettings { it.copy(preflight = v) } }, S.PREFLIGHT_HINT.t(lang), Filled.CheckCircle)
         }
+        // Android Settings > Learned network data: what LAB and Unlock remembered per network, and Clear.
+        val book by c.s3.labBook.collectAsState()
+        var confirm by remember { mutableStateOf(false) }
+        SettingsSectionLabel(AndroidStrings.UI_LEARNED_NETWORK_DATA.t(lang))
+        SettingsGroup {
+            if (book.networks.isEmpty()) SettingsInfoLine(AndroidStrings.UI_LEARNED_NETWORK_DATA.t(lang), "—")
+            book.networks.sortedByDescending { it.lastSeen }.take(8).forEach { n ->
+                SettingsInfoLine(netLabel(n.label), String.format(S3.LEARNED_ROW.t(lang), book.verified.count { it.network == n.key && it.state != com.drfxai.maximus.core.lab.PromotionState.RETIRED },
+                    book.discoveries.count { it.network == n.key }))
+            }
+            SettingsDivider(inset = false)
+            Box(Modifier.padding(12.dp)) {
+                if (!confirm) SecondaryButton(AndroidStrings.UI_CLEAR_LEARNED_NETWORK_DATA.t(lang), Filled.DeleteOutline, enabled = book.networks.isNotEmpty() || s.unlock.checks.isNotEmpty(),
+                    accent = AppTheme.colors.statusError) { confirm = true }
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(AndroidStrings.UI_CLEAR_LEARNED_NETWORK_DATA_2.t(lang), color = AppTheme.colors.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    SecondaryButton(AndroidStrings.UI_CANCEL.t(lang), null) { confirm = false }
+                    SecondaryButton(S3.CLEAR.t(lang), null, accent = AppTheme.colors.statusError) {
+                        c.s3.clearLearned(); confirm = false; c.message.value = AndroidStrings.UI_LEARNED_NETWORK_DATA_CLEARED.t(lang)
+                    }
+                }
+            }
+        }
+        SettingsFootnote(S3.LEARNED_FOOT.t(lang))
     }
 
 @Composable
@@ -386,6 +416,11 @@ private fun AppearanceSettingsPage(c: AppController, s: DesktopSettings, lang: S
             SettingsChoiceRow("English", s.language == "en", { c.updateSettings { it.copy(language = "en") } }, "Continue in English", Filled.Translate)
         }
         SettingsFootnote(S.LANGUAGE_FOOTNOTE.t(lang))
+        SettingsSectionLabel(AndroidStrings.UI_HARDENED_BROWSER.t(lang))
+        SettingsGroup {
+            SettingsSwitchRow(S3.BR_APP_WINDOW.t(lang), s.browserAppWindow, { on -> c.updateSettings { it.copy(browserAppWindow = on) } },
+                subtitle = S3.BR_APP_WINDOW_D.t(lang), icon = Filled.Layers)
+        }
     }
 
 @Composable

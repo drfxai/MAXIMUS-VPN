@@ -58,6 +58,8 @@ data class Subscription(
     val url: String,
     val lastUpdatedAt: Long? = null,
     val lastError: String? = null,
+    /** Subscription preset: countries Smart Connect does not pick from this subscription (ISO codes). */
+    val excludedCountries: List<String> = emptyList(),
 )
 
 /** The outcome of parsing one link or one JSON object. */

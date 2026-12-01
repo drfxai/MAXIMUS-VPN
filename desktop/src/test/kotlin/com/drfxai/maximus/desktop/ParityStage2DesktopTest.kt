@@ -72,7 +72,7 @@ class ParityStage2DesktopTest {
     }
 
     @Test fun toolScreensStayUnderPersonalConfigsInTheSidebar() {
-        assertEquals(listOf(Screen.HOME, Screen.ENGINES, Screen.NODES, Screen.TOP10, Screen.FINDER, Screen.ROUTING, Screen.LOGS, Screen.SETTINGS),
+        assertEquals(listOf(Screen.HOME, Screen.ENGINES, Screen.NODES, Screen.TOP10, Screen.LAB, Screen.FINDER, Screen.ROUTING, Screen.LOGS, Screen.SETTINGS),
             Screen.entries.filter { it.inSidebar })
         assertEquals(Screen.NODES, Screen.BENCHMARK.parent)
     }

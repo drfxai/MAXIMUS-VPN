@@ -75,7 +75,8 @@ fun main(args: Array<String>) {
 
     data class Shot(val name: String, val lang: String, val screen: Screen, val status: HelperStatus?, val selection: String = "smart",
                     val w: Int = 1120, val h: Int = 760, val page: com.drfxai.maximus.desktop.ui.SettingsPage? = null, val dark: Boolean = true,
-                    val sheet: Boolean = false, val setup: (AppController) -> Unit = {})
+                    val sheet: Boolean = false, val share: Boolean = false, val lab: com.drfxai.maximus.desktop.ui.LabSection? = null,
+                    val unlock: Boolean = false, val setup: (AppController) -> Unit = {})
 
     // --- V1.4 (Android parity stage 2) example data: made up, documentation ranges and example.com only ---
     val plan = listOf(com.drfxai.maximus.core.ipc.PlanStep("lantern", "Lantern / Radiance"), com.drfxai.maximus.core.ipc.PlanStep("psiphon-lantern", "Psiphon over Lantern"),
@@ -118,6 +119,62 @@ fun main(args: Array<String>) {
     val subsData: (AppController) -> Unit = { it.book.value = subsBook }
     val longIp: (AppController) -> Unit = { it.publicIp.value = com.drfxai.maximus.core.net.PublicIp("203.0.113.42", "DE", "Germany", "Frankfurt am Main", "AS64500",
         "Example Hosting and Cloud Networks International GmbH") }
+    // --- V1.5 (Android parity stage 3) example data: made up, documentation ranges and example.com only ---
+    val linkNodes = listOf(
+        Node("l1", "Frankfurt · WS TLS", NodeProtocol.VLESS, "edge.example.com", 443, "{}", link = "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?type=ws&security=tls&host=cdn.example.com&path=%2Fws&sni=cdn.example.com&fp=chrome#Frankfurt%20%C2%B7%20WS%20TLS",
+            lastTestOk = true, lastTestAt = now - 600_000, lastLatencyMs = 96),
+        Node("l2", "Amsterdam · Reality", NodeProtocol.VLESS, "nl.example.com", 443, "{}", link = "vless://11111111-2222-3333-4444-555555555556@nl.example.com:443?type=tcp&security=reality&pbk=ExamplePublicKeyExamplePublicKeyExample00000&sid=ab12&sni=www.example.org&fp=chrome&flow=xtls-rprx-vision#Amsterdam%20%C2%B7%20Reality",
+            lastTestOk = true, lastTestAt = now - 900_000, lastLatencyMs = 121),
+        Node("l3", "Helsinki · Trojan", NodeProtocol.TROJAN, "fi.example.com", 443, "{}", link = "trojan://example-password@fi.example.com:443?security=tls&sni=fi.example.com#Helsinki",
+            lastTestOk = false, lastTestAt = now - 1_200_000, lastError = "TLS handshake timed out"),
+    )
+    val stage3: (AppController) -> Unit = { ctl ->
+        ctl.book.value = NodeBook(linkNodes + nodes.take(2), listOf(Subscription("s1", "sub.example.com", "https://sub.example.com/link", lastUpdatedAt = 1L)))
+        val (key, label) = ctl.s3.network()
+        ctl.s3.labBook.value = com.drfxai.maximus.core.lab.LabBook(
+            networks = listOf(com.drfxai.maximus.core.lab.NetworkSeen(key, label, now - 86_400_000L, now - 60_000, 6, 9, 2),
+                com.drfxai.maximus.core.lab.NetworkSeen("b1c2d3e4f5a6", "Wi-Fi · b1c2", now - 5 * 86_400_000L, now - 2 * 86_400_000L, 3, 2, 3)),
+            experiments = listOf(com.drfxai.maximus.core.lab.LabExperiment("e1", com.drfxai.maximus.core.lab.ExperimentKind.SHADOWLINK, key, "ShadowLink",
+                com.drfxai.maximus.core.lab.ExperimentState.PASSED, "FILTERED", now - 120_000),
+                com.drfxai.maximus.core.lab.LabExperiment("e2", com.drfxai.maximus.core.lab.ExperimentKind.REVIVE, key, if (ctl.lang.value == "fa") "احیای کانفیگ‌ها" else "Revive configs",
+                com.drfxai.maximus.core.lab.ExperimentState.FAILED, "0/1", now - 3_600_000)),
+            discoveries = listOf(com.drfxai.maximus.core.lab.LabDiscovery(com.drfxai.maximus.core.lab.DiscoveryKind.DNS_TAMPERED, key, "DNS", "a censored name came back with a filter address", now - 120_000),
+                com.drfxai.maximus.core.lab.LabDiscovery(com.drfxai.maximus.core.lab.DiscoveryKind.TRANSPORT_WORKS, key, "VLESS WS TLS", "median 96 ms, 3/3 rounds", now - 400_000)),
+            verified = listOf(com.drfxai.maximus.core.lab.VerifiedProfile("l1", "Frankfurt · WS TLS", key, 4, 1, 96, now - 600_000, state = com.drfxai.maximus.core.lab.PromotionState.VERIFIED)),
+            lastShadowLink = com.drfxai.maximus.core.lab.ShadowLinkReport(key, label, com.drfxai.maximus.core.lab.Egress.FILTERED, "NONE", false, true, true,
+                listOf("YouTube", "Telegram"), listOf("GitHub"), null, listOf(
+                    com.drfxai.maximus.core.lab.TransportHint(com.drfxai.maximus.core.lab.Transport.TCP_TLS, "DNS is tampered; TLS to an IP or CDN edge still opens"),
+                    com.drfxai.maximus.core.lab.TransportHint(com.drfxai.maximus.core.lab.Transport.UDP, "UDP answers: QUIC transports (Hysteria2, TUIC, WireGuard) may pass")),
+                emptyList(), 0.78, now - 120_000),
+            lastServices = com.drfxai.maximus.core.lab.ServiceReport(listOf(
+                com.drfxai.maximus.core.lab.ServiceRow("youtube", "YouTube", "FILTERED", "redirected to a filter page", null),
+                com.drfxai.maximus.core.lab.ServiceRow("github", "GitHub", "WORKS", "200", 240),
+                com.drfxai.maximus.core.lab.ServiceRow("gemini", "Gemini", "REGION_BLOCKED", "not available in this region", 610)), null, null, false, now - 300_000))
+        ctl.s3.liveRows.value = listOf(Stage3.LiveRow(linkNodes[0], listOf("DNS" to true, "TCP" to true, "Tunnel + page" to true), 96),
+            Stage3.LiveRow(linkNodes[2], listOf("DNS" to true, "TCP" to false), null), Stage3.LiveRow(linkNodes[1], emptyList(), null))
+        ctl.s3.autoStatus.value = mapOf(com.drfxai.maximus.core.lab.AutoTask.NETWORK_CHECK to com.drfxai.maximus.core.lab.AutoStatus(com.drfxai.maximus.core.lab.AutoTask.NETWORK_CHECK, now - 120_000, key,
+            com.drfxai.maximus.core.lab.AutoOutcome.OK, 2), com.drfxai.maximus.core.lab.AutoTask.CLEAN_IP_SCAN to com.drfxai.maximus.core.lab.AutoStatus(com.drfxai.maximus.core.lab.AutoTask.CLEAN_IP_SCAN,
+            now - 110_000, key, com.drfxai.maximus.core.lab.AutoOutcome.OK, 2))
+        ctl.updateSettings { it.copy(labAutomation = true) }
+    }
+    val analyticsData: (AppController) -> Unit = { ctl ->
+        stage3(ctl)
+        val start = now - 900_000L
+        var down = 0L; var up = 0L
+        for (i in 0 until 60) {
+            down += 200_000L + (i % 7) * 90_000L; up += 20_000L + (i % 5) * 8_000L
+            ctl.s3.analytics.record(connectedStats.copy(connectedSinceMs = start, downloadBytes = down, uploadBytes = up, state = if (i == 31) TunnelState.CONNECTING else TunnelState.CONNECTED),
+                80L + (i * 37 % 60), start + i * 15_000L)
+        }
+        ctl.s3.analyticsTick.value++
+    }
+    val chatData: (AppController) -> Unit = { ctl ->
+        ctl.s3.chatNuke()
+        ctl.s3.chatOpen(com.example.chat.CryptoE2ee.generateAtomicId(), "Agent Nova")
+        ctl.s3.chatOpen(com.example.chat.CryptoE2ee.generateAtomicId(), "Orbit")
+    }
+    val godMode: (AppController) -> Unit = { ctl -> stage3(ctl); ctl.updateSettings { it.copy(operatingMode = com.drfxai.maximus.core.modes.OperatingMode.GOD) } }
+    val ghostMode: (AppController) -> Unit = { ctl -> stage3(ctl); ctl.updateSettings { it.copy(operatingMode = com.drfxai.maximus.core.modes.OperatingMode.GHOST, ghostHop = "l1") } }
     val shots = listOf(
         Shot("home-disconnected-fa", "fa", Screen.HOME, HelperStatus()),
         Shot("home-connecting-fa", "fa", Screen.HOME, connecting),
@@ -231,6 +288,51 @@ fun main(args: Array<String>) {
         Shot("v14-subscriptions-light-fa", "fa", Screen.SUBSCRIPTIONS, HelperStatus(), h = 1000, dark = false, setup = subsData),
         Shot("v14-subscriptions-empty-light-en", "en", Screen.SUBSCRIPTIONS, HelperStatus(), dark = false, setup = { it.book.value = NodeBook(nodes, emptyList()) }),
         Shot("v14-settings-about-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.ABOUT, h = 900),
+        // --- V1.5: Android parity stage 3 ---
+        Shot("v15-lab-hub-fa", "fa", Screen.LAB, HelperStatus(), h = 1000, setup = stage3),
+        Shot("v15-lab-hub-en", "en", Screen.LAB, HelperStatus(), h = 1000, setup = stage3),
+        Shot("v15-lab-hub-light-fa", "fa", Screen.LAB, HelperStatus(), h = 1000, dark = false, setup = stage3),
+        Shot("v15-lab-hub-light-en", "en", Screen.LAB, HelperStatus(), h = 1000, dark = false, setup = stage3),
+        Shot("v15-lab-shadowlink-fa", "fa", Screen.LAB, HelperStatus(), h = 900, lab = com.drfxai.maximus.desktop.ui.LabSection.SHADOWLINK, setup = stage3),
+        Shot("v15-lab-shadowlink-light-en", "en", Screen.LAB, HelperStatus(), h = 900, dark = false, lab = com.drfxai.maximus.desktop.ui.LabSection.SHADOWLINK, setup = stage3),
+        Shot("v15-lab-services-en", "en", Screen.LAB, HelperStatus(), lab = com.drfxai.maximus.desktop.ui.LabSection.SERVICES, setup = stage3),
+        Shot("v15-lab-live-fa", "fa", Screen.LAB, HelperStatus(), lab = com.drfxai.maximus.desktop.ui.LabSection.LIVE, setup = stage3),
+        Shot("v15-lab-fronting-en", "en", Screen.LAB, HelperStatus(), h = 900, lab = com.drfxai.maximus.desktop.ui.LabSection.FRONTING, setup = stage3),
+        Shot("v15-lab-verified-light-fa", "fa", Screen.LAB, HelperStatus(), dark = false, lab = com.drfxai.maximus.desktop.ui.LabSection.VERIFIED, setup = stage3),
+        Shot("v15-lab-networks-en", "en", Screen.LAB, HelperStatus(), lab = com.drfxai.maximus.desktop.ui.LabSection.NETWORKS, setup = stage3),
+        Shot("v15-lab-transport-light-en", "en", Screen.LAB, HelperStatus(), dark = false, lab = com.drfxai.maximus.desktop.ui.LabSection.TRANSPORT_TOOLS, setup = stage3),
+        Shot("v15-editor-fa", "fa", Screen.EDITOR, HelperStatus(), h = 1100, setup = stage3),
+        Shot("v15-editor-en", "en", Screen.EDITOR, HelperStatus(), h = 1100, setup = stage3),
+        Shot("v15-editor-light-fa", "fa", Screen.EDITOR, HelperStatus(), h = 1100, dark = false, setup = stage3),
+        Shot("v15-scan-fa", "fa", Screen.SCAN, HelperStatus(), setup = stage3),
+        Shot("v15-scan-light-en", "en", Screen.SCAN, HelperStatus(), dark = false, setup = stage3),
+        Shot("v15-share-fa", "fa", Screen.NODES, HelperStatus(), h = 900, share = true, setup = stage3),
+        Shot("v15-share-en", "en", Screen.NODES, HelperStatus(), h = 900, share = true, setup = stage3),
+        Shot("v15-share-light-en", "en", Screen.NODES, HelperStatus(), h = 900, share = true, dark = false, setup = stage3),
+        Shot("v15-nodes-hub-fa", "fa", Screen.NODES, HelperStatus(), setup = stage3),
+        Shot("v15-nodes-hub-light-en", "en", Screen.NODES, HelperStatus(), dark = false, setup = stage3),
+        Shot("v15-analytics-fa", "fa", Screen.ANALYTICS, connectedStats, h = 1200, setup = analyticsData),
+        Shot("v15-analytics-en", "en", Screen.ANALYTICS, connectedStats, h = 1200, setup = analyticsData),
+        Shot("v15-analytics-light-fa", "fa", Screen.ANALYTICS, connectedStats, h = 1200, dark = false, setup = analyticsData),
+        Shot("v15-chat-fa", "fa", Screen.CHAT, HelperStatus(), h = 1000, setup = chatData),
+        Shot("v15-chat-en", "en", Screen.CHAT, HelperStatus(), h = 1000, setup = chatData),
+        Shot("v15-chat-light-en", "en", Screen.CHAT, HelperStatus(), h = 1000, dark = false, setup = chatData),
+        Shot("v15-browser-fa", "fa", Screen.BROWSER, connectedStats, h = 1000, setup = stage3),
+        Shot("v15-browser-en", "en", Screen.BROWSER, connectedStats, h = 1000, setup = stage3),
+        Shot("v15-browser-light-fa", "fa", Screen.BROWSER, HelperStatus(), h = 1000, dark = false, setup = stage3),
+        Shot("v15-protocols-fa", "fa", Screen.PROTOCOLS, HelperStatus(), h = 900, setup = stage3),
+        Shot("v15-protocols-light-en", "en", Screen.PROTOCOLS, HelperStatus(), h = 900, dark = false, setup = stage3),
+        Shot("v15-free-en", "en", Screen.FREE, HelperStatus(), setup = stage3),
+        Shot("v15-free-light-fa", "fa", Screen.FREE, HelperStatus(), dark = false, setup = stage3),
+        Shot("v15-vip-fa", "fa", Screen.VIP, HelperStatus(), h = 900, setup = stage3),
+        Shot("v15-vip-light-en", "en", Screen.VIP, HelperStatus(), h = 900, dark = false, setup = stage3),
+        Shot("v15-home-god-fa", "fa", Screen.HOME, HelperStatus(), h = 1000, setup = godMode),
+        Shot("v15-home-god-light-en", "en", Screen.HOME, HelperStatus(), h = 1000, dark = false, setup = godMode),
+        Shot("v15-home-ghost-en", "en", Screen.HOME, connectedStats, h = 1100, setup = ghostMode),
+        Shot("v15-unlock-sheet-fa", "fa", Screen.HOME, HelperStatus(), h = 900, unlock = true, setup = stage3),
+        Shot("v15-settings-hub-fa", "fa", Screen.SETTINGS, HelperStatus(), h = 900, setup = stage3),
+        Shot("v15-settings-privacy-fa", "fa", Screen.SETTINGS, HelperStatus(), page = SettingsPage.PRIVACY, h = 900, setup = stage3),
+        Shot("v15-settings-hub-light-en", "en", Screen.SETTINGS, HelperStatus(), h = 900, dark = false, setup = stage3),
     )
     val density = 1.25f
     // PREVIEW_ONLY=<prefix> renders a subset (local runs).
@@ -250,7 +352,8 @@ fun main(args: Array<String>) {
         c.message.value = null
         c.updateState.value = if (s.name.startsWith("v13-settings")) "none" else null
         // Stage 2 state: onboarded, no pop-ups, nothing benchmarked, unless the shot sets it up.
-        c.updateSettings { it.copy(languageChosen = true, tourSeen = true, communityHidden = true, updateSnoozedVersion = "", updateSnoozedUntil = 0) }
+        c.updateSettings { it.copy(languageChosen = true, tourSeen = true, communityHidden = true, updateSnoozedVersion = "", updateSnoozedUntil = 0,
+            operatingMode = com.drfxai.maximus.core.modes.OperatingMode.DAILY, ghostHop = null, labAutomation = false) }
         c.launchSession.value = AppController.LaunchSession()
         c.update.value = null; c.updateSheet.value = false; c.updDownloading.value = false; c.updPercent.value = 0; c.updStatus.value = null
         c.updVerified.value = null; c.updError.value = null
@@ -258,7 +361,7 @@ fun main(args: Array<String>) {
         c.book.value = NodeBook(nodes, listOf(Subscription("s1", "sub.example.com", "https://sub.example.com/link", lastUpdatedAt = 1L)))
         c.publicIp.value = com.drfxai.maximus.core.net.PublicIp("203.0.113.42", "DE", "Germany", "Frankfurt", "AS64500", "Example Hosting")
         s.setup(c)
-        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen, s.page, smartSheetOpen = s.sheet) }
+        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen, s.page, smartSheetOpen = s.sheet, shareOpen = s.share, labSection = s.lab, unlockSheetOpen = s.unlock) }
         // Run the animations (globe rotation, fades, pulses) for 2.5 s of scene time before the capture.
         var t = 0L
         repeat(150) { scene.render(t); t += 16_666_667L }

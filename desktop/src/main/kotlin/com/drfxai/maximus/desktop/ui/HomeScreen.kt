@@ -89,7 +89,7 @@ fun smartButtonState(status: HelperStatus?, selection: String): SmartButtonState
  * Smart connect button and the method card. Two columns once the window is wide enough, one column otherwise.
  */
 @Composable
-fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}, onChangeMethod: () -> Unit) {
+fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}, nav: HomeNav = HomeNav(), onChangeMethod: () -> Unit) {
     val status by c.status.collectAsState()
     val settings by c.settings.collectAsState()
     val book by c.book.collectAsState()
@@ -125,24 +125,47 @@ fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}
         val hero: @Composable ColumnScope.() -> Unit = {
             // The size cap goes on the modifier: EarthGlobe fills the width it is given.
             val globe = if (wide) 440.dp else 380.dp
-            EarthGlobe(mode = mode, land = Res.land, route = route, modifier = Modifier.widthIn(max = globe), maxSize = globe) {
+            val unlocked = state == TunnelState.CONNECTED && status?.mode == com.drfxai.maximus.core.ipc.ConnectionMode.DNS_UNLOCK
+            EarthGlobe(mode = mode, land = Res.land, route = if (unlocked) EarthRoute(from = here, fromTitle = route.fromTitle, fromSub = route.fromSub, to = null, toTitle = "", toSub = "") else route,
+                modifier = Modifier.widthIn(max = globe), maxSize = globe) {
+                // Unlock mode: the verified services orbit the left side of the Earth.
+                if (unlocked) UnlockServiceOrbit(status?.unlockServices.orEmpty(), lang)
                 GlassPowerButton(accent, busy = state == TunnelState.CONNECTING || busy,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 0.dp), onClick = toggle)
             }
-            Headline(state, status, lang, accent)
+            if (unlocked) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(S3.UNLOCKED.t(lang), color = accent, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                status?.unlockServer?.let { UnlockStatusPill(it, status?.unlockMs, lang) }
+            } else Headline(state, status, lang, accent)
         }
         val details: @Composable ColumnScope.() -> Unit = {
-            ActiveCard(status, settings.selection, book.nodes.let { n -> selectionLabel(settings.selection, n, lang) }, lang)
-            Spacer(Modifier.height(10.dp))
-            SmartConnectButton(smartButtonState(status, settings.selection), lang) {
-                val s = smartButtonState(status, settings.selection)
-                if (s.tapStops) c.disconnect() else c.connectSmart()
-            }
-            // The Android SmartConnectEntry: where the search stands, opening the stage-by-stage sheet.
-            val smartMode = com.drfxai.maximus.core.smart.SmartSearch.mode(status)
-            status?.let { st -> smartMode?.let { m -> SmartConnectEntry(st, m, book.nodes, lang, onOpenSmartSheet) } }
+            val opMode = settings.operatingMode
+            // The Android Home mode card (Daily / Unlock / GOD / Trade / Ghost).
+            ModeSwitchCard(c, lang, nav.openUnlock, nav.openChat, nav.openBrowser)
             Spacer(Modifier.height(12.dp))
-            MethodCard(settings.selection, selectionLabel(settings.selection, book.nodes, lang), status?.exit?.latencyMs, lang, onChangeMethod)
+            when (opMode) {
+                com.drfxai.maximus.core.modes.OperatingMode.UNLOCK -> { UnlockDnsCard(c, lang, nav.openUnlock); Spacer(Modifier.height(12.dp)) }
+                com.drfxai.maximus.core.modes.OperatingMode.GHOST -> { GhostRiderDashboard(c, lang); Spacer(Modifier.height(12.dp)) }
+                com.drfxai.maximus.core.modes.OperatingMode.TRADE -> { TradeModeCard(c, lang); Spacer(Modifier.height(12.dp)) }
+                else -> Unit
+            }
+            ActiveCard(status, settings.selection, book.nodes.let { n -> selectionLabel(settings.selection, n, lang) }, lang)
+            // Android: "Analytics" under the active card opens the connection analytics.
+            Text(AndroidStrings.UI_ANALYTICS.t(lang), color = colors.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = nav.openAnalytics).padding(vertical = 8.dp))
+            val smartMode = com.drfxai.maximus.core.smart.SmartSearch.mode(status)
+            if (opMode != com.drfxai.maximus.core.modes.OperatingMode.TRADE && opMode != com.drfxai.maximus.core.modes.OperatingMode.UNLOCK) {
+                Spacer(Modifier.height(4.dp))
+                SmartConnectButton(smartButtonState(status, settings.selection), lang) {
+                    val s = smartButtonState(status, settings.selection)
+                    if (s.tapStops) c.disconnect() else c.connectSmart()
+                }
+                // The Android SmartConnectEntry: where the search stands, opening the stage-by-stage sheet.
+                status?.let { st -> smartMode?.let { m -> SmartConnectEntry(st, m, book.nodes, lang, onOpenSmartSheet) } }
+                Spacer(Modifier.height(12.dp))
+                MethodCard(settings.selection, selectionLabel(settings.selection, book.nodes, lang), status?.exit?.latencyMs, lang, onChangeMethod)
+            }
             if (status?.state == TunnelState.CONNECTED) {
                 Spacer(Modifier.height(10.dp)); StatsCard(status, lang)
                 Spacer(Modifier.height(10.dp)); PublicIpCard(publicIp, status, lang) { c.refreshPublicIp() }
@@ -178,6 +201,9 @@ fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}
             Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 20.dp))
     }
 }
+
+/** Where Home's mode tools open (wired by the window). */
+class HomeNav(val openUnlock: () -> Unit = {}, val openAnalytics: () -> Unit = {}, val openChat: () -> Unit = {}, val openBrowser: () -> Unit = {})
 
 /** "Not connected" / "Finding a path…" / "Connected" with the line under it, cross-faded like Android's state change. */
 @Composable

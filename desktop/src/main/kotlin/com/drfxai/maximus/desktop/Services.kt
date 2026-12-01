@@ -148,6 +148,23 @@ data class DesktopSettings(
     val communityHidden: Boolean = false,
     val updateSnoozedVersion: String = "",
     val updateSnoozedUntil: Long = 0L,
+    // --- Stage 3 (Android parity) ---
+    /** The Android Home mode switch: Daily / Unlock / GOD / Trade / Ghost. */
+    val operatingMode: com.drfxai.maximus.core.modes.OperatingMode = com.drfxai.maximus.core.modes.OperatingMode.DAILY,
+    /** Trade mode's fixed exit (a personal config id); Ghost Rider's exit hop after Psiphon (null = Psiphon over Lantern). */
+    val tradePin: String? = null,
+    val ghostHop: String? = null,
+    /** Unlock mode: auto-pick or the manual server, custom servers, query shaping, the last checks. */
+    val unlock: com.drfxai.maximus.core.unlock.UnlockSettings = com.drfxai.maximus.core.unlock.UnlockSettings(),
+    /** The Unlock list from a verified resolver pack (null = the list bundled in the app) and when it was installed. */
+    val unlockList: List<String>? = null,
+    val unlockListAt: Long? = null,
+    /** Free configs (the Android "Free configs" setting): on unless the user turns it off. */
+    val freeConfigs: Boolean = true,
+    /** GOD browser: open sessions in a window without the Edge toolbar. */
+    val browserAppWindow: Boolean = false,
+    /** LAB automation (Android Auto LAB): network check, clean-IP scan and config revival when the network changes. */
+    val labAutomation: Boolean = false,
 ) {
     /** Settings > Diagnostics > Reset all settings: defaults again, keeping the language, theme and first-run state. */
     fun reset(): DesktopSettings = DesktopSettings(language = language, darkTheme = darkTheme, wizardDone = wizardDone, selection = selection,
