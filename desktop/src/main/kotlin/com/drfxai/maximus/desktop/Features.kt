@@ -37,8 +37,31 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (exit address, country) and, for quality, the real-path probes (YouTube generate_204 + gstatic, page load, speed).
  * Used by node tests, quality-based Smart Connect ordering and the config finder; runs without admin rights.
  */
-class TunnelTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX), private val log: LogBook = LogBook(200)) {
+class TunnelTester(
+    private val singbox: File = AppPaths.engine(EngineId.SINGBOX),
+    private val log: LogBook = LogBook(200),
+    private val testRoot: File = File(AppPaths.userDir, "test"),
+) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    companion object {
+        /**
+         * The test sing-box processes running now, across every TunnelTester (Smart Connect, config finder, benchmark
+         * each make their own): a Windows child process outlives the app unless it is stopped.
+         */
+        private val live = java.util.concurrent.ConcurrentHashMap.newKeySet<Sidecar>()
+
+        init { Runtime.getRuntime().addShutdownHook(Thread({ stopAll() }, "tunnel-tester-stop")) }
+
+        /** Stops every test sing-box still running (app exit, JVM shutdown). */
+        fun stopAll() { live.toList().forEach { runCatching { it.stop() } }; live.clear() }
+
+        /** How many test sing-box processes are tracked now (tests). */
+        fun running(): Int = live.size
+
+        /** A fresh folder for one test under [root] (unique per call). */
+        fun testDir(root: File): File = File(root, "tt-${UUID.randomUUID().toString().take(12)}").apply { mkdirs() }
+    }
 
     data class Outcome(val exit: ExitInfo?, val quality: QualitySample?, val error: String?)
 
@@ -65,19 +88,23 @@ class TunnelTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX)
         if (!singbox.isFile) return Outcome(null, null, "sing-box.exe is missing")
         val outbound = runCatching { json.parseToJsonElement(outboundJson) as JsonObject }.getOrElse { return Outcome(null, null, "invalid outbound JSON") }
         val port = Ports.free(); val user = UUID.randomUUID().toString().take(8); val pass = UUID.randomUUID().toString()
-        val dir = File(AppPaths.userDir, "test/${UUID.randomUUID().toString().take(12)}").apply { mkdirs() }
+        // One folder per test (tests run in parallel), removed in finally whatever happens.
+        val dir = testDir(testRoot)
         val cfg = File(dir, "test.json")
-        cfg.writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(outbound, endpoint), port, user, pass)))
         val s = Sidecar("test", listOf(singbox.absolutePath, "run", "-c", cfg.absolutePath, "-D", dir.absolutePath, "--disable-color"),
             emptyMap(), dir, log, Regex("sing-box started"))
         return try {
+            cfg.writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(outbound, endpoint), port, user, pass)))
+            live += s
             s.start()
             if (!s.awaitReady(timeoutSeconds) { false }) return Outcome(null, null, s.lastLines().lastOrNull() ?: "sing-box did not start")
             val exit = TrafficVerifier().viaSocks(port, user, pass, timeoutMs = (timeoutSeconds * 1000).toInt())
                 .getOrElse { return Outcome(null, null, (it.message ?: "no traffic").take(160)) }
             probe(port, user, pass, exit)
+        } catch (e: Exception) {
+            Outcome(null, null, (e.message ?: e.javaClass.simpleName).take(160))
         } finally {
-            s.stop(); dir.deleteRecursively()
+            runCatching { s.stop() }; live -= s; dir.deleteRecursively()
         }
     }
 }

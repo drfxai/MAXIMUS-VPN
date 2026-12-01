@@ -108,7 +108,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.11'
           cache: false
       - name: Build Lantern/Radiance and Psiphon, fetch pinned sing-box and wintun
         env:
@@ -122,6 +122,12 @@ jobs:
           for f in radiance.exe psiphon.exe sing-box.exe; do
             file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*x86-64'
           done
+          # The Go engines built here carry the GO-2026-6607 (crypto/tls) fix: Go 1.26.11, as scripts/windows/build-engines.sh pins.
+          for f in radiance.exe psiphon.exe shirokhorshid.exe; do
+            go version "$f" | tee /dev/stderr | grep -q ': go1\.26\.11$'
+          done
+          # The bundled routing rule-sets (Iran direct; Lantern's geoip-ir) are local files, never downloaded at run time.
+          for f in rules/geoip-ir.srs rules/geosite-category-ir.srs; do test -s "$f"; done
           for f in wintun.dll libcronet.dll; do
             file "$f" | tee /dev/stderr | grep -q 'PE32+ executable.*(DLL).*x86-64'
           done

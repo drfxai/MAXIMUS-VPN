@@ -50,8 +50,8 @@ else
   export CGO_ENABLED=1 CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${triple}24-clang"
 fi
 # One pinned Go toolchain for every engine, fetched through the Go proxy and checked like a module
-# when the local Go differs. psiphon-tunnel-core needs at least go 1.26.0.
-export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.26.8}"
+# when the local Go differs. psiphon-tunnel-core needs at least go 1.26.0; 1.26.9+ has the GO-2026-6607 crypto/tls fix.
+export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.26.11}"
 if [ "${GONOSUMDB:-}${GOPRIVATE:-}${GOINSECURE:-}" != "" ] || [ "${GOSUMDB:-}" = "off" ]; then
   echo "Refusing to build with the Go checksum database turned off for any module" >&2
   exit 2
