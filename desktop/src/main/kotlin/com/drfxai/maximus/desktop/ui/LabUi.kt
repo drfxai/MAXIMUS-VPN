@@ -126,7 +126,10 @@ private fun LabHub(c: AppController, lang: String, onOpen: (LabSection) -> Unit)
     val running by c.s3.labRunning.collectAsState()
     val step by c.s3.labStep.collectAsState()
     val status by c.status.collectAsState()
-    val (key, label) = remember(book.networks.size) { c.s3.network() }
+    // Read off the UI thread (refreshNetwork on open): NetworkInterface lookups can block the window for seconds.
+    val net by c.s3.currentNetwork.collectAsState()
+    val key = net?.first.orEmpty()
+    val label = net?.second ?: (if (lang == "fa") "شبکه" else "Network")
     val here = book.networks.firstOrNull { it.key == key }
     val report = book.lastShadowLink?.takeIf { it.networkKey == key }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -157,7 +160,7 @@ private fun LabHub(c: AppController, lang: String, onOpen: (LabSection) -> Unit)
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (running == null) GradientAction(col, AndroidStrings.UI_RUN_NETWORK_TEST.t(lang), Filled.PlayArrow, enabled = status?.state != TunnelState.CONNECTED) { c.s3.runShadowLink() }
+                    if (running == null) GradientAction(col, AndroidStrings.UI_RUN_NETWORK_TEST.t(lang), Filled.PlayArrow, enabled = status.let { !c.s3.tunnelActive() }) { c.s3.runShadowLink() }
                     else {
                         CircularProgressIndicator(Modifier.size(18.dp), color = col.accent, strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
@@ -254,6 +257,21 @@ private fun autoSkipText(s: com.drfxai.maximus.core.lab.AutoSkip, lang: String) 
 
 /** "Wi-Fi · 31e1": the kind in the reading direction, the anonymous code always left to right. */
 internal fun netLabel(l: String): String = if (" · " in l) l.substringBeforeLast(" · ") + " · " + ltr(l.substringAfterLast(" · ")) else l
+
+/** The fixed English evidence LAB records (core and Stage3) in the app language; anything else is shown as recorded. */
+internal fun labEvidence(e: String, lang: String): String {
+    if (lang != "fa") return ltr(e)
+    Regex("""median (\d+) ms, (\d+)/(\d+) rounds""").matchEntire(e)?.let { m -> return "میانه ${ltr(m.groupValues[1] + " ms")}، ${m.groupValues[2]} از ${m.groupValues[3]} دور" }
+    Regex("""(\d+)/(\d+) rounds""").matchEntire(e)?.let { m -> return "${m.groupValues[1]} از ${m.groupValues[2]} دور" }
+    return when (e) {
+        "a censored name came back with a filter or private address" -> "یک نام سانسورشده با نشانی فیلتر یا خصوصی پاسخ داده شد"
+        "generate_204 did not answer 204" -> "generate_204 پاسخ 204 نداد"
+        "no DNS answer over UDP from a public resolver" -> "هیچ پاسخ DNS روی UDP از یک سرور عمومی نیامد"
+        "none worked" -> "هیچ‌کدام کار نکرد"
+        "stopped" -> "متوقف شد"
+        else -> ltr(e)
+    }
+}
 
 /** ShadowLink's reasons (core, English) in the app language. */
 internal fun hintReason(r: String, lang: String): String = if (lang != "fa") r else when {
@@ -563,7 +581,8 @@ private fun TransportToolsPage(c: AppController, lang: String) {
 private fun NetworksPage(c: AppController, lang: String) {
     val col = labColors
     val book by c.s3.labBook.collectAsState()
-    val key = remember { c.s3.network().first }
+    val net by c.s3.currentNetwork.collectAsState()
+    val key = net?.first
     if (book.networks.isEmpty()) { EmptyPanel(col, AndroidStrings.UI_NO_NETWORK_MEASURED_YET.t(lang), S3.LAB_NETWORKS_B.t(lang)); return }
     Spacer(Modifier.height(8.dp))
     Panel(col) {
@@ -596,7 +615,7 @@ private fun ExperimentsPage(c: AppController, lang: String) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     LabText(e.title, col.text, 13.5.sp, FontWeight.SemiBold, maxLines = 1)
-                    LabText(ltr(e.detail) + " · " + agoText(e.at, System.currentTimeMillis(), lang), col.text2, 12.sp, maxLines = 2)
+                    LabText(labEvidence(e.detail, lang) + " · " + agoText(e.at, System.currentTimeMillis(), lang), col.text2, 12.sp, maxLines = 2)
                 }
                 Badge(when (e.state) { ExperimentState.PASSED -> S3.PASSED.t(lang); ExperimentState.FAILED -> S3.FAILED.t(lang); ExperimentState.RUNNING -> AndroidStrings.UI_RUNNING.t(lang)
                     ExperimentState.CANCELLED -> S3.CANCELLED.t(lang) },
@@ -624,7 +643,7 @@ private fun DiscoveriesPage(c: AppController, lang: String) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     LabText(d.subject, col.text, 13.5.sp, FontWeight.SemiBold, maxLines = 1)
-                    LabText(ltr(d.evidence) + " · " + agoText(d.at, System.currentTimeMillis(), lang), col.text2, 12.sp, maxLines = 2)
+                    LabText(labEvidence(d.evidence, lang) + " · " + agoText(d.at, System.currentTimeMillis(), lang), col.text2, 12.sp, maxLines = 2)
                 }
                 Badge(t, tint)
             }

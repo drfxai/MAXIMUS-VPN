@@ -324,7 +324,7 @@ fun methodIcon(selection: String) = when {
         EngineId.LANTERN -> Filled.Lightbulb
         EngineId.PSIPHON_OVER_LANTERN -> Rounded.Layers
         EngineId.PSIPHON -> Filled.Shield
-        EngineId.SHIROKHORSHID -> Filled.Cloud
+        EngineId.SHIROKHORSHID, EngineId.SHIROKHORSHID_OVER_LANTERN -> Filled.Cloud
         else -> if (EngineId.entries.any { it.isChain && selection.startsWith(it.key + ":") }) Filled.Link else Filled.Public
     }
 }

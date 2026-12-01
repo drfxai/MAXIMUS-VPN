@@ -113,6 +113,9 @@ fun ConnectionScreen(c: AppController, lang: String) {
             PickerDivider()
             ConfigMethodRow(S.SHIROKHORSHID.t(lang), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
                 settings.selection == EngineId.SHIROKHORSHID.key, { pick(EngineId.SHIROKHORSHID.key) })
+            PickerDivider()
+            ConfigMethodRow(S.SHIROKHORSHID_OVER_LANTERN.t(lang), S.SHIROKHORSHID_OVER_LANTERN_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Rounded.Layers, accent,
+                settings.selection == EngineId.SHIROKHORSHID_OVER_LANTERN.key, { pick(EngineId.SHIROKHORSHID_OVER_LANTERN.key) })
         }
         PickerGroupLabel(S.CHAINS.t(lang), S.CHAINS_HINT.t(lang))
         PickerGroupCard {

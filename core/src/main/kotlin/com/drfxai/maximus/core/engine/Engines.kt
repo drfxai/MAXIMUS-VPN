@@ -15,6 +15,12 @@ enum class EngineId(val key: String) {
     PSIPHON("psiphon"),
     /** Shir o Khorshid: the community Psiphon fork for Iran (CDN-fronted meek scan, optional CDN edge IPs). */
     SHIROKHORSHID("shirokhorshid"),
+    /**
+     * Shir o Khorshid dialing its servers through Lantern (Android's "Shir o Khorshid over Lantern"). On a network that
+     * cuts every direct Psiphon handshake (real-PC test, 2026-12-01: ~40 candidates, fronted CDN ones included, all timed
+     * out) the fork only gets out through the first hop.
+     */
+    SHIROKHORSHID_OVER_LANTERN("shirokhorshid-lantern"),
     /** A personal config (node), carried by sing-box itself. */
     NODE("node"),
     /** Chains (a personal config is needed): Psiphon first, the personal config through it. */
@@ -34,6 +40,7 @@ enum class EngineId(val key: String) {
         PSIPHON_OVER_LANTERN -> listOf(RADIANCE, PSIPHON_EXE)
         PSIPHON -> listOf(PSIPHON_EXE)
         SHIROKHORSHID -> listOf(SHIROKHORSHID_EXE)
+        SHIROKHORSHID_OVER_LANTERN -> listOf(RADIANCE, SHIROKHORSHID_EXE)
         NODE -> emptyList()
         CHAIN_PSIPHON_NODE -> listOf(PSIPHON_EXE)
         CHAIN_NODE_PSIPHON -> listOf(SINGBOX, PSIPHON_EXE)
@@ -86,12 +93,15 @@ object EngineBudgets {
     const val NODE_SECONDS = 25
     /** Shir o Khorshid's CDN scan can take longer than plain Psiphon on a heavily filtered network. */
     const val SHIROKHORSHID_SECONDS = 120
+    /** Lantern first, then the fork's scan through it (Android: SHIROKHORSHID_CHAIN_MS 140 s). */
+    const val SHIROKHORSHID_OVER_LANTERN_SECONDS = 140
 
     fun seconds(engine: EngineId): Int = when (engine) {
         EngineId.LANTERN -> LANTERN_SECONDS
         EngineId.PSIPHON_OVER_LANTERN -> PSIPHON_OVER_LANTERN_SECONDS
         EngineId.PSIPHON -> PSIPHON_SECONDS
         EngineId.SHIROKHORSHID -> SHIROKHORSHID_SECONDS
+        EngineId.SHIROKHORSHID_OVER_LANTERN -> SHIROKHORSHID_OVER_LANTERN_SECONDS
         EngineId.NODE -> NODE_SECONDS
         EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_NODE_PSIPHON -> PSIPHON_SECONDS + NODE_SECONDS
         EngineId.CHAIN_LANTERN_NODE -> LANTERN_SECONDS + NODE_SECONDS

@@ -105,14 +105,26 @@ object ShadowLink {
             s.services?.exit?.country, hints, prior, (measured / 5.0).coerceIn(0.0, 1.0), now)
     }
 
+    /** The transport a protocol family rides on (the same mapping [plan] orders by). */
+    fun transportOf(f: LabFamily): Transport = when (f) {
+        LabFamily.HYSTERIA2, LabFamily.WIREGUARD -> Transport.UDP
+        LabFamily.WEBSOCKET, LabFamily.HTTPUPGRADE, LabFamily.OTHER -> Transport.TCP_PLAIN
+        else -> Transport.TCP_TLS
+    }
+
+    /**
+     * The transports that worked on [network] before, from the Protocols test's TRANSPORT_WORKS discoveries (their
+     * subject is the family's display name). Unknown subjects are ignored rather than guessed as TLS.
+     */
+    fun priorTransports(discoveries: List<LabDiscovery>, network: String): List<String> = discoveries
+        .filter { it.network == network && it.kind == DiscoveryKind.TRANSPORT_WORKS }
+        .mapNotNull { d -> LabFamily.entries.firstOrNull { it.displayName == d.subject }?.let { transportOf(it).name } }
+        .distinct()
+
     /** Saved configs ordered for this network: families of the recommended transports first, then recent latency. */
     fun plan(nodes: List<Node>, report: ShadowLinkReport?): List<Node> {
         val order = report?.recommended?.map { it.transport }.orEmpty()
-        fun transportOf(n: Node): Transport = when (LabFamily.of(n)) {
-            LabFamily.HYSTERIA2, LabFamily.WIREGUARD -> Transport.UDP
-            LabFamily.WEBSOCKET, LabFamily.HTTPUPGRADE, LabFamily.OTHER -> Transport.TCP_PLAIN
-            else -> Transport.TCP_TLS
-        }
+        fun transportOf(n: Node): Transport = transportOf(LabFamily.of(n))
         return nodes.sortedWith(compareBy<Node> { order.indexOf(transportOf(it)).let { i -> if (i < 0) 99 else i } }
             .thenBy { if (it.lastTestOk == true) 0 else 1 }.thenBy { it.lastLatencyMs ?: Long.MAX_VALUE })
     }
@@ -151,6 +163,19 @@ object ConfigRevival {
         return out.take(max)
     }
 
+    const val REVIVED_SUFFIX = " · revived"
+
+    /** The saved name of a revived copy: one suffix, never "· revived · revived". */
+    fun revivedName(name: String): String = name.removeSuffix(REVIVED_SUFFIX).take(100) + REVIVED_SUFFIX
+
+    /**
+     * A saved copy of [original] that an earlier revival already produced (its link is one of [variantLinks]) and that
+     * has not failed since, or null. Revival skips such a config, so each run (and Auto LAB on every network change)
+     * does not save another copy of the same config.
+     */
+    fun alreadyRevived(original: Node, variantLinks: Set<String>, saved: List<Node>): Node? =
+        saved.firstOrNull { it.id != original.id && it.link != null && it.link in variantLinks && it.lastTestOk != false }
+
     /** Domain fronting (Android LAB Domain Fronting): the same TLS/CDN config dialled at [edgeIp], SNI/host kept. */
     fun fronted(d: ConfigDraft, edgeIp: String, sni: String?, port: String?): ConfigDraft? {
         if (d.security != "tls" || d.network !in setOf("ws", "grpc", "httpupgrade", "xhttp", "http")) return null
@@ -181,9 +206,18 @@ object LabBooks {
     const val MAX_EXPERIMENTS = 60
     const val MAX_DISCOVERIES = 60
 
+    /** A sighting within this long of the last one on the same network is the same visit. */
+    const val VISIT_GAP_MS = 30 * 60 * 1000L
+
+    /**
+     * Marks [key] as seen. A visit is a return to the network (another network was the latest, or [VISIT_GAP_MS] has
+     * passed), not every experiment or every time the LAB screen opens.
+     */
     fun seen(b: LabBook, key: String, label: String, now: Long): LabBook {
         val cur = b.networks.firstOrNull { it.key == key }
-        val n = cur?.copy(lastSeen = now, visits = cur.visits + 1, label = label) ?: NetworkSeen(key, label, now, now)
+        val latest = b.networks.maxByOrNull { it.lastSeen }
+        val newVisit = cur != null && (latest?.key != key || now - cur.lastSeen >= VISIT_GAP_MS)
+        val n = cur?.copy(lastSeen = now, visits = cur.visits + if (newVisit) 1 else 0, label = label) ?: NetworkSeen(key, label, now, now)
         return b.copy(networks = (listOf(n) + b.networks.filter { it.key != key }).take(20))
     }
 

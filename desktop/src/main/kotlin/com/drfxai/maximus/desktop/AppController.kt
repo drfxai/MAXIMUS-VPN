@@ -55,7 +55,7 @@ class AppController {
 
     // --- System Proxy mode runs the engines in this (non-elevated) process ---
     private val proxyLog = com.drfxai.maximus.desktop.helper.LogBook(fileSink = File(AppPaths.userDir, "logs/proxy-mode.log"))
-    private val local by lazy { com.drfxai.maximus.desktop.helper.ConnectionManager(EngineFiles(AppPaths.engineDir), File(AppPaths.userDir, "run-proxy").apply { mkdirs() }, proxyLog) }
+    private val local by lazy { com.drfxai.maximus.desktop.helper.ConnectionManager(EngineFiles(AppPaths.engineDir), File(AppPaths.userDir, "run-proxy").apply { mkdirs() }, proxyLog, engineData = File(AppPaths.userDir, "engines-proxy")) }
     @Volatile private var localActive = false
     @Volatile private var proxyApplied: Int? = null
 
@@ -112,6 +112,7 @@ class AppController {
 
     /** Called on Exit: disconnect a System Proxy session and restore the settings. */
     fun shutdown() {
+        runCatching { s3.stopLab(); s3.cancelProtocols(); tester.stopAll() }
         if (localActive) runCatching { local.disconnect() }
         runCatching { com.drfxai.maximus.desktop.win.SystemProxy.restore() }
     }

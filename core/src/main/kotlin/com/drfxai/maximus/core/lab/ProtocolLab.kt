@@ -71,17 +71,22 @@ class ProtocolLab(
             list.sortedWith(compareBy<Node> { recent(it, now) ?: Long.MAX_VALUE }).take(perFamily)
         }
         val flat = candidates.values.flatten()
+        // One entry per round for every config (Android parity): a round that did not run for a config (cancelled, or
+        // [NOT_RUN] from [measure]) is a null entry counted in skippedRounds, so it is never read as "no answer".
         val samples = List(flat.size) { mutableListOf<Long?>() }
-        var skipped = 0
-        if (flat.isNotEmpty()) repeat(rounds) { round ->
-            if (cancelled()) { skipped++; return@repeat }
+        val skipped = IntArray(flat.size)
+        if (flat.isNotEmpty()) for (round in 0 until rounds) {
+            if (cancelled()) { flat.indices.forEach { samples[it] += null; skipped[it]++ }; continue }
             onProgress(Progress(round, rounds))
             val r = measure(flat)
-            flat.indices.forEach { samples[it] += r.getOrNull(it) }
+            flat.indices.forEach { i ->
+                val v = if (i < r.size) r[i] else NOT_RUN
+                if (v == NOT_RUN) { samples[i] += null; skipped[i]++ } else samples[i] += v
+            }
         }
         onProgress(Progress(rounds, rounds))
         val measured = flat.mapIndexed { i, n ->
-            val res = LabResult(LabFamily.of(n), n, samples[i], 0, skippedRounds = skipped.coerceAtMost(samples[i].size))
+            val res = LabResult(LabFamily.of(n), n, samples[i], 0, skippedRounds = skipped[i])
             res.copy(score = score(res, priority), note = if (res.works) "" else if (res.wasMeasured) "No answer from this config" else "Test did not run")
         }
         val best = flat.indices.groupBy { LabFamily.of(flat[it]) }.map { (family, idx) -> rank(idx.map { measured[it] }).first().copy(family = family) }
@@ -92,6 +97,8 @@ class ProtocolLab(
 
     companion object {
         const val DEFAULT_ROUNDS = 3
+        /** What [measure] returns for a config the round did not test (stopped, engine missing): not a failure. */
+        const val NOT_RUN = -1L
         private const val RECENT_MS = 24 * 60 * 60 * 1000L
 
         fun rank(results: List<LabResult>): List<LabResult> = results.sortedWith(
@@ -99,7 +106,7 @@ class ProtocolLab(
 
         fun score(result: LabResult, priority: LabPriority): Int {
             val median = result.medianMs ?: return 0
-            val rounds = result.latenciesMs.size.coerceAtLeast(1)
+            val rounds = result.measuredRounds.coerceAtLeast(1)
             val success = result.successes * 100.0 / rounds
             val latency = when { median <= 80 -> 100.0; median >= 1500 -> 0.0; else -> 100.0 * (1500 - median) / (1500 - 80) }
             val jitter = (100.0 - (result.jitterMs ?: 0L) / 4.0).coerceIn(0.0, 100.0)
