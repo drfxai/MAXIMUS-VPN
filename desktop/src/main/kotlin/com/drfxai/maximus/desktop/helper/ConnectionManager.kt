@@ -49,6 +49,7 @@ class EngineFiles(private val dir: File) {
         if (psiphon.isFile && psiphonSettings.isFile) { add(EngineId.PSIPHON); add(EngineId.CHAIN_PSIPHON_NODE); add(EngineId.CHAIN_NODE_PSIPHON) }
         if (radiance.isFile && psiphon.isFile && psiphonSettings.isFile) add(EngineId.PSIPHON_OVER_LANTERN)
         if (shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID)
+        if (radiance.isFile && shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID_OVER_LANTERN)
     }
 
     fun missing(): List<String> = listOf(singbox, wintun, radiance, psiphon, psiphonSettings).filter { !it.isFile }.map { it.name }
@@ -221,14 +222,14 @@ class ConnectionManager(
                 verifySocksUntil(gen, l.sidecar, l.port, l.user, l.pass, minOf(left(), LANTERN_VERIFY_SECONDS))?.let { return Outcome(null, it) }
                 Upstream.Socks(l.port, l.user, l.pass)
             }
-            EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID -> {
+            EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID, EngineId.SHIROKHORSHID_OVER_LANTERN -> {
                 var hop: PsiphonConfig.Upstream? = null
-                if (c.engine == EngineId.PSIPHON_OVER_LANTERN) {
+                if (c.engine == EngineId.PSIPHON_OVER_LANTERN || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN) {
                     val l = startLantern(gen) ?: return fail(null, timedOut = false)
                     if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
                     hop = PsiphonConfig.Upstream(l.port, l.user, l.pass)
                 }
-                val port = when (val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID, seconds = left())) {
+                val port = when (val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN, seconds = left())) {
                     is PsiphonStart.Up -> r.port
                     is PsiphonStart.Failed -> return r.outcome
                 }
@@ -450,6 +451,7 @@ class ConnectionManager(
             EngineId.PSIPHON_OVER_LANTERN -> "Psiphon over Lantern"
             EngineId.PSIPHON -> "Psiphon"
             EngineId.SHIROKHORSHID -> "Shir o Khorshid"
+            EngineId.SHIROKHORSHID_OVER_LANTERN -> "Shir o Khorshid over Lantern"
             EngineId.NODE -> node
             EngineId.CHAIN_PSIPHON_NODE -> "Psiphon → $node"
             EngineId.CHAIN_NODE_PSIPHON -> "$node → Psiphon"
