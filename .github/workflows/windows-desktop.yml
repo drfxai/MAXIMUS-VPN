@@ -156,6 +156,21 @@ jobs:
         with:
           name: windows-engines
           path: desktop/resources/windows
+      - name: Free config list key
+        # As in release.yml: only the public half of HUB_SIGNING_KEY goes into the build (the free list's signature
+        # check). Without the secret (forks) the free list stays off, exactly like an Android build without it.
+        shell: bash
+        env:
+          HUB_SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
+        run: |
+          if [ -n "$HUB_SIGNING_KEY" ]; then
+            public=$(printf '%s\n' "$HUB_SIGNING_KEY" | openssl ec -pubout -outform DER 2>/dev/null | base64 -w0)
+            test -n "$public"
+            echo "HUB_PUBLIC_KEY=$public" >> "$GITHUB_ENV"
+            echo "Free config list enabled"
+          else
+            echo "No HUB_SIGNING_KEY secret; the free config list stays off in this build"
+          fi
       - name: Unit tests (core and desktop) on Windows
         shell: pwsh
         run: ./gradlew.bat --no-daemon -p core test; if ($LASTEXITCODE) { exit 1 }; ./gradlew.bat --no-daemon -p desktop test; if ($LASTEXITCODE) { exit 1 }

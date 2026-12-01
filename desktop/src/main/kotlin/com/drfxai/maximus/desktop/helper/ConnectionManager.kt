@@ -87,7 +87,8 @@ class ConnectionManager(
         val gen = generation.incrementAndGet()
         request = req
         status = HelperStatus(state = TunnelState.CONNECTING, helperVersion = BuildInfo.VERSION, message = "starting", smart = req.smart)
-        Thread({ runSession(gen, req) }, "connect-$gen").apply { isDaemon = true }.start()
+        val work = if (req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.DNS_UNLOCK) ({ runUnlock(gen, req) }) else ({ runSession(gen, req) })
+        Thread(work, "connect-$gen").apply { isDaemon = true }.start()
         return status
     }
 
@@ -111,6 +112,34 @@ class ConnectionManager(
     }
 
     private fun cancelled(gen: Int) = generation.get() != gen
+
+    @Volatile private var unlock: UnlockSession? = null
+
+    /** Unlock mode: DNS only, no engine and no tunnel (the Android Unlock mode). */
+    private fun runUnlock(gen: Int, req: ConnectRequest) {
+        val r = req.unlock
+        if (r == null || r.servers.isEmpty()) {
+            update(gen) { it.copy(state = TunnelState.FAILED, failure = Failure(FailureCode.CANCELLED, "no usable Unlock DNS server"), message = "failed", mode = req.mode) }
+            return
+        }
+        val session = UnlockSession(r, runDir, log)
+        val ok = synchronized(this) { if (cancelled(gen)) false else { unlock = session; true } } && session.start()
+        if (!ok) {
+            synchronized(this) { if (unlock === session) unlock = null }
+            update(gen) { it.copy(state = TunnelState.FAILED, failure = Failure(FailureCode.CANCELLED, "the adapters' DNS could not be changed"), message = "failed", mode = req.mode) }
+            return
+        }
+        val since = System.currentTimeMillis()
+        update(gen) { it.copy(state = TunnelState.CONNECTED, current = "unlock", currentLabel = "Unlock DNS", connectedSinceMs = since, mode = req.mode,
+            unlockServer = session.active, unlockServices = com.drfxai.maximus.core.unlock.UnlockDnsHealth.Service.entries.associate { s -> s.name to null }, message = "connected") }
+        Thread({
+            session.verifyServices { s, okay -> update(gen) { st -> st.copy(unlockServices = st.unlockServices + (s.name to okay)) } }
+            while (!cancelled(gen)) {
+                Thread.sleep(2000)
+                update(gen) { st -> st.copy(unlockServer = session.active, unlockMs = session.lastMs) }
+            }
+        }, "unlock-watch-$gen").apply { isDaemon = true }.start()
+    }
 
     private fun runSession(gen: Int, req: ConnectRequest) {
         val cf = runCatching { probeCloudflare() }.getOrElse { CloudflareState(0, 0) }
@@ -368,6 +397,7 @@ class ConnectionManager(
     }
 
     @Synchronized fun stopAll() {
+        unlock?.stop(); unlock = null
         tunnel?.stop(); tunnel = null
         running.asReversed().forEach { it.stop() }
         running.clear()

@@ -18,10 +18,15 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/connections/PsiphonFallbackLadder.kt",
   // The update sheet's phase/step/progress model (only real updater status; no invented speed or step).
   "com/example/update/UpdateProgressModel.kt",
+  // Stage 3: LAB service check and captive-portal judge, Secret chat's Atomic ID and AES-GCM helpers.
+  "com/example/vpn/lab/ServiceCheck.kt",
+  "com/example/vpn/shadowlink/CaptivePortalProbe.kt",
+  "com/example/chat/CryptoE2ee.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",
   "com/example/vpn/connections/PsiphonFallbackLadderTest.kt",
+  "com/example/vpn/lab/ServiceCheckTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")
 
@@ -34,8 +39,14 @@ val syncSharedTests by tasks.registering(Sync::class) {
   into(layout.buildDirectory.dir("generated/shared-android/test"))
 }
 
+// The Unlock mode server list: the Android asset unlock/dns.txt (one copy), read by core UnlockDnsList.bundled().
+val syncSharedResources by tasks.registering(Sync::class) {
+  from(androidRoot.resolve("main/assets")) { include("unlock/dns.txt") }
+  into(layout.buildDirectory.dir("generated/shared-android/resources"))
+}
+
 sourceSets {
-  main { kotlin.srcDir(syncSharedSources) }
+  main { kotlin.srcDir(syncSharedSources); resources.srcDir(syncSharedResources) }
   test { kotlin.srcDir(syncSharedTests) }
 }
 

@@ -59,11 +59,20 @@ data class ConnectRequest(
     /** Real-path preflight (YouTube generate_204 + one more through the tunnel) before Connected. */
     val preflight: Boolean = true,
     val mode: ConnectionMode = ConnectionMode.TUN,
+    /** Unlock mode (mode = DNS_UNLOCK): the servers to answer from, best first, and query shaping. */
+    val unlock: UnlockRequest? = null,
 )
+
+/** The Unlock DNS servers the helper's loopback forwarder asks, in order (the UI's ranked pick first). */
+@Serializable
+data class UnlockRequest(val servers: List<UnlockServer>, val shaping: Boolean = false)
+
+@Serializable
+data class UnlockServer(val ip: String, val tcp: Boolean = false, val shape: com.drfxai.maximus.core.unlock.QueryShape? = null)
 
 /** How system traffic reaches the tunnel. */
 @Serializable
-enum class ConnectionMode { TUN, SYSTEM_PROXY }
+enum class ConnectionMode { TUN, SYSTEM_PROXY, DNS_UNLOCK }
 
 @Serializable
 data class NodeSpec(
@@ -108,6 +117,10 @@ data class HelperStatus(
     /** This session is Smart Connect (it may move between candidates), and the order it planned (Smart Connect sheet). */
     val smart: Boolean = false,
     val plan: List<PlanStep> = emptyList(),
+    /** Unlock mode: the server answering now, its last round trip, and the Home badges (service -> reachable, null = checking). */
+    val unlockServer: String? = null,
+    val unlockMs: Long? = null,
+    val unlockServices: Map<String, Boolean?> = emptyMap(),
 )
 
 @Serializable

@@ -60,6 +60,8 @@ enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: Image
     ENGINES(S.NAV_ENGINES, Filled.Hub, Outlined.Hub),
     NODES(S.NAV_NODES, Filled.Dns, Outlined.Dns),
     TOP10(S.NAV_TOP10, Filled.EmojiEvents, Outlined.EmojiEvents),
+    // The Android LAB tab (stage 3), after Top 10 as in the Android bottom bar.
+    LAB(S.NAV_LAB, Filled.Science, Outlined.Science),
     FINDER(S.NAV_FINDER, Filled.Public, Filled.Public),
     ROUTING(S.NAV_ROUTING, Filled.Tune, Filled.Tune),
     LOGS(S.NAV_LOGS, Filled.Analytics, Outlined.Analytics),
@@ -67,17 +69,33 @@ enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: Image
     // Personal configs' tools (the Android Nodes hub): opened from there, with a back arrow; the sidebar keeps Personal configs lit.
     IMPORT(S.NAV_NODES, Filled.FileDownload, Filled.FileDownload, NODES),
     SUBSCRIPTIONS(S.NAV_NODES, Filled.RssFeed, Filled.RssFeed, NODES),
-    BENCHMARK(S.NAV_NODES, Filled.Speed, Filled.Speed, NODES);
+    BENCHMARK(S.NAV_NODES, Filled.Speed, Filled.Speed, NODES),
+    // Stage 3: the Android LAB tab, and the screens opened from Personal configs (Nodes hub) and Home.
+    PROTOCOLS(S.NAV_LAB, Filled.Hub, Filled.Hub, LAB),
+    EDITOR(S.NAV_NODES, Filled.Edit, Filled.Edit, NODES),
+    SCAN(S.NAV_NODES, Filled.QrCodeScanner, Filled.QrCodeScanner, NODES),
+    FREE(S.NAV_NODES, Filled.Public, Filled.Public, NODES),
+    VIP(S.NAV_NODES, Filled.WorkspacePremium, Outlined.WorkspacePremium, NODES),
+    ANALYTICS(S.NAV_HOME, Filled.Analytics, Filled.Analytics, HOME),
+    CHAT(S.NAV_HOME, Filled.Lock, Filled.Lock, HOME),
+    BROWSER(S.NAV_HOME, Filled.Security, Filled.Security, HOME);
 
     val inSidebar: Boolean get() = parent == null
 }
 
 @Composable
-fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: SettingsPage? = null, smartSheetOpen: Boolean = false) {
+fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: SettingsPage? = null, smartSheetOpen: Boolean = false,
+               shareOpen: Boolean = false, labSection: LabSection? = null, unlockSheetOpen: Boolean = false) {
     val lang by c.lang.collectAsState()
     val settings by c.settings.collectAsState()
     var screen by remember { mutableStateOf(initial) }
     var smartSheet by remember { mutableStateOf(smartSheetOpen) }
+    var unlockSheet by remember { mutableStateOf(unlockSheetOpen) }
+    var editing by remember { mutableStateOf<Node?>(null) }
+    var sharing by remember { mutableStateOf<Pair<Boolean, Node?>?>(if (shareOpen) true to null else null) }
+    var protocolsBack by remember { mutableStateOf(Screen.LAB) }
+    val homeNav = HomeNav(openUnlock = { unlockSheet = true }, openAnalytics = { screen = Screen.ANALYTICS }, openChat = { screen = Screen.CHAT },
+        openBrowser = { screen = Screen.BROWSER })
     MaximusTheme(lang, dark = settings.darkTheme) {
         Surface(Modifier.fillMaxSize(), color = AppTheme.colors.background) {
             // First launch: the Android language picker, before anything else, until a language is chosen.
@@ -93,9 +111,19 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: Se
                     AnimatedContent(screen, transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(700)) }, label = "screen") { s ->
                         Box(Modifier.fillMaxSize()) {
                             when (s) {
-                                Screen.HOME -> HomeScreen(c, lang, onOpenSmartSheet = { smartSheet = true }) { screen = Screen.ENGINES }
+                                Screen.HOME -> HomeScreen(c, lang, onOpenSmartSheet = { smartSheet = true }, nav = homeNav) { screen = Screen.ENGINES }
                                 Screen.ENGINES -> ConnectionScreen(c, lang)
-                                Screen.NODES -> NodesScreen(c, lang) { screen = it }
+                                Screen.NODES -> NodesScreen(c, lang, onOpen = { if (it == Screen.PROTOCOLS) protocolsBack = Screen.NODES; screen = it },
+                                    onEdit = { editing = it; screen = Screen.EDITOR }, onShare = { sharing = true to it })
+                                Screen.LAB -> LabScreen(c, lang, labSection, onOpenProtocols = { protocolsBack = Screen.LAB; screen = Screen.PROTOCOLS }, onOpenChain = { screen = Screen.ENGINES })
+                                Screen.PROTOCOLS -> ProtocolsScreen(c, lang) { screen = protocolsBack }
+                                Screen.EDITOR -> ConfigEditorScreen(c, lang, editing) { editing = null; screen = Screen.NODES }
+                                Screen.SCAN -> ScanShareScreen(c, lang) { screen = Screen.NODES }
+                                Screen.FREE -> FreeConfigsScreen(c, lang) { screen = Screen.NODES }
+                                Screen.VIP -> VipScreen(c, lang) { screen = Screen.NODES }
+                                Screen.ANALYTICS -> AnalyticsScreen(c, lang) { screen = Screen.HOME }
+                                Screen.CHAT -> SecretChatScreen(c, lang) { screen = Screen.HOME }
+                                Screen.BROWSER -> GodBrowserScreen(c, lang) { screen = Screen.HOME }
                                 Screen.TOP10 -> Top10Screen(c, lang) { screen = Screen.BENCHMARK }
                                 Screen.IMPORT -> ImportScreen(c, lang) { screen = Screen.NODES }
                                 Screen.SUBSCRIPTIONS -> SubscriptionsScreen(c, lang, { screen = Screen.NODES })
@@ -111,6 +139,13 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: Se
             }
             // Over the whole window: the Smart Connect sheet, then the launch sequence (tour, pop-ups, update sheet).
             SmartConnectOverlay(c, lang, smartSheet) { smartSheet = false }
+            ModalOverlay(unlockSheet, onDismiss = { unlockSheet = false }, kind = OverlayKind.SHEET) { UnlockDnsSheet(c, lang) { unlockSheet = false } }
+            val book by c.book.collectAsState()
+            ModalOverlay(sharing != null, onDismiss = { sharing = null }, kind = OverlayKind.SHEET) {
+                ShareOfflineContent(book.nodes, sharing?.second, lang, onCopy = { t ->
+                    runCatching { java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(t), null) }
+                    c.message.value = S3.LINK_COPIED.t(lang) }) { sharing = null }
+            }
             LaunchOverlays(c, lang) { screen = Screen.ENGINES }
             }
             }
@@ -241,7 +276,7 @@ fun selectionLabel(sel: String, nodes: List<Node>, lang: String): String = when 
 
 fun nodeTestText(n: Node, lang: String): String = when (n.lastTestOk) {
     null -> S.UNTESTED.t(lang)
-    true -> "${n.lastLatencyMs} ms"
+    true -> ltr("${n.lastLatencyMs} ms")
     false -> S.TEST_FAILED.t(lang)
 }
 

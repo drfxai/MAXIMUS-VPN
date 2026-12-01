@@ -127,6 +127,19 @@ fun ConfigHubChips(lang: String, onImport: () -> Unit, onSubscriptions: () -> Un
     }
 }
 
+/** The second row of Nodes hub chips (stage 3): add a server, scan, share, Free configs, VIP, Protocols. */
+@Composable
+fun ConfigHubChips2(lang: String, freeOn: Boolean, onAdd: () -> Unit, onScan: () -> Unit, onShare: () -> Unit, onFree: () -> Unit, onVip: () -> Unit, onProtocols: () -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HubChip(Filled.Add, AndroidStrings.UI_ADD_A_SERVER.t(lang), onAdd)
+        HubChip(Filled.QrCodeScanner, AndroidStrings.UI_SCAN.t(lang), onScan)
+        HubChip(Filled.QrCode, AndroidStrings.UI_SHARE_OFFLINE.t(lang), onShare)
+        if (freeOn) HubChip(Filled.Public, AndroidStrings.UI_FREE_CONFIGS.t(lang), onFree)
+        HubChip(Filled.WorkspacePremium, "VIP", onVip)
+        HubChip(Filled.Hub, AndroidStrings.UI_PROTOCOLS.t(lang), onProtocols)
+    }
+}
+
 @Composable
 private fun HubChip(icon: ImageVector, title: String, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
