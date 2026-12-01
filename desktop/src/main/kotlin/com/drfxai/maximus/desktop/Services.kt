@@ -78,23 +78,44 @@ class HelperStartException(val reason: Reason, val detail: String?, val logPath:
 /** Latency / connect test of one node, without admin rights: sing-box as a local proxy, then Cloudflare's trace. */
 class NodeTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX), private val log: LogBook = LogBook(200)) {
     private val json = Json { ignoreUnknownKeys = true }
+    /** The test sing-box processes running now: a Windows child process outlives the app unless it is stopped. */
+    private val live = java.util.concurrent.ConcurrentHashMap.newKeySet<Sidecar>()
+
+    init { Runtime.getRuntime().addShutdownHook(Thread({ stopAll() }, "node-tester-stop")) }
+
+    /** False when sing-box.exe is missing, so every test would fail for that reason, not the network's. */
+    fun ready(): Boolean = singbox.isFile
+
+    /** Stops every test sing-box still running (app exit). */
+    fun stopAll() { live.toList().forEach { runCatching { it.stop() } }; live.clear() }
 
     fun test(node: Node, timeoutSeconds: Long = 15): Result<ExitInfo> {
         if (!singbox.isFile) return Result.failure(IOException("sing-box.exe is missing"))
         val outbound = runCatching { json.parseToJsonElement(node.outbound) as JsonObject }.getOrElse { return Result.failure(IOException("invalid outbound JSON")) }
         val port = Ports.free(); val user = UUID.randomUUID().toString().take(8); val pass = UUID.randomUUID().toString()
-        val dir = File(AppPaths.userDir, "test/${node.id.take(36)}").apply { mkdirs() }
+        // One folder per test: the same config can be tested twice at once (Protocols and Live tests), and a shared
+        // folder had one test's clean-up delete the other's config file and cache under it.
+        val dir = testDir(AppPaths.userDir, node.id)
         val cfg = File(dir, "test.json")
-        cfg.writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(outbound, node.endpoint), port, user, pass)))
         val s = Sidecar("test", listOf(singbox.absolutePath, "run", "-c", cfg.absolutePath, "-D", dir.absolutePath, "--disable-color"),
             emptyMap(), dir, log, Regex("sing-box started"))
         return try {
+            cfg.writeText(SingBoxConfig.render(SingBoxConfig.proxy(Upstream.Node(outbound, node.endpoint), port, user, pass)))
+            live += s
             s.start()
             if (!s.awaitReady(timeoutSeconds) { false }) Result.failure(IOException(s.lastLines().lastOrNull() ?: "sing-box did not start"))
             else TrafficVerifier().viaSocks(port, user, pass, timeoutMs = (timeoutSeconds * 1000).toInt())
+        } catch (e: Exception) {
+            Result.failure(e)
         } finally {
-            s.stop(); cfg.delete()
+            runCatching { s.stop() }; live -= s; dir.deleteRecursively()
         }
+    }
+
+    companion object {
+        /** A fresh folder for one test of [nodeId] under [userDir]/test (unique per call). */
+        fun testDir(userDir: File, nodeId: String): File =
+            File(userDir, "test/${nodeId.filter { it.isLetterOrDigit() || it == '-' }.take(36)}-${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
     }
 }
 

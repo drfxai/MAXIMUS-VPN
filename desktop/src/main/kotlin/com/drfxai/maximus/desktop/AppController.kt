@@ -112,6 +112,7 @@ class AppController {
 
     /** Called on Exit: disconnect a System Proxy session and restore the settings. */
     fun shutdown() {
+        runCatching { s3.stopLab(); s3.cancelProtocols(); tester.stopAll() }
         if (localActive) runCatching { local.disconnect() }
         runCatching { com.drfxai.maximus.desktop.win.SystemProxy.restore() }
     }

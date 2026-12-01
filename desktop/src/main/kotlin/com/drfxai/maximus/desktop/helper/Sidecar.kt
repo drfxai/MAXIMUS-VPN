@@ -86,7 +86,7 @@ class Sidecar(
             // Child processes first (sing-box has none; Radiance and Psiphon may), then the program itself.
             p.descendants().forEach { runCatching { it.destroy() } }
             p.destroy()
-            if (!p.waitFor(3, TimeUnit.SECONDS)) { p.descendants().forEach { runCatching { it.destroyForcibly() } }; p.destroyForcibly() }
+            if (!p.waitFor(3, TimeUnit.SECONDS)) { p.descendants().forEach { runCatching { it.destroyForcibly() } }; p.destroyForcibly(); p.waitFor(2, TimeUnit.SECONDS) }
         }
     }
 }
