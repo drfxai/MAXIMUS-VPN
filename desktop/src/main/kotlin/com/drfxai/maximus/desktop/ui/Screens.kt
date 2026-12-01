@@ -90,7 +90,8 @@ fun ConnectionScreen(c: AppController, lang: String) {
     val settings by c.settings.collectAsState()
     val book by c.book.collectAsState()
     val colors = AppTheme.colors
-    val accent = androidx.compose.ui.graphics.Color(0xFF70EFF3) // Android picker accent (dark)
+    // The Android picker accent (HomeScreen ConfigFreeConnectButton), dark and light.
+    val accent = if (colors.isDark) androidx.compose.ui.graphics.Color(0xFF70EFF3) else androidx.compose.ui.graphics.Color(0xFF00646D)
     fun pick(key: String) = c.updateSettings { it.copy(selection = key) }
     Page {
         PageHeader(S.NAV_ENGINES.t(lang), AndroidStrings.UI_CHOOSE_A_BUILT_IN_CONNECTION.t(lang))
@@ -517,38 +518,3 @@ private fun saveLogDialog(): java.io.File? {
     return java.io.File(d.directory, fixed)
 }
 
-/** Settings: the Android Settings groups (20 dp rounded, icon tiles, switches, choice rows with the filled check). */
-@Composable
-fun SettingsScreen(c: AppController, lang: String) {
-    val settings by c.settings.collectAsState()
-    val autostart by c.autostart.collectAsState()
-    var helperTask by remember { mutableStateOf(false) }
-    val colors = AppTheme.colors
-    Page {
-        PageHeader(S.NAV_SETTINGS.t(lang), null)
-        PickerGroupLabel(S.LANGUAGE.t(lang))
-        PickerGroupCard {
-            ConfigMethodRow("فارسی", "Persian · راست‌به‌چپ", Filled.Language, colors.primary, settings.language == "fa", { c.updateSettings { it.copy(language = "fa") } }, chip = "FA")
-            PickerDivider()
-            ConfigMethodRow("English", "انگلیسی · left to right", Filled.Language, colors.primary, settings.language == "en", { c.updateSettings { it.copy(language = "en") } }, chip = "EN")
-        }
-        PickerGroupLabel(S.CONNECTION_GROUP.t(lang))
-        PickerGroupCard {
-            SwitchRow(S.KILL_SWITCH.t(lang), settings.killSwitch, { v -> c.updateSettings { it.copy(killSwitch = v) } }, S.KILL_SWITCH_HINT.t(lang), Filled.Lock)
-            GroupDivider()
-            SwitchRow(S.NODES_IN_SMART.t(lang), settings.includeNodesInSmart, { v -> c.updateSettings { it.copy(includeNodesInSmart = v) } }, null, Filled.Bolt)
-        }
-        PickerGroupLabel(S.WINDOWS_GROUP.t(lang))
-        PickerGroupCard {
-            SwitchRow(S.AUTOSTART.t(lang), autostart, { c.setAutostart(it) }, null, Filled.RestartAlt)
-            GroupDivider()
-            SwitchRow(S.HELPER_TASK.t(lang), helperTask, { helperTask = it; c.setHelperTask(it) }, null, Filled.Shield)
-        }
-        PickerGroupLabel(S.ABOUT.t(lang))
-        PickerGroupCard {
-            InfoRow("${S.APP_NAME.t(lang)} ${ltr(BuildInfo.DISPLAY_VERSION)}", S.UNSIGNED_NOTE.t(lang), Filled.Info) { AppMark(36.dp) }
-        }
-        FeatureSettings(c, lang)
-        Spacer(Modifier.height(16.dp))
-    }
-}

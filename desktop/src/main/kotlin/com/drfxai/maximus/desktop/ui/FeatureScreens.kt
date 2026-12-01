@@ -51,12 +51,14 @@ import com.drfxai.maximus.desktop.ui.icons.Filled
 import com.example.ui.theme.AppTheme
 
 @Composable
-private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, minHeight: Int = 52, mono: Boolean = false) {
+internal fun Field(value: String, onChange: (String) -> Unit, placeholder: String, minHeight: Int = 52, mono: Boolean = false) {
     val colors = AppTheme.colors
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth().heightIn(min = minHeight.dp),
         placeholder = { Text(placeholder, fontSize = 12.5.sp, color = colors.textMuted) },
         shape = RoundedCornerShape(14.dp),
-        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary, fontFamily = if (mono) FontFamily.Monospace else null),
+        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary, fontFamily = if (mono) FontFamily.Monospace else null,
+            // Addresses, hosts and names read left to right even in the Persian layout (no reordered IP lists).
+            textDirection = if (mono) androidx.compose.ui.text.style.TextDirection.Ltr else androidx.compose.ui.text.style.TextDirection.Content),
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = colors.primary, unfocusedBorderColor = colors.borderMedium,
             focusedContainerColor = colors.surfaceInput, unfocusedContainerColor = colors.surfaceInput, cursorColor = colors.primary))
 }
@@ -251,68 +253,6 @@ fun RoutingScreen(c: AppController, lang: String) {
 
 // ---------------------------------------------------------------- Settings additions
 
-@Composable
-fun FeatureSettings(c: AppController, lang: String) {
-    val settings by c.settings.collectAsState()
-    val update by c.update.collectAsState()
-    val updateState by c.updateState.collectAsState()
-    val colors = AppTheme.colors
-    PickerGroupLabel(S.MODE_GROUP.t(lang))
-    PickerGroupCard {
-        ConfigMethodRow(S.MODE_TUN.t(lang), S.MODE_TUN_HINT.t(lang), Filled.Shield, colors.primary, settings.mode == ConnectionMode.TUN,
-            { c.updateSettings { it.copy(mode = ConnectionMode.TUN) } })
-        PickerDivider()
-        ConfigMethodRow(S.MODE_PROXY.t(lang), S.MODE_PROXY_HINT.t(lang), Filled.Public, colors.primary, settings.mode == ConnectionMode.SYSTEM_PROXY,
-            { c.updateSettings { it.copy(mode = ConnectionMode.SYSTEM_PROXY) } })
-        PickerDivider()
-        SwitchRow(S.PREFLIGHT.t(lang), settings.preflight, { v -> c.updateSettings { it.copy(preflight = v) } }, S.PREFLIGHT_HINT.t(lang), Filled.CheckCircle)
-        GroupDivider()
-        SwitchRow(S.QUALITY_SMART.t(lang), settings.qualitySmart, { v -> c.updateSettings { it.copy(qualitySmart = v) } }, S.QUALITY_SMART_HINT.t(lang), Filled.Speed)
-    }
-    PickerGroupLabel(S.ENGINE_OPTIONS.t(lang))
-    MaximusCard(corner = 20.dp) {
-        Text(S.PSIPHON_COUNTRY.t(lang), color = colors.textSecondary, fontSize = 12.5.sp)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip(S.PSIPHON_COUNTRY_ANY.t(lang), settings.psiphonRegion.isEmpty()) { c.updateSettings { it.copy(psiphonRegion = "") } }
-            listOf("DE", "NL", "FR", "GB", "US", "CA", "SE", "FI", "AT", "CH", "SG", "JP").forEach { cc ->
-                Chip(cc, settings.psiphonRegion == cc, flag = cc) { c.updateSettings { it.copy(psiphonRegion = cc) } }
-            }
-        }
-        Text(S.CDN_EDGE.t(lang), color = colors.textSecondary, fontSize = 12.5.sp)
-        var ips by remember { mutableStateOf(settings.cdnEdgeIps) }
-        var sni by remember { mutableStateOf(settings.cdnEdgeSni) }
-        LaunchedEffect(settings.cdnEdgeIps) { ips = settings.cdnEdgeIps }
-        Spacer(Modifier.height(6.dp))
-        Field(ips, { ips = it }, "104.16.0.0/13 172.64.1.1", mono = true)
-        Text(S.CDN_EDGE_HINT.t(lang), color = colors.textMuted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
-        Field(sni, { sni = it }, S.CDN_SNI.t(lang), mono = true)
-        Spacer(Modifier.height(8.dp))
-        val err = com.drfxai.maximus.core.engine.PsiphonConfig.parseCdnEdge(ips, sni).exceptionOrNull()?.message
-        if (err != null) Text(err, color = colors.statusError, fontSize = 12.sp)
-        PrimaryButton(S.SAVE.t(lang), Filled.Check, enabled = err == null) { c.updateSettings { it.copy(cdnEdgeIps = ips.trim(), cdnEdgeSni = sni.trim()) } }
-    }
-    PickerGroupLabel(S.GATEWAY_GROUP.t(lang))
-    PickerGroupCard {
-        SwitchRow(S.GATEWAY.t(lang), settings.gatewayEnabled, { v -> c.updateSettings { it.copy(gatewayEnabled = v) } }, S.GATEWAY_HINT.t(lang), Filled.Hub)
-        if (settings.gatewayEnabled) {
-            GroupDivider()
-            val addr = remember { com.drfxai.maximus.desktop.helper.LanGateway.address() }
-            InfoRow(S.GATEWAY_ADDRESS.t(lang), ltr("${addr ?: "?"}:${settings.gatewayPort}") + " · SOCKS5 / HTTP", Filled.Link)
-        }
-    }
-    PickerGroupLabel(S.UPDATES.t(lang))
-    PickerGroupCard {
-        SwitchRow(S.AUTO_UPDATES.t(lang), settings.checkUpdates, { v -> c.updateSettings { it.copy(checkUpdates = v) } }, S.UPDATE_VERIFY_NOTE.t(lang), Filled.Notifications)
-        GroupDivider()
-        InfoRow(update?.let { String.format(S.UPDATE_AVAILABLE.t(lang), ltr("V" + it.version)) } ?: S.CHECK_UPDATES.t(lang),
-            when { updateState == "none" -> S.UPDATE_NONE.t(lang); updateState != null -> updateState; else -> null }, Filled.Refresh) {
-            if (update != null) PrimaryButton(S.UPDATE_INSTALL.t(lang), Filled.PlayArrow) { c.installUpdate() }
-            else SecondaryButton(S.CHECK_UPDATES.t(lang), Filled.Refresh) { c.checkUpdate() }
-        }
-        GroupDivider()
-        InfoRow(S.WIZARD_RERUN.t(lang), null, Filled.Bolt) { SecondaryButton(S.WIZARD_TITLE.t(lang), Filled.Bolt) { c.runWizard() } }
-    }
-}
 
 // ---------------------------------------------------------------- Quick-start wizard
 

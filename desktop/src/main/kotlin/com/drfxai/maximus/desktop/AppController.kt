@@ -337,7 +337,12 @@ class AppController {
     fun useCleanIpsForCdnEdge(n: Int = 10) { val ips = cleanIps.value.take(n).joinToString(" ") { it.ip }; if (ips.isNotEmpty()) updateSettings { it.copy(cdnEdgeIps = ips) } }
 
     // --- Updates ---
+    val updateChecking = MutableStateFlow(false)
     fun checkUpdate(silent: Boolean = false) = scope.launch {
+        updateChecking.value = true
+        try { checkUpdateNow(silent) } finally { updateChecking.value = false }
+    }
+    private fun checkUpdateNow(silent: Boolean) {
         runCatching { UpdateService.check(preferSetup = !installedByMsi()) }
             .onSuccess { update.value = it; if (!silent) updateState.value = if (it == null) "none" else null }
             .onFailure { if (!silent) updateState.value = "error: ${it.message}" }
@@ -361,6 +366,8 @@ class AppController {
             mode = if (a.mode == com.drfxai.maximus.core.net.NetworkWizard.Mode.TUN) com.drfxai.maximus.core.ipc.ConnectionMode.TUN else com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) }
         wizard.value = null
     }
+    /** Settings > Diagnostics: everything back to defaults except personal configs, language, theme and the current pick. */
+    fun resetSettings() { updateSettings { it.reset() }; message.value = com.drfxai.maximus.desktop.ui.S.RESET_DONE.t(lang.value) }
     fun skipWizard() { updateSettings { it.copy(wizardDone = true) }; wizard.value = null }
 
     fun setHelperTask(enabled: Boolean) = scope.launch {

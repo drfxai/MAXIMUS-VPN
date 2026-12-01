@@ -113,15 +113,16 @@ enum class SmartButtonState {
  */
 @Composable
 fun SmartConnectButton(state: SmartButtonState, lang: String, onClick: () -> Unit) {
+    val dark = AppTheme.colors.isDark
     val target = when (state) {
-        SmartButtonState.OFF -> Color(0xFFD0BCFF)
-        SmartButtonState.CONNECTING, SmartButtonState.MANUAL -> Color(0xFFFFB703)
-        SmartButtonState.ON -> Color(0xFF00F59B)
+        SmartButtonState.OFF -> if (dark) Color(0xFFD0BCFF) else Color(0xFF6D28D9)
+        SmartButtonState.CONNECTING, SmartButtonState.MANUAL -> if (dark) Color(0xFFFFB703) else Color(0xFFD97706)
+        SmartButtonState.ON -> if (dark) Color(0xFF00F59B) else Color(0xFF059669)
     }
     val content = when (state) {
-        SmartButtonState.OFF -> Color(0xFF21134A)
-        SmartButtonState.CONNECTING, SmartButtonState.MANUAL -> Color(0xFF2A1A00)
-        SmartButtonState.ON -> Color(0xFF00281A)
+        SmartButtonState.OFF -> if (dark) Color(0xFF21134A) else Color.White
+        SmartButtonState.CONNECTING, SmartButtonState.MANUAL -> if (dark) Color(0xFF2A1A00) else Color.White
+        SmartButtonState.ON -> if (dark) Color(0xFF00281A) else Color.White
     }
     val fill by animateColorAsState(target, label = "smartFill")
     val pulse = rememberInfiniteTransition(label = "smartPulse")
