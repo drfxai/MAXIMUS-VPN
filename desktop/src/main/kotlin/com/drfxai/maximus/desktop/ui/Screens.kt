@@ -149,7 +149,7 @@ fun protocolChip(n: Node): String = when (n.protocol.label) {
 
 /** Personal configs: paste box, import buttons, subscriptions and the list with test / connect / edit / delete. */
 @Composable
-fun NodesScreen(c: AppController, lang: String) {
+fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}) {
     val book by c.book.collectAsState()
     val testing by c.testing.collectAsState()
     val settings by c.settings.collectAsState()
@@ -158,7 +158,10 @@ fun NodesScreen(c: AppController, lang: String) {
     var editing by remember { mutableStateOf<Node?>(null) }
     Page {
         PageHeader(S.NAV_NODES.t(lang), S.NODES_SUBTITLE.t(lang))
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
+        ConfigHubChips(lang, onImport = { onOpen(Screen.IMPORT) }, onSubscriptions = { onOpen(Screen.SUBSCRIPTIONS) },
+            onBenchmark = { onOpen(Screen.BENCHMARK) }, onTop10 = { onOpen(Screen.TOP10) })
+        Spacer(Modifier.height(12.dp))
         MaximusCard(corner = 20.dp) {
             OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp),
                 placeholder = { Text(S.ADD_HINT.t(lang), fontSize = 13.sp, color = colors.textMuted) },
@@ -177,16 +180,11 @@ fun NodesScreen(c: AppController, lang: String) {
         if (book.subscriptions.isNotEmpty()) {
             PickerGroupLabel(S.SUBSCRIPTIONS.t(lang), book.subscriptions.size.toString())
             PickerGroupCard {
-                book.subscriptions.forEachIndexed { i, s ->
-                    if (i > 0) PickerDivider()
-                    ConfigMethodRow(s.name, "${book.nodes.count { it.subscriptionId == s.id }} · ${s.lastError ?: S.UP_TO_DATE.t(lang)}", Filled.RssFeed,
-                        colors.primary, onClick = null, trailing = {
-                            RoundIconButton(Filled.Refresh, S.REFRESH.t(lang)) { c.refresh(s.id) }
-                            RoundIconButton(Filled.Delete, S.DELETE.t(lang), colors.statusError) { c.deleteSubscription(s.id) }
-                        })
-                }
+                ConfigMethodRow(AndroidStrings.UI_SUBSCRIPTIONS.t(lang),
+                    String.format(S.SUBS_SUMMARY.t(lang), book.subscriptions.size, book.nodes.count { it.subscriptionId != null }) +
+                        (book.subscriptions.count { it.lastError != null }.takeIf { it > 0 }?.let { " · " + String.format(AndroidStrings.UI_NEED_ATTENTION.t(lang), it) } ?: ""),
+                    Filled.RssFeed, colors.primary, onClick = { onOpen(Screen.SUBSCRIPTIONS) }, trailing = { ForwardChevron() })
             }
-            Row(Modifier.padding(top = 8.dp)) { SecondaryButton(S.REFRESH_ALL.t(lang), Filled.Refresh) { c.refreshAll() } }
         }
         PickerGroupLabel(S.PERSONAL_CONFIGS.t(lang), book.nodes.size.toString())
         PickerGroupCard {

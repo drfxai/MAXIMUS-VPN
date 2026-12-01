@@ -57,6 +57,13 @@ object UpdateCheck {
         return offers.filter { compare(it.version, current) > 0 }.maxWithOrNull { a, b -> compare(a.version, b.version) }
     }
 
+    /** "Later" on the launch pop-up hides that version for a day (the Android AppUpdateChecker.SNOOZE_MS). */
+    const val SNOOZE_MS = 24L * 60 * 60 * 1000
+
+    /** Whether the launch pop-up offers [offerVersion], given what "Later" stored. */
+    fun shouldPopup(offerVersion: String, snoozedVersion: String, snoozedUntil: Long, now: Long): Boolean =
+        !(snoozedVersion.isNotEmpty() && compare(offerVersion, snoozedVersion) == 0 && now < snoozedUntil)
+
     /** The SHA-256 for [fileName] from a SHA256SUMS file ("<64 hex>  <name>" lines), lower-case, or null. */
     fun sumFor(sums: String, fileName: String): String? = sums.lineSequence().map { it.trim().trimEnd('\r') }.mapNotNull { line ->
         val m = Regex("^([0-9a-fA-F]{64})\\s+\\*?(.+)$").matchEntire(line) ?: return@mapNotNull null

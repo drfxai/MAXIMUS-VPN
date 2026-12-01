@@ -168,7 +168,7 @@ fun SettingsScreen(c: AppController, lang: String, initialPage: SettingsPage? = 
             SettingsPage.ENGINES -> EngineUpdatesSettingsPage(lang, back)
             SettingsPage.DIAGNOSTICS -> DiagnosticsSettingsPage(c, lang, back, onOpenLogs)
             SettingsPage.WINDOWS -> WindowsSettingsPage(c, lang, back)
-            SettingsPage.ABOUT -> AboutSettingsPage(lang, back)
+            SettingsPage.ABOUT -> AboutSettingsPage(lang, back) { c.openTour() }
         }
     }
 }
@@ -506,7 +506,7 @@ private fun WindowsSettingsPage(c: AppController, lang: String, onBack: () -> Un
     }
 
 @Composable
-private fun AboutSettingsPage(lang: String, onBack: () -> Unit) =
+private fun AboutSettingsPage(lang: String, onBack: () -> Unit, onOpenTour: () -> Unit) =
     SettingsPageScaffold(AndroidStrings.UI_ABOUT_COMMUNITY.t(lang), null, onBack) {
         SettingsGroup {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -523,6 +523,10 @@ private fun AboutSettingsPage(lang: String, onBack: () -> Unit) =
             SettingsInfoLine(AndroidStrings.UI_ENGINES.t(lang), ltr("sing-box · Radiance · Psiphon · Shir o Khorshid"))
             SettingsInfoLine(AndroidStrings.UI_PROTOCOLS.t(lang), ltr("VLESS · VMess · Trojan · Shadowsocks · Hysteria2 · TUIC · WireGuard"))
             Spacer(Modifier.height(4.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        SettingsGroup {
+            SettingsNavRow(AndroidStrings.UI_ARCHITECTURE_SECURITY_MODEL.t(lang), S.TOUR_ROW_SUB.t(lang), Filled.AutoAwesome, onClick = onOpenTour)
         }
         SettingsSectionLabel(AndroidStrings.UI_COMMUNITY.t(lang))
         SettingsGroup {

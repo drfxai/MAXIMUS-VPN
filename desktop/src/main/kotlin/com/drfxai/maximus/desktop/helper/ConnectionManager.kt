@@ -86,7 +86,7 @@ class ConnectionManager(
         stopAll()
         val gen = generation.incrementAndGet()
         request = req
-        status = HelperStatus(state = TunnelState.CONNECTING, helperVersion = BuildInfo.VERSION, message = "starting")
+        status = HelperStatus(state = TunnelState.CONNECTING, helperVersion = BuildInfo.VERSION, message = "starting", smart = req.smart)
         Thread({ runSession(gen, req) }, "connect-$gen").apply { isDaemon = true }.start()
         return status
     }
@@ -125,6 +125,8 @@ class ConnectionManager(
         if (plan.isEmpty()) {
             finishFailed(gen, Failure(FailureCode.ENGINE_MISSING, files.missing().joinToString()), emptyList(), cf); return
         }
+        // The planned order, for the Smart Connect sheet (stages that have not been reached yet show as waiting).
+        update(gen) { it.copy(smart = req.smart, plan = plan.map { c -> com.drfxai.maximus.core.ipc.PlanStep(c.key, label(c, nodes)) }) }
         val queue = ArrayDeque(plan)
         val tried = HashSet<String>()
         val attempts = ArrayList<Attempt>()

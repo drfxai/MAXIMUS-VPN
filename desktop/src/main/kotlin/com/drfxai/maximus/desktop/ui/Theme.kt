@@ -34,6 +34,8 @@ object Res {
     /** The Android globe's land points (app/src/main/assets/earth_land.bin). */
     val land: List<FloatArray> by lazy { EarthData.landDots(bytes("android/earth_land.bin")) }
     val logo: ImageBitmap? by lazy { image("android/ic_maximus_logo.jpg") }
+    /** The Android helmet emblem (img_maximus_emblem) of the language picker, the launch pop-ups and the update sheet. */
+    val androidEmblem: ImageBitmap? by lazy { image("android/img_maximus_emblem.webp") }
     val appIcon: ImageBitmap? by lazy { image("brand/app-icon.png") }
     val emblem: ImageBitmap? by lazy { image("brand/emblem.png") }
     val trayIcon: ImageBitmap? by lazy { image("brand/tray-icon.png") }

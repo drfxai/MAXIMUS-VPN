@@ -33,6 +33,8 @@ dependencies {
   implementation("org.jetbrains.compose.material3:material3:1.9.0")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
   implementation("net.java.dev.jna:jna-platform:5.19.1")
+  // QR codes in image files (Personal configs > Import > QR image); the same library and version as the Android app.
+  implementation("com.google.zxing:core:3.5.3")
   testImplementation("junit:junit:4.13.2")
   testImplementation(kotlin("test-junit"))
 }
@@ -67,7 +69,7 @@ val syncSharedUi by tasks.registering(Sync::class) {
 // The globe's land bits and the header artwork, from the Android assets and drawables.
 val syncSharedUiResources by tasks.registering(Sync::class) {
   from(androidMain.resolve("assets")) { include("earth_land.bin"); into("android") }
-  from(androidMain.resolve("res/drawable")) { include("ic_maximus_logo.jpg"); into("android") }
+  from(androidMain.resolve("res/drawable")) { include("ic_maximus_logo.jpg", "img_maximus_emblem.webp"); into("android") }
   into(layout.buildDirectory.dir("generated/shared-android-ui/resources"))
 }
 // The Android app's own English and Persian strings for the texts both apps show (Home states, buttons, picker).
@@ -99,6 +101,18 @@ val sharedAndroidStrings = listOf(
   "ui_reset_all_settings", "ui_restore_routing_and_engine_settings", "ui_version", "ui_developer", "ui_engines", "ui_protocols",
   "ui_community", "ui_news_updates_and_community", "ui_tutorials_and_guides", "ui_source_code_issues_and_contributions",
   "ui_kill_switch", "ui_advanced", "a11y_theme_dark_active", "a11y_theme_light_active", "a11y_light_theme", "a11y_dark_theme",
+  // Stage 2: language picker, landing tour, launch pop-ups, verified update sheet, Smart Connect sheet, config tools
+  "lang_picker_card_caption", "lang_picker_continue", "lang_picker_title", "nav_top10", "ui_architecture_security_model",
+  "ui_built_for_the_adversarial_internet", "ui_core_technology_pillars", "ui_eliminates_tls_certificate_fingerprints",
+  "ui_comparison_traditional_vs_maximus", "ui_premium_speed", "ui_elite_security", "ui_don_t_show_again", "ui_new_update_available",
+  "ui_later", "ui_cancel_download", "ui_github_release", "ui_ready_to_install", "ui_secure_update", "ui_download_size_from_the_official",
+  "ui_checking_sha_256", "ui_smart_connect", "ui_tested", "ui_verified", "ui_failed", "ui_stop", "ui_connect_2", "ui_benchmark_engine",
+  "ui_benchmark_lab", "ui_benchmark_precision_mode", "ui_test_untested_only", "ui_est_data", "ui_retry_failed", "ui_testing_2",
+  "ui_resume", "ui_pause", "ui_live_verification_results", "ui_universal_import", "ui_universal_import_hub",
+  "ui_paste_raw_configuration_text", "ui_paste", "ui_analyze_import", "ui_supported_protocol_formats", "ui_import_analysis_summary",
+  "ui_subscriptions", "ui_update_all", "ui_add_subscription", "ui_add_subscription_2", "ui_delete", "ui_delete_2", "ui_need_attention",
+  "ui_updated_ago", "ui_not_updated_yet", "ui_no_subscriptions_yet", "ui_provider_name_optional", "ui_e_g_my_premium_proxy",
+  "ui_subscription_https_url", "ui_add_sync",
 )
 val generateAndroidStrings by tasks.registering {
   val out = layout.buildDirectory.dir("generated/android-strings")

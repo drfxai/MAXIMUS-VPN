@@ -347,12 +347,137 @@ class AppController {
             .onSuccess { update.value = it; if (!silent) updateState.value = if (it == null) "none" else null }
             .onFailure { if (!silent) updateState.value = "error: ${it.message}" }
     }
-    fun installUpdate() = scope.launch {
-        val offer = update.value ?: return@launch
-        runCatching { UpdateService.download(offer) { done, total -> updateState.value = "${done * 100 / total.coerceAtLeast(1)}%" } }
-            .onSuccess { updateState.value = "verified"; UpdateService.launch(it) }
-            .onFailure { updateState.value = "error: ${it.message}" }
+    /** Opens the verified update sheet (the Android VerifiedUpdateDialog) for the offered update. */
+    fun installUpdate() { if (update.value != null) updateSheet.value = true }
+
+    // --- Verified update sheet: only what the download really reports (the shared UpdateProgressModel reads it) ---
+    val updateSheet = MutableStateFlow(false)
+    val updDownloading = MutableStateFlow(false)
+    val updPercent = MutableStateFlow(0)
+    val updStatus = MutableStateFlow<String?>(null)
+    val updVerified = MutableStateFlow<File?>(null)
+    val updError = MutableStateFlow<String?>(null)
+    @Volatile private var updCancel = false
+    private var updJob: kotlinx.coroutines.Job? = null
+
+    /** The sheet's main button: download and verify, or start the verified installer. */
+    fun updatePrimary() {
+        val offer = update.value ?: return
+        val verified = updVerified.value?.takeIf { it.isFile }
+        if (verified != null) {
+            runCatching { UpdateService.launch(verified) }.onFailure { updError.value = it.message ?: "the installer did not start" }
+            return
+        }
+        if (updDownloading.value) return
+        updCancel = false; updDownloading.value = true; updPercent.value = 0; updStatus.value = null; updError.value = null
+        updJob = scope.launch {
+            runCatching {
+                UpdateService.download(offer, onStatus = { updStatus.value = it }) { done, total ->
+                    if (updCancel) throw java.io.InterruptedIOException("cancelled")
+                    updPercent.value = (done * 100 / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                    updStatus.value = "Received ${done / 1024} / ${total / 1024} KiB"
+                }
+            }.onSuccess { updVerified.value = it; updateState.value = "verified" }
+                .onFailure { if (!updCancel) { updError.value = it.message ?: "download failed"; updateState.value = "error: ${it.message}" } }
+            updDownloading.value = false
+        }
     }
+
+    /** Later / Cancel download: stops a running download and closes the sheet. */
+    fun closeUpdateSheet() {
+        if (updDownloading.value) { updCancel = true; updJob?.cancel(); updDownloading.value = false; updStatus.value = null }
+        updateSheet.value = false
+    }
+
+    /** What this app session already showed (the Android LaunchPopupSession): each launch pop-up at most once. */
+    data class LaunchSession(val tourOpen: Boolean = false, val communityHandled: Boolean = false, val updateHandled: Boolean = false)
+    val launchSession = MutableStateFlow(LaunchSession())
+
+    /** Settings > About > Architecture & security model opens the landing tour again. */
+    fun openTour() { launchSession.value = launchSession.value.copy(tourOpen = true) }
+    fun closeTour() {
+        launchSession.value = launchSession.value.copy(tourOpen = false)
+        if (!settings.value.tourSeen) updateSettings { it.copy(tourSeen = true) }
+    }
+
+    /** First launch: the chosen language, then the landing tour. */
+    fun chooseLanguage(tag: String) = updateSettings { it.copy(language = tag, languageChosen = true) }
+
+    /** The launch update pop-up's "Later": that version stays hidden for a day. */
+    fun snoozeUpdate() {
+        val v = update.value?.version ?: return
+        updateSettings { it.copy(updateSnoozedVersion = v, updateSnoozedUntil = System.currentTimeMillis() + com.drfxai.maximus.core.update.UpdateCheck.SNOOZE_MS) }
+    }
+
+    // --- Benchmark and Top 10 (real-path runs through each personal config's own tunnel) ---
+    private val benchFile = File(AppPaths.userDir, "benchmark.json")
+    val benchResults = MutableStateFlow<Map<String, com.drfxai.maximus.core.bench.Benchmark.Result>>(
+        runCatching { com.drfxai.maximus.core.bench.Benchmark.decode(benchFile.readText()) }.getOrDefault(emptyList()).associateBy { it.nodeId })
+    val benchRunning = MutableStateFlow(false)
+    val benchPaused = MutableStateFlow(false)
+    val benchProgress = MutableStateFlow(0 to 0)
+    val benchCurrent = MutableStateFlow<List<String>>(emptyList())
+    /** This run's results, newest first (the Android live verification feed). */
+    val benchFeed = MutableStateFlow<List<com.drfxai.maximus.core.bench.Benchmark.Result>>(emptyList())
+    private val benchStop = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Runs the benchmark over the personal configs: all, only untested ([onlyUntested]) or only failed ([failedOnly]). */
+    fun startBenchmark(mode: com.drfxai.maximus.core.bench.Benchmark.Mode, onlyUntested: Boolean, failedOnly: Boolean = false) = scope.launch {
+        if (benchRunning.value) return@launch
+        val known = benchResults.value
+        val todo = book.value.nodes.filter { n ->
+            when {
+                failedOnly -> known[n.id]?.ok == false
+                onlyUntested -> n.id !in known
+                else -> true
+            }
+        }
+        if (todo.isEmpty()) { message.value = com.drfxai.maximus.desktop.ui.S.BENCH_NOTHING.t(lang.value); return@launch }
+        benchStop.set(false); benchPaused.value = false; benchRunning.value = true
+        benchProgress.value = 0 to todo.size; benchFeed.value = emptyList(); benchCurrent.value = emptyList()
+        val tt = TunnelTester()
+        try {
+            parallel(todo, mode.threads, benchStop, { n: Node, b: TunnelTester.Bench ->
+                val r = com.drfxai.maximus.core.bench.Benchmark.Result(n.id, mode, System.currentTimeMillis(), b.samples, b.error?.take(160))
+                synchronized(benchResults) {
+                    benchResults.value = benchResults.value + (n.id to r)
+                    benchFeed.value = (listOf(r) + benchFeed.value).take(50)
+                    benchProgress.value = (benchProgress.value.first + 1) to benchProgress.value.second
+                }
+            }) { n ->
+                // Pause holds a config before it starts; one already running finishes.
+                while (benchPaused.value && !benchStop.get()) Thread.sleep(200)
+                synchronized(benchCurrent) { benchCurrent.value = benchCurrent.value + n.name }
+                try { tt.benchmark(n.outbound, n.endpoint, mode.rounds, mode.speedBytes, timeoutSeconds = 15) }
+                finally { synchronized(benchCurrent) { benchCurrent.value = benchCurrent.value - n.name } }
+            }
+            runCatching { benchFile.writeText(com.drfxai.maximus.core.bench.Benchmark.encode(benchResults.value.values)) }
+        } finally { benchRunning.value = false; benchPaused.value = false; benchCurrent.value = emptyList() }
+    }
+    fun pauseBenchmark() { benchPaused.value = true }
+    fun resumeBenchmark() { benchPaused.value = false }
+    fun cancelBenchmark() { benchStop.set(true); benchPaused.value = false }
+
+    /** Top 10 "Connect": that personal config as the manual pick, then connect. */
+    fun connectNode(id: String) { updateSettings { it.copy(selection = "node:$id") }; connect() }
+
+    // --- Import from a QR code image (a screenshot or photo of a share-link QR code) ---
+    /** Decodes every QR code in the image and imports what they hold; false when the image has none. */
+    fun importQrImage(file: File): Boolean {
+        val texts = runCatching { QrImage.decode(file) }.getOrElse { message.value = it.message; return false }
+        if (texts.isEmpty()) { message.value = com.drfxai.maximus.desktop.ui.S.QR_NONE.t(lang.value); return false }
+        import(texts.joinToString("\n"))
+        return true
+    }
+
+    /** Subscriptions: add one by URL with an optional name, then fetch it. */
+    fun addSubscription(name: String, url: String) = scope.launch {
+        val u = url.trim()
+        SubscriptionUrl.validate(u)?.let { message.value = it; return@launch }
+        val sub = Subscription(UUID.randomUUID().toString(), name.trim().ifEmpty { runCatching { java.net.URI(u).host }.getOrNull() ?: "subscription" }.take(80), u)
+        refreshSubscription(sub)
+    }
+    val syncing = MutableStateFlow<String?>(null)
     private fun installedByMsi(): Boolean = AppPaths.launcher?.let { File(File(it).parentFile, "unins000.exe").isFile.not() } ?: true
 
     // --- Quick-start wizard ---
@@ -397,6 +522,11 @@ class AppController {
     fun importFile(file: File) { if (file.length() <= SubscriptionDecoder.MAX_BYTES) import(file.readText()) else message.value = "file is larger than 4 MiB" }
 
     private fun refreshSubscription(sub: Subscription) {
+        syncing.value = sub.id
+        try { refreshSubscriptionNow(sub) } finally { syncing.value = null }
+    }
+
+    private fun refreshSubscriptionNow(sub: Subscription) {
         val body = runCatching { SubscriptionFetcher.fetch(sub.url) }
         body.onSuccess { b ->
             val r = store.applySubscription(sub, b, System.currentTimeMillis())

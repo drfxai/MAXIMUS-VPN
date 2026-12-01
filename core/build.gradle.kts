@@ -16,6 +16,8 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/ManualEnginePick.kt",
   "com/example/vpn/connections/CloudflareRanges.kt",
   "com/example/vpn/connections/PsiphonFallbackLadder.kt",
+  // The update sheet's phase/step/progress model (only real updater status; no invented speed or step).
+  "com/example/update/UpdateProgressModel.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",

@@ -889,12 +889,13 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   permits distribution alongside software that uses Wintun only through its API (`wintun.h`), as sing-box does. The
   full license text ships next to the DLL as `wintun-LICENSE.txt`.
 - The desktop UI uses Compose Multiplatform (JetBrains, Apache License 2.0), kotlinx.serialization and
-  kotlinx.coroutines (Apache License 2.0) and JNA (Apache License 2.0 / LGPL-2.1).
+  kotlinx.coroutines (Apache License 2.0) and JNA (Apache License 2.0 / LGPL-2.1). QR code images are read with
+  ZXing core 3.5.3 (https://github.com/zxing/zxing, Apache License 2.0), the same library as the Android app.
 - **UI font "Maximus UI"** (`desktop/src/main/resources/fonts/`): the Android app's Inter (above) merged with
   **Noto Sans Arabic v2.013** (Copyright 2022 The Noto Project Authors, https://github.com/notofonts/arabic), both SIL
   Open Font License 1.1 without Reserved Font Names, by `scripts/windows/build-ui-fonts.py`; the license ships as
   `fonts/OFL.txt`.
-- **Material icons** (`desktop/.../ui/icons/MaterialIcons.kt`): the path data of the ~40 Material icons the Android app
+- **Material icons** (`desktop/.../ui/icons/MaterialIcons.kt`): the path data of the ~85 Material icons the Android app
   uses, from `org.jetbrains.compose.material:material-icons-{core,extended}-desktop` 1.7.3 sources (Apache License 2.0,
   The Android Open Source Project).
 - **Installers**: the MSI is built by jpackage with WiX Toolset 3 (`desktop/packaging/wix/main.wxs` is jpackage's

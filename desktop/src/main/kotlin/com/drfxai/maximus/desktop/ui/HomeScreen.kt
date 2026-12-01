@@ -89,7 +89,7 @@ fun smartButtonState(status: HelperStatus?, selection: String): SmartButtonState
  * Smart connect button and the method card. Two columns once the window is wide enough, one column otherwise.
  */
 @Composable
-fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
+fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}, onChangeMethod: () -> Unit) {
     val status by c.status.collectAsState()
     val settings by c.settings.collectAsState()
     val book by c.book.collectAsState()
@@ -138,6 +138,9 @@ fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
                 val s = smartButtonState(status, settings.selection)
                 if (s.tapStops) c.disconnect() else c.connectSmart()
             }
+            // The Android SmartConnectEntry: where the search stands, opening the stage-by-stage sheet.
+            val smartMode = com.drfxai.maximus.core.smart.SmartSearch.mode(status)
+            status?.let { st -> smartMode?.let { m -> SmartConnectEntry(st, m, book.nodes, lang, onOpenSmartSheet) } }
             Spacer(Modifier.height(12.dp))
             MethodCard(settings.selection, selectionLabel(settings.selection, book.nodes, lang), status?.exit?.latencyMs, lang, onChangeMethod)
             if (status?.state == TunnelState.CONNECTED) {
@@ -146,7 +149,8 @@ fun HomeScreen(c: AppController, lang: String, onChangeMethod: () -> Unit) {
             }
             RouteCard(status, lang, onVerify = { c.verify() })
             FailureCard(status, lang)
-            AttemptsCard(status, lang)
+            // A Smart Connect session shows its tries in the sheet; a manual pick keeps the attempts list.
+            if (smartMode == null) AttemptsCard(status, lang)
             if (status == null) Row(Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Filled.Lock, null, tint = colors.textMuted, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))

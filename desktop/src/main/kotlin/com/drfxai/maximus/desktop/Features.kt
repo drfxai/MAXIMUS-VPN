@@ -42,7 +42,26 @@ class TunnelTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX)
 
     data class Outcome(val exit: ExitInfo?, val quality: QualitySample?, val error: String?)
 
-    fun test(outboundJson: String, endpoint: Boolean, quality: Boolean, timeoutSeconds: Long = 15): Outcome {
+    fun test(outboundJson: String, endpoint: Boolean, quality: Boolean, timeoutSeconds: Long = 15): Outcome =
+        run(outboundJson, endpoint, timeoutSeconds) { port, user, pass, exit ->
+            val q = if (quality) RealPathProber().quality(Via.Socks(port, user, pass), timeoutMs = (timeoutSeconds * 1000).toInt(), speedBytes = 500_000) else null
+            Outcome(exit, q, if (q != null && !q.ok) "real-path check failed at ${q.failedProbe}" else null)
+        }
+
+    /** Benchmark: one tunnel, then [rounds] real-path quality runs through it ([speedBytes] each; 0 for none). */
+    data class Bench(val exit: ExitInfo?, val samples: List<QualitySample>, val error: String?)
+
+    fun benchmark(outboundJson: String, endpoint: Boolean, rounds: Int, speedBytes: Int, timeoutSeconds: Long = 15): Bench {
+        var samples: List<QualitySample> = emptyList()
+        val o = run(outboundJson, endpoint, timeoutSeconds) { port, user, pass, exit ->
+            samples = (1..rounds.coerceIn(1, 5)).map { RealPathProber().quality(Via.Socks(port, user, pass), timeoutMs = (timeoutSeconds * 1000).toInt(), speedBytes = speedBytes) }
+            Outcome(exit, null, samples.firstOrNull { !it.ok }?.let { "real-path check failed at ${it.failedProbe}" })
+        }
+        // A tunnel that never carried the trace counts as one failed run.
+        return Bench(o.exit, samples.ifEmpty { listOf(QualitySample(false, failedProbe = o.error)) }, o.error)
+    }
+
+    private fun run(outboundJson: String, endpoint: Boolean, timeoutSeconds: Long, probe: (Int, String, String, ExitInfo) -> Outcome): Outcome {
         if (!singbox.isFile) return Outcome(null, null, "sing-box.exe is missing")
         val outbound = runCatching { json.parseToJsonElement(outboundJson) as JsonObject }.getOrElse { return Outcome(null, null, "invalid outbound JSON") }
         val port = Ports.free(); val user = UUID.randomUUID().toString().take(8); val pass = UUID.randomUUID().toString()
@@ -56,8 +75,7 @@ class TunnelTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX)
             if (!s.awaitReady(timeoutSeconds) { false }) return Outcome(null, null, s.lastLines().lastOrNull() ?: "sing-box did not start")
             val exit = TrafficVerifier().viaSocks(port, user, pass, timeoutMs = (timeoutSeconds * 1000).toInt())
                 .getOrElse { return Outcome(null, null, (it.message ?: "no traffic").take(160)) }
-            val q = if (quality) RealPathProber().quality(Via.Socks(port, user, pass), timeoutMs = (timeoutSeconds * 1000).toInt(), speedBytes = 500_000) else null
-            Outcome(exit, q, if (q != null && !q.ok) "real-path check failed at ${q.failedProbe}" else null)
+            probe(port, user, pass, exit)
         } finally {
             s.stop(); dir.deleteRecursively()
         }
@@ -128,7 +146,7 @@ object UpdateService {
     fun check(preferSetup: Boolean): UpdateCheck.Offer? = UpdateCheck.pick(get(UpdateCheck.API), BuildInfo.VERSION, preferSetup)
 
     /** Downloads and verifies; returns the verified file or throws with the reason. */
-    fun download(offer: UpdateCheck.Offer, progress: (Long, Long) -> Unit = { _, _ -> }): File {
+    fun download(offer: UpdateCheck.Offer, onStatus: (String) -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): File {
         val sums = get(offer.sums.url, max = 64 * 1024)
         val dir = File(AppPaths.userDir, "updates").apply { mkdirs() }
         val out = File(dir, offer.installer.name)
@@ -139,6 +157,8 @@ object UpdateService {
             val buf = ByteArray(1 shl 16); var total = 0L
             while (true) { val n = inp.read(buf); if (n < 0) break; o.write(buf, 0, n); total += n; progress(total, offer.installer.size); if (total > offer.installer.size) break }
         } }
+        // The status line the shared UpdateProgressModel reads (the Android updater's own wording).
+        onStatus("Checking SHA-256")
         when (val v = UpdateCheck.verify(out, offer.installer, sums)) {
             UpdateCheck.Verdict.Ok -> return out
             else -> { out.delete(); throw IOException("update rejected: $v") }
