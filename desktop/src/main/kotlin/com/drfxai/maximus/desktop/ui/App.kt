@@ -55,23 +55,34 @@ import com.drfxai.maximus.desktop.ui.icons.Rounded
 import com.example.ui.theme.AppTheme
 
 /** The sections (no Servers, Panels or AI agent), with the Android app's own icons (filled when selected, outlined otherwise). */
-enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: ImageVector) {
+enum class Screen(val label: S, val icon: ImageVector, val unselectedIcon: ImageVector, val parent: Screen? = null) {
     HOME(S.NAV_HOME, Filled.Shield, Outlined.Shield),
     ENGINES(S.NAV_ENGINES, Filled.Hub, Outlined.Hub),
     NODES(S.NAV_NODES, Filled.Dns, Outlined.Dns),
+    TOP10(S.NAV_TOP10, Filled.EmojiEvents, Outlined.EmojiEvents),
     FINDER(S.NAV_FINDER, Filled.Public, Filled.Public),
     ROUTING(S.NAV_ROUTING, Filled.Tune, Filled.Tune),
     LOGS(S.NAV_LOGS, Filled.Analytics, Outlined.Analytics),
     SETTINGS(S.NAV_SETTINGS, Filled.Settings, Outlined.Settings),
+    // Personal configs' tools (the Android Nodes hub): opened from there, with a back arrow; the sidebar keeps Personal configs lit.
+    IMPORT(S.NAV_NODES, Filled.FileDownload, Filled.FileDownload, NODES),
+    SUBSCRIPTIONS(S.NAV_NODES, Filled.RssFeed, Filled.RssFeed, NODES),
+    BENCHMARK(S.NAV_NODES, Filled.Speed, Filled.Speed, NODES);
+
+    val inSidebar: Boolean get() = parent == null
 }
 
 @Composable
-fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: SettingsPage? = null) {
+fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: SettingsPage? = null, smartSheetOpen: Boolean = false) {
     val lang by c.lang.collectAsState()
     val settings by c.settings.collectAsState()
     var screen by remember { mutableStateOf(initial) }
+    var smartSheet by remember { mutableStateOf(smartSheetOpen) }
     MaximusTheme(lang, dark = settings.darkTheme) {
         Surface(Modifier.fillMaxSize(), color = AppTheme.colors.background) {
+            // First launch: the Android language picker, before anything else, until a language is chosen.
+            AnimatedContent(settings.languageChosen, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "firstLaunch") { chosen ->
+            if (!chosen) LanguagePickerScreen(settings.language) { c.chooseLanguage(it) } else Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize()) {
                 Sidebar(c, lang, screen) { screen = it }
                 Box(Modifier.fillMaxHeight().width(1.dp).background(AppTheme.colors.borderSubtle))
@@ -82,9 +93,13 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: Se
                     AnimatedContent(screen, transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(700)) }, label = "screen") { s ->
                         Box(Modifier.fillMaxSize()) {
                             when (s) {
-                                Screen.HOME -> HomeScreen(c, lang) { screen = Screen.ENGINES }
+                                Screen.HOME -> HomeScreen(c, lang, onOpenSmartSheet = { smartSheet = true }) { screen = Screen.ENGINES }
                                 Screen.ENGINES -> ConnectionScreen(c, lang)
-                                Screen.NODES -> NodesScreen(c, lang)
+                                Screen.NODES -> NodesScreen(c, lang) { screen = it }
+                                Screen.TOP10 -> Top10Screen(c, lang) { screen = Screen.BENCHMARK }
+                                Screen.IMPORT -> ImportScreen(c, lang) { screen = Screen.NODES }
+                                Screen.SUBSCRIPTIONS -> SubscriptionsScreen(c, lang, { screen = Screen.NODES })
+                                Screen.BENCHMARK -> BenchmarkScreen(c, lang) { screen = Screen.NODES }
                                 Screen.FINDER -> FinderScreen(c, lang)
                                 Screen.ROUTING -> RoutingScreen(c, lang)
                                 Screen.LOGS -> LogsScreen(c, lang)
@@ -94,7 +109,24 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: Se
                     }
                 }
             }
+            // Over the whole window: the Smart Connect sheet, then the launch sequence (tour, pop-ups, update sheet).
+            SmartConnectOverlay(c, lang, smartSheet) { smartSheet = false }
+            LaunchOverlays(c, lang) { screen = Screen.ENGINES }
+            }
+            }
         }
+    }
+}
+
+/** The Smart Connect sheet over the window while the session it describes lasts. */
+@Composable
+private fun SmartConnectOverlay(c: AppController, lang: String, open: Boolean, onClose: () -> Unit) {
+    val status by c.status.collectAsState()
+    val book by c.book.collectAsState()
+    val s = status
+    val mode = com.drfxai.maximus.core.smart.SmartSearch.mode(s)
+    ModalOverlay(open && s != null && mode != null, onDismiss = onClose, kind = OverlayKind.SHEET) {
+        if (s != null && mode != null) SmartConnectSheetContent(s, mode, book.nodes, lang, onStop = { c.disconnect(); onClose() }, onClose = onClose)
     }
 }
 
@@ -117,7 +149,7 @@ private fun Sidebar(c: AppController, lang: String, current: Screen, onSelect: (
         Spacer(Modifier.height(18.dp))
         ConnectionPill(state, lang)
         Spacer(Modifier.height(14.dp))
-        Screen.entries.forEach { s -> NavItem(s, s == current, lang) { onSelect(s) } }
+        Screen.entries.filter { it.inSidebar }.forEach { s -> NavItem(s, s == current || current.parent == s, lang) { onSelect(s) } }
         Spacer(Modifier.weight(1f))
         Text("${S.VERSION.t(lang)} ${ltr(BuildInfo.DISPLAY_VERSION)}", color = colors.textMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))
         Text(S.BUILD_BADGE.t(lang), color = colors.primary.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp))

@@ -82,6 +82,10 @@ enum class TunnelState { IDLE, CONNECTING, CONNECTED, KILL_SWITCH, FAILED, DISCO
 @Serializable
 data class Attempt(val candidate: String, val label: String, val ok: Boolean, val seconds: Long, val failure: Failure? = null)
 
+/** One planned Smart Connect attempt (candidate key and its label), in the order the helper will try them. */
+@Serializable
+data class PlanStep(val candidate: String, val label: String)
+
 @Serializable
 data class HelperStatus(
     val state: TunnelState = TunnelState.IDLE,
@@ -101,6 +105,9 @@ data class HelperStatus(
     val mode: ConnectionMode = ConnectionMode.TUN,
     /** System Proxy mode: the loopback port Windows' proxy settings point at. */
     val localProxyPort: Int? = null,
+    /** This session is Smart Connect (it may move between candidates), and the order it planned (Smart Connect sheet). */
+    val smart: Boolean = false,
+    val plan: List<PlanStep> = emptyList(),
 )
 
 @Serializable

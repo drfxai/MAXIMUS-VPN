@@ -88,8 +88,13 @@ fun PublicIpCard(ip: PublicIp?, status: HelperStatus?, lang: String, onRefresh: 
             Column(Modifier.weight(1f)) {
                 Text(S.PUBLIC_IP.t(lang), color = c.textSecondary, fontSize = 12.sp)
                 Text(ltr(ip?.ip ?: status.exit?.ip ?: "…"), color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                val line = listOfNotNull(ip?.city, ip?.country ?: status.exit?.country, ip?.asn?.let { a -> ltr(a + (ip.org?.let { " · $it" } ?: "")) }).joinToString(" · ")
-                if (line.isNotEmpty()) Text(line, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Place and network on their own lines, so a long network name is never cut to a few letters.
+                val place = listOfNotNull(ip?.city, ip?.country ?: status.exit?.country).joinToString(" · ")
+                if (place.isNotEmpty()) Text(place, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (ip?.org != null || ip?.asn != null) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ip.asn?.let { StatusChip(ltr(it), c.textSecondary) ; Spacer(Modifier.width(6.dp)) }
+                    ip.org?.let { Text(ltr(it), color = c.textLight, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
+                }
             }
             RoundIconButton(Filled.Refresh, S.REFRESH.t(lang)) { onRefresh() }
         }
@@ -262,7 +267,8 @@ fun WizardDialog(c: AppController, lang: String) {
     val advice by c.wizard.collectAsState()
     val running by c.wizardRunning.collectAsState()
     val colors = AppTheme.colors
-    LaunchedEffect(Unit) { if (!settings.wizardDone && advice == null && !running) c.runWizard() }
+    // After the first-launch language choice and landing tour (one thing over the window at a time).
+    LaunchedEffect(settings.tourSeen) { if (settings.tourSeen && !settings.wizardDone && advice == null && !running) c.runWizard() }
     if (advice == null && !running) return
     if (settings.wizardDone && advice == null) return
     AlertDialog(onDismissRequest = { c.skipWizard() }, containerColor = colors.surfaceCard,

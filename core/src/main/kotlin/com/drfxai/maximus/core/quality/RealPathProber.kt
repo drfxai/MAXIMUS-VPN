@@ -122,6 +122,8 @@ class RealPathProber(
         val p0 = clock()
         val pageOk = runCatching { MiniHttps.get(socket(via, RealPath.PAGE.host, timeoutMs), RealPath.PAGE.host, RealPath.PAGE.path, timeoutMs) }.isSuccess
         val load = if (pageOk) (clock() - p0) + latency else null
+        // No throughput sample was asked for (the Benchmark's Quick mode).
+        if (speedBytes <= 0) return QualitySample(ok = true, pageLoadMs = load, bytesPerSecond = null, latencyMs = latency / RealPath.PREFLIGHT.size)
         val s0 = clock()
         val bytes = runCatching { MiniHttps.download(socket(via, RealPath.SPEED_HOST, timeoutMs), RealPath.SPEED_HOST, RealPath.speedPath(speedBytes), timeoutMs, speedBytes.toLong()) }.getOrNull()
         val dt = (clock() - s0).coerceAtLeast(1)

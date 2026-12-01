@@ -17,7 +17,12 @@ want=[('filled','Shield'),('outlined','Shield'),('filled','Hub'),('outlined','Hu
 ('filled','DarkMode'),('filled','WbSunny'),('filled','LightMode'),('filled','Palette'),('filled','SystemUpdate'),('filled','Memory'),
 ('filled','Terminal'),('filled','VpnLock'),('filled','Security'),('filled','Route'),('filled','WifiTethering'),('filled','Translate'),
 ('filled','ExpandMore'),('filled','Code'),('filled','PlayCircle'),('filled','Groups'),('filled','Download'),('filled','Favorite'),
-('automirrored/filled','ArrowBack'),('automirrored/filled','KeyboardArrowRight'),('automirrored/filled','OpenInNew')]
+('automirrored/filled','ArrowBack'),('automirrored/filled','KeyboardArrowRight'),('automirrored/filled','OpenInNew'),
+# Android parity stage 2 (tour, language picker, pop-ups, update sheet, Smart Connect, Top 10, Benchmark, import, subscriptions)
+('filled','EmojiEvents'),('outlined','EmojiEvents'),('filled','FileDownload'),('filled','ContentPaste'),('filled','QrCodeScanner'),
+('filled','Image'),('filled','Sync'),('filled','Pause'),('filled','Replay'),('filled','DeleteOutline'),('filled','ErrorOutline'),
+('filled','Verified'),('filled','VerifiedUser'),('filled','CloudDownload'),('filled','InstallDesktop'),('filled','AutoAwesome'),
+('filled','Close'),('automirrored/filled','ArrowForward')]
 out=['''/*
  * Copyright 2024 The Android Open Source Project
  *

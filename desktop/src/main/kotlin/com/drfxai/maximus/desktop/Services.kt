@@ -141,14 +141,31 @@ data class DesktopSettings(
     val checkUpdates: Boolean = true,
     /** Dark (default) or light theme, the Android app's two palettes (Settings > Appearance, or the sun/moon switch on Home). */
     val darkTheme: Boolean = true,
+    /** First launch: the Android language picker runs until a language is chosen; then the landing tour once. */
+    val languageChosen: Boolean = false,
+    val tourSeen: Boolean = false,
+    /** Launch pop-ups: "Don't show again" on the community pop-up; "Later" on the update pop-up hides that version a day. */
+    val communityHidden: Boolean = false,
+    val updateSnoozedVersion: String = "",
+    val updateSnoozedUntil: Long = 0L,
 ) {
     /** Settings > Diagnostics > Reset all settings: defaults again, keeping the language, theme and first-run state. */
-    fun reset(): DesktopSettings = DesktopSettings(language = language, darkTheme = darkTheme, wizardDone = wizardDone, selection = selection)
+    fun reset(): DesktopSettings = DesktopSettings(language = language, darkTheme = darkTheme, wizardDone = wizardDone, selection = selection,
+        languageChosen = languageChosen, tourSeen = tourSeen, communityHidden = communityHidden)
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
         private val file get() = File(AppPaths.userDir, "settings.json")
-        fun load(): DesktopSettings = runCatching { json.decodeFromString(serializer(), file.readText()) }.getOrDefault(DesktopSettings())
+        fun load(): DesktopSettings = runCatching { parse(file.readText()) }.getOrDefault(DesktopSettings())
+
+        /**
+         * A settings file written before the language picker existed belongs to someone who already uses the app: they
+         * keep their language and skip the first-launch picker and tour.
+         */
+        fun parse(text: String): DesktopSettings {
+            val s = json.decodeFromString(serializer(), text)
+            return if (!text.contains("\"languageChosen\"")) s.copy(languageChosen = true, tourSeen = true) else s
+        }
         fun save(s: DesktopSettings) { file.writeText(json.encodeToString(serializer(), s)) }
     }
 }
