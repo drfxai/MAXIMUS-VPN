@@ -395,5 +395,18 @@ fn maximus_scan_report(result: &str) {
         load(&MAXIMUS_FAIL_TIMEOUT), load(&MAXIMUS_FAIL_OTHER));
 }
 """)
+# The bundled tunnel-core (scripts/engines/psiphon.sh, rev 9544cec) has no FRONTED-MEEK-CDN-* protocols, so a
+# LimitTunnelProtocols naming one is rejected at config load ("invalid tunnel protocol: FRONTED-MEEK-CDN-OSSH") and
+# Aether -> Psiphon exited before it was ready (Android 15 emulator, build 187, 2026-12-02). Keep them out of the
+# default and chained lists; the explicit CDN mode (AETHER_PSIPHON_MODE=cdn, not used by the app) is left as it is.
+text = (src / 'psiphon.rs').read_text()
+start = text.index('const NON_INPROXY_PROTOCOLS: &[&str] = &[')
+end = text.index('pub enum Shape {', start)
+block = text[start:end]
+cdn = [line for line in block.splitlines(keepends=True) if line.strip().startswith('"FRONTED-MEEK-CDN-')]
+if len(cdn) != 5:
+    raise SystemExit('Pinned Aether source mismatch: psiphon.rs CDN protocol lists')
+block = ''.join(line for line in block.splitlines(keepends=True) if not line.strip().startswith('"FRONTED-MEEK-CDN-'))
+(src / 'psiphon.rs').write_text(text[:start] + block + text[end:])
 (root / 'MAXIMUS_POLICY').write_text('WARP API: CA + hostname on every lane (direct, OOB, relay); MASQUE: mandatory upstream SPKI pins\n')
 print('Aether authenticated registration and gateway pin policy applied')
