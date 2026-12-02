@@ -14,12 +14,12 @@
 
 **جعبه‌ابزار شبکه برای اندروید؛ اتصال، بررسی و بازیابی مسیر، همه در یک جا.**
 
-[![Release](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
-[![Android 7+](https://img.shields.io/badge/Android-7.0%2B-38bdb0?style=flat-square)](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
+[![Release](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
+[![Android 7+](https://img.shields.io/badge/Android-7.0%2B-38bdb0?style=flat-square)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
 [![CI](https://github.com/drfxai/MAXIMUS-VPN/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/drfxai/MAXIMUS-VPN/actions/workflows/checks.yml)
 [![License: AGPL-3.0](https://img.shields.io/github/license/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](LICENSE)
 
-### [دانلود نسخهٔ V1.0.4 برای اندروید ↗](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
+### [![دانلود برای اندروید](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?display_name=tag&label=Download%20for%20Android&style=for-the-badge&logo=android&logoColor=white&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
 
 Smart Connect · Network LAB · یافتن IP تمیز · ابزارهای سرور اختصاصی
 
@@ -68,15 +68,15 @@ MAXIMUS در اولین اجرا، پیش از هر مرحلهٔ دیگری از
 
 ## شروع کار
 
-1. فایل APK نسخهٔ V1.0.4 را از [صفحهٔ رسمی انتشار](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4) دانلود کنید.
+1. فایل APK جدیدترین نسخه را از [صفحهٔ رسمی انتشار](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) دانلود کنید.
 2. در بخش **Nodes** یک پروفایل یا اشتراک وارد کنید، یا زیرساخت خودتان را در بخش **Panels** پیکربندی کنید.
 3. بخش **Tunnel** را باز کنید، پروفایل را انتخاب کنید و متصل شوید. هر وقت مسیری نیاز به بررسی داشت، از **LAB** استفاده کنید.
 
 | دانلود | این را انتخاب کنید اگر… |
 | :--- | :--- |
-| [ARM64 APK](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/MAXIMUSVPN-V1.0.4-arm64-v8a.apk) | گوشی اندرویدی جدید با پردازندهٔ ARM64 دارید. برای بیشتر کاربران پیشنهاد می‌شود. |
-| [Universal APK](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/MAXIMUSVPN-V1.0.4-universal.apk) | به پشتیبانی ARM32 یا x86_64 نیاز دارید، یا از نوع دستگاه خود مطمئن نیستید. |
-| [`SHA256SUMS`](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/SHA256SUMS) | می‌خواهید صحت فایل‌های دانلودشده را بررسی کنید. |
+| [ARM64 APK](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | گوشی اندرویدی جدید با پردازندهٔ ARM64 دارید. برای بیشتر کاربران پیشنهاد می‌شود. |
+| [Universal APK](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | به پشتیبانی ARM32 یا x86_64 نیاز دارید، یا از نوع دستگاه خود مطمئن نیستید. |
+| [`SHA256SUMS`](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | می‌خواهید صحت فایل‌های دانلودشده را بررسی کنید. |
 
 حداقل **اندروید ۷٫۰** لازم است. برای به‌روزرسانی، APK رسمی را روی نسخهٔ فعلی نصب کنید و از پروفایل‌های خود نسخهٔ پشتیبان نگه دارید. برای محافظت در زمانی که برنامه اجرا نیست، گزینه‌های **Always-on VPN** و **Block connections without VPN** اندروید را فعال کنید.
 
@@ -100,7 +100,7 @@ MAXIMUS در اولین اجرا، پیش از هر مرحلهٔ دیگری از
 
 شبکهٔ شما، کنترل شما.
 
-[دانلود](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4) · [English](README.md) · [Русский](README.ru.md) · [مستندات](docs/README.md)
+[دانلود](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) · [English](README.md) · [Русский](README.ru.md) · [مستندات](docs/README.md)
 
 </div>
 
