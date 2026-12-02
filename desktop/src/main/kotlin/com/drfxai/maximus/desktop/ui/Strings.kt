@@ -350,7 +350,7 @@ fun failureText(code: FailureCode, lang: String): String {
         FailureCode.ENGINE_CRASHED -> if (fa) "موتور به‌طور غیرمنتظره بسته شد." else "The engine stopped unexpectedly."
         FailureCode.ENGINE_TIMEOUT -> if (fa) "موتور در زمان مقرر آماده نشد." else "The engine was not ready in time."
         FailureCode.LANTERN_NO_ROUTE -> if (fa) "لنترن مسیری پیدا نکرد." else "Lantern could not find a route."
-        FailureCode.PSIPHON_NO_TUNNEL -> if (fa) "سایفون در زمان مقرر تونلی نساخت. «سایفون روی لنترن» را امتحان کنید." else "Psiphon built no tunnel in time. Try Psiphon over Lantern."
+        FailureCode.PSIPHON_NO_TUNNEL -> if (fa) "سایفون در زمان مقرر تونلی نساخت. «سایفون روی لنترن» یا «شیر و خورشید روی لنترن» را امتحان کنید." else "Psiphon built no tunnel in time. Try Psiphon over Lantern or Shir o Khorshid over Lantern."
         FailureCode.PORT_IN_USE -> if (fa) "پورت محلی در حال استفاده است." else "A local port is already in use."
         FailureCode.TUN_ACCESS_DENIED -> if (fa) "ساخت آداپتور شبکه اجازه نگرفت (دسترسی مدیر لازم است)." else "Creating the network adapter was denied (administrator rights needed)."
         FailureCode.WINTUN_MISSING -> if (fa) "فایل wintun.dll پیدا نشد." else "wintun.dll was not found."

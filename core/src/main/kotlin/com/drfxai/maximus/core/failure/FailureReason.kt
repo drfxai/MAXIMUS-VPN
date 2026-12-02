@@ -51,7 +51,10 @@ object FailureClassifier {
                 lower.contains("only one usage of each socket address") -> Failure(FailureCode.PORT_IN_USE)
             program.startsWith("radiance") && lower.contains("radiance") && (lower.contains("could not") || lower.contains("timed out")) ->
                 Failure(FailureCode.LANTERN_NO_ROUTE, lastLines.lastOrNull { it.contains("Radiance") }.orEmpty().take(240))
-            program.startsWith("psiphon") && timedOut -> Failure(FailureCode.PSIPHON_NO_TUNNEL)
+            // Shir o Khorshid is a Psiphon fork with the same notices (real-PC test, 2026-12-02: its timeout read as a bare
+            // ENGINE_TIMEOUT with no detail, while Psiphon's said PSIPHON_NO_TUNNEL).
+            (program.startsWith("psiphon") || program.startsWith("shirokhorshid")) && timedOut ->
+                Failure(FailureCode.PSIPHON_NO_TUNNEL, PsiphonDialSummary.of(lastLines))
             timedOut -> Failure(FailureCode.ENGINE_TIMEOUT)
             exitCode != null && exitCode != 0 -> Failure(FailureCode.ENGINE_CRASHED, "exit $exitCode" + if (crashLine.isNotEmpty()) ": $crashLine" else "")
             else -> Failure(FailureCode.UNKNOWN, lastLines.lastOrNull().orEmpty().take(240))
@@ -67,5 +70,32 @@ object FailureClassifier {
             msg.contains("socks") -> Failure(FailureCode.NO_TRAFFIC, "SOCKS: " + (error?.message ?: "").take(160))
             else -> Failure(FailureCode.NO_TRAFFIC, (error?.message ?: "").take(160))
         }
+    }
+}
+
+/**
+ * What a Psiphon-family engine tried before its budget ran out, from its last notices: how many servers it dialed, by
+ * protocol, and its last notice ("dialed 12 server(s) (OSSH×5, FRONTED-MEEK-OSSH×7), none answered; last notice:
+ * ConnectingServer"). Android shows the same summary. Empty when no notice was seen. Pure.
+ */
+object PsiphonDialSummary {
+    private val TYPE = Regex("\"noticeType\"\\s*:\\s*\"([A-Za-z]+)\"")
+    private val PROTOCOL = Regex("\"protocol\"\\s*:\\s*\"([A-Z0-9-]{1,40})\"")
+
+    fun of(lastLines: List<String>): String {
+        val types = lastLines.mapNotNull { TYPE.find(it)?.groupValues?.get(1) }
+        if (types.isEmpty()) return ""
+        val dials = lastLines.filter { TYPE.find(it)?.groupValues?.get(1) == "ConnectingServer" }
+        val byProtocol = dials.mapNotNull { PROTOCOL.find(it)?.groupValues?.get(1) }.groupingBy { it }.eachCount()
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+        val last = types.last()
+        return buildString {
+            if (dials.isNotEmpty()) {
+                append("dialed ${dials.size} server(s)")
+                if (byProtocol.isNotEmpty()) append(byProtocol.joinToString(", ", " (", ")") { "${it.key}×${it.value}" })
+                append(", none answered in time; ")
+            }
+            append("last notice: $last")
+        }.take(240)
     }
 }
