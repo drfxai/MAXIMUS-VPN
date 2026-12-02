@@ -529,15 +529,16 @@ class RayVpnService : VpnService() {
             connectJob?.cancel()
             val connectTicket = lifecycle.current()
             connectJob = serviceScope.launch(AttemptTicket(connectTicket)) { settleConnect(connectTicket) {
-                val profile = settingsRepository.getSettings().selectedProfileId
-                    ?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
-                    ?: serverRepository.getAllProfilesOnce().firstOrNull()
+                val selectedId = settingsRepository.getSettings().selectedProfileId
+                val selected = selectedId?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
+                val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null)
+                val profile = if (unavailable != null) null else selected ?: serverRepository.getAllProfilesOnce().firstOrNull()
                 if (profile != null) {
                     connect(profile)
                 } else {
                     updateState(_vpnState.value.copy(
                         status = ConnectionStatus.FAILED,
-                        errorMessage = "Always-on VPN has no selected server profile."
+                        errorMessage = unavailable ?: "Always-on VPN has no selected server profile."
                     ))
                     if (!protectionRequested) stopForeground(STOP_FOREGROUND_REMOVE)
                     if (!protectionRequested) stopSelf()
@@ -591,9 +592,14 @@ class RayVpnService : VpnService() {
                         com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, profileId)
                             ?: serverRepository.getProfileById(profileId)
                     } else null
+                    val selectedId = if (profile == null) settingsRepository.getSettings().selectedProfileId else null
+                    val selected = selectedId?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
+                    // A built-in that cannot run here (no ECH server, no relay) never falls through to a saved config.
+                    val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(profileId, profile != null)
+                        ?: com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null)
 
-                    val targetProfile = profile
-                        ?: settingsRepository.getSettings().selectedProfileId?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
+                    val targetProfile = if (unavailable != null) null else profile
+                        ?: selected
                         ?: serverRepository.getAllProfilesOnce().firstOrNull()
 
                     if (targetProfile != null) {
@@ -602,7 +608,7 @@ class RayVpnService : VpnService() {
                         deadlineTried += targetProfile.id
                         connect(targetProfile, smart = smart, startedByUser = true, force = force)
                     } else {
-                        val err = "No valid server profile found to connect."
+                        val err = unavailable ?: "No valid server profile found to connect."
                         XrayLogManager.e("VPN", err)
                         updateState(_vpnState.value.copy(
                             status = ConnectionStatus.FAILED,
