@@ -748,15 +748,15 @@ The MAXIMUS integration is original code; no Hashem Pro panel code or licensing 
 The separate native fake-SNI helper is built from hufrea/byedpi at ba532298de7b28cfe854aea83d061369d13ca290 (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.
 
 
-## sing-box 1.14.5
+## sing-box 1.14.7
 
 The APK distributes the unmodified official Android sing-box executable as a separate
 program, reached through an authenticated loopback SOCKS connection. It is not linked
 into the application. Copyright SagerNet and contributors; GPL-3.0-or-later.
 
-- Exact upstream source: https://github.com/SagerNet/sing-box/tree/a6844a780ba173e189a018d0ac62df67cd50b8e9
-- Corresponding source download: https://github.com/SagerNet/sing-box/archive/a6844a780ba173e189a018d0ac62df67cd50b8e9.tar.gz
-- Official executables: https://github.com/SagerNet/sing-box/releases/tag/v1.14.5
+- Exact upstream source: https://github.com/SagerNet/sing-box/tree/36c518d82febfc36a2ce65ab5557ab14948e9afa
+- Corresponding source download: https://github.com/SagerNet/sing-box/archive/36c518d82febfc36a2ce65ab5557ab14948e9afa.tar.gz
+- Official executables: https://github.com/SagerNet/sing-box/releases/tag/v1.14.7
 - License in the APK: assets/licenses/sing-box-GPL-3.0.txt
 - Asset SHA-256 verification: scripts/engines/singbox.sh. No local modifications.
 
@@ -879,10 +879,10 @@ wintun, through its published API. None is linked into the MAXIMUS code.
 - **Psiphon tunnel-core**, the same commit and module checksum as the Android build above, GPL-3.0, built for
   windows/amd64 by `ENGINE_TARGET=windows-amd64 scripts/engines/psiphon.sh` (without the Android link-DNS change).
   The bundled `psiphon/public-config.json` network settings are issued by Psiphon Inc.
-- **sing-box 1.14.5**, GNU General Public License v3.0 or later: the unmodified official `sing-box.exe` and
-  `libcronet.dll` from `sing-box-1.14.5-windows-amd64.zip` (SHA-256
-  `b935f7b38bffcc1f600165e79e5d0c2d58b547942ac1b6cf61a27b5447c089e7`, fetched by `scripts/windows/fetch-singbox.sh`).
-  Source: https://github.com/SagerNet/sing-box/releases/tag/v1.14.5; its license ships as `sing-box-LICENSE.txt`.
+- **sing-box 1.14.7**, GNU General Public License v3.0 or later: the unmodified official `sing-box.exe` and
+  `libcronet.dll` from `sing-box-1.14.7-windows-amd64.zip` (SHA-256
+  `61b1041bf371c8c275fca15987419110a1a4f4fae3221d89b40c6b4b84cb9924`, fetched by `scripts/windows/fetch-singbox.sh`).
+  Source: https://github.com/SagerNet/sing-box/releases/tag/v1.14.7; its license ships as `sing-box-LICENSE.txt`.
 - **Wintun 0.14.1** (`wintun.dll`, amd64), Copyright © WireGuard LLC, from https://www.wintun.net/builds/wintun-0.14.1.zip
   (SHA-256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`, fetched by
   `scripts/windows/fetch-wintun.sh`). Redistributed unmodified under the Wintun **Prebuilt Binaries License**, which

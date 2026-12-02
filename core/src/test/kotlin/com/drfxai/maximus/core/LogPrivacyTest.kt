@@ -52,7 +52,7 @@ class LogPrivacyTest {
     }
 
     @Test fun versionsAndPortsAreNotAddresses() {
-        val line = "sing-box 1.14.5 started (0.01s), listen 127.0.0.1:10808, build 1.0.1 (185)"
+        val line = "sing-box 1.14.7 started (0.01s), listen 127.0.0.1:10808, build 1.0.1 (185)"
         assertEquals(line, LogPrivacy.redact(line, level = Level.EXPORT))
     }
 
