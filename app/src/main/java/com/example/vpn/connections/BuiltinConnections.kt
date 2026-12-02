@@ -110,6 +110,21 @@ object BuiltinConnections {
         }
     }
 
+    /**
+     * Why the connection [id] must not start, when it is a built-in that did not resolve here ([resolved] false), such as
+     * Personal server (ECH) with no ECH server or Cloudflare relay with no relay; null otherwise. Build 187 emulator test
+     * (2026-12-02): a Connect for either fell through to the selected or first saved config (a free VLESS node ran under
+     * the relay's pick). A built-in pick is exact, so the service fails with this text instead. Pure but for [reasonOf].
+     */
+    fun unavailablePick(id: String?, resolved: Boolean,
+                        reasonOf: (ConfigFreeMethod) -> String? = { it.missingDependency() }): String? {
+        if (id.isNullOrBlank() || resolved || !isBuiltin(id)) return null
+        val method = ConfigFreeMethod.entries.firstOrNull { it.id == id }
+        val title = method?.title ?: if (id == DIRECT) ConfigFreeMethod.SERVERLESS.title else ConfigFreeMethod.AETHER_WARP.title
+        val reason = method?.let(reasonOf)?.trim()?.takeIf { it.isNotEmpty() } ?: "it is not available in this build."
+        return "$title cannot start: $reason No other connection was started."
+    }
+
     /** Whether [id] is one of the built-in (config-free) connections rather than a saved config. */
     fun isBuiltin(id: String?): Boolean = id != null && (id == AETHER || id == DIRECT || ConfigFreeMethod.entries.any { it.id == id })
 
