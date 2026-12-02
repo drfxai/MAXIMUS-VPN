@@ -12,7 +12,7 @@ import java.util.Base64
  * What is covered (engines pinned in this branch):
  * - Xray (libXray v26.11.9): `tlsSettings.echConfigList` — base64 ECHConfigList. This is where Smart ECH is applied
  *   automatically (Cloudflare-fronted VLESS/VMess/Trojan over TLS with WS/HTTPUpgrade/XHTTP/gRPC/H2).
- * - sing-box 1.14.5 `tls.ech` and Mihomo v1.19.34 `ech-opts`: a config's own base64 ECHConfigList is passed through
+ * - sing-box 1.14.7 `tls.ech` and Mihomo v1.19.34 `ech-opts`: a config's own base64 ECHConfigList is passed through
  *   (SingBoxSidecar, MihomoParser); Smart ECH does not add ECH to them on its own.
  * - WARP MASQUE (Aether/usque): NOT covered. Neither engine sends ECH on its MASQUE handshake, so Aether gets Smart
  *   SNI only.

@@ -81,16 +81,16 @@ jobs:
       - name: Real sing-box accepts every generated config
         run: |
           set -euo pipefail
-          v=1.14.5
+          v=1.14.7
           curl --fail --location --retry 3 -o sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-linux-amd64.tar.gz"
-          echo "ca57e405be6b7dc79a0efa91823a0cc4d81138cbe4a9aacbfd749c65e6fca3b2  sb.tgz" | sha256sum --check
+          echo "f75e976ec0159c7d4734708d66247303a3f5c923614aa37c5764bfd82e57b97a  sb.tgz" | sha256sum --check
           tar xzf sb.tgz
           n=0
           for f in core/build/singbox-fixtures/*.json; do "./sing-box-$v-linux-amd64/sing-box" check -c "$f"; n=$((n+1)); done
           test "$n" -ge 16
           echo "$n configs accepted"
       - name: A REALITY personal config passes the real-path preflight; IPv6 is refused at once
-        run: bash scripts/windows/reality-preflight-live.sh "$PWD/sing-box-1.14.5-linux-amd64/sing-box"
+        run: bash scripts/windows/reality-preflight-live.sh "$PWD/sing-box-1.14.7-linux-amd64/sing-box"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
