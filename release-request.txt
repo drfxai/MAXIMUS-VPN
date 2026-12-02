@@ -1,3 +1,5 @@
+V1.0.5 signed Android rebuild after PR #331 (64d4e3fa56312e8bafb454fbf0b5f75cba7c68b5); version stays V1.0.5.
+Build after 185 (#329-#331): sing-box 1.14.7 (1.14.5 kept as rollback), sing-box proxy ready line logged at info so node tests and chains start, Windows fixes shared with core. Release check now allows the Windows MSI, Setup.exe and portable ZIP on the same release.
 V1.0.5 signed Android release after PR #318 (1ea922008acfccdbe6434b58a4f7095431774a2c); new version V1.0.5.
 V1.0.5 (#318): Shir o Khorshid start-up panic fixed (engine built with the Go toolchain pinned in the fork's go.mod, go1.26.8; version checks in CI), engine crash line shown in the failure reason, Psiphon over Lantern one-tap offer under the failure header, Serverless + Lantern tries the carrier verified on this network first and keeps 20 s for the traffic check, Cloudflare relay + Lantern dials the relay through Lantern where Cloudflare TLS is filtered, clearer relay and Aether cf=0 hints.
 V1.0.4 signed Android rebuild after PR #317 (f1a72cddcf91bc8c793aba326fab7c964f0325e6); version stays V1.0.4. Final build of V1.0.4.
