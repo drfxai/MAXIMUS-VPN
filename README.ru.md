@@ -8,12 +8,12 @@
 
 **Сетевой инструментарий для Android. Подключение, диагностика и восстановление — в одном месте.**
 
-[![Release](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
-[![Android 7+](https://img.shields.io/badge/Android-7.0%2B-38bdb0?style=flat-square)](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
+[![Release](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
+[![Android 7+](https://img.shields.io/badge/Android-7.0%2B-38bdb0?style=flat-square)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
 [![CI](https://github.com/drfxai/MAXIMUS-VPN/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/drfxai/MAXIMUS-VPN/actions/workflows/checks.yml)
 [![License: AGPL-3.0](https://img.shields.io/github/license/drfxai/MAXIMUS-VPN?style=flat-square&color=d4a843)](LICENSE)
 
-### [Скачать V1.0.4 для Android ↗](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4)
+### [![Скачать для Android](https://img.shields.io/github/v/release/drfxai/MAXIMUS-VPN?display_name=tag&label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Android&style=for-the-badge&logo=android&logoColor=white&color=d4a843)](https://github.com/drfxai/MAXIMUS-VPN/releases/latest)
 
 Smart Connect · Network LAB · Поиск чистых IP · Инструменты для собственных серверов
 
@@ -62,15 +62,15 @@ Smart Connect · Network LAB · Поиск чистых IP · Инструмен
 
 ## Начало работы
 
-1. Скачайте APK версии V1.0.4 со [страницы официального релиза](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4).
+1. Скачайте последнюю версию APK со [страницы официального релиза](https://github.com/drfxai/MAXIMUS-VPN/releases/latest).
 2. Импортируйте профиль или подписку в разделе **Nodes** либо настройте собственную инфраструктуру в разделе **Panels**.
 3. Откройте **Tunnel**, выберите профиль и подключитесь. Если маршрут нужно исследовать, используйте **LAB**.
 
 | Файл | Выбирайте, если… |
 | :--- | :--- |
-| [ARM64 APK](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/MAXIMUSVPN-V1.0.4-arm64-v8a.apk) | У вас современный телефон на Android с ARM64. Рекомендуется большинству пользователей. |
-| [Universal APK](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/MAXIMUSVPN-V1.0.4-universal.apk) | Нужна поддержка ARM32 или x86_64, или вы не уверены, какое у вас устройство. |
-| [`SHA256SUMS`](https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.4/SHA256SUMS) | Вы хотите проверить скачанные файлы. |
+| [ARM64 APK](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | У вас современный телефон на Android с ARM64. Рекомендуется большинству пользователей. |
+| [Universal APK](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | Нужна поддержка ARM32 или x86_64, или вы не уверены, какое у вас устройство. |
+| [`SHA256SUMS`](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) | Вы хотите проверить скачанные файлы. |
 
 Требуется Android **7.0 или новее**. Для обновления установите официальный APK поверх текущей версии. Храните резервные копии своих профилей. Чтобы трафик был защищён, даже когда приложение не запущено, включите в Android **Always-on VPN** и **Block connections without VPN** («Постоянная VPN» и «Блокировать соединения без VPN»).
 
@@ -94,6 +94,6 @@ Smart Connect · Network LAB · Поиск чистых IP · Инструмен
 
 Ваша сеть. Ваш контроль.
 
-[Скачать](https://github.com/drfxai/MAXIMUS-VPN/releases/tag/V1.0.4) · [English](README.md) · [فارسی](README.fa.md) · [Документация](docs/README.md)
+[Скачать](https://github.com/drfxai/MAXIMUS-VPN/releases/latest) · [English](README.md) · [فارسی](README.fa.md) · [Документация](docs/README.md)
 
 </div>
