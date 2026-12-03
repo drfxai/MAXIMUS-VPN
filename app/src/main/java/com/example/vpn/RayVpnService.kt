@@ -2922,7 +2922,7 @@ class RayVpnService : VpnService() {
             // network while both chains connected): never switched silently, the same engine over Lantern is offered with
             // one tap instead (LanternChainOffer), also when the tunnel came up and then carried no traffic.
             val chainSuggestion = run {
-                val sokOptions = if (com.example.vpn.sidecar.ShirokhorshidSidecar.handles(requestedProfile))
+                val sokOptions = if ((com.example.vpn.engine.ProfileExtras.read(requestedProfile).optString(com.example.vpn.sidecar.PsiphonSidecar.KEY_ENGINE) == com.example.vpn.sidecar.ShirokhorshidSidecar.ID))
                     runCatching { com.example.vpn.sidecar.ShirokhorshidSidecar.Options.read(requestedProfile) }.getOrNull() else null
                 val chains = runCatching { mapOf(
                     com.example.vpn.connections.LanternChainOffer.Chain.PSIPHON_OVER_LANTERN to
@@ -2956,7 +2956,7 @@ class RayVpnService : VpnService() {
                 XrayLogManager.i("VPN", "Your pick failed; offering \"${com.example.core.SecretRedactor.redact(offered)}\" " +
                     "with one tap on Home (it starts only if you tap it).")
             } else if (exactSession && (com.example.vpn.connections.PsiphonChainMemory.isDirect(requestedProfile) ||
-                    com.example.vpn.sidecar.ShirokhorshidSidecar.handles(requestedProfile))) {
+                    (com.example.vpn.engine.ProfileExtras.read(requestedProfile).optString(com.example.vpn.sidecar.PsiphonSidecar.KEY_ENGINE) == com.example.vpn.sidecar.ShirokhorshidSidecar.ID))) {
                 XrayLogManager.i("VPN", "Direct Psiphon / Shir o Khorshid pick failed; its over-Lantern chain is not offered " +
                     "(unavailable in this build, a personal pairing, or already tried in this Connect).")
             }
