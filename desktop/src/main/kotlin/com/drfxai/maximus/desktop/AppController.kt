@@ -202,6 +202,12 @@ class AppController {
     /** The Smart connect button: switch the selection to Smart Connect and connect. */
     fun connectSmart() { updateSettings { it.copy(selection = "smart") }; connect() }
 
+    /** Built-in connections whose engine files are installed (for the one-tap over-Lantern offer on a failed pick). */
+    val installedEngines: Set<EngineId> by lazy { runCatching { EngineFiles(AppPaths.engineDir).available() }.getOrDefault(emptySet()) }
+
+    /** The failure card's one-tap offer: select [engine] (the user's own tap) and connect it. */
+    fun connectEngine(engine: EngineId) { updateSettings { it.copy(selection = engine.key) }; connect() }
+
     fun disconnect() = scope.launch {
         if (localActive) { onStatus(local.disconnect()); com.drfxai.maximus.desktop.win.SystemProxy.restore(); proxyApplied = null; localActive = false; return@launch }
         runCatching { helper.call(IpcOp.DISCONNECT, start = false) }.onSuccess { it.status?.let(::onStatus) }.onFailure { message.value = it.message }

@@ -171,7 +171,8 @@ fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}
                 Spacer(Modifier.height(10.dp)); PublicIpCard(publicIp, status, lang) { c.refreshPublicIp() }
             }
             RouteCard(status, lang, onVerify = { c.verify() })
-            FailureCard(status, lang)
+            FailureCard(status, lang, offer = com.drfxai.maximus.core.engine.SmartConnectPlanner.lanternChainOffer(
+                settings.selection, status?.state, c.installedEngines)) { c.connectEngine(it) }
             // A Smart Connect session shows its tries in the sheet; a manual pick keeps the attempts list.
             if (smartMode == null) AttemptsCard(status, lang)
             if (status == null) Row(Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -349,7 +350,7 @@ private fun RouteCard(status: HelperStatus?, lang: String, onVerify: () -> Unit)
 
 /** A failure, in the Android red notice card. */
 @Composable
-private fun FailureCard(status: HelperStatus?, lang: String) {
+private fun FailureCard(status: HelperStatus?, lang: String, offer: EngineId? = null, onOffer: (EngineId) -> Unit = {}) {
     val colors = AppTheme.colors
     val f = status?.failure?.takeIf { status.state == TunnelState.FAILED || status.state == TunnelState.KILL_SWITCH }
     AnimatedVisibility(f != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -362,6 +363,12 @@ private fun FailureCard(status: HelperStatus?, lang: String) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(failureText(failure.code, lang), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     if (failure.detail.isNotEmpty()) Text(failure.detail, color = colors.textSecondary, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    // A failed direct Psiphon / Shir o Khorshid pick: the same engine over Lantern, only when the user taps it.
+                    offer?.let { chain ->
+                        val label = if (chain == EngineId.PSIPHON_OVER_LANTERN) S.PSIPHON_OVER_LANTERN.t(lang) else S.SHIROKHORSHID_OVER_LANTERN.t(lang)
+                        Text(S.CONNECT_WITH.t(lang).format(label), color = colors.statusError, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOffer(chain) }.padding(vertical = 4.dp))
+                    }
                 }
             }
         }

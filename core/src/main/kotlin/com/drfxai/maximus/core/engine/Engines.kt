@@ -155,6 +155,22 @@ object SmartConnectPlanner {
     }
 
     /**
+     * The one-tap offer after the user's own pick failed: direct Psiphon offers Psiphon over Lantern, Shir o Khorshid
+     * offers Shir o Khorshid over Lantern (real-PC test on a filtered mobile network, 2026-12-03: both direct picks
+     * failed 2/2 while both chains connected 2/2). Only offered: the pick stays exact and nothing starts until the user
+     * taps it. Null for Smart Connect, any other pick, or when the chain's engines are missing. Pure.
+     */
+    fun lanternChainOffer(selection: String, state: com.drfxai.maximus.core.ipc.TunnelState?, available: Set<EngineId>): EngineId? {
+        if (state != com.drfxai.maximus.core.ipc.TunnelState.FAILED) return null
+        val chain = when (EngineId.fromKey(selection)) {
+            EngineId.PSIPHON -> EngineId.PSIPHON_OVER_LANTERN
+            EngineId.SHIROKHORSHID -> EngineId.SHIROKHORSHID_OVER_LANTERN
+            else -> return null
+        }
+        return chain.takeIf { it in available }
+    }
+
+    /**
      * The next attempt after [failed] failed, or null to go on with the plan. Only Smart Connect may leave the engine.
      */
     fun fallbackAfter(failed: Candidate, smart: Boolean, tried: Set<String>, available: Set<EngineId>, chainVerifiedHere: Boolean): Candidate? {
