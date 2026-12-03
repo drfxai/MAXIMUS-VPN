@@ -754,10 +754,10 @@ class RayVpnService : VpnService() {
                 // V1.0.5: a later announcement of the same attempt (its carrier test finished) still counts; a restart of
                 // the pick keeps the first attempt's window (Build 179, N1).
                 val currentReadyBy = EngineBudgetHint.readyBy(s.attemptId)
+                // A restart of the pick (new attempt id) keeps the first attempt's window as a floor, and a later
+                // announcement of the restarted attempt (Tor's bootstrap still advancing) still extends it.
                 val effective = ConnectDeadline.effectiveBudget(budget, start,
-                    if (exactSession) (if (s.attemptId == anchorAttempt) ConnectDeadline.latestReadyBy(anchorReadyBy, currentReadyBy)
-                        else anchorReadyBy ?: currentReadyBy)
-                    else currentReadyBy,
+                    if (exactSession) ConnectDeadline.manualReadyBy(anchorReadyBy, currentReadyBy) else currentReadyBy,
                     manual = exactSession)
                 if (!ConnectDeadline.expired(s.status, engineProfile, start, now, effective)) continue
                 s.attemptId?.let { fired += it }
