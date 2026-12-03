@@ -117,13 +117,24 @@ object BuiltinConnections {
      * the relay's pick). A built-in pick is exact, so the service fails with this text instead. Pure but for [reasonOf].
      */
     fun unavailablePick(id: String?, resolved: Boolean,
-                        reasonOf: (ConfigFreeMethod) -> String? = { it.missingDependency() }): String? {
-        if (id.isNullOrBlank() || resolved || !isBuiltin(id)) return null
+                        reasonOf: (ConfigFreeMethod) -> String? = { it.missingDependency() },
+                        resolvedProfile: VlessProfile? = null): String? {
+        if (id.isNullOrBlank() || !isBuiltin(id)) return null
         val method = ConfigFreeMethod.entries.firstOrNull { it.id == id }
+        // 2026-12-03 emulator test: a Connect intent for Personal server (ECH) / Cloudflare relay that is not set up ran
+        // the 127.0.0.1 placeholder for 33 s. A resolved pick still fails when its dependency is missing (the check the
+        // picker and fallbackProfile already make) or when what resolved is the placeholder itself.
+        if (resolved && method?.let(reasonOf).isNullOrBlank() && !isPlaceholder(resolvedProfile)) return null
         val title = method?.title ?: if (id == DIRECT) ConfigFreeMethod.SERVERLESS.title else ConfigFreeMethod.AETHER_WARP.title
         val reason = method?.let(reasonOf)?.trim()?.takeIf { it.isNotEmpty() } ?: "it is not available in this build."
         return "$title cannot start: $reason No other connection was started."
     }
+
+    /** Host names of the not-set-up placeholders of [ConfigFreeMethod.profile] (never dialable). */
+    private val PLACEHOLDER_SNI = setOf("personal-ech.invalid", "cloudflare-relay.invalid")
+
+    /** [p] is a built-in's not-set-up placeholder (loopback address, `.invalid` SNI): it must never run. */
+    fun isPlaceholder(p: VlessProfile?): Boolean = p != null && p.address == "127.0.0.1" && p.sni in PLACEHOLDER_SNI
 
     /** Whether [id] is one of the built-in (config-free) connections rather than a saved config. */
     fun isBuiltin(id: String?): Boolean = id != null && (id == AETHER || id == DIRECT || ConfigFreeMethod.entries.any { it.id == id })
