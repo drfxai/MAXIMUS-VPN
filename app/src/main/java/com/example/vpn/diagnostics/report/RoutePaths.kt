@@ -55,6 +55,8 @@ object RoutePaths {
                     Path(State.VERIFIED, forwarded.result ?: "other apps' traffic forwarded by the TUN")
                 liveState == TunForwarded.State.FAILED ->
                     Path(State.FAILED, "the engine refused flows from the TUN: $counted")
+                liveState == TunForwarded.State.NO_DATA ->
+                    Path(State.FAILED, "flows from the TUN reached the engine but carried no data: $counted")
                 live != null -> Path(State.NOT_TESTABLE, "${TunCheckPlan.SELF_EXCLUDED_LINE}; " +
                     "${TunForwarded.State.WAITING.word} ($counted)")
                 else -> Path(State.NOT_TESTABLE, TunCheckPlan.SELF_EXCLUDED_LINE)

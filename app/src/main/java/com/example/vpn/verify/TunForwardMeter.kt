@@ -203,7 +203,8 @@ class TunForwardMeter private constructor(
 
 /**
  * The verdict on the Android TUN (device) path from what the TUN forwarded for other apps ([TunForwardMeter]).
- * Informational only: it never changes the connection state, starts a failover or marks a server.
+ * VERIFIED confirms the device path. FAILED and NO_DATA ([deviceRouteDead]) mean the TUN handed the engine flows that
+ * never carried data: the session is then not shown as verified on an engine-port pass alone (2026-12-03).
  */
 object TunForwarded {
     enum class State(val word: String) {
@@ -214,8 +215,22 @@ object TunForwarded {
         /** Flows reached the TUN but the engine's port refused them (or errors with nothing carried). */
         FAILED("failed"),
         /** No meter for this session (in-process engine, or the meter could not start). */
-        UNAVAILABLE("not measured")
+        UNAVAILABLE("not measured"),
+        /**
+         * Other apps kept opening flows through the TUN to the engine ([NO_DATA_MIN_FLOWS] or more over at least
+         * [NO_DATA_MIN_WINDOW_MS]) and none of them brought data back: the device path carries nothing even though the
+         * engine's own port may answer the app's check.
+         */
+        NO_DATA("no data through the TUN")
     }
+
+    const val NO_DATA_MIN_FLOWS = 6
+    const val NO_DATA_MIN_WINDOW_MS = 45_000L
+    /** Below this, what came back is SOCKS replies and error pages at most. */
+    const val NO_DATA_MAX_DOWN_BYTES = 4L * 1024
+
+    /** The TUN → engine hop is dead for other apps' traffic (FAILED or NO_DATA). */
+    fun deviceRouteDead(state: State): Boolean = state == State.FAILED || state == State.NO_DATA
 
     const val MIN_DOWN_BYTES = 32L * 1024
     /** Upstream payload beyond the SOCKS handshakes: [SOCKS_UP_ALLOWANCE] per flow is subtracted first. */
@@ -230,6 +245,8 @@ object TunForwarded {
         window.engineUnreachable > 0 && (window.downBytes < MIN_DOWN_BYTES || window.dataFlows == 0) -> State.FAILED
         window.engineUnreachable == 0 && window.downBytes >= MIN_DOWN_BYTES && upPayload(window) >= MIN_UP_BYTES &&
             window.dataFlows > 0 -> State.VERIFIED
+        window.engineUnreachable == 0 && window.flows >= NO_DATA_MIN_FLOWS && window.dataFlows == 0 &&
+            window.downBytes < NO_DATA_MAX_DOWN_BYTES && window.windowMs >= NO_DATA_MIN_WINDOW_MS -> State.NO_DATA
         else -> State.WAITING
     }
 

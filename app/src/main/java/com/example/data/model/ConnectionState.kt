@@ -107,6 +107,12 @@ data class ConnectionState(
      */
     val deviceTrafficSeen: Boolean = false,
     /**
+     * The attempt whose TUN → engine hop handed the engine program flows that never brought data back (tun.forwarded
+     * NO_DATA or FAILED) while the app's own check through the engine's local port passed: the session is not shown as
+     * verified for that attempt until device traffic is seen ([ConnectionVerification.onDevicePathDead]).
+     */
+    val devicePathDeadAttempt: String? = null,
+    /**
      * The attempt whose filtered-site probe was partial (some filtered sites answered, others did not); shown only while
      * it is still this attempt ([filteredSitesPartial]).
      */
@@ -194,6 +200,12 @@ object ConnectionVerification {
             state.status == ConnectionStatus.DEGRADED || state.status == ConnectionStatus.TUNNEL_STARTED_CONNECTIVITY_UNVERIFIED ||
             state.status == ConnectionStatus.NETWORK_CHANGED
         if (!live) return state
+        if (success && path != com.example.vpn.verify.ProbePath.TUN && state.devicePathDeadAttempt == attemptId &&
+            !state.deviceTrafficSeen) {
+            // The engine's local port still answers, but other apps' traffic through the Android VPN carries nothing:
+            // an engine-port pass does not bring the session back to CONNECTED.
+            return state.copy(pingMs = latencyMs ?: state.pingMs, pingCheckedAt = now)
+        }
         if (success) {
             return state.copy(
                 status = ConnectionStatus.CONNECTED,
@@ -219,6 +231,25 @@ object ConnectionVerification {
             ) else state.copy(probeFailures = failures, pingCheckedAt = now)
             else -> state.copy(probeFailures = failures, failureStage = stage ?: state.failureStage, pingMs = null, pingCheckedAt = now)
         }
+    }
+
+    /**
+     * The app's own check passed through the engine's local port, but the TUN → engine hop carried no data for other
+     * apps (2026-12-03 test: Serverless Direct and MASQUE HTTP/2 "verified" while every request through the Android VPN
+     * failed). A CONNECTED session becomes DEGRADED with the reason; later engine-port passes keep it there until
+     * device traffic is seen ([afterCheck] with [com.example.vpn.verify.ProbePath.TUN], or [ConnectionState.deviceTrafficSeen]).
+     */
+    fun onDevicePathDead(state: ConnectionState, attemptId: String?, detail: String): ConnectionState {
+        if (attemptId == null || attemptId != state.attemptId || state.deviceTrafficSeen) return state
+        val live = state.status == ConnectionStatus.CONNECTED || state.status == ConnectionStatus.DEGRADED ||
+            state.status == ConnectionStatus.VERIFYING || state.status == ConnectionStatus.TUNNEL_STARTED_CONNECTIVITY_UNVERIFIED
+        if (!live) return state
+        return state.copy(
+            status = if (state.status == ConnectionStatus.CONNECTED) ConnectionStatus.DEGRADED else state.status,
+            devicePathDeadAttempt = attemptId,
+            failureStage = FailureStage.TIMEOUT,
+            errorMessage = "The engine answers its own check, but other apps' traffic through the VPN carries nothing ($detail)."
+        )
     }
 
     /**

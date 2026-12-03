@@ -4785,8 +4785,10 @@ class RayVpnService : VpnService() {
 
     /**
      * tun.forwarded: watches the meter on the TUN → engine hop for up to [TUN_FORWARD_WINDOW_MS] and records
-     * whether other apps' traffic flowed both ways (≥ 32 KB down, some upstream, no engine errors). Informational:
-     * it never changes the connection state, starts a failover or marks a server.
+     * whether other apps' traffic flowed both ways (≥ 32 KB down, some upstream, no engine errors). When the TUN handed
+     * the engine flows that carried nothing ([com.example.vpn.verify.TunForwarded.deviceRouteDead]) and no device traffic
+     * was seen, the session is not left "verified" on its engine-port check alone: it becomes DEGRADED with the reason
+     * and the failover gets a strike (2026-12-03: Serverless Direct and MASQUE HTTP/2 verified, nothing through the VPN).
      */
     private fun watchTunForwarded(state: ConnectionState) {
         val attemptId = state.attemptId ?: return
@@ -4811,6 +4813,7 @@ class RayVpnService : VpnService() {
                     window = meter.snapshot() - since
                     verdict = com.example.vpn.verify.TunForwarded.verdict(window)
                     if (verdict == com.example.vpn.verify.TunForwarded.State.VERIFIED) break
+                    if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict)) break
                     if (System.currentTimeMillis() >= deadline) break
                 }
             } catch (e: CancellationException) {
@@ -4828,8 +4831,20 @@ class RayVpnService : VpnService() {
                 com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.diagnostics.EngineStages.engineOf(state.activeProfile),
                     "device traffic verified", com.example.vpn.verify.TunForwarded.describe(window))
             }
+            if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict) && !_vpnState.value.deviceTrafficSeen) {
+                val detail = com.example.vpn.verify.TunForwarded.describe(window)
+                mutateState { com.example.data.model.ConnectionVerification.onDevicePathDead(it, attemptId, detail) }
+                com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.diagnostics.EngineStages.engineOf(state.activeProfile),
+                    "device traffic failed", detail)
+                XrayLogManager.w("VPN", "The engine answers its own check, but other apps' traffic through the VPN carries " +
+                    "nothing ($detail): not verified; reported to failover.")
+                failoverManager?.reportTunnelError("device path carried no data through the VPN interface")
+                if (_vpnState.value.attemptId == attemptId) showForegroundNotification("Connected, but no traffic passes the VPN — checking…")
+            }
             when (verdict) {
                 com.example.vpn.verify.TunForwarded.State.VERIFIED -> registry.finish(id, true, line)
+                com.example.vpn.verify.TunForwarded.State.NO_DATA -> registry.finish(id, false, line,
+                    com.example.vpn.diagnostics.FailureStage.TIMEOUT)
                 // The engine refused flows the TUN handed it: a real device-path problem, reported (not acted on).
                 com.example.vpn.verify.TunForwarded.State.FAILED -> registry.finish(id, false, line,
                     com.example.vpn.diagnostics.FailureStage.TCP_CONNECT_FAILED)
