@@ -149,6 +149,14 @@ object ConnectDeadline {
     }
 
     /**
+     * The readiness a manual pick waits for across restarts of the same pick: the first attempt's window ([anchor]) is
+     * a floor, and the current attempt's later announcement ([current]) still extends it. Before this, a restart (new
+     * attempt id, e.g. after "Physical network changed") ignored the restarted attempt's announcements, so a manual Tor
+     * pick whose bootstrap was still advancing ("ready within 213s") was cut at the first attempt's 180 s. Pure.
+     */
+    fun manualReadyBy(anchor: Long?, current: Long?): Long? = latestReadyBy(anchor, current)
+
+    /**
      * The readiness window shown in "engine starting · ready within Ns": the engine's own [readyMs] for a manual pick;
      * for Smart Connect never longer than its deadline for this engine ([smartBudgetMs]). Pure.
      */
