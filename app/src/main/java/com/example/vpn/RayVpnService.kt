@@ -2917,13 +2917,29 @@ class RayVpnService : VpnService() {
             val suggestion = if (e is com.example.vpn.connections.ConnectionEngineRunner.NoVerifiedPath && failedNetwork != null &&
                 com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile)) verifiedFallback(failedNetwork, exclude + requestedProfile.id)
                 else null
-            // The user's own direct Psiphon pick failed to start (build 173: silent after AvailableEgressRegions while the
-            // chain over Lantern connected in 18 s): never switched silently, offered with one tap instead.
-            val chainSuggestion = if (suggestion == null && psiphonDirectStartFailed) com.example.vpn.connections.PsiphonChainMemory.chainProfile()
-                .takeIf { chain -> com.example.vpn.connections.PsiphonChainMemory.suggestChain(
-                    direct = com.example.vpn.connections.PsiphonChainMemory.isDirect(requestedProfile), exact = exactSession,
-                    chainAvailable = com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(chain) == null,
-                    chainAlreadyTried = chain.id in exclude) } else null
+            // The user's own direct Psiphon or Shir o Khorshid pick failed (build 173: silent after AvailableEgressRegions
+            // while the chain over Lantern connected in 18 s; 2026-12-03: both direct picks failed on a filtered mobile
+            // network while both chains connected): never switched silently, the same engine over Lantern is offered with
+            // one tap instead (LanternChainOffer), also when the tunnel came up and then carried no traffic.
+            val chainSuggestion = run {
+                val sokOptions = if (com.example.vpn.sidecar.ShirokhorshidSidecar.handles(requestedProfile))
+                    runCatching { com.example.vpn.sidecar.ShirokhorshidSidecar.Options.read(requestedProfile) }.getOrNull() else null
+                val chains = runCatching { mapOf(
+                    com.example.vpn.connections.LanternChainOffer.Chain.PSIPHON_OVER_LANTERN to
+                        com.example.vpn.connections.PsiphonChainMemory.chainProfile(),
+                    com.example.vpn.connections.LanternChainOffer.Chain.SHIROKHORSHID_OVER_LANTERN to
+                        com.example.vpn.connections.BuiltinConnections.ConfigFreeMethod.SHIROKHORSHID_RADIANCE.profile())
+                }.getOrDefault(emptyMap())
+                com.example.vpn.connections.LanternChainOffer.offer(
+                    exact = exactSession,
+                    directPsiphon = com.example.vpn.connections.PsiphonChainMemory.isDirect(requestedProfile),
+                    plainShirokhorshid = sokOptions != null,
+                    personalPairing = sokOptions?.personalPairing?.isNotEmpty() == true,
+                    otherOffer = suggestion != null,
+                    chainAvailable = { c -> chains[c]?.let { com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(it) == null } == true },
+                    chainTried = { c -> chains[c]?.id?.let { it in exclude } == true }
+                )?.let { chains[it] }
+            }
             // Build 174: the user's own Aether pick failed with nothing verified on this network to offer: Lantern, which
             // does not depend on Cloudflare's TLS, gets the one-tap "Connect with …" (never started by itself).
             val lanternOffer = if (suggestion == null && chainSuggestion == null && exactSession &&
@@ -2939,9 +2955,10 @@ class RayVpnService : VpnService() {
             if (offered != null) {
                 XrayLogManager.i("VPN", "Your pick failed; offering \"${com.example.core.SecretRedactor.redact(offered)}\" " +
                     "with one tap on Home (it starts only if you tap it).")
-            } else if (psiphonDirectStartFailed && exactSession) {
-                XrayLogManager.i("VPN", "Direct Psiphon pick failed; Psiphon over Lantern is not offered " +
-                    "(unavailable in this build or already tried in this Connect).")
+            } else if (exactSession && (com.example.vpn.connections.PsiphonChainMemory.isDirect(requestedProfile) ||
+                    com.example.vpn.sidecar.ShirokhorshidSidecar.handles(requestedProfile))) {
+                XrayLogManager.i("VPN", "Direct Psiphon / Shir o Khorshid pick failed; its over-Lantern chain is not offered " +
+                    "(unavailable in this build, a personal pairing, or already tried in this Connect).")
             }
             updateState(_vpnState.value.copy(
                 status = ConnectionStatus.FAILED,
