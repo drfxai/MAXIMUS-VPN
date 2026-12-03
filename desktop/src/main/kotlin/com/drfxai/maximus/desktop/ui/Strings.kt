@@ -172,6 +172,7 @@ enum class S(val en: String, val fa: String) {
     LOG_REDACTED("REDACTED", "پنهان‌شده"),
     SHIROKHORSHID("Shir o Khorshid", "شیر و خورشید"),
     SHIROKHORSHID_OVER_LANTERN("Shir o Khorshid over Lantern", "شیر و خورشید روی لنترن"),
+    CONNECT_WITH("Connect with %s", "اتصال با %s"),
     SHIROKHORSHID_OVER_LANTERN_DESC("Shir o Khorshid reaches its servers through Lantern, for networks that block direct Psiphon", "شیر و خورشید از مسیر لنترن به سرورهایش وصل می‌شود؛ برای شبکه‌هایی که سایفون مستقیم را می‌بندند"),
     SHIROKHORSHID_DESC("Community Psiphon fork for Iran: CDN-fronted scan, optional CDN edge IPs", "نسخهٔ جامعه‌محور سایفون برای ایران: اسکن پشت CDN، آی‌پی لبهٔ CDN اختیاری"),
     CHAINS("Chains", "زنجیره‌ها"),
