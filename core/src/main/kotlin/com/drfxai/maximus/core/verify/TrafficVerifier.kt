@@ -194,6 +194,8 @@ class CloudflareProbe(
     private val handshake: (ip: String, sni: String, timeoutMs: Int) -> Boolean = ::tlsHandshake,
 ) {
     companion object {
+        const val DEFAULT_TIMEOUT_MS = 6000
+        const val DEFAULT_ATTEMPTS = 2
         val DEFAULT_EDGES = listOf("1.1.1.1" to "one.one.one.one", "104.16.132.229" to "www.cloudflare.com", "162.159.36.1" to "cloudflare-dns.com")
 
         fun tlsHandshake(ip: String, sni: String, timeoutMs: Int): Boolean = runCatching {
@@ -208,8 +210,25 @@ class CloudflareProbe(
         }.getOrDefault(false)
     }
 
-    fun probe(timeoutMs: Int = 4000): com.drfxai.maximus.core.engine.CloudflareState {
-        val reached = edges.count { (ip, sni) -> handshake(ip, sni, timeoutMs) }
+    /**
+     * One edge counts as reached when any of [attempts] handshakes completes within [timeoutMs]. The edges are probed in
+     * parallel, so the whole probe takes about attempts × timeout at most. 2026-12-03 test on a lossy mobile Wi-Fi link:
+     * the helper reported cf=1/3 on every run while direct curl reached Cloudflare 3/3; one try with 4 s for TCP + TLS
+     * leaves about a second after a single lost SYN (Windows retransmits it after ~3 s), so a slow link read as filtered.
+     */
+    fun probe(timeoutMs: Int = DEFAULT_TIMEOUT_MS, attempts: Int = DEFAULT_ATTEMPTS): com.drfxai.maximus.core.engine.CloudflareState {
+        val tries = attempts.coerceAtLeast(1)
+        val results = java.util.concurrent.atomic.AtomicIntegerArray(edges.size)
+        val workers = edges.mapIndexed { i, (ip, sni) ->
+            Thread({
+                for (n in 1..tries) {
+                    if (runCatching { handshake(ip, sni, timeoutMs) }.getOrDefault(false)) { results.set(i, 1); break }
+                }
+            }, "cf-probe-$i").apply { isDaemon = true; start() }
+        }
+        val deadline = System.currentTimeMillis() + tries.toLong() * timeoutMs * 2 + 1_000
+        workers.forEach { it.join((deadline - System.currentTimeMillis()).coerceAtLeast(1)) }
+        val reached = (0 until edges.size).count { results.get(it) == 1 }
         return com.drfxai.maximus.core.engine.CloudflareState(reached = reached, probed = edges.size)
     }
 }

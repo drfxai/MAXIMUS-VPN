@@ -95,6 +95,26 @@ class EngineIpcVerifyTest {
         assertFalse(CloudflareState(0, 0).cfZero)
     }
 
+    /** 2026-12-03: a lossy link read as cf=1/3 while curl reached 3/3; a second try per edge and parallel probing. */
+    @Test fun cloudflareProbeRetriesEachEdgeOnce() {
+        val calls = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val flaky = CloudflareProbe(handshake = { ip, _, _ ->
+            calls.computeIfAbsent(ip) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet() >= 2 || ip == "1.1.1.1"
+        }).probe(timeoutMs = 100)
+        assertEquals("cf=3/3", flaky.label)
+        assertEquals(1, calls.getValue("1.1.1.1").get())
+        // One attempt keeps the old behaviour; a throwing handshake is a miss, never a crash.
+        assertEquals("cf=1/3", CloudflareProbe(handshake = { ip, _, _ -> ip == "1.1.1.1" }).probe(timeoutMs = 100, attempts = 1).label)
+        assertEquals("cf=0/3", CloudflareProbe(handshake = { _, _, _ -> error("boom") }).probe(timeoutMs = 100).label)
+    }
+
+    @Test fun cloudflareProbeRunsEdgesInParallel() {
+        val start = System.currentTimeMillis()
+        val slow = CloudflareProbe(handshake = { _, _, _ -> Thread.sleep(300); true }).probe(timeoutMs = 1000)
+        assertEquals("cf=3/3", slow.label)
+        assertTrue(System.currentTimeMillis() - start < 800)
+    }
+
     // ---- failure reasons ----
 
     @Test fun failureClassification() {
