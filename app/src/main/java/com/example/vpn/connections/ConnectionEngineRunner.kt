@@ -124,6 +124,30 @@ object ConnectionEngineRunner {
 
     internal const val NOIZE_FOLLOW_UP = "noizeFollowUp"
 
+    enum class ManualWireGuardRetry { MTU, NOIZE }
+
+    /**
+     * The user's own WireGuard pick started and carried no HTTPS: what it retries next, inside the same carrier. First the
+     * reduced MTU (as before), then, while obfuscation is still on Automatic, Aether's [WIREGUARD_NOIZE_PROFILE] junk-packet
+     * profile with a fresh endpoint/port scan. 2026-12-03 (filtered mobile network): the WireGuard pick failed after the
+     * MTU retry, while Aether's automatic ladder, which already had the junk-packet retry, verified WARP. The pick stays
+     * WireGuard (no other carrier, chain or engine: [com.example.vpn.ManualEnginePick]). Never for a user-set MTU or
+     * obfuscation, a reverse relay, or twice. Pure.
+     */
+    fun manualWireGuardRetry(engineId: String, carrier: String, mtu: String, noize: String,
+                             mtuQueued: Boolean, noizeQueued: Boolean, reverseRelay: Boolean): ManualWireGuardRetry? = when {
+        reducedMtuWireGuardFollowUp(engineId, true, carrier, mtu, alreadyQueued = mtuQueued, reverseRelay = reverseRelay) ->
+            ManualWireGuardRetry.MTU
+        obfuscatedWireGuardFollowUp(engineId, true, carrier, noize, alreadyQueued = noizeQueued, reverseRelay = reverseRelay) ->
+            ManualWireGuardRetry.NOIZE
+        else -> null
+    }
+
+    /** [obfuscatedWireGuard] for a manual pick: keeps a reduced MTU it already ran with, named as the obfuscated retry. */
+    fun manualObfuscatedWireGuard(candidate: VlessProfile): VlessProfile = obfuscatedWireGuard(candidate).let { p ->
+        p.copy(extraSettings = org.json.JSONObject(p.extraSettings).apply { remove(MTU_FOLLOW_UP) }.toString())
+    }
+
     /** Method names of WARP carried through a saved server verified on this network (see [relayed]). */
     const val WIREGUARD_RELAY = "wireguard-relay"
     const val H2_RELAY = "h2-relay"
@@ -1456,12 +1480,19 @@ object ConnectionEngineRunner {
                 if (name == preferred) BuiltinMethodMemory.forget(cacheScope)
                 // A relayed carrier has no direct follow-ups of its own.
                 if (extras.optBoolean(RELAY_FOLLOW_UP)) continue
-                if (!automatic && reducedMtuWireGuardFollowUp(engine.id, true, carrier,
-                        AetherSettings.read(extras).mtu, alreadyQueued = mtuQueued, reverseRelay = reverseRelay)) {
+                val manualStep = if (automatic) null else manualWireGuardRetry(engine.id, carrier,
+                    AetherSettings.read(extras).mtu,
+                    AetherSettings.read(extras).noize, mtuQueued = mtuQueued, noizeQueued = noizeQueued, reverseRelay = reverseRelay)
+                if (manualStep == ManualWireGuardRetry.MTU) {
                     mtuQueued = true
                     record(WIREGUARD_MTU, "queue", "START",
                         "WireGuard started but HTTPS failed; retrying with MTU ${AetherSettings.MTU_RETRY}")
                     queue.addFirst(reducedMtuWireGuard(candidate))
+                } else if (manualStep == ManualWireGuardRetry.NOIZE) {
+                    noizeQueued = true
+                    record(WIREGUARD_NOIZE, "queue", "START",
+                        "WireGuard still carried no HTTPS; retrying your WireGuard pick with junk-packet obfuscation and a fresh endpoint scan")
+                    queue.addFirst(manualObfuscatedWireGuard(candidate))
                 } else {
                     onNoData(name, candidate, extras, carrier)
                 }
