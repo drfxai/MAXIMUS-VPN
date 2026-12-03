@@ -531,7 +531,7 @@ class RayVpnService : VpnService() {
             connectJob = serviceScope.launch(AttemptTicket(connectTicket)) { settleConnect(connectTicket) {
                 val selectedId = settingsRepository.getSettings().selectedProfileId
                 val selected = selectedId?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
-                val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null)
+                val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null, resolvedProfile = selected)
                 val profile = if (unavailable != null) null else selected ?: serverRepository.getAllProfilesOnce().firstOrNull()
                 if (profile != null) {
                     connect(profile)
@@ -595,8 +595,8 @@ class RayVpnService : VpnService() {
                     val selectedId = if (profile == null) settingsRepository.getSettings().selectedProfileId else null
                     val selected = selectedId?.let { com.example.vpn.connections.BuiltinConnections.resolve(this@RayVpnService, it) ?: serverRepository.getProfileById(it) }
                     // A built-in that cannot run here (no ECH server, no relay) never falls through to a saved config.
-                    val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(profileId, profile != null)
-                        ?: com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null)
+                    val unavailable = com.example.vpn.connections.BuiltinConnections.unavailablePick(profileId, profile != null, resolvedProfile = profile)
+                        ?: com.example.vpn.connections.BuiltinConnections.unavailablePick(selectedId, selected != null, resolvedProfile = selected)
 
                     val targetProfile = if (unavailable != null) null else profile
                         ?: selected
