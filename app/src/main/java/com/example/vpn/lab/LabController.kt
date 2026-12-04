@@ -639,7 +639,7 @@ class LabController(
      * (Psiphon, Tor), skipping paths the connect just tested ([exclude]: profile ids or PathRefs) and paths that failed on this
      * network moments ago. Stops at the first verified path or [deadlineMs]. Engine tests run inside
      * [engineWindow], which lets the service open its blocking interface for the app's own engine sockets.
-     * Returns at once when a LAB run holds the test core.
+     * A LAB analysis holding the test core is stopped first (LabPreemption); recovery never waits behind it.
      */
     /** Saved configs the latest Full Analysis on [network] found working, best first (see FullAnalysis.provenOn). */
     fun provenOn(network: String, now: Long = System.currentTimeMillis()): List<String> = FullAnalysis.provenOn(store.reports(), network, now)
@@ -662,7 +662,18 @@ class LabController(
         smartLongSearch: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): FastRecoveryOutcome {
-        if (!testLock.tryLock()) return FastRecoveryOutcome(null, 0, false, "the LAB is running an analysis")
+        // Build 190 diagnostic: a LAB analysis must never block recovery. It is stopped and recovery takes the core.
+        when (LabPreemption.acquire(testLock, stopHolder = { if (analysisRunning) job?.cancel() })) {
+            LabPreemption.Result.FREE -> Unit
+            LabPreemption.Result.PREEMPTED -> {
+                XrayLogManager.i("SMART", "Recovery stopped the running LAB analysis to use the test core.")
+                publish(message = LabPreemption.PREEMPTED_MESSAGE)
+            }
+            LabPreemption.Result.TIMED_OUT -> {
+                XrayLogManager.w("SMART", "Recovery could not stop the LAB analysis in time.")
+                return FastRecoveryOutcome(null, 0, false, LabPreemption.TIMED_OUT_WHY)
+            }
+        }
         val summary = com.example.vpn.smart.RecoveryEngineCaps.EscalationSummary()
         var summaryOutcome = "stopped"
         try {

@@ -26,12 +26,8 @@ object MihomoParser {
         else -> value?.toString()?.trim()?.toBooleanStrictOrNull() ?: default
     }
 
-    private fun yamlQuote(value: String): String =
-        "\"" + value
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\r", "\\r")
-            .replace("\n", "\\n") + "\""
+    /** Double-quoted with only the escapes every YAML parser accepts (tabs, control characters and lone surrogates too). */
+    private fun yamlQuote(value: String): String = com.example.vpn.sidecar.MihomoYaml.quote(value)
 
     /**
      * Safely parses a Mihomo/Clash Meta YAML string into a structured MihomoConfig.
@@ -441,17 +437,17 @@ object MihomoParser {
         when (proxyType) {
             "vless" -> {
                 sb.appendLine("    uuid: ${yamlQuote(profile.uuid)}")
-                sb.appendLine("    network: ${profile.transport.ifBlank { "tcp" }}")
+                sb.appendLine("    network: ${yamlQuote(profile.transport.ifBlank { "tcp" })}")
             }
             "vmess" -> {
                 sb.appendLine("    uuid: ${yamlQuote(profile.uuid)}")
                 sb.appendLine("    alterId: 0")
                 sb.appendLine("    cipher: auto")
-                sb.appendLine("    network: ${profile.transport.ifBlank { "tcp" }}")
+                sb.appendLine("    network: ${yamlQuote(profile.transport.ifBlank { "tcp" })}")
             }
             "trojan" -> {
                 sb.appendLine("    password: ${yamlQuote(profile.uuid)}")
-                sb.appendLine("    network: ${profile.transport.ifBlank { "tcp" }}")
+                sb.appendLine("    network: ${yamlQuote(profile.transport.ifBlank { "tcp" })}")
             }
             "hysteria2" -> {
                 sb.appendLine("    password: ${yamlQuote(profile.uuid)}")
@@ -475,7 +471,7 @@ object MihomoParser {
             }
             else -> {
                 sb.appendLine("    uuid: ${yamlQuote(profile.uuid)}")
-                sb.appendLine("    network: ${profile.transport.ifBlank { "tcp" }}")
+                sb.appendLine("    network: ${yamlQuote(profile.transport.ifBlank { "tcp" })}")
             }
         }
         sb.appendLine("    udp: true")

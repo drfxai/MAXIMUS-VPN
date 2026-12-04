@@ -57,7 +57,8 @@ object MihomoSidecar : SidecarEngine {
         val proxy = requireNotNull(proxyOf(profile)) { "This Mihomo profile has no proxy." }
         val config = config(proxy, context)
         val file = File(context.workDir, "config.yaml")
-        file.writeText(config.toString())
+        // Not JSONObject.toString(): Android's org.json writes "\/", which Mihomo's YAML parser rejects (MihomoYaml).
+        file.writeText(MihomoYaml.encode(config))
         return SidecarLaunch(
             command = listOf(context.executable.absolutePath, "-d", context.workDir.absolutePath, "-f", file.absolutePath),
             // Mihomo only reads and writes files under its home directory.
@@ -66,7 +67,7 @@ object MihomoSidecar : SidecarEngine {
         )
     }
 
-    /** The whole Mihomo configuration (JSON is valid YAML). */
+    /** The whole Mihomo configuration, written out by [MihomoYaml]. */
     fun config(proxy: JSONObject, context: SidecarContext): JSONObject = JSONObject()
         .put("socks-port", context.socksPort)
         .put("bind-address", "127.0.0.1")
