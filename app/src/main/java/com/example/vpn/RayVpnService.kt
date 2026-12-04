@@ -1474,6 +1474,24 @@ class RayVpnService : VpnService() {
                 .getOrElse { com.example.vpn.smart.NetworkKey.current(this@RayVpnService) }
             activeRoute = null
 
+            // Network classifier (2026-12-03 roadmap, phase 1): the first seconds of Smart Connect, and the user's own
+            // engine pick before it starts, take a local network profile (UDP, Cloudflare over several edges, SNI-filter
+            // and DNS-tampering hints) unless one was measured on this network minutes ago. At most
+            // NetworkClassifier.WAIT_MS; what it finds steers the Cloudflare reading below, the Aether budget and the
+            // Smart Connect candidates. A saved-server pick is not delayed by it.
+            if (smart || com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)) {
+                val classifiedAt = System.currentTimeMillis()
+                val measured = runCatching { com.example.vpn.smart.NetworkClassifier.beforeConnect(this@RayVpnService, routeNetwork) }.getOrNull()
+                val summary = com.example.vpn.smart.NetworkClassifier.summarize(measured)
+                XrayLogManager.i("SMART", "Network profile: " + (if (measured == null) "not measured in time" else summary.line()) +
+                    " (${System.currentTimeMillis() - classifiedAt} ms).")
+                com.example.vpn.diagnostics.events.EventLog.event("network.profile", attributes = mapOf(
+                    "udp" to summary.udp.name, "cloudflare" to summary.cloudflare.name,
+                    "edges" to "${summary.edgesOk ?: "-"}/${summary.edgesTried ?: "-"}",
+                    "sni" to (summary.sniFilterHint?.toString() ?: "unknown"),
+                    "dns" to (summary.dnsPoisoningHint?.toString() ?: "unknown")))
+            }
+
             // cf=0: WARP needs Cloudflare, so an automatic Aether lead is not started first. The saved servers and the
             // recovery engines go first and Aether runs at the very end (the PathGate step below). Not when the user
             // picked Aether (power button, Aether page), nor when Aether carried traffic on this network before.
@@ -2962,7 +2980,10 @@ class RayVpnService : VpnService() {
             }
             updateState(_vpnState.value.copy(
                 status = ConnectionStatus.FAILED,
-                errorMessage = e.localizedMessage ?: "Unknown connection failure",
+                // The hint in the text names the connection the one-tap button offers (2026-12-03: text said Aether over
+                // Lantern, the button offered Psiphon over Lantern).
+                errorMessage = com.example.vpn.connections.AetherOfferText.matchOffer(e.localizedMessage, offered)
+                    ?: "Unknown connection failure",
                 failureStage = if (e is EngineStartException) com.example.vpn.diagnostics.FailureStage.ENGINE_START_FAILED
                     else com.example.vpn.diagnostics.FailureStage.of(e),
                 suggestedProfileId = suggestion?.first?.id ?: chainSuggestion?.id ?: lanternOffer?.id,
@@ -3672,7 +3693,9 @@ class RayVpnService : VpnService() {
             val carrierTestStartedAt = System.currentTimeMillis()
             // Build 178: the user's own Aether pick with cf=0 known here gets one short check; the stage says so up front.
             val cfManualBudget = com.example.vpn.connections.ConnectionEngineRunner.cfFilteredManualBudgetMs(engine.id,
-                manual = exactSession, cloudflareBlocked = cfBlocked, relayOnly = false)
+                manual = exactSession, cloudflareBlocked = cfBlocked, relayOnly = false,
+                carrier = com.example.vpn.engine.ProfileExtras.read(profile).optString("carrier", "auto"),
+                network = com.example.vpn.smart.NetworkClassifier.summarize(measured))
             // Build 179: "ready within 80s" here, then "ready within 60s" from the ladder (its real window). With the cf=0
             // short check the ladder's own line gives the one number (it includes the IPv6-first step when that runs).
             if (managed) com.example.vpn.diagnostics.EngineStages.record(engine.id, "engine starting",
@@ -3693,6 +3716,7 @@ class RayVpnService : VpnService() {
                     networkMemory.winners.best(relayNetwork, setOf(profile.id))?.label()
                 }.getOrNull() else null,
                 handOver = aetherFallback != null,
+                networkProfile = measured,
                 cancelled = { connectionOwner?.isActive == false }) else null
             var runningProfile = started?.profile ?: profile
             var engineContext = started?.context ?: context

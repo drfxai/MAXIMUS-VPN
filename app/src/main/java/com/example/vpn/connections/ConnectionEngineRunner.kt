@@ -250,9 +250,62 @@ object ConnectionEngineRunner {
      */
     const val CF_FILTERED_MANUAL_BUDGET_MS = 60_000L
 
-    /** [CF_FILTERED_MANUAL_BUDGET_MS] for the user's own Aether run with Cloudflare filtered here; null otherwise. Pure. */
-    fun cfFilteredManualBudgetMs(engineId: String, manual: Boolean, cloudflareBlocked: Boolean, relayOnly: Boolean): Long? =
-        if (engineId == AetherSidecar.ID && manual && cloudflareBlocked && !relayOnly) CF_FILTERED_MANUAL_BUDGET_MS else null
+    /**
+     * The user's own Aether run with Cloudflare filtered here: how long the whole run may take, from the network profile
+     * ([com.example.vpn.smart.NetworkClassifier]) instead of one fixed 60 s (2026-12-03 roadmap, phase 2):
+     * - some Cloudflare edges answered (partial filtering): [CF_PARTIAL_MANUAL_BUDGET_MS], a scan can still find one that serves;
+     * - a UDP carrier (WireGuard, MASQUE HTTP/3, WARP-in-WARP) on a link whose UDP answers: [CF_UDP_MANUAL_BUDGET_MS];
+     * - a UDP carrier with UDP measured blocked: [CF_UDP_BLOCKED_MANUAL_BUDGET_MS], an honest short failure;
+     * - otherwise [CF_FILTERED_MANUAL_BUDGET_MS].
+     * The manual WireGuard MTU and junk-packet retries run on their own windows after it ([manualFollowUp]). Null when no
+     * cf=0 budget applies. Pure.
+     */
+    fun cfFilteredManualBudgetMs(engineId: String, manual: Boolean, cloudflareBlocked: Boolean, relayOnly: Boolean,
+                                 carrier: String = "auto",
+                                 network: com.example.vpn.smart.NetworkClassifier.Summary? = null): Long? {
+        if (engineId != AetherSidecar.ID || !manual || !cloudflareBlocked || relayOnly) return null
+        val udpCarrier = carrier in UDP_CARRIERS
+        return when {
+            network?.cloudflare == com.example.vpn.smart.NetworkClassifier.Cloudflare.PARTIAL -> CF_PARTIAL_MANUAL_BUDGET_MS
+            udpCarrier && network?.udp == com.example.vpn.smart.NetworkClassifier.Udp.BLOCKED -> CF_UDP_BLOCKED_MANUAL_BUDGET_MS
+            udpCarrier && network?.udp == com.example.vpn.smart.NetworkClassifier.Udp.OPEN -> CF_UDP_MANUAL_BUDGET_MS
+            else -> CF_FILTERED_MANUAL_BUDGET_MS
+        }
+    }
+
+    /**
+     * Smart Connect's own Aether ladder (not the user's pick, carrier Automatic) on a link whose UDP is measured blocked:
+     * the UDP carriers ([UDP_CARRIERS]) are left out instead of each spending its window. Everything stays when that
+     * would leave nothing. Pure.
+     */
+    fun <T> smartUdpFilter(ordered: List<T>, engineId: String, manual: Boolean, automatic: Boolean, udpBlocked: Boolean,
+                           carrierOf: (T) -> String): List<T> {
+        if (engineId != AetherSidecar.ID || manual || !automatic || !udpBlocked) return ordered
+        return ordered.filterNot { carrierOf(it) in UDP_CARRIERS }.ifEmpty { ordered }
+    }
+
+    const val CF_PARTIAL_MANUAL_BUDGET_MS = 120_000L
+    const val CF_UDP_MANUAL_BUDGET_MS = 90_000L
+    const val CF_UDP_BLOCKED_MANUAL_BUDGET_MS = 45_000L
+
+    /** Aether carriers that need UDP from the phone to Cloudflare (Gool and MASQUE-in-MASQUE run over HTTP/2). */
+    val UDP_CARRIERS = setOf("wireguard", "h3", "wiw")
+
+    /**
+     * The user's own WireGuard pick's MTU and junk-packet retries (#344): they run after the cf=0 budget is spent, each in
+     * its own window ([MANUAL_MTU_RETRY_MS], [MANUAL_NOIZE_RETRY_MS]), instead of being dropped by it (2026-12-03, filtered
+     * mobile Wi-Fi: "wireguard-mtu START" then "60s Aether budget on this filtered link used; skipping wireguard-mtu").
+     * Still only WireGuard, nothing else is started. Pure.
+     */
+    fun manualFollowUp(extras: org.json.JSONObject, manual: Boolean, automatic: Boolean): Boolean =
+        manual && !automatic && (extras.optBoolean(MTU_FOLLOW_UP) || extras.optBoolean(NOIZE_FOLLOW_UP))
+
+    /** The window of a manual WireGuard retry ([manualFollowUp]); [defaultMs] is the engine's own readiness window. Pure. */
+    fun manualFollowUpWindowMs(extras: org.json.JSONObject, defaultMs: Long): Long =
+        if (extras.optBoolean(NOIZE_FOLLOW_UP)) minOf(defaultMs, MANUAL_NOIZE_RETRY_MS) else minOf(defaultMs, MANUAL_MTU_RETRY_MS)
+
+    const val MANUAL_MTU_RETRY_MS = 45_000L
+    const val MANUAL_NOIZE_RETRY_MS = 60_000L
 
     /** The whole-run budget: the tighter of the metered ladder budget and the cf=0 manual budget. Pure. */
     fun effectiveLadderBudgetMs(ladder: Long?, cfManual: Long?): Long? = when {
@@ -776,6 +829,8 @@ object ConnectionEngineRunner {
         verifiedAlternative: String? = null,
         /** The caller falls back to [verifiedAlternative] when this run fails ([skipScansForVerifiedFallback]). */
         handOver: Boolean = false,
+        /** The network profile measured on this link before the Connect ([com.example.vpn.smart.NetworkClassifier]); sizes the cf=0 budget. */
+        networkProfile: com.example.vpn.smart.NetworkCapabilityProfile? = null,
         onProgress: (String) -> Unit = {},
         cancelled: () -> Boolean = { false }
     ): Started {
@@ -972,10 +1027,15 @@ object ConnectionEngineRunner {
             cleanChoices.joinToString(", ") { c -> ProfileExtras.read(c).let { e -> method(c) + " " + CleanH2PeerMemory.masked(
                 e.optString(AetherSidecar.CLEAN_H2_PEER).ifBlank { e.optString(AetherSidecar.CLEAN_PEER) }) } } +
             " before any scan" + (cleanPeers.firstOrNull { it.carrier == "h2" }?.rttMs?.let { " (prewarm: $it ms)" }.orEmpty()))
-        val ordered = choices.sortedBy { rank.indexOf(method(it)) }
+        val networkSummary = com.example.vpn.smart.NetworkClassifier.summarize(networkProfile)
+        val ordered = smartUdpFilter(choices.sortedBy { rank.indexOf(method(it)) }, engine.id, manual = manual,
+            automatic = automatic, udpBlocked = networkSummary.udpBlocked) { ProfileExtras.read(it).optString("carrier") }
+            .also { kept -> choices.filter { it !in kept }.forEach { record(method(it), "queue", "SKIP",
+                "UDP abroad gets no answer on this network (network profile); Smart Connect skips UDP carriers") } }
         val irancellPlan = if (irancellHttp2) IrancellWarp.plan(ordered.map(::method), preferred, manual, v6First = cfV6)
             .map { name -> IrancellWarp.forAttempt(ordered.first { method(it) == name }, manual) } else emptyList()
-        val cfManualBudget = cfFilteredManualBudgetMs(engine.id, manual, cloudflareBlocked, relayOnly).takeIf { !lanternOnly && !lanternPick }
+        val cfManualBudget = cfFilteredManualBudgetMs(engine.id, manual, cloudflareBlocked, relayOnly,
+            carrier = ProfileExtras.read(profile).optString("carrier", "auto"), network = networkSummary).takeIf { !lanternOnly && !lanternPick }
             // Build 181 (A2): the IPv6 attempt shares the short check's window, so the pick keeps its 60 s promise.
         if (cfManualBudget != null && !lanternOnly) {
             record(ladderKind, "cf-filtered", "WARN", cfFilteredManualNotice(cfManualBudget))
@@ -1306,9 +1366,11 @@ object ConnectionEngineRunner {
         while (true) {
             if (!irancellHttp2 && ladderBudget != null && !ladderStopped && queue.isNotEmpty() &&
                 !ProfileExtras.read(queue.first()).optBoolean(RELAY_FOLLOW_UP) &&
+                !manualFollowUp(ProfileExtras.read(queue.first()), manual, automatic) &&
                 ladderBudget - (System.currentTimeMillis() - ladderStartedAt) < LADDER_MIN_ATTEMPT_MS) {
                 ladderStopped = true
-                val dropped = queue.filterNot { ProfileExtras.read(it).optBoolean(RELAY_FOLLOW_UP) }
+                val dropped = queue.filterNot { ProfileExtras.read(it).optBoolean(RELAY_FOLLOW_UP) ||
+                    manualFollowUp(ProfileExtras.read(it), manual, automatic) }
                 queue.removeAll(dropped)
                 record("ladder", "budget", "STOP", budgetStopText(ladderBudget, dropped.map { method(it) }, manual))
                 queueRelays("Aether budget used; trying WARP through a verified saved server once")
@@ -1387,13 +1449,15 @@ object ConnectionEngineRunner {
                             AetherSidecar.manualMasqueReadinessMs(options.scan, pinned = options.endpoint.isNotBlank())
                         else launch.readyTimeoutMs
                     }
-                    else if (!automatic && name == WIREGUARD_MTU) minOf(launch.readyTimeoutMs, 45_000L)
+                    else if (manualFollowUp(extras, manual, automatic)) manualFollowUpWindowMs(extras, launch.readyTimeoutMs)
+                    else if (!automatic && name == WIREGUARD_MTU) minOf(launch.readyTimeoutMs, MANUAL_MTU_RETRY_MS)
                     else readinessBudgetMs(
                     engine.id, automatic, preferWireGuard, carrier, launch.readyTimeoutMs,
                     failedHere = name in recentlyFailed
                 )
                 // On a metered filtered link a direct carrier never runs past what is left of the ladder budget.
-                val left = ladderBudget?.takeIf { !(irancellHttp2 && manual) && !extras.optBoolean(RELAY_FOLLOW_UP) }
+                val left = ladderBudget?.takeIf { !(irancellHttp2 && manual) && !extras.optBoolean(RELAY_FOLLOW_UP) &&
+                    !manualFollowUp(extras, manual, automatic) }
                     ?.let { maxOf(LADDER_MIN_ATTEMPT_MS, it - (System.currentTimeMillis() - ladderStartedAt)) }
                 val capped = if (left != null) minOf(window, left) else window
                 val ready = if (lanternHop) process.awaitReady(capped)
@@ -1486,12 +1550,17 @@ object ConnectionEngineRunner {
                 if (manualStep == ManualWireGuardRetry.MTU) {
                     mtuQueued = true
                     record(WIREGUARD_MTU, "queue", "START",
-                        "WireGuard started but HTTPS failed; retrying with MTU ${AetherSettings.MTU_RETRY}")
+                        "WireGuard started but HTTPS failed; retrying with MTU ${AetherSettings.MTU_RETRY}" +
+                            " (own ${MANUAL_MTU_RETRY_MS / 1000}s window)")
+                    // The pick's deadline waits for the retry and its check (it never moves to another engine).
+                    com.example.vpn.EngineBudgetHint.announce(MANUAL_MTU_RETRY_MS + RACE_CHECK_RESERVE_MS)
                     queue.addFirst(reducedMtuWireGuard(candidate))
                 } else if (manualStep == ManualWireGuardRetry.NOIZE) {
                     noizeQueued = true
                     record(WIREGUARD_NOIZE, "queue", "START",
-                        "WireGuard still carried no HTTPS; retrying your WireGuard pick with junk-packet obfuscation and a fresh endpoint scan")
+                        "WireGuard still carried no HTTPS; retrying your WireGuard pick with junk-packet obfuscation and a fresh endpoint scan" +
+                            " (own ${MANUAL_NOIZE_RETRY_MS / 1000}s window)")
+                    com.example.vpn.EngineBudgetHint.announce(MANUAL_NOIZE_RETRY_MS + RACE_CHECK_RESERVE_MS)
                     queue.addFirst(manualObfuscatedWireGuard(candidate))
                 } else {
                     onNoData(name, candidate, extras, carrier)

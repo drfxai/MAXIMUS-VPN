@@ -23,9 +23,10 @@ object BuiltinConnections {
         // which look like ordinary HTTPS to a web server. A separately labelled pick; never falls back to Snowflake.
         TOR_WEBTUNNEL("config-free-webtunnel", "Tor / WebTunnel", "Tor through public WebTunnel bridges (HTTPS)"),
         SERVERLESS("config-free-direct", "Serverless Direct", "Direct access with your ISP exit IP"),
-        PSIPHON("config-free-psiphon", "Psiphon", "Uses configured Psiphon network settings"),
+        PSIPHON("config-free-psiphon", "Psiphon",
+            "Uses configured Psiphon network settings · usually blocked on filtered networks (try Psiphon over Lantern)"),
         SHIROKHORSHID("config-free-shirokhorshid", "Shir o Khorshid",
-            "Community Psiphon fork for Iran: Conduit, CDN fronting"),
+            "Community Psiphon fork for Iran: Conduit, CDN fronting · usually blocked on filtered networks (try it over Lantern)"),
         PSIPHON_RADIANCE("config-free-psiphon-radiance", "Psiphon over Lantern",
             "Lantern carries the connection to the Psiphon network"),
         // Build 178 field report: Shir o Khorshid alone found no tunnel on a filtered mobile network while Psiphon over Lantern worked. An
@@ -35,10 +36,10 @@ object BuiltinConnections {
         // Build 177 (B14): the Radiance engine ships inside the app; "when the engine is installed" was outdated.
         RADIANCE("config-free-radiance", "Lantern / Radiance", "Lantern network; the engine is built into the app"),
         AETHER_H2("config-free-aether-h2", "MASQUE HTTP/2", "TCP transport", "h2"),
-        AETHER_H3("config-free-aether-h3", "MASQUE HTTP/3", "QUIC over UDP", "h3"),
-        AETHER_WG("config-free-aether-wg", "WireGuard", "WARP over WireGuard", "wireguard"),
+        AETHER_H3("config-free-aether-h3", "MASQUE HTTP/3", "QUIC over UDP · needs UDP", "h3"),
+        AETHER_WG("config-free-aether-wg", "WireGuard", "WARP over WireGuard · needs UDP", "wireguard"),
         AETHER_GOOL("config-free-aether-gool", "Gool", "WireGuard inside MASQUE", "gool"),
-        AETHER_GOOL_CLASSIC("config-free-aether-wiw", "Gool Classic", "WireGuard inside WireGuard", "wiw"),
+        AETHER_GOOL_CLASSIC("config-free-aether-wiw", "Gool Classic", "WireGuard inside WireGuard · needs UDP", "wiw"),
         AETHER_MIM("config-free-aether-mim", "MASQUE-in-MASQUE", "Nested MASQUE transport", "mim"),
         AETHER_PSIPHON("config-free-aether-psiphon", "Aether → Psiphon",
             "Psiphon exits through an Aether carrier", "h2"),

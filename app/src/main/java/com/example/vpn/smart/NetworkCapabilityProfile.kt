@@ -58,7 +58,13 @@ data class NetworkCapabilityProfile(
     /** Verified TLS handshake to Cloudflare over a literal IPv4 destination on the physical link. */
     val cloudflareIpv4Tls: Boolean? = null,
     /** Verified TLS handshake to Cloudflare over a literal IPv6 destination; null if no IPv6. */
-    val cloudflareIpv6Tls: Boolean? = null
+    val cloudflareIpv6Tls: Boolean? = null,
+    /**
+     * Of the Cloudflare edges tried over IPv4 (fixed literals plus the addresses this network's DNS gave,
+     * [CloudflareEdgeProbe]), how many completed a verified handshake. Null when not measured.
+     */
+    val cloudflareEdgesOk: Int? = null,
+    val cloudflareEdgesTried: Int? = null
 ) {
     /** True when at least one international reference completed TLS; false only when all were tried and failed. */
     val internationalReachable: Boolean? get() = when {
@@ -133,6 +139,8 @@ data class NetworkCapabilityProfile(
         put("sniPairs", sniPairs ?: JSONObject.NULL)
         put("sniCut", sniCut ?: JSONObject.NULL)
         opt("ipv6TlsOk", ipv6TlsOk)
+        put("cloudflareEdgesOk", cloudflareEdgesOk ?: JSONObject.NULL)
+        put("cloudflareEdgesTried", cloudflareEdgesTried ?: JSONObject.NULL)
     }
 
     companion object {
@@ -160,7 +168,8 @@ data class NetworkCapabilityProfile(
                 domesticReachable = b("domesticReachable"), sniFiltered = b("sniFiltered"),
                 quicStatus = if (!o.has("quicStatus") || o.isNull("quicStatus")) null else o.optString("quicStatus"),
                 dotReachable = b("dotReachable"), recursiveDnsEgress = b("recursiveDnsEgress"),
-                sniPairs = i("sniPairs"), sniCut = i("sniCut"), ipv6TlsOk = b("ipv6TlsOk")
+                sniPairs = i("sniPairs"), sniCut = i("sniCut"), ipv6TlsOk = b("ipv6TlsOk"),
+                cloudflareEdgesOk = i("cloudflareEdgesOk"), cloudflareEdgesTried = i("cloudflareEdgesTried")
             )
         }
     }
