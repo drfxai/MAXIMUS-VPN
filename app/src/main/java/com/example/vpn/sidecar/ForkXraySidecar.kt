@@ -15,7 +15,7 @@ import java.io.File
 
 /**
  * Runs a saved server whose share link carries patterniha-fork-only fields (a valid `dialMode`, or an `fm` with
- * fork-only mask types or family lists) on patterniha/Xray-core v26.11.24: the same native program as the Serverless
+ * fork-only mask types or family lists) on patterniha/Xray-core v26.12.1: the same native program as the Serverless
  * engine (`libserverless.so`, scripts/engines/serverless.sh). Stock libXray has no `dialMode` and rejects the masks,
  * so the fork runs the server's one outbound behind an authenticated loopback SOCKS port and the app's Xray routes the
  * TUN through it, like every other sidecar. `tut`, `esr` and `cp` are not fork-only: stock Xray v26.11.9 has
@@ -25,7 +25,7 @@ import java.io.File
  * Not in [Sidecars.ENGINES]: the profile stays an ordinary saved server everywhere else (tests, Smart Connect, LAB).
  * Only the connect path picks it ([applies]) and falls back to [stockProfile] when the fork does not start.
  *
- * JSON names were checked in the fork's infra/conf at 41a9fa6, 40fd599 (v26.11.23) and 7131abd (v26.11.24) against XTLS/Xray-core v26.11.9: fork-only are sockopt
+ * JSON names were checked in the fork's infra/conf at 41a9fa6, 40fd599 (v26.11.23), 7131abd (v26.11.24) and 15494e0 (v26.12.1) against XTLS/Xray-core v26.11.9: fork-only are sockopt
  * `dialMode` (string, parsed before every dial: an invalid one fails the dial, so it is checked first), the TCP masks
  * `merge`, `borrow` and `proxy-protocol` (the last is upstream only after v26.11.9), and the `tcp4` / `tcp6` / `udp4` /
  * `udp6` family lists, which replace `tcp` / `udp` for a remote of that IP family.
@@ -151,7 +151,7 @@ object ForkXraySidecar : SidecarEngine {
 
     /** The whole fork config: one authenticated SOCKS inlet on loopback, everything to [outbound]. */
     fun config(outbound: JSONObject, port: Int, user: String, password: String, dnsServer: String,
-               echOutbound: JSONObject? = null): JSONObject {
+               echOutbound: JSONObject? = null, hosts: JSONObject? = null): JSONObject {
         require(port in 1..65535 && user.isNotBlank() && password.isNotBlank())
         val inlet = JSONObject().put("listen", "127.0.0.1").put("port", port).put("protocol", "socks")
             .put("settings", JSONObject().put("auth", "password").put("udp", true).put("accounts",
@@ -160,10 +160,10 @@ object ForkXraySidecar : SidecarEngine {
             .put("inbounds", JSONArray().put(inlet))
             .put("outbounds", JSONArray().put(outbound.put("tag", TAG)).apply { echOutbound?.let { put(it.put("tag", ECH_TAG)) } })
             .put("dns", JSONObject().put("servers", JSONArray().put(DnsResolvers.literal(dnsServer)))
-                .put("tag", "fork-dns-query").put("disableFallback", true))
+                .put("tag", "fork-dns-query").put("disableFallback", true).apply { hosts?.let { put("hosts", it) } })
             .put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", JSONArray().put(
                 JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", TAG))))
-        return XrayConfigBuilder.stripSocketMarks(root)
+        return ForkConfigFormat.config(ForkHappyEyeballs.apply(XrayConfigBuilder.stripSocketMarks(root)))
     }
 
     /** Pins a host name to the address it resolves to outside the VPN (same resolver as the exit hop). */
@@ -175,10 +175,42 @@ object ForkXraySidecar : SidecarEngine {
         return com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, address)
     }
 
+    /** Every public address of a CDN name, from DNS-over-HTTPS outside the VPN ([ForkHappyEyeballs]). */
+    @Volatile var resolveAll: (String) -> List<String> = { host ->
+        com.example.vpn.EndpointResolver.resolveAll(host, open = { it.openConnection() as java.net.HttpURLConnection })
+    }
+
+    /**
+     * What the fork dials. [profile] always has a literal address (checked by [XrayConfigParser.requireExecutableOutbound]
+     * in [outbound]); for a TLS CDN/Worker server with at least [ForkHappyEyeballs.MIN_ADDRESSES] addresses from
+     * DNS-over-HTTPS, [raceName] is its name and [hosts] maps that name to every address, so [prepare] puts the name
+     * back into the outbound and the fork races the addresses ([ForkHappyEyeballs]) without a DNS query of its own.
+     */
+    internal data class DialTarget(val profile: VlessProfile, val hosts: JSONObject? = null, val raceName: String? = null)
+
+    internal fun dialTarget(profile: VlessProfile): DialTarget {
+        if (ForkHappyEyeballs.eligible(profile)) {
+            val host = profile.address.trim()
+            val addresses = runCatching { resolveAll(host) }.getOrDefault(emptyList())
+                .filter { ProxyDnsTransport.isLiteralAddress(it) }.distinct()
+            if (addresses.size >= ForkHappyEyeballs.MIN_ADDRESSES) {
+                // SNI and Host default to the name exactly as for one pinned address.
+                return DialTarget(com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, addresses.first()),
+                    ForkHappyEyeballs.hosts(host, addresses), host)
+            }
+        }
+        return DialTarget(literal(profile))
+    }
+
+    /** The fork's outbound for [target]: [outbound], with the race name back in place when there is one. */
+    internal fun outbound(target: DialTarget, settings: AppSettings): JSONObject =
+        outbound(target.profile, settings).also { o -> target.raceName?.let { ForkHappyEyeballs.setAddress(o, it) } }
+
     override fun prepare(profile: VlessProfile, settings: AppSettings, context: SidecarContext): SidecarLaunch {
         require(context.upstreamSocks == null) { "fork-xray is not a chain hop" }
-        val root = config(outbound(literal(profile), settings), context.socksPort, context.socksUser, context.socksPass,
-            settings.dnsServer, echOutbound(profile))
+        val target = dialTarget(profile)
+        val root = config(outbound(target, settings), context.socksPort, context.socksUser, context.socksPass,
+            settings.dnsServer, echOutbound(profile), target.hosts)
         val file = File(context.workDir, "fork-xray.json").apply {
             parentFile?.mkdirs(); writeText(root.toString())
             setReadable(false, false); setReadable(true, true); setWritable(false, false); setWritable(true, true)

@@ -135,7 +135,7 @@ object BuiltinExitNode {
                 .put("tag", "exit-dns-query").put("disableFallback", true))
             .put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", JSONArray().put(
                 JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", "builtin-exit"))))
-        XrayConfigBuilder.stripSocketMarks(root)
+        ForkConfigFormat.config(XrayConfigBuilder.stripSocketMarks(root))
         val file = File(context.workDir, "exit.json").apply { writeText(root.toString()) }
         val launch = SidecarLaunch(listOf(executable.absolutePath, "run", "-c", file.absolutePath), logOutput = false)
         val process = try { SidecarProcess.start("builtin-exit", launch, context.workDir, context.socksPort) } catch (e: java.io.IOException) {

@@ -286,7 +286,9 @@ class FailoverManager(
      * traffic. A real request takes several round trips, so the latency limit has a floor.
      */
     private suspend fun checkActiveTunnel(profile: VlessProfile, latencyThreshold: Long): Boolean {
-        val probe = tunnelProbe ?: return checkHealth(profile, latencyThreshold)
+        // Serverless / MITM-DF-type nodes are judged only by a verified HTTPS fetch through the TUN; without the tunnel
+        // probe there is nothing honest to measure, so a latency test must not fail them over (LatencyExempt).
+        val probe = tunnelProbe ?: return com.example.vpn.health.LatencyExempt.exempt(profile) || checkHealth(profile, latencyThreshold)
         return try {
             com.example.vpn.diagnostics.ConnectionMetrics.activeTunnelChecks.incrementAndGet()
             val latency = probe()

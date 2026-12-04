@@ -659,6 +659,7 @@ private fun optionLabel(option: String) = when (option) {
     "ipv4" -> "IPv4"
     "ipv6" -> "IPv6"
     "oob" -> "OOB"
+    "ttl" -> "TTL"
     "fragA" -> "Frag A"
     "fragB" -> "Frag B"
     else -> option
