@@ -71,10 +71,10 @@ def cf_probe():
     return ("reachable" if r == "ok" else "blocked"), r
 
 
-def sni_probe(ip, listed, control):
+def sni_probe(ip, listed, control, port=443):
     def one(sni):
         try:
-            return tls_handshake(ip, sni)
+            return tls_handshake(ip, sni, port=port)
         except (socket.timeout, TimeoutError):
             return "timeout"
         except OSError as e:
@@ -99,12 +99,13 @@ def dns_probe(name):
 
 def main():
     truth_ip = sys.argv[1] if len(sys.argv) > 1 else ""
+    truth_port = int(sys.argv[2]) if len(sys.argv) > 2 else 443
     t0 = time.time()
     out = {}
     out["udp"], out["udp_detail"] = udp_probe()
     out["cloudflare"], out["cloudflare_detail"] = cf_probe()
     if truth_ip:
-        out["sni_reset"], out["sni_detail"] = sni_probe(truth_ip, "sni-blocked.maximus.test", "www.wikipedia.org")
+        out["sni_reset"], out["sni_detail"] = sni_probe(truth_ip, "sni-blocked.maximus.test", "cdn.maximus.test", truth_port)
     else:
         out["sni_reset"], out["sni_detail"] = "unknown", "no control address"
     out["dns"], out["dns_detail"] = dns_probe("www.wikipedia.org")

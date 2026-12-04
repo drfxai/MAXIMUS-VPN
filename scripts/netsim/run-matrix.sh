@@ -57,8 +57,8 @@ cat > "$work/server.json" <<JSON
 {"log":{"level":"warn"},
  "inbounds":[
   {"type":"vless","tag":"reality","listen":"0.0.0.0","listen_port":24443,"users":[{"uuid":"$uuid","flow":"xtls-rprx-vision"}],
-   "tls":{"enabled":true,"server_name":"www.microsoft.com",
-    "reality":{"enabled":true,"handshake":{"server":"www.microsoft.com","server_port":443},"private_key":"$priv","short_id":["$sid"]}}},
+   "tls":{"enabled":true,"server_name":"cdn.maximus.test",
+    "reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":24444},"private_key":"$priv","short_id":["$sid"]}}},
   {"type":"vless","tag":"ws","listen":"0.0.0.0","listen_port":24444,"users":[{"uuid":"$uuid"}],"tls":$tls_srv,
    "transport":{"type":"ws","path":"/ws"}},
   {"type":"trojan","tag":"grpc","listen":"0.0.0.0","listen_port":24445,"users":[{"password":"$pw"}],"tls":$tls_srv,
@@ -80,7 +80,7 @@ tls_cli() { echo "{\"enabled\":true,\"server_name\":\"$1\",\"certificate_path\":
 outbound() {
   case "$1" in
     personal-vless-reality-tcp) echo "{\"type\":\"vless\",\"server\":\"$R_IP\",\"server_port\":24443,\"uuid\":\"$uuid\",\"flow\":\"xtls-rprx-vision\",
-      \"tls\":{\"enabled\":true,\"server_name\":\"www.microsoft.com\",\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},
+      \"tls\":{\"enabled\":true,\"server_name\":\"cdn.maximus.test\",\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},
       \"reality\":{\"enabled\":true,\"public_key\":\"$pub\",\"short_id\":\"$sid\"}}}" ;;
     personal-vless-ws-tls) echo "{\"type\":\"vless\",\"server\":\"cdn.maximus.test\",\"server_port\":24444,\"uuid\":\"$uuid\",
       \"tls\":$(tls_cli cdn.maximus.test),\"transport\":{\"type\":\"ws\",\"path\":\"/ws\",\"headers\":{\"Host\":\"cdn.maximus.test\"}}}" ;;
@@ -188,8 +188,9 @@ hooks() { # profile
   fi
 }
 
-# A control address for the SNI probe, resolved on the unfiltered side.
-truth="$(rex python3 -c 'import socket; print(socket.gethostbyname("www.wikipedia.org"))' 2>/dev/null || true)"
+# The SNI probe's target: the local TLS server on the internet side (it completes a handshake for any name), so the
+# listed and the control name differ only in the SNI the filter matches.
+truth="$R_IP"
 
 for p in $PROFILES_RUN; do
   echo "== profile $p"
@@ -200,7 +201,7 @@ for p in $PROFILES_RUN; do
     continue
   fi
   sleep 1
-  cls="$(cex timeout 60 python3 "$here/classifier.py" "$truth" 2>/dev/null || echo '{}')"
+  cls="$(cex timeout 60 python3 "$here/classifier.py" "$truth" 24444 2>/dev/null || echo '{}')"
   python3 -c 'import json,sys; d=json.loads(sys.argv[2] or "{}"); d["profile"]=sys.argv[1]; print(json.dumps(d))' "$p" "$cls" >> "$OUT/classifier.jsonl"
   for c in "${CASES[@]}"; do run_case "$c" "$p"; done
   if [ "${NETSIM_INTERNET:-0}" = 1 ] && [ -n "${TOR_DIR:-}" ] && [[ " $TOR_PROFILES " == *" $p "* ]]; then
