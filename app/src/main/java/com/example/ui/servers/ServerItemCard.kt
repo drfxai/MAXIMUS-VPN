@@ -66,6 +66,8 @@ fun ServerItemCard(
     isSelected: Boolean,
     isConnected: Boolean,
     testingStatus: ServerTestStatus?,
+    /** What the last test found on the current network, shown when nothing is being tested now. */
+    networkHealth: com.example.vpn.health.ServerHealthBook.Entry? = null,
     onSelect: () -> Unit,
     onConnectDirect: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -302,7 +304,16 @@ fun ServerItemCard(
                 } else if (testingStatus is ServerTestStatus.Slow) {
                     LatencyPill(latencyMs = testingStatus.latencyMs)
                 } else {
-                    LatencyPill(latencyMs = profile.lastLatencyMs)
+                    val here = com.example.vpn.health.ServerHealthBook.fresh(networkHealth, System.currentTimeMillis())
+                    when (here?.status) {
+                        com.example.vpn.health.ServerHealthBook.Status.DEAD ->
+                            Text("Dead here", color = AppTheme.colors.statusError, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("server_dead_here"))
+                        com.example.vpn.health.ServerHealthBook.Status.UNRESOLVED ->
+                            Text("Unresolved", color = AppTheme.colors.statusWarning, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("server_unresolved"))
+                        else -> LatencyPill(latencyMs = here?.latencyMs ?: profile.lastLatencyMs)
+                    }
                 }
             }
         }

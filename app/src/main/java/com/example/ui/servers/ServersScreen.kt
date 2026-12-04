@@ -124,8 +124,14 @@ fun ServersScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var confirmDeleteFree by remember { mutableStateOf(false) }
     var confirmRemoveDead by remember { mutableStateOf(false) }
+    var confirmDedupe by remember { mutableStateOf(false) }
+    val networkHealth by serverViewModel.networkHealth.collectAsStateWithLifecycle()
+    val groupBySubscription by serverViewModel.groupBySubscription.collectAsStateWithLifecycle()
+    val subscriptionNames by serverViewModel.subscriptionNames.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { serverViewModel.refreshNetworkHealth() }
     // Recomputed when a Ping All result arrives; only subscription/free nodes that really failed here.
-    val unreachable = remember(testingStates, serverList) { serverViewModel.unreachableAfterTest() }
+    val unreachable = remember(testingStates, serverList, networkHealth) { serverViewModel.unreachableAfterTest() }
+    val duplicateCount = remember(serverList) { serverViewModel.duplicates().size }
 
     Box(modifier = modifier.fillMaxSize().testTag("servers_screen")) {
         Column(
@@ -346,6 +352,34 @@ fun ServersScreen(
                 )
             }
 
+            if (confirmDedupe) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmDedupe = false },
+                    containerColor = AppTheme.colors.surfaceElevated,
+                    title = { Text("Remove $duplicateCount duplicate servers?", color = AppTheme.colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text("These are the same server, credentials and settings saved more than once. One of each is kept " +
+                            "(a favourite, the selected one, or the fastest).", color = AppTheme.colors.textSecondary)
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                confirmDedupe = false
+                                serverViewModel.removeDuplicates { n ->
+                                    android.widget.Toast.makeText(context, "Removed $n duplicates", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.statusWarning),
+                            modifier = Modifier.testTag("remove_duplicates_confirm")
+                        ) { Text(stringResource(R.string.ui_remove), color = Color.Black, fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDedupe = false }) { Text(stringResource(R.string.ui_cancel), color = AppTheme.colors.primary) }
+                    }
+                )
+            }
+
             if (confirmDeleteFree) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 androidx.compose.material3.AlertDialog(
@@ -505,6 +539,30 @@ fun ServersScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Best on this network", color = AppTheme.colors.textPrimary) },
+                            onClick = {
+                                serverViewModel.setSortOption(ServerSortOption.BEST_HERE)
+                                showSortMenu = false
+                            },
+                            modifier = Modifier.testTag("sort_best_here")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (groupBySubscription) "Don't group by subscription" else "Group by subscription", color = AppTheme.colors.textPrimary) },
+                            onClick = {
+                                serverViewModel.toggleGroupBySubscription()
+                                showSortMenu = false
+                            },
+                            modifier = Modifier.testTag("group_by_subscription")
+                        )
+                        if (duplicateCount > 0) DropdownMenuItem(
+                            text = { Text("Remove $duplicateCount duplicates", color = AppTheme.colors.statusWarning) },
+                            onClick = {
+                                confirmDedupe = true
+                                showSortMenu = false
+                            },
+                            modifier = Modifier.testTag("remove_duplicates")
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.ui_highest_overall_score), color = AppTheme.colors.textPrimary) },
                             onClick = {
                                 serverViewModel.setSortOption(ServerSortOption.SCORE)
@@ -581,8 +639,23 @@ fun ServersScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
-                    items(serverList, key = { it.id }) { profile ->
+                    val sections: List<Pair<String?, List<VlessProfile>>> = if (groupBySubscription) {
+                        serverList.groupBy { p ->
+                            val url = p.subscriptionUrl ?: p.sourceSubscription
+                            if (url.isNullOrBlank()) "Added by you" else subscriptionNames[url] ?: "Subscription"
+                        }.toList()
+                    } else listOf(null to serverList)
+                    sections.forEach { (title, group) ->
+                    if (title != null) item(key = "group_$title") {
+                        val here = group.count { com.example.vpn.health.ServerHealthBook.fresh(networkHealth[it.id], System.currentTimeMillis())?.status ==
+                            com.example.vpn.health.ServerHealthBook.Status.WORKING }
+                        Text("$title · ${group.size}" + if (here > 0) " · $here working here" else "",
+                            color = AppTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                    }
+                    items(group, key = { it.id }) { profile ->
                         ServerItemCard(
+                            networkHealth = networkHealth[profile.id],
                             profile = profile,
                             isSelected = profile.id == selectedProfileId,
                             isConnected = profile.id == selectedProfileId && connectionState.isConnected,
@@ -613,6 +686,7 @@ fun ServersScreen(
                                 { onNavigateToEditServer(profile.id) }
                             } else null
                         )
+                    }
                     }
                 }
             }
