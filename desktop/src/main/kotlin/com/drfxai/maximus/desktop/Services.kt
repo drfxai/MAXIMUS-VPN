@@ -150,7 +150,13 @@ data class DesktopSettings(
     /** Mobile/LAN Gateway: off by default. */
     val gatewayEnabled: Boolean = false,
     val gatewayPort: Int = 10808,
+    /**
+     * Psiphon / Shir o Khorshid exit country; empty = Automatic (the Psiphon ladder rotates regions by what works on this
+     * network). A fixed country narrows Psiphon's candidates to that region's servers.
+     */
     val psiphonRegion: String = "",
+    /** Set once the one-time reset of an older fixed Psiphon region to Automatic ran (see [parse]). */
+    val psiphonRegionAuto: Boolean = true,
     val cdnEdgeIps: String = "",
     val cdnEdgeSni: String = "",
     val preflight: Boolean = true,
@@ -201,8 +207,13 @@ data class DesktopSettings(
          * keep their language and skip the first-launch picker and tour.
          */
         fun parse(text: String): DesktopSettings {
-            val s = json.decodeFromString(serializer(), text)
-            return if (!text.contains("\"languageChosen\"")) s.copy(languageChosen = true, tourSeen = true) else s
+            var s = json.decodeFromString(serializer(), text)
+            if (!text.contains("\"languageChosen\"")) s = s.copy(languageChosen = true, tourSeen = true)
+            // Settings written before the Psiphon ladder (2026-12-03) often carried a fixed exit country, which
+            // narrows direct Psiphon to that region's few servers (real-PC test: 1-7 dials in 95 s). Once, it goes back
+            // to Automatic; a country chosen after this stays.
+            if (!text.contains("\"psiphonRegionAuto\"")) s = s.copy(psiphonRegion = "", psiphonRegionAuto = true)
+            return s
         }
         fun save(s: DesktopSettings) { file.writeText(json.encodeToString(serializer(), s)) }
     }

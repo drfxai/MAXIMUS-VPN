@@ -125,7 +125,7 @@ enum class S(val en: String, val fa: String) {
     QUALITY_SMART_HINT("Tests in parallel: page load and throughput, not just ping.", "آزمایش هم‌زمان: بارگذاری صفحه و سرعت انتقال، نه فقط پینگ."),
     ENGINE_OPTIONS("Psiphon and Shir o Khorshid", "سایفون و شیر و خورشید"),
     PSIPHON_COUNTRY("Exit country", "کشور خروجی"),
-    PSIPHON_COUNTRY_ANY("Any", "هر کشوری"),
+    PSIPHON_COUNTRY_ANY("Automatic", "خودکار"),
     CDN_EDGE("CDN edge IPs (Shir o Khorshid)", "آی‌پی‌های لبهٔ CDN (شیر و خورشید)"),
     CDN_EDGE_HINT("Optional IPv4 addresses or CIDRs, space separated. Use the Clean IP finder to fill it.", "اختیاری: آدرس‌های IPv4 یا CIDR با فاصله. با یابندهٔ آی‌پی تمیز پر کنید."),
     CDN_SNI("SNI names (optional)", "نام‌های SNI (اختیاری)"),

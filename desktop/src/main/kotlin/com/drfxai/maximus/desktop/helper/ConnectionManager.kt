@@ -6,6 +6,8 @@ import com.drfxai.maximus.core.engine.EngineBudgets
 import com.drfxai.maximus.core.engine.EngineId
 import com.drfxai.maximus.core.engine.NodeSummary
 import com.drfxai.maximus.core.engine.PsiphonConfig
+import com.drfxai.maximus.core.engine.PsiphonNotices
+import com.drfxai.maximus.core.engine.PsiphonRegionRun
 import com.drfxai.maximus.core.engine.SmartConnectPlanner
 import com.drfxai.maximus.core.failure.Failure
 import com.drfxai.maximus.core.failure.FailureClassifier
@@ -91,12 +93,26 @@ class ConnectionManager(
      * 2026-12-01: the self-test's Lantern failed with LANTERN_NO_ROUTE while the app's own Lantern ran).
      */
     private val engineData: File = File(runDir.parentFile, "engines"),
+    /** Per-network memory (Psiphon regions; hashed network keys only), next to the run folder. */
+    private val memory: NetworkMemoryFile = NetworkMemoryFile(File(runDir.parentFile, "network-memory.json")),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private companion object {
         /** How long Lantern may take after its ready line to carry the first verified request. */
         const val LANTERN_VERIFY_SECONDS = 30L
+        /**
+         * A chain's first hop: Lantern must carry one verified request before the second engine dials through it.
+         * Real-PC tests (2026-12-03): Psiphon / Shir o Khorshid over Lantern failed their first try with NO_TRAFFIC
+         * (SOCKS reply 1, Lantern's ready line came before its route) and passed on the retry.
+         */
+        const val LANTERN_WARMUP_SECONDS = 25L
+        /** Psiphon-family tunnels: the first request right after the Tunnels notice can still fail; retry this long. */
+        const val PSIPHON_VERIFY_SECONDS = 15L
         const val VERIFY_RETRY_MS = 2_000L
     }
+
+    /** The network this session started on (hashed), for per-network memory; null when unknown. */
+    @Volatile private var networkKey: String? = null
 
     @Volatile private var stats: com.drfxai.maximus.core.singbox.StatsApi? = null
     @Volatile private var status = HelperStatus(helperVersion = BuildInfo.VERSION)
@@ -168,6 +184,7 @@ class ConnectionManager(
     }
 
     private fun runSession(gen: Int, req: ConnectRequest) {
+        networkKey = runCatching { memory.currentKey() }.getOrNull()
         val cf = runCatching { probeCloudflare() }.getOrElse { CloudflareState(0, 0) }
         log.add("helper", "Cloudflare reachability ${cf.label}")
         val available = files.available()
@@ -241,13 +258,15 @@ class ConnectionManager(
                 if (c.engine == EngineId.PSIPHON_OVER_LANTERN || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN) {
                     val l = startLantern(gen) ?: return fail(null, timedOut = false)
                     if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
+                    lanternWarmup(gen, l, left())?.let { return Outcome(null, it) }
                     hop = PsiphonConfig.Upstream(l.port, l.user, l.pass)
                 }
-                val port = when (val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN, seconds = left())) {
-                    is PsiphonStart.Up -> r.port
+                val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN, seconds = left())
+                val (port, sidecar) = when (r) {
+                    is PsiphonStart.Up -> r.port to r.sidecar
                     is PsiphonStart.Failed -> return r.outcome
                 }
-                verifySocks(port, null, null)?.let { return Outcome(null, it) }
+                verifySocksUntil(gen, sidecar, port, null, null, minOf(left(), PSIPHON_VERIFY_SECONDS))?.let { return Outcome(null, it) }
                 Upstream.Socks(port)
             }
             EngineId.NODE -> {
@@ -260,6 +279,7 @@ class ConnectionManager(
                 val via = if (c.engine == EngineId.CHAIN_LANTERN_NODE) {
                     val l = startLantern(gen) ?: return fail(null, timedOut = false)
                     if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
+                    lanternWarmup(gen, l, left())?.let { return Outcome(null, it) }
                     Upstream.Socks(l.port, l.user, l.pass)
                 } else {
                     when (val r = startPsiphon(gen, req, null, shirokhorshid = false, seconds = minOf(left(), EngineBudgets.PSIPHON_SECONDS.toLong()))) {
@@ -282,7 +302,7 @@ class ConnectionManager(
                 verifySocks(port, user, pass)?.let { return Outcome(null, it) }
                 log.add("helper", "chain: Psiphon through the personal config")
                 when (val r = startPsiphon(gen, req, PsiphonConfig.Upstream(port, user, pass), shirokhorshid = false, seconds = left())) {
-                    is PsiphonStart.Up -> { verifySocks(r.port, null, null)?.let { return Outcome(null, it) }; Upstream.Socks(r.port) }
+                    is PsiphonStart.Up -> { verifySocksUntil(gen, r.sidecar, r.port, null, null, minOf(left(), PSIPHON_VERIFY_SECONDS))?.let { return Outcome(null, it) }; Upstream.Socks(r.port) }
                     is PsiphonStart.Failed -> return r.outcome
                 }
             }
@@ -333,25 +353,98 @@ class ConnectionManager(
     }
 
     private sealed class PsiphonStart {
-        class Up(val port: Int) : PsiphonStart()
+        class Up(val port: Int, val sidecar: Sidecar) : PsiphonStart()
         class Failed(val outcome: Outcome) : PsiphonStart()
     }
 
-    /** Psiphon (or Shir o Khorshid) with its local SOCKS port, optionally dialing through [hop]. */
+    /**
+     * Psiphon (or Shir o Khorshid) with its local SOCKS port, optionally dialing through [hop]. Direct Psiphon runs the
+     * Android ladder ([PsiphonRegionRun]: remembered regions, any region, CDN-fronted meek, available regions over TCP);
+     * a chain hop and Shir o Khorshid keep one start for the whole window.
+     */
     private fun startPsiphon(gen: Int, req: ConnectRequest, hop: PsiphonConfig.Upstream?, shirokhorshid: Boolean, seconds: Long): PsiphonStart {
-        val port = Ports.free()
         val settings = json.parseToJsonElement(files.psiphonSettings.readText()).jsonObject
         PsiphonConfig.incompleteReason(settings)?.let { return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.ENGINE_MISSING, it))) }
         val name = if (shirokhorshid) "shirokhorshid" else "psiphon"
         val data = File(engineData, name).apply { mkdirs() }
         val edge = if (shirokhorshid) PsiphonConfig.parseCdnEdge(req.cdnEdgeIps, req.cdnEdgeSni).getOrNull() else null
-        val cfg = PsiphonConfig.build(settings, port, data.absolutePath, region = req.psiphonRegion, upstream = hop, cdnEdge = edge, shirokhorshid = shirokhorshid)
-        val cfgFile = File(runDir, "$name.json").apply { parentFile.mkdirs(); writeText(PsiphonConfig.render(cfg)) }
         val exe = if (shirokhorshid) files.shirokhorshid else files.psiphon
-        val p = start(gen, Sidecar(name, listOf(exe.absolutePath, "-config", cfgFile.absolutePath), emptyMap(), data, log, PsiphonConfig.TUNNEL_UP))
-            ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.CANCELLED)))
-        if (!p.awaitReady(seconds) { cancelled(gen) }) return PsiphonStart.Failed(fail(p, timedOut = p.alive()))
-        return PsiphonStart.Up(port)
+        fun launch(region: String, tcpOnly: Boolean, fronted: Boolean): PsiphonProcess? {
+            val port = Ports.free()
+            val cfg = PsiphonConfig.build(settings, port, data.absolutePath, region = region, upstream = hop, cdnEdge = edge,
+                shirokhorshid = shirokhorshid, tcpOnly = tcpOnly, fronted = fronted)
+            val cfgFile = File(runDir, "$name.json").apply { parentFile.mkdirs(); writeText(PsiphonConfig.render(cfg)) }
+            val notices = PsiphonNotices()
+            val p = start(gen, Sidecar(name, listOf(exe.absolutePath, "-config", cfgFile.absolutePath), emptyMap(), data, log, PsiphonConfig.TUNNEL_UP,
+                onLine = notices::observe)) ?: return null
+            return PsiphonProcess(gen, p, port, notices)
+        }
+        if (hop != null || shirokhorshid) {
+            val p = launch(req.psiphonRegion, tcpOnly = false, fronted = false) ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.CANCELLED)))
+            if (!p.sidecar.awaitReady(seconds) { cancelled(gen) }) return PsiphonStart.Failed(psiphonFail(p.sidecar, p.sidecar.alive(), p.notices, listOf(p.notices)))
+            return PsiphonStart.Up(p.port, p.sidecar)
+        }
+        // Direct Psiphon: the ladder inside this attempt's own window (a manual pick is still only Psiphon).
+        val net = networkKey
+        val now = clock()
+        val book = runCatching { memory.load().psiphon }.getOrDefault(com.drfxai.maximus.core.engine.PsiphonRegionBook())
+        val remembered = net?.let { book.ranked(it, now) }.orEmpty()
+        val frontedFirst = net != null && book.directFailedRecently(net, now)
+        // The attempt's window (95 s for direct Psiphon = Android's TOTAL_AUTO_MS), shared by every step.
+        val total = seconds * 1000
+        val all = ArrayList<PsiphonNotices>()
+        val outcome = PsiphonRegionRun(clock).run(req.psiphonRegion, remembered, total, frontedFirst = frontedFirst, cancelled = { cancelled(gen) }, launch = { step ->
+            log.add("helper", "Psiphon: region ${step.label} for up to ${step.budgetMs / 1000}s (${step.why})")
+            synchronized(this) { if (!cancelled(gen)) running.removeAll { !it.alive() } }
+            launch(step.region, step.tcpOnly, step.fronted)?.also { all += it.notices }
+        })
+        if (outcome.cancelled || cancelled(gen)) return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.CANCELLED)))
+        val dials = all.sumOf { it.dials }
+        log.add("helper", "Psiphon ladder: ${outcome.attempts.size} start(s), $dials server(s) dialed in total")
+        val winner = outcome.ready
+        if (net != null) runCatching {
+            memory.update { m ->
+                var b = m.psiphon
+                outcome.attempts.filter { !it.ready && it.step.region.isNotEmpty() }.forEach { b = b.recordRegionFailure(net, it.step.region, clock()) }
+                val w = outcome.winner
+                b = if (w != null) b.recordReady(net, w.connectedRegion ?: w.step.region, w.elapsedMs, clock()) else b.recordDirectFailure(net, clock())
+                m.copy(psiphon = b)
+            }
+        }
+        if (winner != null) return PsiphonStart.Up(winner.port, winner.sidecar)
+        outcome.failure?.let { return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.PSIPHON_NO_TUNNEL, it))) }
+        val last = outcome.last ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.PSIPHON_NO_TUNNEL)))
+        return PsiphonStart.Failed(psiphonFail(last.sidecar, timedOut = true, last.notices, all, starts = outcome.attempts.size))
+    }
+
+    /** One Psiphon start as the ladder sees it. */
+    private inner class PsiphonProcess(private val gen: Int, val sidecar: Sidecar, val port: Int, val notices: PsiphonNotices) : PsiphonRegionRun.Start {
+        override fun await(timeoutMs: Long, giveUp: () -> Boolean): Boolean = sidecar.awaitReadyMs(timeoutMs) { giveUp() || cancelled(gen) }
+        override fun available(): List<String>? = notices.available
+        override fun stage(): Int = notices.stage
+        override fun connectedRegion(): String? = notices.connectedRegion
+        override fun stop() { sidecar.stop(); synchronized(this@ConnectionManager) { running.remove(sidecar) } }
+    }
+
+    /** A Psiphon-family failure whose detail counts every dial of every start (not only the last lines). */
+    private fun psiphonFail(s: Sidecar, timedOut: Boolean, last: PsiphonNotices, all: List<PsiphonNotices>, starts: Int = 1): Outcome {
+        val base = FailureClassifier.classify(s.name, s.exitCode, s.lastLines(), timedOut)
+        if (base.code != FailureCode.PSIPHON_NO_TUNNEL) return Outcome(null, base)
+        val byProtocol = HashMap<String, Int>()
+        all.forEach { n -> n.dialsByProtocol().forEach { (k, v) -> byProtocol.merge(k, v, Int::plus) } }
+        val summary = PsiphonNotices.summarize(byProtocol, last.lastNotice).ifEmpty { base.detail }
+        val detail = (if (starts > 1) "$starts starts; " else "") + summary
+        return Outcome(null, Failure(FailureCode.PSIPHON_NO_TUNNEL, detail.take(240)))
+    }
+
+    /** A chain's first hop carries one verified request (retried) before the second engine starts through it. */
+    private fun lanternWarmup(gen: Int, l: Lantern, left: Long): Failure? {
+        val f = verifySocksUntil(gen, l.sidecar, l.port, l.user, l.pass, minOf(left, LANTERN_WARMUP_SECONDS)) ?: run {
+            log.add("helper", "Lantern hop ready (verified) before the chained engine starts"); return null
+        }
+        if (f.code == FailureCode.CANCELLED) return f
+        log.add("helper", "Lantern hop did not carry a verified request in ${minOf(left, LANTERN_WARMUP_SECONDS)}s; chained engine not started")
+        return Failure(f.code, ("Lantern hop not ready: " + f.detail).take(240))
     }
 
     private class Lantern(val sidecar: Sidecar, val port: Int, val user: String, val pass: String)

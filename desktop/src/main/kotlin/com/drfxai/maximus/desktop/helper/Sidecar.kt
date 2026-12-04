@@ -36,6 +36,8 @@ class Sidecar(
     private val workDir: File,
     private val log: LogBook,
     private val readyWhen: Regex,
+    /** Sees every output line before it is redacted for the log (notice parsing; never stored by the caller). */
+    private val onLine: ((String) -> Unit)? = null,
 ) {
     private var process: Process? = null
     private val readyLatch = CountDownLatch(1)
@@ -56,6 +58,7 @@ class Sidecar(
             p.inputStream.bufferedReader(Charsets.UTF_8).useLines { seq ->
                 seq.forEach { line ->
                     log.add(name, line)
+                    onLine?.let { f -> runCatching { f(line) } }
                     synchronized(tail) { tail.addLast(com.drfxai.maximus.core.log.LogPrivacy.redact(line, LogBook.defaultIdentity).take(400)); while (tail.size > 30) tail.removeFirst() }
                     if (readyLatch.count > 0 && readyWhen.containsMatchIn(line)) readyLatch.countDown()
                 }
@@ -68,8 +71,11 @@ class Sidecar(
     }
 
     /** True when ready within [seconds]; false on timeout or when the program exited first. */
-    fun awaitReady(seconds: Long, cancelled: () -> Boolean): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+    fun awaitReady(seconds: Long, cancelled: () -> Boolean): Boolean = awaitReadyMs(seconds * 1000, cancelled)
+
+    /** As [awaitReady] in milliseconds; [cancelled] is also how a caller gives up early (a stalled Psiphon step). */
+    fun awaitReadyMs(millis: Long, cancelled: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
         while (System.nanoTime() < deadline) {
             if (cancelled()) return false
             if (readyLatch.await(250, TimeUnit.MILLISECONDS)) return alive()

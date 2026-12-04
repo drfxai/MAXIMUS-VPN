@@ -66,8 +66,21 @@ object PsiphonConfig {
         return Result.success(if (ips.isEmpty()) null else CdnEdge(ips, names))
     }
 
+    /**
+     * Psiphon's CDN-fronted meek protocols (psiphon-tunnel-core common/protocol), as Android's PsiphonSidecar: the tunnel
+     * and the server-list fetch go to a CDN edge, so a network that drops Psiphon server addresses still sees CDN traffic.
+     */
+    val FRONTED_PROTOCOLS = listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH", "FRONTED-MEEK-QUIC-OSSH")
+    /** TCP transports only (no QUIC or refraction), for the ladder's TCP-only steps. */
+    val TCP_PROTOCOLS = listOf("SSH", "OSSH", "TLS-OSSH", "SHADOWSOCKS-OSSH", "UNFRONTED-MEEK-OSSH",
+        "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-SESSION-TICKET-OSSH", "FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH")
+
+    /**
+     * [tcpOnly]: TCP protocols only. [fronted]: only [FRONTED_PROTOCOLS] (TCP ones when [tcpOnly]); the egress region is
+     * never pinned then (few regions host fronted servers) and tactics may not narrow the set again.
+     */
     fun build(networkSettings: JsonObject, socksPort: Int, dataDir: String, region: String = "", upstream: Upstream? = null,
-              cdnEdge: CdnEdge? = null, shirokhorshid: Boolean = false): JsonObject {
+              cdnEdge: CdnEdge? = null, shirokhorshid: Boolean = false, tcpOnly: Boolean = false, fronted: Boolean = false): JsonObject {
         require(socksPort in 1..65535)
         val map = LinkedHashMap(networkSettings.filterKeys { it.lowercase() !in LOCAL_FIELDS })
         map["LocalSocksProxyPort"] = JsonPrimitive(socksPort)
@@ -80,7 +93,7 @@ object PsiphonConfig {
         map["EmitDiagnosticNotices"] = JsonPrimitive(true)
         if (!map.containsKey("ClientPlatform")) map["ClientPlatform"] = JsonPrimitive("Windows")
         val code = region.trim().uppercase()
-        if (code.matches(Regex("^[A-Z]{2}$"))) map["EgressRegion"] = JsonPrimitive(code)
+        if (code.matches(Regex("^[A-Z]{2}$")) && !fronted) map["EgressRegion"] = JsonPrimitive(code)
         if (!map.containsKey("DNSResolverAlternateServers")) map["DNSResolverAlternateServers"] = JsonArray(DEFAULT_DNS_SERVERS.map(::JsonPrimitive))
         if (upstream != null) {
             require(upstream.port in 1..65535)
@@ -97,6 +110,19 @@ object PsiphonConfig {
                 put("IPCandidates", JsonArray(cdnEdge.ips.map(::JsonPrimitive)))
                 if (cdnEdge.sniNames.isNotEmpty()) put("SNIServerNames", JsonArray(cdnEdge.sniNames.map(::JsonPrimitive)))
             }
+        }
+        if (fronted || tcpOnly) {
+            val previous = map.entries.firstOrNull { it.key.equals("LimitTunnelProtocols", true) }?.value as? JsonArray
+            val restricted = previous?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
+            map.keys.removeAll { k -> listOf("InitialLimitTunnelProtocols", "InitialLimitTunnelProtocolsCandidateCount", "TunnelProtocol", "LimitTunnelProtocols").any { it.equals(k, true) } }
+            val protocols = if (fronted) {
+                val base = (if (restricted.isEmpty()) FRONTED_PROTOCOLS else restricted.filter { it in FRONTED_PROTOCOLS }).ifEmpty { FRONTED_PROTOCOLS }
+                if (tcpOnly) base.filter { it in TCP_PROTOCOLS } else base
+            } else {
+                (if (restricted.isEmpty()) TCP_PROTOCOLS else restricted.filter { it in TCP_PROTOCOLS }).ifEmpty { TCP_PROTOCOLS }
+            }
+            map["LimitTunnelProtocols"] = JsonArray(protocols.map(::JsonPrimitive))
+            if (fronted) map["DisableTactics"] = JsonPrimitive(true)
         }
         return JsonObject(map)
     }
