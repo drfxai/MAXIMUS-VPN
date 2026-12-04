@@ -14,7 +14,9 @@ else
 fi
 for abi in "${ABIS[@]}"; do
   for script in "$REPO_ROOT"/scripts/engines/*.sh; do
-    [[ "$(basename "$script")" == common.sh ]] && continue
+    # common.sh is sourced by the others; tor-expert-bundle.sh fetches the desktop/CI Tor bundle (platform + out dir
+    # arguments), not an Android engine.
+    case "$(basename "$script")" in common.sh|tor-expert-bundle.sh) continue ;; esac
     ABI="$abi" OUT="$REPO_ROOT/app/src/main/jniLibs/$abi" bash "$script"
   done
   ABI="$abi" OUT="$REPO_ROOT/app/src/main/jniLibs/$abi" \
