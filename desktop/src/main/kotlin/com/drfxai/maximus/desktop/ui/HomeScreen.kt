@@ -361,11 +361,11 @@ private fun FailureCard(status: HelperStatus?, lang: String, offer: EngineId? = 
                 Icon(Filled.Warning, null, tint = colors.statusError, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(failureText(failure.code, lang), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(failureText(failure.code, lang, offer), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     if (failure.detail.isNotEmpty()) Text(failure.detail, color = colors.textSecondary, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     // A failed direct Psiphon / Shir o Khorshid pick: the same engine over Lantern, only when the user taps it.
                     offer?.let { chain ->
-                        val label = if (chain == EngineId.PSIPHON_OVER_LANTERN) S.PSIPHON_OVER_LANTERN.t(lang) else S.SHIROKHORSHID_OVER_LANTERN.t(lang)
+                        val label = chainOfferLabel(chain, lang) ?: chain.key
                         Text(S.CONNECT_WITH.t(lang).format(label), color = colors.statusError, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOffer(chain) }.padding(vertical = 4.dp))
                     }
