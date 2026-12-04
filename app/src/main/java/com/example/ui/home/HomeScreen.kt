@@ -1589,9 +1589,15 @@ private fun ConfigFreeMethodPicker(
                                     if (index > 0) PickerDivider()
                                     val cfWarning = problem == null && cloudflareFiltered &&
                                         com.example.vpn.connections.AetherCloudflareNotice.appliesTo(method)
-                                    ConfigMethodRow(ConfigFreeMethodText.title(method)?.let { stringResource(it) } ?: method.title, problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
+                                    val engineTitle = ConfigFreeMethodText.title(method)?.let { stringResource(it) } ?: method.title
+                                    val rowDetail = problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
                                             (com.example.vpn.connections.ConnectionEngineRunner.CF_FILTERED_MANUAL_BUDGET_MS / 1000).toInt())
-                                        else stringResource(ConfigFreeMethodText.description(method)), method.pickerIcon(), accent,
+                                        else stringResource(ConfigFreeMethodText.description(method))
+                                    // Phase A UX: the Methods tab leads with a plain label (Fast, Hard to block, Anonymous, Own
+                                    // server, Direct); the engine's name stays in the detail row. Transports keep their names.
+                                    val plain = if (transports) null else MethodCategory.of(method)
+                                    ConfigMethodRow(plain?.let { stringResource(it.label) } ?: engineTitle,
+                                        if (plain != null) MethodCategory.detail(engineTitle, rowDetail) else rowDetail, method.pickerIcon(), accent,
                                         if (problem == null) ({ onSelect(method) }) else null,
                                         badge = method.pickerBadge(), chip = when (method) {
                                             ConfigFreeMethod.AETHER_H2 -> "H2"

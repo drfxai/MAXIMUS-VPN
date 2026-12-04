@@ -164,3 +164,38 @@ internal object ConfigFreeMethodText {
         else -> null
     }
 }
+
+/**
+ * Phase A UX: plain method labels. The picker's primary label says what a connection is good for, in words anyone can
+ * pick from (Fast, Hard to block, Anonymous, Own server, Direct); the engine's name (Aether / WARP, Psiphon, Lantern, Tor,
+ * Serverless...) moves to the detail row. Pure.
+ */
+internal enum class MethodCategory(val label: Int) {
+    /** Aether / WARP and its carriers: Cloudflare's network, usually the fastest when it is not filtered. */
+    FAST(R.string.method_fast),
+    /** Psiphon, Shir o Khorshid, Lantern and their chains: built to get through filtering. */
+    HARD_TO_BLOCK(R.string.method_hard_to_block),
+    /** Tor (Snowflake, WebTunnel), and Tor reached through Aether. */
+    ANONYMOUS(R.string.method_anonymous),
+    /** The user's own server or relay (personal ECH server, Cloudflare relay). */
+    OWN_SERVER(R.string.method_own_server),
+    /** Serverless: direct access with the ISP's exit, DPI bypass only. */
+    DIRECT(R.string.method_direct);
+
+    companion object {
+        fun of(method: ConfigFreeMethod): MethodCategory = when (method) {
+            ConfigFreeMethod.AETHER_WARP, ConfigFreeMethod.AETHER_H2, ConfigFreeMethod.AETHER_H3, ConfigFreeMethod.AETHER_WG,
+            ConfigFreeMethod.AETHER_GOOL, ConfigFreeMethod.AETHER_GOOL_CLASSIC, ConfigFreeMethod.AETHER_MIM -> FAST
+            ConfigFreeMethod.PSIPHON, ConfigFreeMethod.SHIROKHORSHID, ConfigFreeMethod.PSIPHON_RADIANCE,
+            ConfigFreeMethod.SHIROKHORSHID_RADIANCE, ConfigFreeMethod.RADIANCE, ConfigFreeMethod.AETHER_PSIPHON,
+            ConfigFreeMethod.AETHER_LANTERN -> HARD_TO_BLOCK
+            ConfigFreeMethod.TOR_SNOWFLAKE, ConfigFreeMethod.TOR_WEBTUNNEL, ConfigFreeMethod.AETHER_TOR -> ANONYMOUS
+            ConfigFreeMethod.PERSONAL_ECH, ConfigFreeMethod.CLOUDFLARE_RELAY, ConfigFreeMethod.CLOUDFLARE_RELAY_LANTERN -> OWN_SERVER
+            ConfigFreeMethod.SERVERLESS, ConfigFreeMethod.SERVERLESS_LANTERN -> DIRECT
+        }
+
+        /** The picker's detail row: the engine's name first, then what the row said before. */
+        fun detail(engineTitle: String, description: String): String =
+            if (description.isBlank()) engineTitle else "$engineTitle \u00B7 $description"
+    }
+}

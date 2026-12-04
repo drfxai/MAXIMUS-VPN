@@ -445,6 +445,16 @@ fun SettingsScreen(
                     settings.hotspotSharePort,
                     settings.hotspotShareEnabled
                 ) { com.example.vpn.share.HotspotShare.clientInstructions(settings) }
+                // Share MAXIMUS: the installed APK and its SHA-256 (hashed once per install, off the main thread).
+                val apkInfo = remember { runCatching { com.example.vpn.share.ApkSelfShare.info(context) }.getOrNull() }
+                val apkHash = remember { mutableStateOf<String?>(null) }
+                val apkPreparing = remember { mutableStateOf(false) }
+                val shareTitle = androidx.compose.ui.res.stringResource(com.example.R.string.share_app_title)
+                val shareFailed = androidx.compose.ui.res.stringResource(com.example.R.string.share_app_failed)
+                LaunchedEffect(apkInfo) {
+                    if (apkInfo?.availability == com.example.vpn.share.ApkShareModel.Availability.OK)
+                        apkHash.value = runCatching { com.example.vpn.share.ApkSelfShare.sha256(context, apkInfo) }.getOrNull()
+                }
                 SharingSettingsPage(
                     settings = settings,
                     actions = actions,
@@ -453,7 +463,24 @@ fun SettingsScreen(
                         settingsClipboard.setText(androidx.compose.ui.text.AnnotatedString(value))
                         Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
                     },
-                    onBack = back
+                    onBack = back,
+                    appShare = apkInfo?.takeIf { it.availability == com.example.vpn.share.ApkShareModel.Availability.OK }
+                        ?.let { AppShareUi(it.versionName.orEmpty(), apkHash.value, apkPreparing.value) },
+                    onShareApp = {
+                        val info = apkInfo ?: return@SharingSettingsPage
+                        if (apkPreparing.value) return@SharingSettingsPage
+                        apkPreparing.value = true
+                        scope.launch {
+                            runCatching {
+                                val hash = apkHash.value ?: com.example.vpn.share.ApkSelfShare.sha256(context, info).also { apkHash.value = it }
+                                val uri = com.example.vpn.share.ApkSelfShare.prepare(context, info)
+                                context.startActivity(com.example.vpn.share.ApkSelfShare.chooser(uri, shareTitle,
+                                    com.example.vpn.share.ApkShareModel.shareText(info.versionName, hash))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.onFailure { Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show() }
+                            apkPreparing.value = false
+                        }
+                    }
                 )
             }
 

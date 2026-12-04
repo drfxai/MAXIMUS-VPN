@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only exported diagnostic reports can be shared; nothing else in the app's storage. -->
+<!-- Only exported diagnostic reports, verified updates and the app's own APK copy (Settings › Sharing › Share
+     MAXIMUS) can be shared; nothing else in the app's storage. -->
 <paths>
     <files-path name="reports" path="diagnostics/reports/" />
     <files-path name="verified_updates" path="updates/" />
+    <cache-path name="apk_share" path="apk-share/" />
 </paths>
