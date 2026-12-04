@@ -107,7 +107,8 @@ class RayVpnService : VpnService() {
         private const val VERIFY_RETRY_MS = 1_500L
         private const val SLOW_VERIFY_STEP_MS = 25_000L
         /** How long tun.forwarded waits for other apps' traffic before it says "waiting" (not a failure). */
-        private const val TUN_FORWARD_WINDOW_MS = 90_000L
+        // 120 s (was 90 s): HTTPS failures need a few ended flows to several destinations before TLS_FAILING can show.
+        private const val TUN_FORWARD_WINDOW_MS = 120_000L
         private const val TUN_FORWARD_POLL_MS = 3_000L
         private const val SLOW_VERIFY_CONFIG_MS = 90_000L
         /** How often the connect deadline looks at the state ([ConnectDeadline]). */
@@ -274,6 +275,8 @@ class RayVpnService : VpnService() {
 
     /** The upload and download check of the current attempt. */
     private var trafficCheckJob: Job? = null
+    /** Smart Connect's quality monitor for the current attempt ([checkQuality]). */
+    private var qualityJob: Job? = null
     /** The session's tun.forwarded watch (self-excluded sessions only); separate so the relay gate never waits on it. */
     private var tunForwardJob: Job? = null
 
@@ -1037,6 +1040,10 @@ class RayVpnService : VpnService() {
     /** The post-connect speed pick already ran (or switched) since the user's last Connect: never twice. */
     @Volatile private var speedPickRan = false
     @Volatile private var stallSwitches = 0
+    /** Quality monitor actions taken since the user's last Connect ([com.example.vpn.smart.QualityMonitor.MAX_ACTIONS]). */
+    @Volatile private var qualityActions = 0
+    /** Lantern was already restarted for speed since the user's last Connect. */
+    @Volatile private var qualityLanternRotated = false
     /** The later Smart Connect stages already ran after a stall or freeze since the user's Connect. */
     @Volatile private var stallEscalated = false
 
@@ -1448,6 +1455,8 @@ class RayVpnService : VpnService() {
                 smartRunnersUp = emptyList()
                 speedPickRan = false
                 stallSwitches = 0
+                qualityActions = 0
+                qualityLanternRotated = false
                 stallEscalated = false
                 freezeRescue = null
                 freezeRescued.clear()
@@ -4434,7 +4443,7 @@ class RayVpnService : VpnService() {
                     val meter = com.example.vpn.verify.TunPathStatus.meter
                     val window = meter?.takeIf { !it.isClosed }?.snapshot()?.minus(meterBaseline)
                     if (window != null && com.example.vpn.verify.TunForwarded.verdict(window) ==
-                        com.example.vpn.verify.TunForwarded.State.VERIFIED) {
+                        com.example.vpn.verify.TunForwarded.State.VERIFIED && com.example.vpn.verify.TunForwarded.verifiedSettled(window)) {
                         mutateState {
                             com.example.data.model.ConnectionVerification.afterCheck(it, attemptId, true, null, System.currentTimeMillis(),
                                 path = com.example.vpn.verify.ProbePath.TUN)
@@ -4684,9 +4693,9 @@ class RayVpnService : VpnService() {
             val testId = registry.queue("bulk.${path.name.lowercase()}", state.sessionId,
                 com.example.vpn.diagnostics.events.DiagEvent.profileRef(state.activeProfile?.id))
             registry.start(testId)
+            val step = if (slowTunnel()) SLOW_VERIFY_STEP_MS.toInt()
+                else com.example.vpn.verify.TrafficCheck.stepTimeoutFor(requestMs)
             val evidence = runCatching {
-                val step = if (slowTunnel()) SLOW_VERIFY_STEP_MS.toInt()
-                    else com.example.vpn.verify.TrafficCheck.stepTimeoutFor(requestMs)
                 com.example.vpn.verify.TrafficCheck(dialer, stepTimeoutMs = step, cloudflareWorkerExit = workerExit)
                     .both(attemptId, generation, path)
             }
@@ -4757,6 +4766,8 @@ class RayVpnService : VpnService() {
             // path has been measured. A verified local port is not device-level proof.
             if (measured != null && path == com.example.vpn.verify.ProbePath.TUN)
                 onTransferChecked(attemptId, freezeNetwork, evidence)
+            // Smart Connect only: a verified session that stays slow is not kept as it is (QualityMonitor).
+            if (measured != null) checkQuality(attemptId, freezeNetwork, measured, evidence, dialer, step, workerExit)
             // Only a check through the tunnel itself says anything about the tunnel's MTU.
             val mtuTest = tunMtu
             if (path == com.example.vpn.verify.ProbePath.TUN && mtuTest != null && _vpnState.value.attemptId == attemptId) {
@@ -4853,7 +4864,10 @@ class RayVpnService : VpnService() {
                     delay(TUN_FORWARD_POLL_MS)
                     window = meter.snapshot() - since
                     verdict = com.example.vpn.verify.TunForwarded.verdict(window)
-                    if (verdict == com.example.vpn.verify.TunForwarded.State.VERIFIED) break
+                    // Plain HTTP can bring 32 KB back while every HTTPS request fails: VERIFIED ends the watch only once
+                    // an HTTPS flow answered or the HTTPS check had its window (TunForwarded.verifiedSettled).
+                    if (verdict == com.example.vpn.verify.TunForwarded.State.VERIFIED &&
+                        com.example.vpn.verify.TunForwarded.verifiedSettled(window)) break
                     if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict)) break
                     if (System.currentTimeMillis() >= deadline) break
                 }
@@ -4877,15 +4891,20 @@ class RayVpnService : VpnService() {
                 mutateState { com.example.data.model.ConnectionVerification.onDevicePathDead(it, attemptId, detail) }
                 com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.diagnostics.EngineStages.engineOf(state.activeProfile),
                     "device traffic failed", detail)
-                XrayLogManager.w("VPN", "The engine answers its own check, but other apps' traffic through the VPN carries " +
-                    "nothing ($detail): not verified; reported to failover.")
-                failoverManager?.reportTunnelError("device path carried no data through the VPN interface")
+                val tlsFailing = verdict == com.example.vpn.verify.TunForwarded.State.TLS_FAILING
+                XrayLogManager.w("VPN", "The engine answers its own check, but other apps' " +
+                    (if (tlsFailing) "HTTPS through the VPN keeps failing" else "traffic through the VPN carries nothing") +
+                    " ($detail): not verified; reported to failover.")
+                failoverManager?.reportTunnelError(if (tlsFailing) "HTTPS through the VPN interface fails"
+                    else "device path carried no data through the VPN interface")
                 if (_vpnState.value.attemptId == attemptId) showForegroundNotification("Connected, but no traffic passes the VPN — checking…")
             }
             when (verdict) {
                 com.example.vpn.verify.TunForwarded.State.VERIFIED -> registry.finish(id, true, line)
                 com.example.vpn.verify.TunForwarded.State.NO_DATA -> registry.finish(id, false, line,
                     com.example.vpn.diagnostics.FailureStage.TIMEOUT)
+                com.example.vpn.verify.TunForwarded.State.TLS_FAILING -> registry.finish(id, false, line,
+                    com.example.vpn.diagnostics.FailureStage.TLS_HANDSHAKE_FAILED)
                 // The engine refused flows the TUN handed it: a real device-path problem, reported (not acted on).
                 com.example.vpn.verify.TunForwarded.State.FAILED -> registry.finish(id, false, line,
                     com.example.vpn.diagnostics.FailureStage.TCP_CONNECT_FAILED)
@@ -4996,11 +5015,13 @@ class RayVpnService : VpnService() {
      * held back by the automatic switch cap.
      */
     private fun switchAfterStall(attemptId: String, network: String, stalled: VlessProfile, userAsked: Boolean = false,
-                                 stallBytes: Int? = null) {
+                                 stallBytes: Int? = null,
+                                 /** The quality monitor moves on from a slow session: nothing stalled, so nothing is marked stalled. */
+                                 slow: Boolean = false) {
         if (_vpnState.value.attemptId != attemptId) return
-        networkMemory.freezes.recordStalled(network, stalled.id)
+        if (!slow) networkMemory.freezes.recordStalled(network, stalled.id)
         // Build 181 Phase 5 (A): an Aether session that stalled mid-session rotates its MASQUE name (6 h cooldown).
-        if (com.example.vpn.sidecar.AetherSidecar.handles(stalled)) runCatching {
+        if (!slow && com.example.vpn.sidecar.AetherSidecar.handles(stalled)) runCatching {
             com.example.vpn.connections.AetherSniProbe.sessionLost(com.example.vpn.connections.BuiltinMethodMemory.network())
         }.getOrNull()?.let { XrayLogManager.i("SMART", "Smart SNI: MASQUE name $it stopped working mid-session; the next start uses the next name") }
         serviceScope.launch(Dispatchers.IO) {
@@ -5062,7 +5083,10 @@ class RayVpnService : VpnService() {
                         connect(lead, smart = true, exclude = decision.exclude, ticket = ticket)
                     }
                 }
-                is com.example.vpn.smart.StallFailover.Decision.Escalate -> {
+                // A slow session is not a broken one: the later stages (Tor, DNS tunnels...) are not started for speed.
+                is com.example.vpn.smart.StallFailover.Decision.Escalate -> if (slow) {
+                    XrayLogManager.i("SMART", "quality · no other saved path to try; staying on the slow one")
+                } else {
                     val reason = decision.reason
                     launchSwitch("stall") { ticket -> escalateBeyondSavedServers(network, stalled, reason, ticket) }
                 }
@@ -5116,6 +5140,79 @@ class RayVpnService : VpnService() {
         if (!com.example.vpn.smart.StallFailover.escalatesAfterFreeze(exitPinned(), stallEscalated)) return false
         escalateBeyondSavedServers(network, server, "freeze16k: $reason", ticket)
         return true
+    }
+
+    /**
+     * Smart Connect's quality monitor ([com.example.vpn.smart.QualityMonitor]) after the transfer check of [attemptId]:
+     * a verified session below the floor is measured once more [com.example.vpn.smart.QualityMonitor.RECHECK_DELAY_MS]
+     * later and, when it is still slow, Lantern on its own is restarted once for a new exit, otherwise the next Smart
+     * candidate is taken. A stall or freeze has its own failover and is left to it. Never for the user's own pick, the
+     * power button's exact config or a locked exit: manual single-engine mode never switches engine or chain.
+     */
+    private fun checkQuality(attemptId: String, network: String, running: VlessProfile,
+                             evidence: com.example.vpn.verify.TrafficEvidence, dialer: com.example.vpn.verify.Dialer,
+                             stepMs: Int, workerExit: Boolean) {
+        if (!smartStarted || exactSession) return
+        val download = evidence.download
+        if (evidence.fixedSizeFreeze || (download as? com.example.vpn.verify.LegResult.Failed)?.stalled == true) return
+        val monitor = com.example.vpn.smart.QualityMonitor
+        val readings = mutableListOf(monitor.rate(download, stepMs.toLong()))
+        qualityJob?.cancel()
+        qualityJob = serviceScope.launch(Dispatchers.IO) {
+            while (isActive && _vpnState.value.attemptId == attemptId) {
+                val action = monitor.decide(com.example.vpn.smart.QualityMonitor.Input(
+                    smart = smartStarted && !exactSession, exitLocked = exitPinned(),
+                    lantern = com.example.vpn.sidecar.RadianceSidecar.handles(running), readings = readings.toList(),
+                    lanternRotated = qualityLanternRotated, actionsSoFar = qualityActions))
+                if (action != com.example.vpn.smart.QualityMonitor.Action.STAY || readings.size > 1)
+                    XrayLogManager.i("SMART", monitor.describe(action, readings))
+                when (action) {
+                    com.example.vpn.smart.QualityMonitor.Action.STAY -> return@launch
+                    com.example.vpn.smart.QualityMonitor.Action.RECHECK -> {
+                        delay(monitor.RECHECK_DELAY_MS)
+                        if (_vpnState.value.attemptId != attemptId) return@launch
+                        // The deciding reading is a 1 MiB download (the 64 KB check's rate includes the TLS setup and
+                        // reads low on a high-latency chain); on a metered network without the user's permission for
+                        // the speed pick, the ordinary 64 KB download again.
+                        val meteredOnly = speedPickMetered() &&
+                            !runCatching { settingsRepository.getSettings().speedPickOnMetered }.getOrDefault(false)
+                        val recheckStep = maxOf(stepMs, monitor.RECHECK_STEP_MS)
+                        readings += runCatching {
+                            val check = com.example.vpn.verify.TrafficCheck(dialer, stepTimeoutMs = recheckStep,
+                                cloudflareWorkerExit = workerExit)
+                            val result = if (meteredOnly) check.download() else
+                                monitor.recheckTargets().asSequence().map { check.timedDownload(it) }
+                                    .firstOrNull { monitor.measured(it) }
+                            result?.takeIf { monitor.measured(it) }?.let { monitor.rate(it, recheckStep.toLong()) }
+                        }.getOrNull()
+                    }
+                    com.example.vpn.smart.QualityMonitor.Action.ROTATE_LANTERN_EXIT -> {
+                        if (launchSwitch("quality") { ticket ->
+                                qualityActions++
+                                qualityLanternRotated = true
+                                // The same Lantern config, restarted: a fresh start picks a new exit.
+                                connect(running, pinned = true, ticket = ticket)
+                            }) qualityEvent("rotate-lantern", running.id, readings)
+                        return@launch
+                    }
+                    com.example.vpn.smart.QualityMonitor.Action.NEXT_CANDIDATE -> {
+                        qualityActions++
+                        qualityEvent("next-candidate", running.id, readings)
+                        switchAfterStall(attemptId, network, running, slow = true)
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    private fun qualityEvent(action: String, profileId: String, readings: List<Long?>) {
+        com.example.vpn.diagnostics.events.EventLog.event("smart.quality", attributes = mapOf(
+            "action" to action,
+            "readings" to readings.joinToString(",") { it?.toString() ?: "none" },
+            "floor" to com.example.vpn.smart.QualityMonitor.MIN_BYTES_PER_SECOND.toString(),
+            "profile" to (com.example.vpn.diagnostics.events.DiagEvent.profileRef(profileId) ?: "none")
+        ))
     }
 
     /** The power button or Trade mode pinned this session's config: failover never changes it. */
@@ -5945,6 +6042,8 @@ class RayVpnService : VpnService() {
         pingJob = null
         trafficCheckJob?.cancel()
         trafficCheckJob = null
+        qualityJob?.cancel()
+        qualityJob = null
         tunForwardJob?.cancel()
         tunForwardJob = null
         videoProbeJob?.cancel()

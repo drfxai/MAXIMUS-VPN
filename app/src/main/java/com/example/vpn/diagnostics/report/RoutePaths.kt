@@ -51,6 +51,9 @@ object RoutePaths {
             when {
                 liveState == TunForwarded.State.VERIFIED ->
                     Path(State.VERIFIED, "other apps' traffic forwarded by the TUN: $counted")
+                // Before the finished watch: plain HTTP may have passed while HTTPS through the TUN fails.
+                liveState == TunForwarded.State.TLS_FAILING ->
+                    Path(State.FAILED, "HTTPS from other apps through the TUN fails: $counted")
                 forwarded != null && forwarded.state == TestRegistry.State.COMPLETED ->
                     Path(State.VERIFIED, forwarded.result ?: "other apps' traffic forwarded by the TUN")
                 liveState == TunForwarded.State.FAILED ->
