@@ -87,6 +87,8 @@ data class NodeSpec(
     val personal: Boolean = false,
     /** For a personal server: whether its path needs Cloudflare directly (replaces [cdnTransport] for the cf=0 rule). */
     val personalNeedsCloudflare: Boolean = false,
+    /** Rides UDP (WireGuard, Hysteria2, TUIC, QUIC transport); see [com.drfxai.maximus.core.link.NodeTransport]. */
+    val needsUdp: Boolean = false,
 )
 
 @Serializable
@@ -125,6 +127,8 @@ data class HelperStatus(
     val unlockServer: String? = null,
     val unlockMs: Long? = null,
     val unlockServices: Map<String, Boolean?> = emptyMap(),
+    /** What the network classifier measured before this session planned (key=value summary, no addresses). */
+    val network: String? = null,
 )
 
 @Serializable

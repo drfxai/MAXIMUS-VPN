@@ -15,7 +15,26 @@ import java.security.SecureRandom
 data class NetworkMemory(
     val salt: String = "",
     val psiphon: PsiphonRegionBook = PsiphonRegionBook(),
+    /** Smart Connect's last verified winner per network (candidate key and when). */
+    val winners: Map<String, Winner> = emptyMap(),
 ) {
+    @Serializable
+    data class Winner(val candidate: String, val at: Long)
+
+    /** The candidate that won Smart Connect on [network] within [WINNER_TTL_MS], or null. */
+    fun winner(network: String?, now: Long): String? =
+        network?.let { winners[it] }?.takeIf { now - it.at in 0 until WINNER_TTL_MS }?.candidate
+
+    fun withWinner(network: String, candidate: String, now: Long): NetworkMemory {
+        val next = (winners + (network to Winner(candidate, now))).filter { now - it.value.at in 0 until WINNER_TTL_MS }
+            .entries.sortedByDescending { it.value.at }.take(MAX_NETWORKS).associate { it.key to it.value }
+        return copy(winners = next)
+    }
+
+    /** A remembered winner that failed here is forgotten, so the next Smart Connect starts from the plan again. */
+    fun withoutWinner(network: String, candidate: String): NetworkMemory =
+        if (winners[network]?.candidate == candidate) copy(winners = winners - network) else this
+
     /** The same memory with a salt (a new install's first save). */
     fun salted(): NetworkMemory = if (salt.isNotEmpty()) this else copy(salt = NetworkKey.newSalt())
 
@@ -23,6 +42,8 @@ data class NetworkMemory(
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         fun parse(text: String?): NetworkMemory = text?.let { runCatching { json.decodeFromString(serializer(), it) }.getOrNull() } ?: NetworkMemory()
         fun render(m: NetworkMemory): String = json.encodeToString(serializer(), m)
+        const val WINNER_TTL_MS = 7 * 24 * 60 * 60_000L
+        const val MAX_NETWORKS = 8
     }
 }
 

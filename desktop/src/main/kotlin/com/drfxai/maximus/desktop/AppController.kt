@@ -134,8 +134,9 @@ class AppController {
         runCatching { DesktopSettings.save(next) }
     }
 
-    private fun spec(n: Node) = NodeSpec(n.id, n.name, n.outbound, n.endpoint, n.cdnTransport, n.lastTestOk, n.lastLatencyMs,
-        personal = n.personal, personalNeedsCloudflare = n.personalNeedsCloudflare)
+    private fun spec(n: Node) = NodeSpec(n.id, n.name, n.outbound, n.endpoint, n.cdnTransport, lastTestOk = n.lastTestOk, lastLatencyMs = n.lastLatencyMs,
+        personal = n.personal, personalNeedsCloudflare = n.personalNeedsCloudflare,
+        needsUdp = com.drfxai.maximus.core.link.NodeTransport.needsUdp(n.protocol, n.outbound))
 
     /** "chain-psiphon-node:<id>" etc. */
     private fun chainCandidate(sel: String): Candidate? {
