@@ -13,6 +13,8 @@ import com.example.vpn.verify.LegResult
  *   [RECHECK_DELAY_MS] later. One slow reading only schedules the re-check.
  * - First action on Lantern: restart it once, which picks a new exit ([Action.ROTATE_LANTERN_EXIT]). Otherwise, or when
  *   the new exit is slow too: the next Smart candidate ([Action.NEXT_CANDIDATE]). At most [MAX_ACTIONS] per Connect.
+ * - Hysteresis: a second move waits [MIN_MS_BETWEEN_ACTIONS] after the first and needs both readings under
+ *   [SECOND_MOVE_FACTOR] of the floor, so paths near the floor do not flap.
  *
  * Pure.
  */
@@ -20,6 +22,10 @@ object QualityMonitor {
     const val MIN_BYTES_PER_SECOND = 50L * 1024
     const val RECHECK_DELAY_MS = 60_000L
     const val MAX_ACTIONS = 2
+    /** After a quality move, the next one waits at least this long (hysteresis). */
+    const val MIN_MS_BETWEEN_ACTIONS = 2 * 60_000L
+    /** After a quality move, the next one needs both readings under this share of the floor (hysteresis). */
+    const val SECOND_MOVE_FACTOR = 0.75
     /** Each re-check download may take at least this long (a 1 MiB reference at the floor needs ~20 s). */
     const val RECHECK_STEP_MS = 25_000
 
@@ -45,7 +51,9 @@ object QualityMonitor {
         /** Lantern was already restarted for speed in this Connect. */
         val lanternRotated: Boolean,
         /** Quality actions taken so far in this Connect. */
-        val actionsSoFar: Int
+        val actionsSoFar: Int,
+        /** Time since the last quality action of this Connect moved the session; null before the first one. */
+        val msSinceLastAction: Long? = null
     )
 
     fun decide(input: Input): Action {
@@ -58,6 +66,15 @@ object QualityMonitor {
             return if (input.readings.size < 2) Action.RECHECK else Action.STAY
         }
         if (input.actionsSoFar >= MAX_ACTIONS) return Action.STAY
+        // Hysteresis: once a quality move was made, the session it landed on is given time, and it moves again only when
+        // it is clearly below the floor (both readings under SECOND_MOVE_FACTOR of it), so two paths near the floor do not
+        // swap back and forth.
+        val since = input.msSinceLastAction
+        if (since != null) {
+            // Too soon after the last move: one more reading later (at most three per attempt), never a move now.
+            if (since < MIN_MS_BETWEEN_ACTIONS) return if (input.readings.size < 3) Action.RECHECK else Action.STAY
+            if (slow.any { it == null || it >= (MIN_BYTES_PER_SECOND * SECOND_MOVE_FACTOR).toLong() }) return Action.STAY
+        }
         return if (input.lantern && !input.lanternRotated) Action.ROTATE_LANTERN_EXIT else Action.NEXT_CANDIDATE
     }
 

@@ -51,7 +51,19 @@ class StealthPathFinder(
         val variants by lazy { StealthVariants.of(resolved) }
         val remembered = memory[requested.id]?.let { key -> variants.firstOrNull { it.key == key } }
             ?: networkFingerprintVariant(requested, variants)
+            ?: networkKindVariant(requested, variants)
         return remembered?.let { Choice(it.profile, requested, it.label, variantKey = it.key) } ?: Choice(resolved, requested, "as saved")
+    }
+
+    /**
+     * Build 190 diagnostic: on a filtered mobile network a WireGuard config spent ~20 s "as saved" before the junk-packet
+     * alternate carried traffic. A profile with nothing remembered of its own starts with the alternate that last
+     * carried traffic for its kind of connection on this network (WireGuard, QUIC, REALITY, CDN, TLS...), when it has it.
+     */
+    private fun networkKindVariant(requested: VlessProfile, variants: List<StealthVariants.Variant>): StealthVariants.Variant? {
+        if (memory.containsKey(requested.id)) return null
+        val key = memory[kindKey(kind(requested))] ?: return null
+        return variants.firstOrNull { it.key == key }
     }
 
     /**
@@ -113,6 +125,7 @@ class StealthPathFinder(
             if (win.owner.id == requested.id) {
                 if (win.variantKey == null) memory.remove(requested.id) else memory[requested.id] = win.variantKey
                 rememberFingerprint(memory, win.owner, win.profile, win.variantKey)
+                rememberKind(memory, win.owner, win.variantKey, triedKindWinner = remembered?.key == memory[kindKey(kind(requested))])
                 log("Connected through an alternate path: ${win.label} (${win.latencyMs} ms).")
             } else {
                 log("Switched to ${SecretRedactor.redact(win.label)} (${win.latencyMs} ms).")
@@ -130,6 +143,7 @@ class StealthPathFinder(
         best(disguisedSiblings, requested.id)?.let { win ->
             win.variantKey?.let { memory[win.owner.id] = it }
             rememberFingerprint(memory, win.owner, win.profile, win.variantKey)
+            rememberKind(memory, win.owner, win.variantKey)
             log("Switched to ${SecretRedactor.redact(win.label)} (${win.latencyMs} ms).")
             return win
         }
@@ -180,6 +194,22 @@ class StealthPathFinder(
             val fp = used.fingerprint.trim().lowercase()
             if (fp in RealityFingerprint.PQ_ROTATION && fp != RealityFingerprint.effectiveForRotation(owner.fingerprint)) {
                 memory[RealityFingerprint.NETWORK_WINNER_KEY] = fp
+            }
+        }
+
+        /** The memory key of the alternate that last carried traffic for a [ConnectionKind] on a network. */
+        fun kindKey(kind: String): String = "*kind-$kind"
+
+        /**
+         * Keeps [variantKey] as this network's winner for [owner]'s kind of connection, so other profiles of that kind
+         * start with it ([firstPath]). The profile as saved winning after the kind's winner failed ([triedKindWinner])
+         * forgets it: on this network that kind works without a disguise again.
+         */
+        fun rememberKind(memory: MutableMap<String, String>, owner: VlessProfile, variantKey: String?, triedKindWinner: Boolean = false) {
+            val key = kindKey(kind(owner))
+            when {
+                variantKey != null -> memory[key] = variantKey
+                triedKindWinner -> memory.remove(key)
             }
         }
 
