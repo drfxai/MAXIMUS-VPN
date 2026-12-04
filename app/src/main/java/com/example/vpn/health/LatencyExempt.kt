@@ -13,6 +13,8 @@ import org.json.JSONObject
  *   (with finalmask / dialMode tricks), or that terminate TLS locally (`verifyPeerCertByName: "fromMitm"`) and re-send
  *   to the same CDN address with another SNI. A latency probe through them either fails for no reason or passes when
  *   real sites do not.
+ * - **XDRIVE** ([com.example.vpn.engine.XDriveImport]): the server is never dialled (its address is a placeholder);
+ *   data goes through files in a storage folder, so a ping is meaningless and the round trip is seconds by design.
  *
  * Their only health signal is a verified HTTPS fetch through the TUN (TunMeter / the active-tunnel probe). Tests
  * report them as not measured ([com.example.data.model.ServerTestStatus.Idle]) instead of down or fast, and Smart's
@@ -23,6 +25,7 @@ object LatencyExempt {
 
     fun exempt(profile: VlessProfile): Boolean {
         if (com.example.vpn.sidecar.ServerlessSidecar.handles(profile)) return true
+        if (com.example.vpn.engine.XDriveImport.isXDrive(profile)) return true
         if (profile.verifyPeerCertByName.trim().equals("fromMitm", ignoreCase = true)) return true
         if (profile.profileType != ProfileType.XRAY_JSON) return false
         val root = runCatching { JSONObject(profile.rawConfig) }.getOrNull() ?: return false

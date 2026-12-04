@@ -39,6 +39,7 @@ class XDriveImportTest {
         assertTrue(XDriveImport.isXDrive(p))
         assertTrue(XDriveImport.googleFronted(p))
         assertFalse("Smart must never pick an XDRIVE config", SubscriptionPreset.autoSelectable(p))
+        assertTrue("a ping says nothing about XDRIVE", com.example.vpn.health.LatencyExempt.exempt(p))
     }
 
     @Test fun flatSettingsAndSingleOutboundAreAccepted() {
