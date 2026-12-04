@@ -150,6 +150,37 @@ class SubscriptionViewModel(
         }
     }
 
+    /** Bumps when a subscription's usage, expiry or failure record changes; read [health] again then. */
+    val healthVersion: StateFlow<Int> get() = subscriptionManager.healthVersion
+
+    fun health(subscription: SubscriptionInfo): com.example.vpn.subscription.SubscriptionHealth.State =
+        subscriptionManager.health.get(subscription.id)
+
+    /** The user's edit of a subscription (name, address, automatic updates and interval). */
+    fun editSubscription(subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) {
+        if (_uiState.value.isSyncing) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncing = true, syncingSubscriptionId = subscription.id, statusMessage = null, errorMessage = null)
+            try {
+                val result = subscriptionManager.editSubscription(subscription, name, url, autoRefresh, intervalMinutes)
+                _uiState.value = _uiState.value.copy(
+                    isSyncing = false, syncingSubscriptionId = null,
+                    statusMessage = when {
+                        result == null -> "Saved ${name.ifBlank { subscription.name }}."
+                        result.isSuccess -> "New link works: ${result.totalFound} nodes (${result.addedCount} new)."
+                        else -> null
+                    },
+                    errorMessage = if (result != null && !result.isSuccess) "The new link failed: ${result.errorMessage}" else null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(isSyncing = false, syncingSubscriptionId = null,
+                    errorMessage = "Could not save ${subscription.name}: ${e.localizedMessage ?: "Unexpected error"}")
+            }
+        }
+    }
+
     fun clearMessages() {
         _uiState.value = _uiState.value.copy(statusMessage = null, errorMessage = null)
     }

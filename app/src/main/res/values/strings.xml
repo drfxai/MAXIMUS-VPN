@@ -2023,4 +2023,53 @@
     <string name="picker_title_cloudflare_relay_lantern">Cloudflare relay + Lantern (for Cloudflare sites)</string>
     <string name="picker_desc_cloudflare_relay_lantern">Your relay; sites hosted on Cloudflare go through Lantern</string>
     <string name="ui_cfr_cf_sites_split">To open them with the relay, pick \"Cloudflare relay + Lantern\" or use Smart Connect: those sites then go through Lantern, everything else through your relay. The plain relay pick can\'t open them.</string>
+
+    <!-- Panels & Servers: per-network health, grouping, dedupe, subscription health and edit -->
+    <string name="ps_dead_here">Dead here</string>
+    <string name="ps_unresolved">Unresolved</string>
+    <string name="ps_dedupe_title">Remove %1$d duplicate servers?</string>
+    <string name="ps_dedupe_body">These are the same server, credentials and settings saved more than once. One of each is kept (a favourite, the selected one, or the fastest).</string>
+    <string name="ps_dedupe_done">Removed %1$d duplicates</string>
+    <string name="ps_sort_best_here">Best on this network</string>
+    <string name="ps_group_by_subscription">Group by subscription</string>
+    <string name="ps_ungroup_by_subscription">Don\'t group by subscription</string>
+    <string name="ps_remove_duplicates">Remove %1$d duplicates</string>
+    <string name="ps_group_added_by_you">Added by you</string>
+    <string name="ps_group_subscription">Subscription</string>
+    <string name="ps_group_header">%1$s · %2$d</string>
+    <string name="ps_group_header_working">%1$s · %2$d · %3$d working here</string>
+    <string name="ps_sub_edit">Edit</string>
+    <string name="ps_sub_last_update">Last update: %1$d found</string>
+    <string name="ps_sub_last_update_new">Last update: %1$d found, %2$d new</string>
+    <string name="ps_sub_broken">Broken link</string>
+    <string name="ps_sub_failing">Failing</string>
+    <string name="ps_sub_failures_after_connect">%1$d in a row · retried after the next connect</string>
+    <string name="ps_sub_failures_next_try">%1$d in a row · next try in %2$s</string>
+    <string name="ps_sub_broken_hint">The address answered HTTP %1$s. Check the link with your provider, then edit it here.</string>
+    <string name="ps_sub_retry_now">Retry now</string>
+    <string name="ps_sub_edit_link">Edit link</string>
+    <string name="ps_duration_under_minute">under a minute</string>
+    <string name="ps_duration_minutes">%1$d min</string>
+    <string name="ps_duration_hours">%1$d h</string>
+    <string name="ps_interval_days_short">%1$d d</string>
+    <string name="ps_sub_edit_title">Edit subscription</string>
+    <string name="ps_sub_link_mirrors">Link (mirrors on the next lines)</string>
+    <string name="ps_sub_update_automatically">Update automatically</string>
+    <string name="ps_sub_every">Every</string>
+    <string name="ps_usage_unlimited">%1$s used · unlimited</string>
+    <string name="ps_usage_of_total">%1$s of %2$s used · %3$s left</string>
+    <string name="ps_expired_today">expired today</string>
+    <string name="ps_expires_today">expires today</string>
+    <plurals name="ps_duration_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="ps_expired_days_ago">
+        <item quantity="one">expired %d day ago</item>
+        <item quantity="other">expired %d days ago</item>
+    </plurals>
+    <plurals name="ps_expires_in_days">
+        <item quantity="one">expires in %d day</item>
+        <item quantity="other">expires in %d days</item>
+    </plurals>
 </resources>

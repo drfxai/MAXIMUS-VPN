@@ -59,8 +59,37 @@ class SubscriptionManager(
         OfficialSequences.Prefs(com.example.RayApplication.instance.getSharedPreferences("official_sequences", android.content.Context.MODE_PRIVATE))
     }.getOrElse { OfficialSequences.InMemory() },
     /** Independent copies of the official subscriptions (base addresses). */
-    private val officialMirrorBases: String = com.example.BuildConfig.OFFICIAL_MIRRORS
+    private val officialMirrorBases: String = com.example.BuildConfig.OFFICIAL_MIRRORS,
+    /** Usage, expiry, failures in a row and the next automatic retry of each subscription ([SubscriptionHealth]). */
+    val health: SubscriptionHealthStore = runCatching {
+        SubscriptionHealthStore.Prefs(com.example.RayApplication.instance.getSharedPreferences("subscription_health", android.content.Context.MODE_PRIVATE))
+    }.getOrElse { SubscriptionHealthStore.InMemory() },
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
+    /** Usage and update-interval headers of the last answer from each address (the default HTTP download only). */
+    private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, String?>>()
+
+    private val _healthVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Changes whenever a subscription's [SubscriptionHealth.State] changes, so screens re-read [health]. */
+    val healthVersion: kotlinx.coroutines.flow.StateFlow<Int> = _healthVersion
+
+    private fun recordSuccess(subscription: SubscriptionInfo, url: String, found: Int, added: Int) {
+        val (info, interval) = answerHeaders.remove(url) ?: (null to null)
+        health.put(subscription.id, SubscriptionHealth.afterSuccess(health.get(subscription.id),
+            SubscriptionHealth.parseUserInfo(info), SubscriptionHealth.parseUpdateInterval(interval), found, added, clock()))
+        _healthVersion.value++
+    }
+
+    private fun recordFailure(subscription: SubscriptionInfo, code: Int?, error: String) {
+        val next = SubscriptionHealth.afterFailure(health.get(subscription.id), code, error, clock())
+        health.put(subscription.id, next)
+        _healthVersion.value++
+        val wait = (next.nextRetryAt - next.lastAttemptAt) / 60_000L
+        XrayLogManager.w("SUBSCRIPTION", "'${subscription.name}': ${next.failures} failed update(s) in a row" +
+            (if (next.broken) " (broken link: HTTP ${next.lastCode})" else "") +
+            if (wait <= 0) "; tried again after the next connect." else "; next automatic try in $wait min.")
+    }
+
     companion object {
         private const val MAX_SAFE_REDIRECTS = 5
 
@@ -275,6 +304,7 @@ class SubscriptionManager(
             throw java.io.IOException(SubscriptionInput.failure(e))
         }
         response.use { res ->
+            if (res.isSuccessful) answerHeaders[url] = res.header("subscription-userinfo") to res.header("profile-update-interval")
             if (!res.isSuccessful) throw java.io.IOException(
                 if (res.code == 503) "HTTP 503: subscription service unavailable (the VPN connection is not affected)"
                 else "HTTP ${res.code}")
@@ -381,6 +411,7 @@ class SubscriptionManager(
             when (val outcome = fetcher.fetch(candidates)) {
                 is SubscriptionFetcher.Outcome.Fetched -> {
                     val importResult = parse(outcome.payload, subscription)
+                    recordSuccess(subscription, outcome.url, importResult.configurationsFound, 0)
                     if (isFree) {
                         // Downloaded and its signature checked (the download refuses unsigned lists).
                         _freeProgress.value = FreeRefreshProgress(FreeRefreshProgress.Stage.SWAPPING,
@@ -402,11 +433,13 @@ class SubscriptionManager(
                         "Subscription '${subscription.name}' sync complete${viaMirror?.let { " via ${com.example.panels.servers.ServerLogSanitizer.redact(it)}" }.orEmpty()}: " +
                             "${importResult.configurationsFound} found, ${inserted.size} added, ${duplicates.size} duplicates."
                     )
+                    health.put(subscription.id, health.get(subscription.id).copy(lastAdded = inserted.size))
                     SyncResult(subscription.id, importResult.configurationsFound, inserted.size, duplicates.size, true, viaMirror = viaMirror)
                 }
                 is SubscriptionFetcher.Outcome.AllFailed -> {
                     val reason = SubscriptionFetcher.mainReason(outcome.failures) ?: "no source to try"
                     val tried = outcome.failures.count { it.first.startsWith("http") }
+                    recordFailure(subscription, SubscriptionHealth.codeOf(outcome.failures), reason)
                     val snapshot = snapshots?.load(subscription.id)
                     if (isFree) return@withContext keepFreeListAfterFailure(subscription, snapshot, outcome, reason, tried)
                     if (snapshot == null) {
@@ -429,6 +462,7 @@ class SubscriptionManager(
         } catch (e: Exception) {
             val errMsg = SubscriptionInput.failure(e)
             XrayLogManager.e("SUBSCRIPTION", "Error syncing '${subscription.name}': $errMsg")
+            recordFailure(subscription, SubscriptionHealth.httpCode(errMsg), errMsg)
             subscriptionRepository.updateSyncStatus(subscription.id, subscription.nodeCount, errMsg)
             SyncResult(subscription.id, 0, 0, 0, false, errMsg)
         } finally {
@@ -630,10 +664,14 @@ class SubscriptionManager(
     suspend fun refreshDue(now: Long = System.currentTimeMillis()): List<SyncResult> {
         if (!refreshing.compareAndSet(false, true)) return emptyList()
         try {
-            val due = subscriptionRepository.getAllOnce().filter {
-                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && !freeListEnabled()) &&
-                    (it.lastError != null || now - it.lastUpdated >= it.refreshIntervalMinutes * 60_000L)
+            val candidates = subscriptionRepository.getAllOnce().filter {
+                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && !freeListEnabled())
             }
+            // A failed subscription is retried on its backoff, not after every connect (Build 190 diagnostic: HTTP 404).
+            val due = candidates.filter { SubscriptionHealth.isDue(it, health.get(it.id), now) }
+            val waiting = candidates.filter { it.lastError != null && it !in due }
+            if (waiting.isNotEmpty()) XrayLogManager.i("SUBSCRIPTION", "${waiting.size} failing subscription(s) wait for their next retry: " +
+                waiting.joinToString { "'${it.name}'" + if (health.get(it.id).broken) " (broken link)" else "" })
             return due.map { syncSubscription(it) }
         } finally {
             refreshing.set(false)
@@ -677,10 +715,38 @@ class SubscriptionManager(
         if (sub != null) syncSubscription(sub) else addAndSyncSubscription(FreeConfigList.NAME, FreeConfigList.URL)
     }
 
+    /**
+     * The user's edit of a subscription: name, address (mirrors after the first, as when adding), automatic updates and
+     * their interval. A changed address starts over (failures and usage forgotten) and syncs at once. Returns the sync, or
+     * null when none ran.
+     */
+    suspend fun editSubscription(
+        subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int
+    ): SyncResult? = withContext(Dispatchers.IO) {
+        val (primary, mirrors) = SubscriptionSources.parseInput(url.ifBlank { subscription.url })
+        require(isValidSubscriptionUrl(primary)) { "Invalid subscription URL" }
+        val changed = primary != subscription.url
+        val updated = subscription.copy(
+            name = name.trim().ifBlank { subscription.name }, url = primary,
+            mirrors = if (changed || mirrors.isNotEmpty()) mirrors else subscription.mirrors,
+            autoRefresh = autoRefresh, refreshIntervalMinutes = intervalMinutes.coerceIn(15, 7 * 1440),
+            lastError = if (changed) null else subscription.lastError
+        )
+        subscriptionRepository.insertOrUpdate(updated)
+        if (!changed) return@withContext null
+        health.remove(subscription.id)
+        _healthVersion.value++
+        // The old address's servers stay: a server both lists share is kept once (deduplicated), so removing them
+        // here could remove servers the new address also serves. The user removes leftovers from the server list.
+        syncSubscription(updated)
+    }
+
     suspend fun deleteSubscriptionAndNodes(subscription: SubscriptionInfo) {
         serverRepository.deleteBySubscription(subscription.url)
         subscriptionRepository.delete(subscription.id)
         snapshots?.delete(subscription.id)
+        health.remove(subscription.id)
+        _healthVersion.value++
         XrayLogManager.i("SUBSCRIPTION", "Deleted subscription '${subscription.name}' and its associated nodes.")
     }
 }
