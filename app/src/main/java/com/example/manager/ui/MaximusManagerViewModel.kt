@@ -15,6 +15,17 @@ import com.example.manager.core.MmShell
 import com.example.manager.core.MmSsh
 import com.example.manager.core.MmSshError
 import com.example.R
+import com.example.manager.core.MmInstall
+import com.example.manager.core.MmRedactor
+import com.example.manager.install.MmCheck
+import com.example.manager.install.MmClientLinks
+import com.example.manager.install.MmInstallOptions
+import com.example.manager.install.MmInstallParser
+import com.example.manager.install.MmInstallPlans
+import com.example.manager.install.MmPreflight
+import com.example.manager.install.MmRecipe
+import com.example.manager.install.MmSecrets
+import com.example.manager.install.MmServerConfigs
 import com.example.manager.core.MmStore
 import com.example.manager.core.MmTerminalBuffer
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +60,14 @@ data class MmUiState(
     val terminal: List<String> = emptyList(),
     val terminalOpen: Boolean = false,
     val storeError: String? = null,
-    val lastSavedId: String? = null
+    val lastSavedId: String? = null,
+    val preflight: List<MmCheck> = emptyList(),
+    val preflightFor: MmRecipe? = null,
+    val installing: Boolean = false,
+    val installStep: Int = 0,
+    val installLog: List<String> = emptyList(),
+    /** The install that just finished; its credentials are shown once. */
+    val installResult: MmInstall? = null
 )
 
 class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -282,6 +300,117 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(message = t(R.string.mm_msg_ssh_port, newPort)) }
     }
 
+    // ------------------------------------------------------------ installers
+
+    fun clearInstall() = _state.update { it.copy(preflight = emptyList(), preflightFor = null, installLog = emptyList(), installStep = 0, installResult = null) }
+
+    /** Reads the server again and checks [recipe] against it. */
+    fun preflight(id: String, recipe: MmRecipe, options: MmInstallOptions) = launchBusy(t(R.string.mm_busy_preflight)) {
+        val facts = withSession(id) { MmParsers.facts(it.run(MmCommands.facts(), 60_000).output) }
+        _state.update { it.copy(facts = it.facts + (id to facts), preflight = MmPreflight.check(recipe, facts, options), preflightFor = recipe) }
+    }
+
+    fun install(id: String, recipe: MmRecipe, options: MmInstallOptions) {
+        if (_state.value.busy) return
+        _state.update { it.copy(installing = true, installStep = 0, installLog = emptyList(), installResult = null) }
+        launchBusy(t(R.string.mm_busy_installing, recipe.title)) {
+            try {
+                val server = server(id) ?: fail(R.string.mm_err_not_found)
+                val facts = _state.value.facts[id] ?: fail(R.string.mm_err_preflight_first)
+                if (MmPreflight.blocked(MmPreflight.check(recipe, facts, options))) fail(R.string.mm_err_preflight_failed)
+                val plan = MmInstallPlans.plan(recipe, server, facts, options)
+                val secrets = MmRedactor.secretsOf(server) + plan.secrets
+                val parser = MmInstallParser()
+                val r = withSession(id) { s ->
+                    s.run(plan.script, plan.timeoutMs, onLine = { raw ->
+                        val shown = parser.feed(raw)
+                        if (shown != null) _state.update { it.copy(installLog = (it.installLog + MmRedactor.redact(shown, secrets)).takeLast(400)) }
+                        if (parser.step != _state.value.installStep) _state.update { it.copy(installStep = parser.step) }
+                    }, redactLines = false)
+                }
+                if (!r.ok) fail(R.string.mm_err_install_failed, recipe.title, r.exitCode)
+                var installed = plan.finish(parser.results, parser.links)
+                if (recipe == MmRecipe.XUI) installed = xuiFirstInbound(id, server, installed, options)
+                store.addInstall(id, installed)
+                reload()
+                _state.update { it.copy(installResult = installed, message = t(R.string.mm_msg_installed, recipe.title)) }
+            } finally {
+                _state.update { it.copy(installing = false) }
+                withContext(Dispatchers.Main) { refresh(id) }
+            }
+        }
+    }
+
+    /** Signs in to the new 3X-UI over the SSH session and creates its first VLESS + REALITY inbound. */
+    private suspend fun xuiFirstInbound(id: String, server: MmServer, installed: MmInstall, o: MmInstallOptions): MmInstall {
+        val panelPort = installed.secrets["panelPort"]?.toIntOrNull() ?: return installed
+        val path = installed.secrets["webBasePath"].orEmpty()
+        val uuid = MmSecrets.uuid(); val keys = MmSecrets.realityKeys(); val sid = MmSecrets.hex(8)
+        return withSession(id) { s ->
+            val local = s.forwardLocal(panelPort)
+            try {
+                val api = com.example.panels.XuiApiClient("http://127.0.0.1:$local/$path/", username = installed.secrets["username"].orEmpty(),
+                    password = installed.secrets["password"].orEmpty())
+                api.requireAccess()
+                val (settings, stream, sniffing) = MmServerConfigs.xuiRealityInbound(uuid, keys, sid, o.realitySni)
+                api.addInbound("maximus-reality", o.realityPort, "vless", settings, stream, sniffing)
+                s.run(MmCommands.ufwRule(true, o.realityPort, MmCommands.Proto.TCP), 30_000)
+                installed.copy(ports = listOf("${o.realityPort}/tcp"),
+                    secrets = installed.secrets + mapOf("uuid" to uuid, "realityPrivateKey" to keys.privateKey, "realityPublicKey" to keys.publicKey, "shortId" to sid),
+                    links = listOf(MmClientLinks.vlessReality(server.host, o.realityPort, uuid, keys.publicKey, sid, o.realitySni, "${MmInstallPlans.label(server)} · 3X-UI REALITY")))
+            } catch (e: Exception) {
+                appendInstall(t(R.string.mm_log_xui_inbound_failed, e.message.orEmpty()))
+                installed
+            } finally {
+                s.stopForward(local)
+            }
+        }
+    }
+
+    private fun appendInstall(line: String) = _state.update { it.copy(installLog = (it.installLog + line).takeLast(400)) }
+
+    fun uninstall(id: String, install: MmInstall) = launchBusy(t(R.string.mm_busy_uninstalling, install.title)) {
+        val script = MmInstallPlans.uninstall(install) ?: fail(R.string.mm_err_not_found)
+        _state.update { it.copy(actionLog = listOf("$ uninstall ${install.title}")) }
+        val r = withSession(id) { s -> s.run(script, 20 * 60_000L, onLine = { appendAction(it) }) }
+        if (!r.ok) fail(R.string.mm_err_install_failed, install.title, r.exitCode)
+        store.removeInstall(id, install.id)
+        reload()
+        _state.update { it.copy(message = t(R.string.mm_msg_uninstalled, install.title), installResult = null) }
+        withContext(Dispatchers.Main) { refresh(id) }
+    }
+
+    /** Adds [links] to the app's own server list (the same import as pasting them). */
+    fun importLinks(links: List<String>) = launchBusy(t(R.string.mm_busy_importing)) {
+        val result = com.example.vpn.engine.UniversalImportEngine.importText(links.joinToString("\n"))
+        val repo = com.example.RayApplication.instance.serverRepository
+        val (inserted, duplicates) = repo.insertAllWithDeduplication(result.validProfiles)
+        _state.update { it.copy(message = t(R.string.mm_msg_imported, inserted.size, duplicates.size + result.duplicateCount)) }
+        if (result.validProfiles.isEmpty()) fail(R.string.mm_err_import_none)
+    }
+
+    // ------------------------------------------------------------ panels over SSH
+
+    private var panelSession: MmSession? = null
+    private val panelForwards = mutableMapOf<String, Int>()
+
+    /**
+     * Opens a panel that listens on the server's loopback: forwards a local port on the phone through
+     * SSH and hands [open] the local address. The tunnel stays up while Maximus Manager is open.
+     */
+    fun openPanel(id: String, install: MmInstall, open: (String) -> Unit) = launchBusy(t(R.string.mm_busy_opening_panel)) {
+        val url = java.net.URI(install.panelUrl)
+        val remotePort = url.port.takeIf { it > 0 } ?: fail(R.string.mm_err_not_found)
+        val server = server(id) ?: fail(R.string.mm_err_not_found)
+        val s = panelSession?.takeIf { it.isConnected && it.server.id == id } ?: MmSsh.connect(server).also { panelSession?.close(); panelSession = it; panelForwards.clear() }
+        val local = panelForwards.getOrPut("$id:$remotePort") { s.forwardLocal(remotePort) }
+        val target = "http://127.0.0.1:$local${url.rawPath.orEmpty()}"
+        withContext(Dispatchers.Main) { open(target) }
+        _state.update { it.copy(message = t(R.string.mm_msg_panel_open, install.secrets["username"].orEmpty())) }
+    }
+
+    fun closePanels() { panelSession?.close(); panelSession = null; panelForwards.clear() }
+
     // ------------------------------------------------------------ logs
 
     fun startLogs(id: String, unit: String?, follow: Boolean) {
@@ -349,6 +478,7 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        closePanels()
         stopLogs()
         closeTerminal()
         session?.close(); session = null

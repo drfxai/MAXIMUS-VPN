@@ -88,6 +88,16 @@ class MmSshLocalTest {
     }
 
     @Test
+    fun rawLinesWhenTheCallerRedacts() {
+        MmSsh.connect(base()).use { s ->
+            val lines = mutableListOf<String>()
+            val r = s.run("echo 'pw is pw-123456'", 30_000, onLine = { lines += it }, redactLines = false)
+            assertTrue(lines.any { it.contains("pw-123456") })
+            assertFalse(r.output.contains("pw-123456"))
+        }
+    }
+
+    @Test
     fun refusesAChangedHostKeyBeforeSendingThePassword() {
         val wrong = base().copy(hostKeySha256 = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         passwordTries.set(0)

@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.manager.core.MmAuth
 import com.example.manager.core.MmCommands
+import com.example.manager.core.MmFacts
+import com.example.manager.core.MmInstall
 import com.example.manager.core.MmKeys
 import com.example.manager.core.MmServer
 
@@ -74,6 +76,7 @@ internal fun MmDashboard(
     onLogs: () -> Unit,
     onTerminal: () -> Unit,
     onDeleted: () -> Unit,
+    onInstall: () -> Unit = {},
     extraSections: @Composable () -> Unit = {}
 ) {
     val facts = state.facts[server.id]
@@ -151,6 +154,7 @@ internal fun MmDashboard(
             }
             MmCard(title = stringResource(R.string.mm_actions)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(onClick = onInstall, label = { Text(stringResource(R.string.mm_install_title), fontWeight = FontWeight.SemiBold) })
                     AssistChip(onClick = { confirm = MmConfirm.Upgrade }, label = { Text(stringResource(R.string.mm_update_packages)) })
                     AssistChip(onClick = { vm.runAction(server.id, "Enable BBR", MmCommands.enableBbr()) }, enabled = !facts.bbr,
                         label = { Text(stringResource(if (facts.bbr) R.string.mm_bbr_on else R.string.mm_enable_bbr)) })
@@ -164,6 +168,7 @@ internal fun MmDashboard(
                 }
             }
         }
+        server.installs.forEach { install -> MmInstallResult(vm, server, install, health = installHealth(install, facts)) }
         extraSections()
         if (state.actionLog.isNotEmpty()) {
             MmCard(title = stringResource(R.string.mm_output), trailing = { TextButton(onClick = vm::clearActionLog) { Text(stringResource(R.string.mm_clear)) } }) {
@@ -292,4 +297,13 @@ internal fun MmTerminal(vm: MaximusManagerViewModel, state: MmUiState, serverId:
             trailingIcon = { TextButton(onClick = { vm.terminalSend(input + "\n"); input = "" }) { Text(stringResource(R.string.mm_send)) } }
         )
     }
+}
+
+/** Whether every unit of [install] is running, from the last server read; null before the first read. */
+internal fun installHealth(install: MmInstall, facts: MmFacts?): Boolean? {
+    if (facts == null || install.units.isEmpty()) return null
+    fun name(u: String) = u.removeSuffix(".service")
+    val running = facts.services.map { name(it.unit) }.toSet()
+    val failed = facts.failed.map { name(it.unit) }.toSet()
+    return install.units.all { name(it) in running && name(it) !in failed }
 }
