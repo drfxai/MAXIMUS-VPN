@@ -132,7 +132,10 @@ class FailoverManager(
 
         monitorJob = scope.launch {
             val safeName = SecretRedactor.redact(currentProfile.name)
-            XrayLogManager.i("FAILOVER", "Failover watchdog active for '$safeName' [Mode: ${settings.operationalMode.displayName}, Tier: ${_currentTier.value.badge}].")
+            // Build 190 diagnostic: right after a switch the line named another server than the one in use. It names
+            // the config the session runs (the one Home shows), and the running copy only when that differs.
+            val shownName = SecretRedactor.redact(watchdogLabel(savedProfile?.invoke(), currentProfile))
+            XrayLogManager.i("FAILOVER", "Failover watchdog active for '$shownName' [Mode: ${settings.operationalMode.displayName}, Tier: ${_currentTier.value.badge}].")
             runCatching {
                 // Backups with recent real-traffic evidence first; the label says what is actually known.
                 // Never a server (or its /16 network) frozen on this network, nor a route failover itself would
@@ -499,6 +502,15 @@ class FailoverManager(
 
     companion object {
         internal const val REAL_REQUEST_LATENCY_FLOOR_MS = 3000L
+
+        /**
+         * The name the watchdog logs: the session's config ([owner], what Home shows), with the running copy's name
+         * after it only when the engine runs a differently named copy (a same-server sibling, a derived variant). Pure.
+         */
+        fun watchdogLabel(owner: VlessProfile?, running: VlessProfile): String = when {
+            owner == null || owner.name == running.name -> running.name
+            else -> "${owner.name} (running ${running.name})"
+        }
 
         private val lastFailoverAt = java.util.concurrent.atomic.AtomicLong(0L)
 

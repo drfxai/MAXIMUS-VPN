@@ -1042,6 +1042,8 @@ class RayVpnService : VpnService() {
     @Volatile private var stallSwitches = 0
     /** Quality monitor actions taken since the user's last Connect ([com.example.vpn.smart.QualityMonitor.MAX_ACTIONS]). */
     @Volatile private var qualityActions = 0
+    /** When the last quality move of this Connect was made (0: none), for QualityMonitor's hysteresis. */
+    @Volatile private var qualityLastActionAt = 0L
     /** Lantern was already restarted for speed since the user's last Connect. */
     @Volatile private var qualityLanternRotated = false
     /** The later Smart Connect stages already ran after a stall or freeze since the user's Connect. */
@@ -1456,6 +1458,7 @@ class RayVpnService : VpnService() {
                 speedPickRan = false
                 stallSwitches = 0
                 qualityActions = 0
+                qualityLastActionAt = 0L
                 qualityLanternRotated = false
                 stallEscalated = false
                 freezeRescue = null
@@ -1771,6 +1774,7 @@ class RayVpnService : VpnService() {
                 chosenVariant = win.variantKey
                 win.variantKey?.let { networkMemory.variants(network)[win.owner.id] = it }
                 com.example.vpn.stealth.StealthPathFinder.rememberFingerprint(networkMemory.variants(network), win.owner, win.profile, win.variantKey)
+                com.example.vpn.stealth.StealthPathFinder.rememberKind(networkMemory.variants(network), win.owner, win.variantKey)
                 networkMemory.recordSuccess(network, com.example.vpn.stealth.ConnectionKind.of(win.profile), win.latencyMs)
                 mutateState { it.copy(activeProfile = win.owner, attemptedProfileId = win.owner.id) }
             }
@@ -5163,7 +5167,8 @@ class RayVpnService : VpnService() {
                 val action = monitor.decide(com.example.vpn.smart.QualityMonitor.Input(
                     smart = smartStarted && !exactSession, exitLocked = exitPinned(),
                     lantern = com.example.vpn.sidecar.RadianceSidecar.handles(running), readings = readings.toList(),
-                    lanternRotated = qualityLanternRotated, actionsSoFar = qualityActions))
+                    lanternRotated = qualityLanternRotated, actionsSoFar = qualityActions,
+                    msSinceLastAction = qualityLastActionAt.takeIf { it > 0L }?.let { System.currentTimeMillis() - it }))
                 if (action != com.example.vpn.smart.QualityMonitor.Action.STAY || readings.size > 1)
                     XrayLogManager.i("SMART", monitor.describe(action, readings))
                 when (action) {
@@ -5189,6 +5194,7 @@ class RayVpnService : VpnService() {
                     com.example.vpn.smart.QualityMonitor.Action.ROTATE_LANTERN_EXIT -> {
                         if (launchSwitch("quality") { ticket ->
                                 qualityActions++
+                                qualityLastActionAt = System.currentTimeMillis()
                                 qualityLanternRotated = true
                                 // The same Lantern config, restarted: a fresh start picks a new exit.
                                 connect(running, pinned = true, ticket = ticket)
@@ -5197,6 +5203,7 @@ class RayVpnService : VpnService() {
                     }
                     com.example.vpn.smart.QualityMonitor.Action.NEXT_CANDIDATE -> {
                         qualityActions++
+                        qualityLastActionAt = System.currentTimeMillis()
                         qualityEvent("next-candidate", running.id, readings)
                         switchAfterStall(attemptId, network, running, slow = true)
                         return@launch
