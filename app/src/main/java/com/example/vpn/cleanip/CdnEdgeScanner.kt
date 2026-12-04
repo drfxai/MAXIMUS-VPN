@@ -412,7 +412,9 @@ class CdnCleanIpFinder(
         /** False when the caller already ruled on the SNI proxy ([CleanEdgePlan]): no blocking check here. */
         checkProxy: Boolean = true,
         /** The CDN when the caller already looked it up; null looks it up here (a DNS answer for a domain address). */
-        knownCdn: Cdn? = null
+        knownCdn: Cdn? = null,
+        /** Fresh addresses sampled when nothing fresh is cached ([CleanScanBudget]). */
+        samples: Int = 48
     ): Found {
         if (!CdnEdgeScanner.fronted(profile)) return Found(null, emptyList(), "not a CDN-fronted TLS config")
         val sni = CdnEdgeScanner.tlsName(profile)!!
@@ -423,7 +425,7 @@ class CdnCleanIpFinder(
         }
         val port = profile.port.takeIf { it in 1..65535 } ?: 443
         // Ranked best first, then spread over /24s so the few kept do not all fall to one blocked block.
-        val ips = CdnRanges.diverse(scanner.scan(cdn, sni, port, preferred, speedTop = speedTop).map { it.ip }).take(CleanIpCache.MAX_IPS)
+        val ips = CdnRanges.diverse(scanner.scan(cdn, sni, port, preferred, samples = samples, speedTop = speedTop).map { it.ip }).take(CleanIpCache.MAX_IPS)
         cache.put(network, cdn, sni, ips)
         return Found(cdn, ips)
     }
