@@ -23,9 +23,10 @@ object BuiltinConnections {
         // which look like ordinary HTTPS to a web server. A separately labelled pick; never falls back to Snowflake.
         TOR_WEBTUNNEL("config-free-webtunnel", "Tor / WebTunnel", "Tor through public WebTunnel bridges (HTTPS)"),
         SERVERLESS("config-free-direct", "Serverless Direct", "Direct access with your ISP exit IP"),
-        PSIPHON("config-free-psiphon", "Psiphon", "Uses configured Psiphon network settings"),
+        PSIPHON("config-free-psiphon", "Psiphon",
+            "Uses configured Psiphon network settings · usually blocked on filtered networks (try Psiphon over Lantern)"),
         SHIROKHORSHID("config-free-shirokhorshid", "Shir o Khorshid",
-            "Community Psiphon fork for Iran: Conduit, CDN fronting"),
+            "Community Psiphon fork for Iran: Conduit, CDN fronting · usually blocked on filtered networks (try it over Lantern)"),
         PSIPHON_RADIANCE("config-free-psiphon-radiance", "Psiphon over Lantern",
             "Lantern carries the connection to the Psiphon network"),
         // Build 178 field report: Shir o Khorshid alone found no tunnel on a filtered mobile network while Psiphon over Lantern worked. An
