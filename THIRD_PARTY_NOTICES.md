@@ -14,11 +14,11 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   You may obtain, modify and redistribute that program under the GPL-3.0; the full license text is at
   https://www.gnu.org/licenses/gpl-3.0.txt. On request, the corresponding source for any release is
   provided by the MAXIMUS VPN maintainer.
-- Psiphon tunnel-core, commit `9544cec63f8d7d1d5a8d284eebd2ebeb560df75f` (Go module
-  `github.com/Psiphon-Labs/psiphon-tunnel-core@v0.0.14-beta-ios.0.20261126204245-9544cec63f8d`,
-  checksum `h1:pT4QzCjc6SEz74U4hSz4P/BOPDjsz47nLBD++rohlrg=`), GNU General Public License v3.0. Like
+- Psiphon tunnel-core, commit `0848e91c7bfa690243b2a4804560a112102dd8b2` (Go module
+  `github.com/Psiphon-Labs/psiphon-tunnel-core@v0.0.14-beta-ios.0.20261203201844-0848e91c7bfa`,
+  checksum `h1:SdA12cShJQ/Gk9+/xCKcgtBX/GfgjRd96K9WjLpKyAM=`), GNU General Public License v3.0. Like
   Mihomo it runs as a separate program (`libpsiphon.so`) reached over a local SOCKS port; its source is
-  https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/9544cec63f8d7d1d5a8d284eebd2ebeb560df75f and
+  https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/0848e91c7bfa690243b2a4804560a112102dd8b2 and
   it is built by `scripts/engines/psiphon.sh`. The same source offer as for Mihomo applies. Psiphon's
   network settings are issued by Psiphon Inc. and are not part of this repository.
 - Shir o Khorshid tunnel-core (شیر و خورشید, the community Psiphon fork for Iran), commit

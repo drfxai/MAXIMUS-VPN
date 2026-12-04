@@ -39,7 +39,7 @@ object EngineRegistry {
     /** WARP needs no engine of its own: a registered device runs on Xray's WireGuard client. */
     val WARP = EngineDescriptor("warp", "Cloudflare WARP (WireGuard on Xray)", "in app", "Proprietary (this app)",
         bundled = true, runtime = null)
-    val PSIPHON = EngineDescriptor("psiphon", "Psiphon tunnel-core (separate program)", "9544cec63f8d", "GPL-3.0",
+    val PSIPHON = EngineDescriptor("psiphon", "Psiphon tunnel-core (separate program)", "0848e91c7bfa", "GPL-3.0",
         bundled = true, runtime = null)
     /** Shir o Khorshid, the community Psiphon fork for Iran (separate program, scripts/engines/shirokhorshid.sh). */
     val SHIROKHORSHID = EngineDescriptor("shirokhorshid", "Shir o Khorshid tunnel-core (Psiphon fork, separate program)",
