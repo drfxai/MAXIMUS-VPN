@@ -68,6 +68,10 @@ object DiagnosticReportBuilder {
     private fun time(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
 
+    /** The exit country claimed by the session's config name against the one measured through the tunnel. */
+    fun exitTruth(c: ConnectionState): com.example.vpn.verify.ExitTruth.Result =
+        com.example.vpn.verify.ExitTruth.of(c.exitCountryCode?.takeIf { c.isTunnelUp }, c.activeProfile?.name)
+
     fun truncated(i: Inputs) = i.eventLogTruncated || i.events.size > MAX_EVENTS || i.tests.size > MAX_TESTS
 
     fun json(i: Inputs): JSONObject {
@@ -119,6 +123,14 @@ object DiagnosticReportBuilder {
         })
         // Small HTTPS proof and full bidirectional proof are separate, including the probe route.
         root.put("routeVerification", c.verification.name)
+        // Which variant reached verified (ConnectedVia) and the claimed vs measured exit country (ExitTruth); no names.
+        root.put("connectedVia", c.connectedVia?.let { JSONObject().put("label", it).put("kind", c.connectedViaKind ?: JSONObject.NULL) }
+            ?: JSONObject.NULL)
+        val exitTruth = exitTruth(c)
+        root.put("exitTruth", JSONObject()
+            .put("claimed", exitTruth.claimed ?: JSONObject.NULL)
+            .put("measured", exitTruth.measured ?: JSONObject.NULL)
+            .put("verdict", exitTruth.verdict.name))
         root.put("bulkTraffic", c.trafficEvidence?.takeIf { it.appliesTo(c) }?.let { e ->
             JSONObject().put("path", e.path.name)
                 .put("bidirectional", e.bidirectional)
@@ -189,6 +201,8 @@ object DiagnosticReportBuilder {
             sb.appendLine("Bulk upload/download: ${if (e.bidirectional) "PASS" else if (e.bindRefused) "NOT TESTABLE" else if (e.bulkStalled) "STALLED" else "PARTIAL"} · path ${e.path.name}")
         }
         val paths = RoutePaths.of(c, i.tests, i.tunPath)
+        c.connectedVia?.let { sb.appendLine("Connected via: $it" + (c.connectedViaKind?.let { k -> " ($k)" } ?: "")) }
+        sb.appendLine("Exit truth: " + com.example.vpn.verify.ExitTruth.describe(exitTruth(c)))
         sb.appendLine("Engine path: ${paths.engine.state.word} · ${paths.engine.detail}")
         sb.appendLine("Device (TUN) path: ${paths.device.state.word} · ${paths.device.detail}")
         sb.appendLine("Session ${c.sessionId ?: "-"} · attempt ${c.attemptId ?: "-"} · profile ${i.profileRef ?: "-"}")

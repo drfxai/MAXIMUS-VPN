@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -577,6 +578,12 @@ fun HomeScreen(
                     Text(if (directRoute) stringResource(R.string.ui_device_direct_dpi_bypass_internet)
                         else stringResource(R.string.ui_device_android_vpn_internet, connectionState.activeRoute ?: "selected route"),
                         color = AppTheme.colors.textPrimary, fontSize = 12.sp)
+                    // Exit truth: the country the config's name claims next to the one measured through the tunnel.
+                    ExitTruthRow(connectionState.exitCountryCode, connectedProfile?.name)
+                    connectionState.connectedVia?.let { via ->
+                        Text(stringResource(R.string.connected_via, via), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
+                            modifier = Modifier.testTag("home_connected_via"))
+                    }
                     Text(when (connectionState.verification) {
                             com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED -> stringResource(R.string.route_engine_proxy_unconfirmed)
                             com.example.vpn.verify.RouteVerification.DEVICE_TRAFFIC_VERIFIED -> stringResource(R.string.route_device_traffic_verified)
@@ -1742,5 +1749,30 @@ private fun ConfigMethodRow(
             Text(detail, color = c.textSecondary, fontSize = 12.5.sp, lineHeight = 16.sp)
         }
         if (onClick != null) Icon(Icons.Filled.ChevronRight, null, tint = c.textMuted, modifier = Modifier.size(18.dp))
+    }
+}
+
+
+/**
+ * Exit truth on the active path card: the measured exit country, with a check when it is the country the config's
+ * name claims and a warning when it is another ([com.example.vpn.verify.ExitTruth]). Nothing while the exit is unmeasured.
+ */
+@Composable
+private fun ExitTruthRow(measured: String?, configName: String?) {
+    val r = com.example.vpn.verify.ExitTruth.of(measured, configName)
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    fun country(code: String?): String = code?.let { Locale("", it).getDisplayCountry(locale).takeIf { n -> n.isNotBlank() } ?: it } ?: ""
+    val (text, warn) = when (r.verdict) {
+        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> return
+        com.example.vpn.verify.ExitTruth.Verdict.TOR -> stringResource(R.string.exit_truth_tor) to false
+        com.example.vpn.verify.ExitTruth.Verdict.NO_CLAIM -> stringResource(R.string.exit_truth_measured, country(r.measured)) to false
+        com.example.vpn.verify.ExitTruth.Verdict.MATCH -> stringResource(R.string.exit_truth_match, country(r.measured)) to false
+        com.example.vpn.verify.ExitTruth.Verdict.MISMATCH -> stringResource(R.string.exit_truth_mismatch, country(r.measured), country(r.claimed)) to true
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(if (warn) "home_exit_truth_mismatch" else "home_exit_truth")) {
+        Icon(if (warn) Icons.Default.Warning else Icons.Filled.CheckCircle, contentDescription = null,
+            tint = if (warn) Color(0xFFFFB74D) else AppTheme.colors.statusConnected, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(text, color = AppTheme.colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
     }
 }
