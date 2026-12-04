@@ -71,6 +71,16 @@ class RoutePathsTest {
         assertTrue(waiting.device.detail.contains(TunForwarded.State.WAITING.word))
     }
 
+    @Test fun failingHttpsThroughTheTunIsAFailedDevicePathEvenWithPlainHttpPassing() {
+        val ended = (1..5).map { TunForwardMeter.FlowEnd(it.toLong(), TunForwardMeter.FlowKind.TLS, false, it % 3) }
+        val w = window(down = 512 * 1024, up = 40 * 1024).copy(at = 40_000, ended = ended)
+        val tun = TunPathStatus.View(selfExcluded = true, cumulative = w, state = TunForwarded.verdict(w))
+        assertEquals(TunForwarded.State.TLS_FAILING, tun.state)
+        val paths = RoutePaths.of(state, listOf(notTestable), tun)
+        assertEquals(RoutePaths.State.FAILED, paths.device.state)
+        assertTrue(paths.device.detail, paths.device.detail.contains("HTTPS"))
+    }
+
     @Test fun anInProcessEngineKeepsTheBindBasedTunVerdict() {
         val tunPass = enginePass.copy(path = ProbePath.TUN)
         val inside = state.copy(trafficEvidence = tunPass)
