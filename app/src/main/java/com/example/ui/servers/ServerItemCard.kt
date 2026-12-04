@@ -307,10 +307,10 @@ fun ServerItemCard(
                     val here = com.example.vpn.health.ServerHealthBook.fresh(networkHealth, System.currentTimeMillis())
                     when (here?.status) {
                         com.example.vpn.health.ServerHealthBook.Status.DEAD ->
-                            Text("Dead here", color = AppTheme.colors.statusError, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            Text(stringResource(R.string.ps_dead_here), color = AppTheme.colors.statusError, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.testTag("server_dead_here"))
                         com.example.vpn.health.ServerHealthBook.Status.UNRESOLVED ->
-                            Text("Unresolved", color = AppTheme.colors.statusWarning, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            Text(stringResource(R.string.ps_unresolved), color = AppTheme.colors.statusWarning, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.testTag("server_unresolved"))
                         else -> LatencyPill(latencyMs = here?.latencyMs ?: profile.lastLatencyMs)
                     }

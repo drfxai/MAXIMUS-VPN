@@ -132,6 +132,8 @@ fun ServersScreen(
     // Recomputed when a Ping All result arrives; only subscription/free nodes that really failed here.
     val unreachable = remember(testingStates, serverList, networkHealth) { serverViewModel.unreachableAfterTest() }
     val duplicateCount = remember(serverList) { serverViewModel.duplicates().size }
+    val addedByYou = stringResource(R.string.ps_group_added_by_you)
+    val subscriptionLabel = stringResource(R.string.ps_group_subscription)
 
     Box(modifier = modifier.fillMaxSize().testTag("servers_screen")) {
         Column(
@@ -357,17 +359,16 @@ fun ServersScreen(
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { confirmDedupe = false },
                     containerColor = AppTheme.colors.surfaceElevated,
-                    title = { Text("Remove $duplicateCount duplicate servers?", color = AppTheme.colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.ps_dedupe_title, duplicateCount), color = AppTheme.colors.textPrimary, fontWeight = FontWeight.Bold) },
                     text = {
-                        Text("These are the same server, credentials and settings saved more than once. One of each is kept " +
-                            "(a favourite, the selected one, or the fastest).", color = AppTheme.colors.textSecondary)
+                        Text(stringResource(R.string.ps_dedupe_body), color = AppTheme.colors.textSecondary)
                     },
                     confirmButton = {
                         Button(
                             onClick = {
                                 confirmDedupe = false
                                 serverViewModel.removeDuplicates { n ->
-                                    android.widget.Toast.makeText(context, "Removed $n duplicates", android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(context, context.getString(R.string.ps_dedupe_done, n), android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.statusWarning),
@@ -539,7 +540,7 @@ fun ServersScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Best on this network", color = AppTheme.colors.textPrimary) },
+                            text = { Text(stringResource(R.string.ps_sort_best_here), color = AppTheme.colors.textPrimary) },
                             onClick = {
                                 serverViewModel.setSortOption(ServerSortOption.BEST_HERE)
                                 showSortMenu = false
@@ -547,7 +548,7 @@ fun ServersScreen(
                             modifier = Modifier.testTag("sort_best_here")
                         )
                         DropdownMenuItem(
-                            text = { Text(if (groupBySubscription) "Don't group by subscription" else "Group by subscription", color = AppTheme.colors.textPrimary) },
+                            text = { Text(stringResource(if (groupBySubscription) R.string.ps_ungroup_by_subscription else R.string.ps_group_by_subscription), color = AppTheme.colors.textPrimary) },
                             onClick = {
                                 serverViewModel.toggleGroupBySubscription()
                                 showSortMenu = false
@@ -555,7 +556,7 @@ fun ServersScreen(
                             modifier = Modifier.testTag("group_by_subscription")
                         )
                         if (duplicateCount > 0) DropdownMenuItem(
-                            text = { Text("Remove $duplicateCount duplicates", color = AppTheme.colors.statusWarning) },
+                            text = { Text(stringResource(R.string.ps_remove_duplicates, duplicateCount), color = AppTheme.colors.statusWarning) },
                             onClick = {
                                 confirmDedupe = true
                                 showSortMenu = false
@@ -642,14 +643,14 @@ fun ServersScreen(
                     val sections: List<Pair<String?, List<VlessProfile>>> = if (groupBySubscription) {
                         serverList.groupBy { p ->
                             val url = p.subscriptionUrl ?: p.sourceSubscription
-                            if (url.isNullOrBlank()) "Added by you" else subscriptionNames[url] ?: "Subscription"
+                            if (url.isNullOrBlank()) addedByYou else subscriptionNames[url] ?: subscriptionLabel
                         }.toList()
                     } else listOf(null to serverList)
                     sections.forEach { (title, group) ->
                     if (title != null) item(key = "group_$title") {
                         val here = group.count { com.example.vpn.health.ServerHealthBook.fresh(networkHealth[it.id], System.currentTimeMillis())?.status ==
                             com.example.vpn.health.ServerHealthBook.Status.WORKING }
-                        Text("$title · ${group.size}" + if (here > 0) " · $here working here" else "",
+                        Text(if (here > 0) stringResource(R.string.ps_group_header_working, title, group.size, here) else stringResource(R.string.ps_group_header, title, group.size),
                             color = AppTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                     }

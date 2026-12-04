@@ -2022,4 +2022,59 @@
     <string name="picker_title_cloudflare_relay_lantern">Ретранслятор Cloudflare + Lantern (для сайтов на Cloudflare)</string>
     <string name="picker_desc_cloudflare_relay_lantern">Ваш ретранслятор; сайты на Cloudflare открываются через Lantern</string>
     <string name="ui_cfr_cf_sites_split">Чтобы открыть их вместе с ретранслятором, выберите «Ретранслятор Cloudflare + Lantern» или Умное подключение: эти сайты пойдут через Lantern, остальное — через ваш ретранслятор. Обычный выбор ретранслятора их не откроет.</string>
+
+    <!-- Panels & Servers: per-network health, grouping, dedupe, subscription health and edit -->
+    <string name="ps_dead_here">Здесь не работает</string>
+    <string name="ps_unresolved">Адрес не найден</string>
+    <string name="ps_dedupe_title">Удалить дубликаты серверов: %1$d?</string>
+    <string name="ps_dedupe_body">Это один и тот же сервер с теми же учётными данными и настройками, сохранённый несколько раз. Остаётся по одному (избранный, выбранный или самый быстрый).</string>
+    <string name="ps_dedupe_done">Удалено дубликатов: %1$d</string>
+    <string name="ps_sort_best_here">Лучшие в этой сети</string>
+    <string name="ps_group_by_subscription">Группировать по подписке</string>
+    <string name="ps_ungroup_by_subscription">Не группировать по подписке</string>
+    <string name="ps_remove_duplicates">Удалить дубликаты: %1$d</string>
+    <string name="ps_group_added_by_you">Добавлены вами</string>
+    <string name="ps_group_subscription">Подписка</string>
+    <string name="ps_group_header">%1$s · %2$d</string>
+    <string name="ps_group_header_working">%1$s · %2$d · работают здесь: %3$d</string>
+    <string name="ps_sub_edit">Изменить</string>
+    <string name="ps_sub_last_update">Последнее обновление: найдено %1$d</string>
+    <string name="ps_sub_last_update_new">Последнее обновление: найдено %1$d, новых %2$d</string>
+    <string name="ps_sub_broken">Ссылка не работает</string>
+    <string name="ps_sub_failing">Ошибки</string>
+    <string name="ps_sub_failures_after_connect">%1$d подряд · повтор после следующего подключения</string>
+    <string name="ps_sub_failures_next_try">%1$d подряд · следующая попытка через %2$s</string>
+    <string name="ps_sub_broken_hint">Адрес ответил HTTP %1$s. Проверьте ссылку у своего провайдера и исправьте её здесь.</string>
+    <string name="ps_sub_retry_now">Повторить сейчас</string>
+    <string name="ps_sub_edit_link">Изменить ссылку</string>
+    <string name="ps_duration_under_minute">меньше минуты</string>
+    <string name="ps_duration_minutes">%1$d мин</string>
+    <string name="ps_duration_hours">%1$d ч</string>
+    <string name="ps_interval_days_short">%1$d д</string>
+    <string name="ps_sub_edit_title">Изменить подписку</string>
+    <string name="ps_sub_link_mirrors">Ссылка (зеркала на следующих строках)</string>
+    <string name="ps_sub_update_automatically">Обновлять автоматически</string>
+    <string name="ps_sub_every">Каждые</string>
+    <string name="ps_usage_unlimited">Использовано %1$s · без ограничений</string>
+    <string name="ps_usage_of_total">Использовано %1$s из %2$s · осталось %3$s</string>
+    <string name="ps_expired_today">истекла сегодня</string>
+    <string name="ps_expires_today">истекает сегодня</string>
+    <plurals name="ps_duration_days">
+        <item quantity="one">%d день</item>
+        <item quantity="few">%d дня</item>
+        <item quantity="many">%d дней</item>
+        <item quantity="other">%d дня</item>
+    </plurals>
+    <plurals name="ps_expired_days_ago">
+        <item quantity="one">истекла %d день назад</item>
+        <item quantity="few">истекла %d дня назад</item>
+        <item quantity="many">истекла %d дней назад</item>
+        <item quantity="other">истекла %d дня назад</item>
+    </plurals>
+    <plurals name="ps_expires_in_days">
+        <item quantity="one">истекает через %d день</item>
+        <item quantity="few">истекает через %d дня</item>
+        <item quantity="many">истекает через %d дней</item>
+        <item quantity="other">истекает через %d дня</item>
+    </plurals>
 </resources>
