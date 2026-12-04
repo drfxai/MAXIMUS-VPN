@@ -45,7 +45,7 @@ class AutomationWorker(context: Context, params: WorkerParameters) : CoroutineWo
         return try {
             val tasks = AutomationTasks(applicationContext, { isStopped })
             val profiles = tasks.profiles()
-            val env = tasks.env(profiles)
+            val env = tasks.env(profiles).copy(manual = trigger == AutomationTrigger.MANUAL)
             val book = AutomationStores.status(applicationContext)
             // Beside this app's own traffic block (a failed connect kept fail-closed): measured outside it, other
             // apps stay blocked (OwnVpnWindow). When the window cannot open, the run records VPN_ACTIVE and retries.

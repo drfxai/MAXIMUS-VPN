@@ -30,7 +30,12 @@ data class AutomationEnv(
      */
     val appOutsideTunnel: Boolean = false,
     /** The only VPN up is this app's own, and a connect is under way (no tunnel yet, no plain traffic block). */
-    val ownConnecting: Boolean = false
+    val ownConnecting: Boolean = false,
+    /** Battery level and charging, when read; the clean-IP scan sizes itself by them (CleanScanBudget). */
+    val batteryPercent: Int? = null,
+    val charging: Boolean? = null,
+    /** The user started this run (upkeep "Run now"): scans run in full. */
+    val manual: Boolean = false
 )
 
 /**
