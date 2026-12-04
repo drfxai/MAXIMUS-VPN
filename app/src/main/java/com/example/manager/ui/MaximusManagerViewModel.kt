@@ -4,7 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.manager.cloud.MmCloudflare
+import com.example.manager.cloud.MmCloudflareError
+import com.example.manager.cloud.MmPanelHealth
 import com.example.manager.core.MmAuth
+import com.example.manager.core.MmCloudflareDeploy
 import com.example.manager.core.MmCommands
 import com.example.manager.core.MmFacts
 import com.example.manager.core.MmHostKeyChanged
@@ -67,7 +71,13 @@ data class MmUiState(
     val installStep: Int = 0,
     val installLog: List<String> = emptyList(),
     /** The install that just finished; its credentials are shown once. */
-    val installResult: MmInstall? = null
+    val installResult: MmInstall? = null,
+    val cfTokenSaved: Boolean = false,
+    val cfAccounts: List<MmCloudflare.Account> = emptyList(),
+    val cfDeploys: List<MmCloudflareDeploy> = emptyList(),
+    val cfHealth: Map<String, MmPanelHealth> = emptyMap(),
+    val cfLog: List<String> = emptyList(),
+    val alertsOn: Boolean = false
 )
 
 class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -86,9 +96,11 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
     init { reload() }
 
     private fun reload() {
-        val servers = runCatching { store.servers() }
+        val snapshot = runCatching { store.load() }
         _state.update {
-            it.copy(servers = servers.getOrDefault(emptyList()), storeError = servers.exceptionOrNull()?.message)
+            it.copy(servers = snapshot.getOrNull()?.servers.orEmpty(), storeError = snapshot.exceptionOrNull()?.message,
+                cfDeploys = snapshot.getOrNull()?.cloudflare.orEmpty(), cfTokenSaved = !snapshot.getOrNull()?.cfToken.isNullOrBlank(),
+                alertsOn = MmHealthAlerts.enabled(getApplication<Application>()))
         }
     }
 
@@ -109,6 +121,7 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
             else -> e.message.orEmpty()
         }
         is MmUserError -> e.message.orEmpty()
+        is MmCloudflareError -> e.message.orEmpty()
         else -> e.message ?: e.javaClass.simpleName
     }
 
@@ -410,6 +423,76 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closePanels() { panelSession?.close(); panelSession = null; panelForwards.clear() }
+
+    // ------------------------------------------------------------ Cloudflare (Maximus-Panel)
+
+    private fun cloudflare(token: String = store.load().cfToken): MmCloudflare {
+        if (token.isBlank()) fail(R.string.mm_cf_err_no_token)
+        return try { MmCloudflare(token) } catch (e: IllegalArgumentException) { fail(R.string.mm_cf_err_token_format) }
+    }
+
+    /** Checks the token, then keeps it encrypted (Android Keystore) with the rest of the manager's data. */
+    fun cfSaveToken(token: String) = launchBusy(t(R.string.mm_busy_cf_token)) {
+        val cf = cloudflare(token.trim())
+        cf.verify()
+        val accounts = cf.accounts()
+        if (accounts.isEmpty()) fail(R.string.mm_cf_err_no_accounts)
+        store.setCloudflareToken(token.trim())
+        reload()
+        _state.update { it.copy(cfAccounts = accounts, message = t(R.string.mm_cf_msg_token_saved)) }
+    }
+
+    fun cfForgetToken() { store.setCloudflareToken(""); reload(); _state.update { it.copy(cfAccounts = emptyList()) } }
+
+    fun cfLoadAccounts() = launchBusy(t(R.string.mm_busy_cf_token)) {
+        val accounts = cloudflare().accounts()
+        _state.update { it.copy(cfAccounts = accounts) }
+    }
+
+    private fun cfLog(line: String) = _state.update { it.copy(cfLog = (it.cfLog + line).takeLast(100)) }
+
+    fun cfDeploy(account: MmCloudflare.Account, scriptName: String) = launchBusy(t(R.string.mm_busy_cf_deploy)) {
+        val name = scriptName.trim().lowercase()
+        if (!MmCloudflare.SCRIPT.matches(name)) fail(R.string.mm_cf_err_name)
+        _state.update { it.copy(cfLog = emptyList()) }
+        val cf = cloudflare()
+        cfLog(t(R.string.mm_cf_log_download))
+        val build = cf.latestPanel()
+        val deploy = cf.deploy(account, name, build) { cfLog(it) }
+        store.saveCloudflare(deploy)
+        reload()
+        cfLog(t(R.string.mm_cf_log_done, deploy.url))
+        _state.update { it.copy(message = t(R.string.mm_cf_msg_deployed, build.version)) }
+        cfCheckNow(deploy)
+    }
+
+    fun cfUpdate(deploy: MmCloudflareDeploy) = launchBusy(t(R.string.mm_busy_cf_update)) {
+        _state.update { it.copy(cfLog = emptyList()) }
+        val cf = cloudflare()
+        cfLog(t(R.string.mm_cf_log_download))
+        val build = cf.latestPanel()
+        if (build.version == deploy.version) {
+            _state.update { it.copy(message = t(R.string.mm_cf_msg_up_to_date, build.version)) }
+        } else {
+            val next = cf.update(deploy, build) { cfLog(it) }
+            store.saveCloudflare(next)
+            reload()
+            _state.update { it.copy(message = t(R.string.mm_cf_msg_updated, build.version)) }
+        }
+        cfCheckNow(deploy)
+    }
+
+    fun cfCheck(deploy: MmCloudflareDeploy) = launchBusy(t(R.string.mm_busy_cf_check)) { cfCheckNow(deploy) }
+
+    private fun cfCheckNow(deploy: MmCloudflareDeploy) {
+        val h = MmCloudflare.check(MmCloudflare.defaultClient(), deploy.url)
+        _state.update { it.copy(cfHealth = it.cfHealth + (deploy.url to h)) }
+    }
+
+    /** Forgets a deploy on this phone; the Worker stays in the user's Cloudflare account. */
+    fun cfForget(deploy: MmCloudflareDeploy) { store.removeCloudflare(deploy.accountId, deploy.scriptName); reload() }
+
+    fun setAlerts(on: Boolean) { MmHealthAlerts.setEnabled(getApplication<Application>(), on); reload() }
 
     // ------------------------------------------------------------ logs
 
