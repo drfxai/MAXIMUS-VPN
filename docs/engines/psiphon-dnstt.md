@@ -92,12 +92,12 @@ profiles with `extraSettings = {"engine":"dnstt",...}`.
 
 Both are built by `scripts/engines/psiphon.sh` and `scripts/engines/dnstt.sh`
 (`ABI=arm64-v8a|armeabi-v7a|x86_64 OUT=<dir>`), with `CGO_ENABLED=0 GOOS=android`,
-`-trimpath -ldflags "-s -w"` and Go toolchain go1.26.8. Source comes from `go mod download`,
+`-trimpath -ldflags "-s -w"` and Go toolchain go1.26.11. Source comes from `go mod download`,
 which checks it against the Go checksum database, and the scripts also compare the hash below.
 
 | Module | Version | Commit | Module hash (h1, sum.golang.org) | go.mod hash |
 |---|---|---|---|---|
-| `github.com/Psiphon-Labs/psiphon-tunnel-core` | `v0.0.14-beta-ios.0.20261126204245-9544cec63f8d` | `9544cec63f8d7d1d5a8d284eebd2ebeb560df75f` | `h1:pT4QzCjc6SEz74U4hSz4P/BOPDjsz47nLBD++rohlrg=` | `h1:iEKLFvYV20firYQoiMRZuDyRkV4ADUzOdwbFE/cWfls=` |
+| `github.com/Psiphon-Labs/psiphon-tunnel-core` | `v0.0.14-beta-ios.0.20261203201844-0848e91c7bfa` | `0848e91c7bfa690243b2a4804560a112102dd8b2` | `h1:SdA12cShJQ/Gk9+/xCKcgtBX/GfgjRd96K9WjLpKyAM=` | `h1:DGgzlg/HYLqq5mbmEUduTtmZl8qoJs3GYh4GBgRS6t4=` |
 | `www.bamsoftware.com/git/dnstt.git` | `v1.20260501.0` | `0c5c52a57d899c05428c116898941761a2ed83c2` | `h1:8i4tQWwBCrhsn6+c8fpjSIyaa+u0MOvdOa1FIxNOz6M=` | `h1:J4kVFxhn2bZqSqfE9l7keNTtsc+dRR6+uNH4kPu5VIs=` |
 
 Dependencies are pinned by each module's own `go.sum` and checked the same way.
@@ -127,9 +127,9 @@ Every APK that contains `libpsiphon.so` must make its complete corresponding sou
 It is exactly:
 
 1. The module above at the pinned version, downloadable from the Go module proxy:
-   `https://proxy.golang.org/github.com/!psiphon-!labs/psiphon-tunnel-core/@v/v0.0.14-beta-ios.0.20261126204245-9544cec63f8d.zip`
+   `https://proxy.golang.org/github.com/!psiphon-!labs/psiphon-tunnel-core/@v/v0.0.14-beta-ios.0.20261203201844-0848e91c7bfa.zip`
    (or `git clone https://github.com/Psiphon-Labs/psiphon-tunnel-core` and check out commit
-   `9544cec63f8d7d1d5a8d284eebd2ebeb560df75f`).
+   `0848e91c7bfa690243b2a4804560a112102dd8b2`).
 2. Its dependencies, fetched by `go mod download` in that source (versions and hashes in its `go.sum`).
 3. The build script `scripts/engines/psiphon.sh` in this repository, which says how the program was built.
 

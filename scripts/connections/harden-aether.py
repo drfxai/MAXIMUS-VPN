@@ -395,7 +395,7 @@ fn maximus_scan_report(result: &str) {
         load(&MAXIMUS_FAIL_TIMEOUT), load(&MAXIMUS_FAIL_OTHER));
 }
 """)
-# The bundled tunnel-core (scripts/engines/psiphon.sh, rev 9544cec) has no FRONTED-MEEK-CDN-* protocols, so a
+# The bundled tunnel-core (scripts/engines/psiphon.sh, rev 0848e91) has no FRONTED-MEEK-CDN-* protocols, so a
 # LimitTunnelProtocols naming one is rejected at config load ("invalid tunnel protocol: FRONTED-MEEK-CDN-OSSH") and
 # Aether -> Psiphon exited before it was ready (Android 15 emulator, build 187, 2026-12-02). Keep them out of the
 # default and chained lists; the explicit CDN mode (AETHER_PSIPHON_MODE=cdn, not used by the app) is left as it is.
