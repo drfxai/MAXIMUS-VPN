@@ -136,6 +136,7 @@ internal object ConfigFreeMethodText {
     fun description(method: ConfigFreeMethod): Int = when (method) {
         ConfigFreeMethod.AETHER_WARP -> R.string.picker_desc_aether_warp
         ConfigFreeMethod.TOR_SNOWFLAKE -> R.string.picker_desc_tor
+        ConfigFreeMethod.TOR_WEBTUNNEL -> R.string.picker_desc_tor_webtunnel
         ConfigFreeMethod.SERVERLESS -> R.string.picker_desc_serverless
         ConfigFreeMethod.PSIPHON -> R.string.picker_desc_psiphon
         ConfigFreeMethod.SHIROKHORSHID -> R.string.picker_desc_shirokhorshid

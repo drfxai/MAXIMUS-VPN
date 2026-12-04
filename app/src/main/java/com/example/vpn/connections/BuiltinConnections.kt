@@ -19,6 +19,9 @@ object BuiltinConnections {
     enum class ConfigFreeMethod(val id: String, val title: String, val description: String, val aetherTransport: String? = null) {
         AETHER_WARP("config-free-aether", "Aether / WARP", "Cloudflare tunnel with on-device registration"),
         TOR_SNOWFLAKE("config-free-tor", "Tor / Snowflake", "Tor through the built-in Snowflake bridge"),
+        // Phase 3 (transport diversity): Tor through the app's public WebTunnel bridges (assets/tor/webtunnel-seeds.txt),
+        // which look like ordinary HTTPS to a web server. A separately labelled pick; never falls back to Snowflake.
+        TOR_WEBTUNNEL("config-free-webtunnel", "Tor / WebTunnel", "Tor through public WebTunnel bridges (HTTPS)"),
         SERVERLESS("config-free-direct", "Serverless Direct", "Direct access with your ISP exit IP"),
         PSIPHON("config-free-psiphon", "Psiphon", "Uses configured Psiphon network settings"),
         SHIROKHORSHID("config-free-shirokhorshid", "Shir o Khorshid",
@@ -65,6 +68,8 @@ object BuiltinConnections {
         fun profile(): VlessProfile = when (this) {
             AETHER_WARP -> AetherSidecar.profile()
             TOR_SNOWFLAKE -> TorSidecar.profile(name = title)
+            // Only the bundled WebTunnel lines; with none, missingDependency() stops the pick (an empty list would be Snowflake).
+            TOR_WEBTUNNEL -> TorSidecar.profile(bridges = BuiltinConnections.webTunnelBridges().joinToString("\n"), name = title)
             SERVERLESS -> ServerlessSidecar.profile()
             SERVERLESS_LANTERN -> ServerlessSidecar.profile(advanced = AetherSettings(alias = title)).let { p ->
                 p.copy(extraSettings = org.json.JSONObject(p.extraSettings).put(ServerlessSidecar.KEY_LANTERN_FALLBACK, true).toString())
@@ -101,6 +106,7 @@ object BuiltinConnections {
         fun missingDependency(): String? = when (this) {
             AETHER_PSIPHON -> com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(PSIPHON.profile())
             AETHER_TOR -> com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(TOR_SNOWFLAKE.profile())
+            TOR_WEBTUNNEL -> if (BuiltinConnections.webTunnelBridges().isEmpty()) "No WebTunnel bridges are bundled in this build." else null
             AETHER_LANTERN, SHIROKHORSHID_RADIANCE, SERVERLESS_LANTERN -> com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(RADIANCE.profile())
             PERSONAL_ECH -> if (com.example.vpn.smartsni.PersonalEch.available()) null
                 else "Turn on ECH for your server in Panels → My Servers first."
@@ -109,6 +115,13 @@ object BuiltinConnections {
             else -> null
         }
     }
+
+    /** The bundled public WebTunnel bridge lines (at most [MAX_WEBTUNNEL_BRIDGES]); empty where assets are absent. */
+    fun webTunnelBridges(): List<String> =
+        com.example.vpn.smart.RecoveryEngineCatalog.webTunnelSeeds().distinct().take(MAX_WEBTUNNEL_BRIDGES)
+
+    /** Tor tries every bridge line it is given; the TLS pre-check orders them, so a dozen is plenty. */
+    const val MAX_WEBTUNNEL_BRIDGES = 12
 
     /**
      * Why the connection [id] must not start, when it is a built-in that did not resolve here ([resolved] false), such as

@@ -1835,6 +1835,7 @@
     <string name="settings_chip_check">Проверить обновления</string>
     <string name="picker_desc_aether_warp">Туннель Cloudflare с регистрацией на устройстве</string>
     <string name="picker_desc_tor">Tor через встроенный мост Snowflake</string>
+    <string name="picker_desc_tor_webtunnel">Tor через публичные мосты WebTunnel (HTTPS)</string>
     <string name="picker_desc_serverless">Прямой доступ с IP-адресом вашего провайдера</string>
     <string name="picker_desc_serverless_lantern">Прямой доступ; сайты, которые не отвечают, идут через Lantern</string>
     <string name="picker_desc_personal_ech">Ваш собственный сервер с ECH и внешним именем, которое проходит в этой сети</string>

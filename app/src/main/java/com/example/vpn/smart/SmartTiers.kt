@@ -14,6 +14,8 @@ import com.example.vpn.connectivity.NetworkFirewalls
  *  - WHITELIST (only domestic sites answer): Snowflake through the Google-fronted AMP cache, then Psiphon's in-proxy
  *    conduits (Shir o Khorshid, Iranian conduits allowed in this tier), then Lantern.
  *  - NEAR_SHUTDOWN (nothing answers, not even domestic): the same short list, tried slowly, with a clear status.
+ *  - Tor WebTunnel (Phase 3): right after Snowflake in HEAVY (both Tor; WebTunnel needs no UDP and no broker). Not in
+ *    WHITELIST: its bridges are abroad, which a whitelist does not let through.
  *  - Personal server (ECH) (Build 181 Phase 6): first in HEAVY, after Lantern in WHITELIST; only when a server has ECH.
  *  - Cloudflare relay (Build 181 Phase 7): the user's own Worker, only when connected, left on for Smart Connect and
  *    below 95 % of the free daily quota ([candidates] `relay`): first on a NORMAL network (own, unshared, fast), after
@@ -78,6 +80,8 @@ object SmartTiers {
         ConfigFreeMethod.SHIROKHORSHID_RADIANCE,
         ConfigFreeMethod.AETHER_H2,               // short WARP MASQUE HTTP/2 with the SNI pre-check's name
         ConfigFreeMethod.TOR_SNOWFLAKE,           // AMP / SQS / Netlify / CDN77 rendezvous ladder
+        // Phase 3: then Tor over the public WebTunnel bridges (TCP + HTTPS, no UDP, no broker); runnable only when bundled.
+        ConfigFreeMethod.TOR_WEBTUNNEL,
         ConfigFreeMethod.SHIROKHORSHID,
         ConfigFreeMethod.PSIPHON,
         ConfigFreeMethod.AETHER_WARP

@@ -1836,6 +1836,7 @@
     <string name="settings_chip_check">Check for updates</string>
     <string name="picker_desc_aether_warp">Cloudflare tunnel with on-device registration</string>
     <string name="picker_desc_tor">Tor through the built-in Snowflake bridge</string>
+    <string name="picker_desc_tor_webtunnel">Tor through public WebTunnel bridges (HTTPS)</string>
     <string name="picker_desc_serverless">Direct access with your ISP exit IP</string>
     <string name="picker_desc_serverless_lantern">Direct access; sites that do not answer go through Lantern</string>
     <string name="picker_desc_personal_ech">Your own server, with ECH and an outer name that passes this network</string>
