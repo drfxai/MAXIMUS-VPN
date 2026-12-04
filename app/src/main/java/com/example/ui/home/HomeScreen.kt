@@ -1627,7 +1627,7 @@ private fun ConfigFreeMethodPicker(
 private fun ConfigFreeMethod.pickerIcon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
     ConfigFreeMethod.AETHER_WARP -> Icons.Filled.Cloud
     ConfigFreeMethod.SERVERLESS -> Icons.Filled.Bolt
-    ConfigFreeMethod.TOR_SNOWFLAKE -> Icons.Rounded.Opacity
+    ConfigFreeMethod.TOR_SNOWFLAKE, ConfigFreeMethod.TOR_WEBTUNNEL -> Icons.Rounded.Opacity
     ConfigFreeMethod.PSIPHON -> Icons.Filled.Shield
     ConfigFreeMethod.SHIROKHORSHID -> Icons.Filled.WbSunny
     ConfigFreeMethod.PSIPHON_RADIANCE, ConfigFreeMethod.SHIROKHORSHID_RADIANCE, ConfigFreeMethod.AETHER_LANTERN,

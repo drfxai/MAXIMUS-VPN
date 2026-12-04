@@ -1823,6 +1823,7 @@
     <string name="settings_chip_check">بررسی به‌روزرسانی</string>
     <string name="picker_desc_aether_warp">تونل Cloudflare با ثبت‌نام روی دستگاه</string>
     <string name="picker_desc_tor">Tor از طریق پل داخلی Snowflake</string>
+    <string name="picker_desc_tor_webtunnel">Tor از طریق پل‌های عمومی WebTunnel (HTTPS)</string>
     <string name="picker_desc_serverless">دسترسی مستقیم با IP خروجی اپراتور شما</string>
     <string name="picker_desc_serverless_lantern">دسترسی مستقیم؛ سایت‌هایی که پاسخ نمی‌دهند از Lantern عبور می‌کنند</string>
     <string name="picker_desc_personal_ech">سرور شخصی شما، با ECH و نام بیرونی‌ای که از این شبکه عبور می‌کند</string>
