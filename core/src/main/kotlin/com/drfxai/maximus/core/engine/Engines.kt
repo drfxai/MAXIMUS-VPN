@@ -76,6 +76,8 @@ data class NodeSummary(
     val needsCloudflare: Boolean,
     /** Phase 3: the user's own personal server (TCP-only profile). Smart Connect includes it when it is configured. */
     val personal: Boolean = false,
+    /** It rides UDP (WireGuard, Hysteria2, TUIC, a QUIC transport): Smart Connect skips it where UDP is blocked. */
+    val needsUdp: Boolean = false,
 )
 
 /** Reachability of Cloudflare from the local network, measured before connecting. cf=0 means none reached it. */
@@ -135,6 +137,8 @@ object SmartConnectPlanner {
         includeNodes: Boolean,
         verifiedHere: String?,
         cloudflare: CloudflareState,
+        /** The network classifier found UDP blocked: Smart Connect leaves UDP configs out (a manual pick still runs). */
+        udpBlocked: Boolean = false,
     ): List<Candidate> {
         val manual = ManualEnginePick.manual(smart = smart, exact = pick != null)
         if (manual) {
@@ -151,7 +155,7 @@ object SmartConnectPlanner {
             EngineId.NODE !in available -> emptyList()
             includeNodes -> nodes
             else -> nodes.filter { it.personal }
-        }
+        }.filter { !(udpBlocked && it.needsUdp) }
         fun penalized(n: NodeSummary) = cloudflare.cfZero && n.needsCloudflare
         val healthy = usable.filter { it.lastTestOk == true && !penalized(it) }
             .sortedBy { it.lastLatencyMs ?: Long.MAX_VALUE }.map { Candidate(EngineId.NODE, it.id) }
@@ -195,4 +199,60 @@ object SmartConnectPlanner {
         )
         return if (step == PsiphonFallbackLadder.Step.CHAIN) Candidate(EngineId.PSIPHON_OVER_LANTERN) else null
     }
+}
+
+/**
+ * Smart Connect's parallel start: the first candidates of the plan that share no engine program (and so no data folder:
+ * two Radiance or two Psiphon instances on one folder fail) start together, and the first that carries verified traffic
+ * wins; the others are stopped and stay in the plan. Only built-in engines with a local SOCKS port race (a personal
+ * config is verified through the system tunnel, which only one attempt can own). Pure.
+ */
+object SmartRace {
+    const val MAX = 3
+    /** How far into the plan a partner may come from (the plan's order still matters). */
+    const val LOOKAHEAD = 4
+
+    /** The engine programs (data folders) a built-in uses; null for a candidate that cannot race. */
+    fun resources(engine: EngineId): Set<String>? = when (engine) {
+        EngineId.LANTERN -> setOf("radiance")
+        EngineId.PSIPHON -> setOf("psiphon")
+        EngineId.PSIPHON_OVER_LANTERN -> setOf("radiance", "psiphon")
+        EngineId.SHIROKHORSHID -> setOf("shirokhorshid")
+        EngineId.SHIROKHORSHID_OVER_LANTERN -> setOf("radiance", "shirokhorshid")
+        else -> null
+    }
+
+    /** The group to start now from the head of [queue] (size 1 = no race). [smart] false → always just the head. */
+    fun group(queue: List<Candidate>, smart: Boolean, max: Int = MAX): List<Candidate> {
+        val head = queue.firstOrNull() ?: return emptyList()
+        if (!smart) return listOf(head)
+        val first = resources(head.engine) ?: return listOf(head)
+        val used = first.toMutableSet()
+        val out = mutableListOf(head)
+        for (c in queue.drop(1).take(LOOKAHEAD)) {
+            if (out.size >= max) break
+            val r = resources(c.engine) ?: continue
+            if (r.any { it in used }) continue
+            out += c; used += r
+        }
+        return out
+    }
+}
+
+/**
+ * Smart Connect's speed floor: a candidate whose verified download through its local port is under [MIN_BYTES_PER_SECOND]
+ * is passed over while the plan still has others (at most [MAX_SKIPS] times); if nothing faster connects, the fastest
+ * slow one is used. Manual picks are never measured or rotated. Pure.
+ */
+object ThroughputGate {
+    const val MIN_BYTES_PER_SECOND = 50L * 1024
+    const val MAX_SKIPS = 2
+    const val PROBE_BYTES = 400_000L
+    const val PROBE_TIMEOUT_MS = 8_000
+
+    /** Rotate away from a candidate measured at [bytesPerSecond] (null = not measurable → keep it). */
+    fun rotate(smart: Boolean, bytesPerSecond: Long?, skipsSoFar: Int, othersLeft: Boolean): Boolean =
+        smart && bytesPerSecond != null && bytesPerSecond < MIN_BYTES_PER_SECOND && skipsSoFar < MAX_SKIPS && othersLeft
+
+    fun rate(bytes: Long, elapsedMs: Long): Long? = if (bytes <= 0 || elapsedMs <= 0) null else bytes * 1000 / elapsedMs
 }

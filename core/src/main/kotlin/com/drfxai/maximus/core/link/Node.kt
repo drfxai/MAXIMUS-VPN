@@ -79,3 +79,15 @@ sealed class ParseResult {
 }
 
 class LinkParseException(message: String) : IllegalArgumentException(message)
+
+/** Which personal configs need UDP to reach their server (blocked on many filtered networks). Pure. */
+object NodeTransport {
+    private val UDP_TYPES = setOf("wireguard", "hysteria", "hysteria2", "tuic")
+    private val TYPE = Regex("\"type\"\\s*:\\s*\"([a-z0-9]+)\"")
+
+    fun needsUdp(protocol: NodeProtocol, outbound: String): Boolean {
+        if (protocol == NodeProtocol.WIREGUARD || protocol == NodeProtocol.HYSTERIA2 || protocol == NodeProtocol.TUIC) return true
+        val types = TYPE.findAll(outbound).map { it.groupValues[1] }.toList()
+        return types.any { it in UDP_TYPES || it == "quic" }
+    }
+}

@@ -9,6 +9,10 @@ import com.drfxai.maximus.core.engine.PsiphonConfig
 import com.drfxai.maximus.core.engine.PsiphonNotices
 import com.drfxai.maximus.core.engine.PsiphonRegionRun
 import com.drfxai.maximus.core.engine.SmartConnectPlanner
+import com.drfxai.maximus.core.engine.SmartRace
+import com.drfxai.maximus.core.engine.ThroughputGate
+import com.drfxai.maximus.core.net.NetworkClassifier
+import com.drfxai.maximus.core.net.NetworkProfile
 import com.drfxai.maximus.core.failure.Failure
 import com.drfxai.maximus.core.failure.FailureClassifier
 import com.drfxai.maximus.core.failure.FailureCode
@@ -19,7 +23,6 @@ import com.drfxai.maximus.core.ipc.NodeSpec
 import com.drfxai.maximus.core.ipc.TunnelState
 import com.drfxai.maximus.core.singbox.SingBoxConfig
 import com.drfxai.maximus.core.singbox.Upstream
-import com.drfxai.maximus.core.verify.CloudflareProbe
 import com.drfxai.maximus.core.verify.ExitInfo
 import com.drfxai.maximus.core.verify.TrafficVerifier
 import com.drfxai.maximus.desktop.BuildInfo
@@ -79,7 +82,10 @@ class ConnectionManager(
     private val files: EngineFiles,
     private val runDir: File,
     private val log: LogBook,
-    private val probeCloudflare: () -> CloudflareState = { CloudflareProbe().probe() },
+    /** Tests only: a fixed Cloudflare reading instead of the network classifier. */
+    private val probeCloudflare: (() -> CloudflareState)? = null,
+    /** What the network lets through (UDP, Cloudflare via DNS-resolved edges, SNI/DNS hints), measured before planning. */
+    private val probeNetwork: () -> NetworkProfile = { NetworkClassifier().classify() },
     private val verifier: TrafficVerifier = TrafficVerifier(),
     /** Clears Windows' DNS cache once the TUN is up, so no answer from before the tunnel (a filtered network's
      *  block-page address) is reused by the helper's checks or by the browser. */
@@ -153,7 +159,12 @@ class ConnectionManager(
         return status
     }
 
-    private fun cancelled(gen: Int) = generation.get() != gen
+    /** Set on a racing attempt's own thread: the race was won by another candidate, so this one stops starting things. */
+    private val raceAbort = ThreadLocal<java.util.concurrent.atomic.AtomicBoolean?>()
+    /** Set on a racing attempt's own thread: every sidecar it starts, so the loser's engines can be stopped alone. */
+    private val raceScope = ThreadLocal<MutableList<Sidecar>?>()
+
+    private fun cancelled(gen: Int) = generation.get() != gen || raceAbort.get()?.get() == true
 
     @Volatile private var unlock: UnlockSession? = null
 
@@ -185,59 +196,185 @@ class ConnectionManager(
 
     private fun runSession(gen: Int, req: ConnectRequest) {
         networkKey = runCatching { memory.currentKey() }.getOrNull()
-        val cf = runCatching { probeCloudflare() }.getOrElse { CloudflareState(0, 0) }
-        log.add("helper", "Cloudflare reachability ${cf.label}")
+        val net = runCatching { probeCloudflare?.let { p -> p().let { NetworkProfile(cloudflareReached = it.reached, cloudflareProbed = it.probed) } } ?: probeNetwork() }
+            .getOrElse { NetworkProfile() }
+        val cf = net.cloudflare
+        log.add("helper", "network: ${net.summary()}")
         val available = files.available()
         val nodes = req.nodes.associateBy { it.id }
+        // Smart Connect starts from what won on THIS network (hashed key, local memory), else the UI's last winner.
+        val remembered = if (req.smart) runCatching { memory.load().winner(networkKey, clock()) }.getOrNull() else null
+        val verifiedHere = remembered ?: req.verifiedHere
+        if (remembered != null) log.add("helper", "Smart Connect: $remembered won here last time; trying it first")
+        val udpSkipped = if (req.smart && net.udpBlocked) req.nodes.count { it.needsUdp } else 0
+        if (udpSkipped > 0) log.add("helper", "Smart Connect: UDP looks blocked on this network; skipping $udpSkipped UDP config(s)")
         val plan = SmartConnectPlanner.plan(
             smart = req.smart, pick = req.pick, available = available,
             nodes = req.nodes.map { NodeSummary(it.id, it.lastTestOk, it.lastLatencyMs,
-                needsCloudflare = if (it.personal) it.personalNeedsCloudflare else it.cdnTransport, personal = it.personal) },
-            includeNodes = req.includeNodesInSmart || !req.smart, verifiedHere = req.verifiedHere, cloudflare = cf,
+                needsCloudflare = if (it.personal) it.personalNeedsCloudflare else it.cdnTransport, needsUdp = it.needsUdp, personal = it.personal) },
+            includeNodes = req.includeNodesInSmart || !req.smart, verifiedHere = verifiedHere, cloudflare = cf,
+            udpBlocked = net.udpBlocked,
         )
         if (plan.isEmpty()) {
             finishFailed(gen, Failure(FailureCode.ENGINE_MISSING, files.missing().joinToString()), emptyList(), cf); return
         }
         // The planned order, for the Smart Connect sheet (stages that have not been reached yet show as waiting).
-        update(gen) { it.copy(smart = req.smart, plan = plan.map { c -> com.drfxai.maximus.core.ipc.PlanStep(c.key, label(c, nodes)) }) }
+        update(gen) { it.copy(smart = req.smart, network = net.summary(), plan = plan.map { c -> com.drfxai.maximus.core.ipc.PlanStep(c.key, label(c, nodes)) }) }
         val queue = ArrayDeque(plan)
         val tried = HashSet<String>()
         val attempts = ArrayList<Attempt>()
         var lastFailure: Failure? = null
+        var slowSkips = 0
+        var slowBest: Pair<Candidate, Long>? = null
+        var acceptSlow = false
         while (queue.isNotEmpty() && !cancelled(gen)) {
-            val c = queue.removeFirst()
-            if (!tried.add(c.key)) continue
-            val label = label(c, nodes)
-            update(gen) { it.copy(state = TunnelState.CONNECTING, current = c.key, currentLabel = label, cloudflare = cf, attempts = attempts.toList(), message = "trying $label") }
-            log.add("helper", "trying $label")
-            val started = System.currentTimeMillis()
-            val outcome = tryCandidate(gen, c, nodes, req)
-            val seconds = (System.currentTimeMillis() - started) / 1000
+            // Only Smart Connect races and rotates; a manual pick is exactly one candidate (ManualEnginePick).
+            val group = SmartRace.group(queue.toList().filter { it.key !in tried }, req.smart && !acceptSlow)
+            if (group.isEmpty()) break
+            group.forEach { g -> queue.remove(g); tried += g.key }
+            val labels = group.map { label(it, nodes) }
+            val label = labels.joinToString(" + ")
+            update(gen) { it.copy(state = TunnelState.CONNECTING, current = group.first().key, currentLabel = label, cloudflare = cf, attempts = attempts.toList(),
+                message = if (group.size > 1) "trying $label in parallel" else "trying $label") }
+            log.add("helper", if (group.size > 1) "trying $label in parallel (first verified wins)" else "trying $label")
+            val started = clock()
+            val race = if (group.size == 1) RaceResult(group[0], prepare(gen, group[0], nodes, req), emptyList(), emptyMap())
+                else race(gen, group, nodes, req)
+            val c = race.winner
+            // Candidates the race stopped before they finished go back to the front of the plan, in order.
+            race.unfinished.asReversed().forEach { u -> tried.remove(u.key); queue.addFirst(u) }
+            race.failed.forEach { (fc, f) ->
+                attempts += Attempt(fc.key, label(fc, nodes), false, (clock() - started) / 1000, f.failure)
+                log.add("helper", "${label(fc, nodes)} failed: ${f.failure?.code} ${f.failure?.detail.orEmpty()}")
+                lastFailure = f.failure
+                SmartConnectPlanner.fallbackAfter(fc, req.smart, tried, available, chainVerifiedHere = false)?.let { queue.addFirst(it) }
+            }
+            val cLabel = label(c, nodes)
+            val upstream = race.outcome.upstream
+            if (upstream != null && req.smart && !acceptSlow && upstream is Upstream.Socks) {
+                val rate = measure(upstream)
+                log.add("helper", "$cLabel: download through it ${rate?.let { "${it / 1024} KB/s" } ?: "not measured"}")
+                if (ThroughputGate.rotate(true, rate, slowSkips, othersLeft = queue.any { it.key !in tried })) {
+                    slowSkips++
+                    if (rate != null && (slowBest == null || rate > slowBest!!.second)) slowBest = c to rate
+                    log.add("helper", "Smart Connect: $cLabel is under ${ThroughputGate.MIN_BYTES_PER_SECOND / 1024} KB/s; trying the next candidate")
+                    attempts += Attempt(c.key, cLabel, false, (clock() - started) / 1000, Failure(FailureCode.NO_TRAFFIC, "slow: ${(rate ?: 0) / 1024} KB/s"))
+                    synchronized(this) { if (!cancelled(gen)) stopAll() }
+                    continue
+                }
+            }
+            val outcome = if (upstream != null) finish(gen, req, upstream) else race.outcome
+            val seconds = (clock() - started) / 1000
             if (outcome.exit != null) {
-                attempts += Attempt(c.key, label, true, seconds)
-                update(gen) { it.copy(state = TunnelState.CONNECTED, exit = outcome.exit, failure = null, attempts = attempts.toList(), connectedSinceMs = System.currentTimeMillis(), message = "connected",
-                    mode = req.mode, localProxyPort = outcome.localProxyPort, gatewayAddress = outcome.gatewayAddress) }
-                log.add("helper", "connected via $label in ${seconds}s, exit ${outcome.exit.country ?: "?"}")
+                attempts += Attempt(c.key, cLabel, true, seconds)
+                update(gen) { it.copy(state = TunnelState.CONNECTED, current = c.key, currentLabel = cLabel, exit = outcome.exit, failure = null, attempts = attempts.toList(),
+                    connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = outcome.localProxyPort, gatewayAddress = outcome.gatewayAddress) }
+                log.add("helper", "connected via $cLabel in ${seconds}s, exit ${outcome.exit.country ?: "?"}")
+                if (req.smart) networkKey?.let { k -> runCatching { memory.update { it.withWinner(k, c.key, clock()) } } }
                 watch(gen, req)
                 return
             }
             lastFailure = outcome.failure
-            attempts += Attempt(c.key, label, false, seconds, outcome.failure)
-            log.add("helper", "$label failed after ${seconds}s: ${outcome.failure?.code} ${outcome.failure?.detail.orEmpty()}")
+            attempts += Attempt(c.key, cLabel, false, seconds, outcome.failure)
+            log.add("helper", "$cLabel failed after ${seconds}s: ${outcome.failure?.code} ${outcome.failure?.detail.orEmpty()}")
+            if (req.smart && c.key == remembered) networkKey?.let { k -> runCatching { memory.update { it.withoutWinner(k, c.key) } } }
             synchronized(this) { if (!cancelled(gen)) stopAll() }
             SmartConnectPlanner.fallbackAfter(c, req.smart, tried, available, chainVerifiedHere = false)?.let { queue.addFirst(it) }
+            // Nothing faster connected: the fastest slow candidate is used after all (once).
+            if (queue.none { it.key !in tried } && !acceptSlow) slowBest?.let { (sc, r) ->
+                acceptSlow = true
+                log.add("helper", "Smart Connect: nothing faster connected; using ${label(sc, nodes)} (${r / 1024} KB/s)")
+                tried.remove(sc.key); queue.addFirst(sc)
+            }
         }
-        if (!cancelled(gen)) finishFailed(gen, lastFailure ?: Failure(FailureCode.CANCELLED), attempts, cf)
+        if (!cancelled(gen)) {
+            slowBest?.takeIf { !acceptSlow }?.let { (sc, r) ->
+                // The plan ran out right after a slow skip: connect the fastest slow one.
+                tried.remove(sc.key); log.add("helper", "Smart Connect: using ${label(sc, nodes)} (${r / 1024} KB/s); nothing faster connected")
+                val o = tryCandidate(gen, sc, nodes, req)
+                if (o.exit != null) {
+                    attempts += Attempt(sc.key, label(sc, nodes), true, 0)
+                    update(gen) { it.copy(state = TunnelState.CONNECTED, current = sc.key, currentLabel = label(sc, nodes), exit = o.exit, failure = null, attempts = attempts.toList(),
+                        connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = o.localProxyPort, gatewayAddress = o.gatewayAddress) }
+                    networkKey?.let { k -> runCatching { memory.update { it.withWinner(k, sc.key, clock()) } } }
+                    watch(gen, req); return
+                }
+                lastFailure = o.failure
+            }
+            finishFailed(gen, lastFailure ?: Failure(FailureCode.CANCELLED), attempts, cf)
+        }
     }
+
+    /** [winner]'s prepared outcome; [failed] candidates that ended on their own; [unfinished] ones the race stopped. */
+    private class RaceResult(val winner: Candidate, val outcome: Outcome, val unfinished: List<Candidate>, val failed: Map<Candidate, Outcome>)
+
+    /**
+     * Starts every candidate of [group] at once (each on its own thread with its own sidecar scope) and keeps the first
+     * that carries verified traffic; the others are told to stop and their engines are stopped. When none succeeds,
+     * the last to fail is the result and the rest are [RaceResult.failed].
+     */
+    private fun race(gen: Int, group: List<Candidate>, nodes: Map<String, NodeSpec>, req: ConnectRequest): RaceResult {
+        class Racer(val c: Candidate) { val abort = java.util.concurrent.atomic.AtomicBoolean(false); val scope = ArrayList<Sidecar>(); @Volatile var result: Outcome? = null; lateinit var thread: Thread }
+        val racers = group.map { Racer(it) }
+        val done = java.util.concurrent.LinkedBlockingQueue<Racer>()
+        racers.forEach { r ->
+            r.thread = Thread({
+                raceAbort.set(r.abort); raceScope.set(r.scope)
+                try { r.result = runCatching { prepare(gen, r.c, nodes, req) }.getOrElse { Outcome(null, Failure(FailureCode.UNKNOWN, (it.message ?: "").take(160))) } }
+                finally { raceAbort.remove(); raceScope.remove(); done.put(r) }
+            }, "race-${r.c.key}").apply { isDaemon = true; start() }
+        }
+        var winner: Racer? = null
+        val finished = ArrayList<Racer>()
+        while (finished.size < racers.size) {
+            val r = done.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS) ?: run { if (cancelled(gen)) racers.forEach { it.abort.set(true) }; null } ?: continue
+            finished += r
+            if (r.result?.upstream != null && !r.abort.get()) { winner = r; break }
+        }
+        val losers = racers.filter { it !== winner }
+        losers.forEach { it.abort.set(true) }
+        fun stopScope(r: Racer) = synchronized(r.scope) { r.scope.toList() }.forEach { sc -> sc.stop(); synchronized(this) { running.remove(sc) } }
+        losers.forEach(::stopScope)
+        losers.forEach { it.thread.join(8_000) }
+        losers.forEach(::stopScope)
+        if (winner != null) {
+            log.add("helper", "race: ${label(winner.c, nodes)} carried verified traffic first")
+            val unfinished = losers.filter { it !in finished }.map { it.c }
+            val failed = losers.filter { it in finished }.associate { it.c to it.result!! }
+            return RaceResult(winner.c, winner.result!!, unfinished, failed)
+        }
+        val last = finished.last()
+        return RaceResult(last.c, last.result ?: Outcome(null, Failure(FailureCode.CANCELLED)), emptyList(),
+            finished.dropLast(1).associate { it.c to (it.result ?: Outcome(null, Failure(FailureCode.CANCELLED))) })
+    }
+
+    /** Bytes per second of a short download through the engine's local SOCKS port; null when it could not be measured. */
+    private fun measure(u: Upstream.Socks): Long? = runCatching {
+        val t0 = clock()
+        val host = "speed.cloudflare.com"
+        val n = com.drfxai.maximus.core.verify.MiniHttps.download(
+            com.drfxai.maximus.core.verify.Socks5.connect(u.port, host, 443, u.username, u.password, ThroughputGate.PROBE_TIMEOUT_MS),
+            host, "/__down?bytes=${ThroughputGate.PROBE_BYTES}", ThroughputGate.PROBE_TIMEOUT_MS, ThroughputGate.PROBE_BYTES)
+        ThroughputGate.rate(n, clock() - t0)
+    }.getOrNull()
 
     private fun finishFailed(gen: Int, failure: Failure, attempts: List<Attempt>, cf: CloudflareState) {
         synchronized(this) { if (!cancelled(gen)) stopAll() }
         update(gen) { it.copy(state = TunnelState.FAILED, failure = failure, attempts = attempts, cloudflare = cf, current = null, message = "failed") }
     }
 
-    private class Outcome(val exit: ExitInfo?, val failure: Failure?, val localProxyPort: Int? = null, val gatewayAddress: String? = null)
+    private class Outcome(val exit: ExitInfo?, val failure: Failure?, val localProxyPort: Int? = null, val gatewayAddress: String? = null,
+                          /** Set by [prepare] when the engine is up and verified through its own port. */
+                          val upstream: Upstream? = null)
 
     private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, req: ConnectRequest): Outcome {
+        val p = prepare(gen, c, nodes, req)
+        val upstream = p.upstream ?: return p
+        return finish(gen, req, upstream)
+    }
+
+    /** Starts [c]'s engines and verifies traffic through their local port (no system tunnel yet). */
+    private fun prepare(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, req: ConnectRequest): Outcome {
         val budget = EngineBudgets.seconds(c.engine).toLong()
         val deadline = System.currentTimeMillis() + budget * 1000
         fun left() = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
@@ -307,6 +444,12 @@ class ConnectionManager(
                 }
             }
         }
+        if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
+        return Outcome(null, null, upstream = upstream)
+    }
+
+    /** The system tunnel (TUN or System Proxy) on a prepared upstream, verified, with the real-path check. */
+    private fun finish(gen: Int, req: ConnectRequest, upstream: Upstream): Outcome {
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
         if (req.engineCheckOnly) {
             // Self-test: the engine carried verified traffic through its local proxy; no system tunnel.
@@ -475,6 +618,7 @@ class ConnectionManager(
     @Synchronized private fun start(gen: Int, s: Sidecar): Sidecar? {
         if (cancelled(gen)) return null
         running += s.start()
+        raceScope.get()?.let { scope -> synchronized(scope) { scope += s } }
         return s
     }
 
