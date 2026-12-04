@@ -134,7 +134,8 @@ class AppController {
         runCatching { DesktopSettings.save(next) }
     }
 
-    private fun spec(n: Node) = NodeSpec(n.id, n.name, n.outbound, n.endpoint, n.cdnTransport, n.lastTestOk, n.lastLatencyMs)
+    private fun spec(n: Node) = NodeSpec(n.id, n.name, n.outbound, n.endpoint, n.cdnTransport, n.lastTestOk, n.lastLatencyMs,
+        personal = n.personal, personalNeedsCloudflare = n.personalNeedsCloudflare)
 
     /** "chain-psiphon-node:<id>" etc. */
     private fun chainCandidate(sel: String): Candidate? {
@@ -498,10 +499,10 @@ class AppController {
 
     // --- Import from a QR code image (a screenshot or photo of a share-link QR code) ---
     /** Decodes every QR code in the image and imports what they hold; false when the image has none. */
-    fun importQrImage(file: File): Boolean {
+    fun importQrImage(file: File, personal: Boolean = false): Boolean {
         val texts = runCatching { QrImage.decode(file) }.getOrElse { message.value = it.message; return false }
         if (texts.isEmpty()) { message.value = com.drfxai.maximus.desktop.ui.S.QR_NONE.t(lang.value); return false }
-        import(texts.joinToString("\n"))
+        if (personal) importPersonal(texts.joinToString("\n")) else import(texts.joinToString("\n"))
         return true
     }
 
@@ -552,6 +553,40 @@ class AppController {
         book.value = store.load()
         message.value = String.format(com.drfxai.maximus.desktop.ui.S.IMPORTED.t(lang.value), added, result.errors.size + (result.nodes.size - added)) +
             (result.errors.firstOrNull()?.let { "\n$it" } ?: "")
+    }
+
+    /**
+     * Phase 3: "Add as personal server" — the user's own VLESS REALITY or VLESS/Trojan over WebSocket/gRPC (TLS) server,
+     * from pasted text or a QR code's text. Only TCP profiles are accepted ([PersonalServerProfile]); each refusal says
+     * why. Stored only in the local encrypted node store; marked personal so Smart Connect may use it.
+     */
+    fun importPersonal(text: String) = scope.launch { message.value = addPersonal(text) }
+
+    /** Adds the accepted personal servers in [text]; returns the message to show. */
+    internal fun addPersonal(text: String): String {
+        val verdicts = com.example.vpn.personal.PersonalServerProfile.classifyAll(text.trim())
+        val ok = verdicts.filterIsInstance<com.example.vpn.personal.PersonalServerProfile.Verdict.Ok>()
+        val refused = verdicts.filterIsInstance<com.example.vpn.personal.PersonalServerProfile.Verdict.Rejected>()
+        var added = 0
+        if (ok.isNotEmpty()) {
+            val parsed = ok.mapNotNull { v -> (com.drfxai.maximus.core.link.ShareLinkParser.parse(v.link) as? com.drfxai.maximus.core.link.ParseResult.Ok)?.let { v to it.node } }
+            store.update { book ->
+                val existing = book.nodes.associateBy { it.outbound }
+                var nodes = book.nodes
+                parsed.forEach { (v, p) ->
+                    val n = store.toNode(p, NodeSource.LINK, link = v.link).copy(personalKind = v.profile.kind.label,
+                        personalNeedsCloudflare = v.profile.needsCloudflare, name = v.profile.name)
+                    val prev = existing[n.outbound]
+                    nodes = if (prev != null) nodes.map { if (it.id == prev.id) it.copy(personalKind = n.personalKind, personalNeedsCloudflare = n.personalNeedsCloudflare) else it }
+                        else { added++; nodes + n }
+                }
+                book.copy(nodes = nodes)
+            }
+            book.value = store.load()
+        }
+        val l = lang.value
+        return String.format(com.drfxai.maximus.desktop.ui.S.PERSONAL_ADDED.t(l), added, ok.size - added, refused.size) +
+            (refused.firstOrNull()?.let { "\n" + it.reason } ?: "")
     }
 
     fun importFile(file: File) { if (file.length() <= SubscriptionDecoder.MAX_BYTES) import(file.readText()) else message.value = "file is larger than 4 MiB" }

@@ -74,6 +74,8 @@ data class NodeSummary(
     val lastLatencyMs: Long?,
     /** Its path needs Cloudflare directly: a CDN transport (ws/grpc/httpupgrade over TLS) or a Cloudflare IP. */
     val needsCloudflare: Boolean,
+    /** Phase 3: the user's own personal server (TCP-only profile). Smart Connect includes it when it is configured. */
+    val personal: Boolean = false,
 )
 
 /** Reachability of Cloudflare from the local network, measured before connecting. cf=0 means none reached it. */
@@ -116,6 +118,9 @@ object EngineBudgets {
  *    (fastest first, when the user lets Smart Connect use nodes), then the built-ins Lantern → Psiphon over Lantern →
  *    Psiphon, then the untested nodes.
  *  - Under cf=0 (Cloudflare unreachable directly, as on some filtered networks), nodes that need Cloudflare directly go last.
+ *  - Personal servers (the user's own TCP-only VLESS REALITY / VLESS or Trojan over WS or gRPC) are Smart Connect
+ *    candidates whenever one is configured, even with "use personal configs in Smart Connect" off; they take the same
+ *    healthy / untested / failed places as other nodes.
  *  - After direct Psiphon fails, Psiphon over Lantern follows once ([PsiphonFallbackLadder]). Shir o Khorshid and the
  *    chains are manual picks (Smart Connect's order is unchanged).
  */
@@ -142,7 +147,11 @@ object SmartConnectPlanner {
             return if (ok) listOf(p) else emptyList()
         }
         val builtIns = BUILT_IN_ORDER.filter { it in available }.map { Candidate(it) }
-        val usable = if (includeNodes && EngineId.NODE in available) nodes else emptyList()
+        val usable = when {
+            EngineId.NODE !in available -> emptyList()
+            includeNodes -> nodes
+            else -> nodes.filter { it.personal }
+        }
         fun penalized(n: NodeSummary) = cloudflare.cfZero && n.needsCloudflare
         val healthy = usable.filter { it.lastTestOk == true && !penalized(it) }
             .sortedBy { it.lastLatencyMs ?: Long.MAX_VALUE }.map { Candidate(EngineId.NODE, it.id) }

@@ -183,6 +183,15 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, o
                 }
                 SecondaryButton(S.TEST_ALL.t(lang), Filled.Speed, enabled = book.nodes.isNotEmpty()) { c.testAll() }
             }
+            // Phase 3: the user's own TCP-only server (VLESS REALITY, VLESS/Trojan over WS or gRPC with TLS).
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton(S.PERSONAL_ADD.t(lang), Filled.Dns, enabled = input.isNotBlank()) { c.importPersonal(input); input = "" }
+                SecondaryButton(S.PERSONAL_ADD_QR.t(lang), Filled.QrCodeScanner) {
+                    val d = FileDialog(null as Frame?, S.PERSONAL_ADD_QR.t(lang), FileDialog.LOAD).apply { file = "*.png;*.jpg;*.jpeg;*.bmp;*.gif"; isVisible = true }
+                    if (d.file != null) c.importQrImage(File(d.directory, d.file), personal = true)
+                }
+            }
+            Text(S.PERSONAL_HINT.t(lang), fontSize = 12.sp, color = colors.textMuted, modifier = Modifier.padding(top = 6.dp))
         }
         if (book.subscriptions.isNotEmpty()) {
             PickerGroupLabel(S.SUBSCRIPTIONS.t(lang), book.subscriptions.size.toString())
@@ -200,6 +209,7 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, o
                 if (i > 0) PickerDivider()
                 val busy = n.id in testing
                 val detail = buildString {
+                    n.personalKind?.let { append(S.PERSONAL_BADGE.t(lang)).append(" · ").append(ltr(it)).append("\n") }
                     append(ltr("${n.protocol.label} · ${n.server}:${n.port}") + " · ")
                     append(if (busy) S.TESTING.t(lang) else nodeTestText(n, lang))
                     n.lastError?.let { append("\n").append(it) }

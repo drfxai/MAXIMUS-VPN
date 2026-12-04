@@ -83,6 +83,10 @@ data class NodeSpec(
     val cdnTransport: Boolean = false,
     val lastTestOk: Boolean? = null,
     val lastLatencyMs: Long? = null,
+    /** Phase 3: the user's own personal server; Smart Connect may use it even when other configs are left out. */
+    val personal: Boolean = false,
+    /** For a personal server: whether its path needs Cloudflare directly (replaces [cdnTransport] for the cf=0 rule). */
+    val personalNeedsCloudflare: Boolean = false,
 )
 
 @Serializable

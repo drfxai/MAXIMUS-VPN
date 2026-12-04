@@ -174,7 +174,8 @@ class ConnectionManager(
         val nodes = req.nodes.associateBy { it.id }
         val plan = SmartConnectPlanner.plan(
             smart = req.smart, pick = req.pick, available = available,
-            nodes = req.nodes.map { NodeSummary(it.id, it.lastTestOk, it.lastLatencyMs, it.cdnTransport) },
+            nodes = req.nodes.map { NodeSummary(it.id, it.lastTestOk, it.lastLatencyMs,
+                needsCloudflare = if (it.personal) it.personalNeedsCloudflare else it.cdnTransport, personal = it.personal) },
             includeNodes = req.includeNodesInSmart || !req.smart, verifiedHere = req.verifiedHere, cloudflare = cf,
         )
         if (plan.isEmpty()) {
@@ -458,7 +459,7 @@ class ConnectionManager(
     }
 
     private fun label(c: Candidate, nodes: Map<String, NodeSpec>): String {
-        val node = nodes[c.nodeId]?.name ?: "personal config"
+        val node = nodes[c.nodeId]?.let { if (it.personal) "Personal server · ${it.name}" else it.name } ?: "personal config"
         return when (c.engine) {
             EngineId.LANTERN -> "Lantern / Radiance"
             EngineId.PSIPHON_OVER_LANTERN -> "Psiphon over Lantern"
