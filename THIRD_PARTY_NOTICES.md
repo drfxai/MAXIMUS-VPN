@@ -950,3 +950,13 @@ https://github.com/NDISCOVER/Cinzel) sets the "MAXIMUS VPN" wordmark in the Wind
   `fp=unsafe` meaning plain Go TLS. The LAN gateway (sharing the local mixed proxy with devices on the same network,
   off by default) and the "Iranian sites and IPs direct" routing switch follow the same v2rayN/PattN behaviour.
 - **Cinzel**: see the Cinzel section above (SIL Open Font License 1.1, installer artwork only).
+
+## Maximus Manager (Android, `app/src/main/java/com/example/manager/`)
+
+- SSH uses JSch (mwiede fork) `2.28.7`, BSD 3-Clause License, https://github.com/mwiede/jsch.
+- Ed25519 SSH keys (generating, loading and signing) use Bouncy Castle `bcprov-jdk18on` `1.81`, MIT License
+  (https://www.bouncycastle.org/licence.html), through JSch's own `com.jcraft.jsch.bc` classes.
+- The manager's installers are MAXIMUS's own scripts. Upstream projects (3X-UI, Marzban, Hiddify Manager, sing-box,
+  AdGuard Home) are downloaded on the user's own server at install time, from their official releases or install
+  commands, checked against SHA-256 values pinned in the app where the project publishes fixed files. None of their
+  code is copied into this repository. Hiddify's apps and manager were read for ideas only.
