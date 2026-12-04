@@ -22,11 +22,14 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/lab/ServiceCheck.kt",
   "com/example/vpn/shadowlink/CaptivePortalProbe.kt",
   "com/example/chat/CryptoE2ee.kt",
+  // Phase 3: the TCP-only personal-server profile check (VLESS REALITY, VLESS/Trojan over WS or gRPC with TLS).
+  "com/example/vpn/personal/PersonalServerProfile.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",
   "com/example/vpn/connections/PsiphonFallbackLadderTest.kt",
   "com/example/vpn/lab/ServiceCheckTest.kt",
+  "com/example/vpn/personal/PersonalServerProfileTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")
 

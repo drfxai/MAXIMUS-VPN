@@ -48,7 +48,16 @@ data class Node(
     val lastLatencyMs: Long? = null,
     val lastTestOk: Boolean? = null,
     val lastError: String? = null,
-)
+    /**
+     * Phase 3: the user added this as their own personal server (a TCP-only profile checked by
+     * [com.example.vpn.personal.PersonalServerProfile]); its kind label, e.g. "VLESS REALITY". Null for other configs.
+     */
+    val personalKind: String? = null,
+    /** For a personal server: its path needs Cloudflare directly (the server is a Cloudflare IP). */
+    val personalNeedsCloudflare: Boolean = false,
+) {
+    val personal: Boolean get() = personalKind != null
+}
 
 /** A subscription URL whose nodes are refreshed together. */
 @Serializable
