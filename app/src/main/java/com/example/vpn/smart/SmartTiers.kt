@@ -42,7 +42,9 @@ object SmartTiers {
         val sniFiltered: Boolean = false,
         val internationalReachable: Boolean? = null,
         val domesticReachable: Boolean? = null,
-        val dnsWorking: Boolean? = null
+        val dnsWorking: Boolean? = null,
+        /** UDP abroad measured dead (every UDP resolver silent, no QUIC answer): UDP-only engines are left out. */
+        val udpBlocked: Boolean = false
     )
 
     /** Between two rounds on a near-shutdown network: slow, so the phone is not kept busy on a dead link. */
@@ -56,7 +58,8 @@ object SmartTiers {
         sniFiltered = measured?.sniFiltered == true,
         internationalReachable = measured?.internationalReachable,
         domesticReachable = measured?.domesticReachable,
-        dnsWorking = measured?.dnsWorking
+        dnsWorking = measured?.dnsWorking,
+        udpBlocked = com.example.vpn.lab.ExperimentPlanner.udpDead(measured)
     )
 
     fun tier(s: Signals): Tier = when {
@@ -109,8 +112,11 @@ object SmartTiers {
             Tier.HEAVY -> HEAVY.map { it.id }
             Tier.WHITELIST, Tier.NEAR_SHUTDOWN -> WHITELIST.map { it.id }
         }
-        return demote(if (relay) base else base.filter { it != relayId }, s)
+        return demote(if (relay) base else base.filter { it != relayId }, s).filterNot { s.udpBlocked && it in UDP_ONLY }
     }
+
+    /** Built-ins that cannot carry anything without UDP abroad (2026-12-03 roadmap: Smart skips them when UDP is blocked). */
+    val UDP_ONLY: Set<String> = setOf(ConfigFreeMethod.AETHER_H3.id, ConfigFreeMethod.AETHER_WG.id, ConfigFreeMethod.AETHER_GOOL_CLASSIC.id)
 
     /** Ids that go last on this network (kept, in their order). Pure. */
     fun demoted(id: String, s: Signals): Boolean = when (id) {

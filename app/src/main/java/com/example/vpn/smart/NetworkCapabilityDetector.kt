@@ -80,8 +80,18 @@ object NetworkCapabilityDetector {
         }).firstOrNull()
     }
 
-    /** Measures now; returns null when there is no physical network. Runs off the main thread. */
-    suspend fun detect(context: Context): NetworkCapabilityProfile? = withContext(Dispatchers.IO) {
+    /**
+     * Probe time limit of the pre-connect classifier ([detect] with it, [NetworkClassifier]): every probe runs at once, so
+     * the whole measurement stays within about 2 × this plus a second (TLS connect, then handshake).
+     */
+    const val QUICK_TIMEOUT_MS = 2_000
+
+    /**
+     * Measures now; returns null when there is no physical network. Runs off the main thread. [timeoutMs] is each probe's
+     * own limit ([QUICK_TIMEOUT_MS] before a connect, the default otherwise).
+     */
+    suspend fun detect(context: Context, timeoutMs: Int = TIMEOUT_MS): NetworkCapabilityProfile? = withContext(Dispatchers.IO) {
+        val t = timeoutMs
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@withContext null
         val network = physical(cm) ?: return@withContext null
         val measuredIdentity = NetworkIdentity.current(context)
@@ -102,38 +112,39 @@ object NetworkCapabilityDetector {
         }.getOrNull() else null
         coroutineScope {
             val dns = async { dnsProbe(network) }
-            val tcp = async { probe { tcpConnect(network, InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)), 443) } }
+            val tcp = async { probe { tcpConnect(network, InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)), 443, t) } }
             // The general TLS/HTTP2 probe may use the physical resolver; Cloudflare
-            // availability below never relies on DNS and is measured per address family.
-            val tls = async { tlsProbe(network, "www.cloudflare.com") }
-            val cfV4 = if (hasV4) async {
-                literalTls(network, InetAddress.getByAddress(INTERNATIONAL.first().first),
-                    INTERNATIONAL.first().second)
-            } else null
-            val udp = async { probe { udpDns(network) } }
-            val quic = QUIC_TARGETS.map { ip -> async { quicAnswered(network, ip) } }
-            val intl = INTERNATIONAL.map { (ip, name) -> async { literalTls(network, InetAddress.getByAddress(ip), name) } }
-            val sensitive = SNI_PAIRS.map { (i, name) -> async { literalTls(network, InetAddress.getByAddress(INTERNATIONAL[i].first), name) } }
-            val domestic = async { domesticProbe(network) }
+            // availability below is measured per address family.
+            val tls = async { tlsProbe(network, "www.cloudflare.com", t) }
+            // 2026-12-03: one fixed edge (1.1.1.1) failed while Cloudflare by name answered: several edges, fixed and
+            // DNS-resolved (CloudflareEdgeProbe); any verified handshake counts.
+            val cfV4 = if (hasV4) async { CloudflareEdgeProbe.probe(network, t) } else null
+            val udp = async { udpAnswered(network, t) }
+            val quic = QUIC_TARGETS.map { ip -> async { quicAnswered(network, ip, t) } }
+            val intl = INTERNATIONAL.map { (ip, name) -> async { literalTls(network, InetAddress.getByAddress(ip), name, timeoutMs = t) } }
+            val sensitive = SNI_PAIRS.map { (i, name) -> async { literalTls(network, InetAddress.getByAddress(INTERNATIONAL[i].first), name, timeoutMs = t) } }
+            val domestic = async { domesticProbe(network, t) }
             val doh = async { probe { dohProbe(network) } }
-            val dot = async { literalTls(network, InetAddress.getByAddress(INTERNATIONAL.first().first), INTERNATIONAL.first().second, 853) }
+            val dot = async { literalTls(network, InetAddress.getByAddress(INTERNATIONAL.first().first), INTERNATIONAL.first().second, 853, t) }
             val v6 = if (hasV6) async { literalTls(network,
-                InetAddress.getByAddress(INTERNATIONAL_V6.first), INTERNATIONAL_V6.second) } else null
+                InetAddress.getByAddress(INTERNATIONAL_V6.first), INTERNATIONAL_V6.second, timeoutMs = t) } else null
             val tlsResult = tls.await()
-            val cf4Tls = verifiedCloudflareTls(cfV4?.await())
+            val edges = cfV4?.await()
+            val cf4Tls = edges?.reachable
             val cf6Tls = verifiedCloudflareTls(v6?.await())
             val dnsResult = dns.await()
             val intlResults = intl.map { it.await() }
             val measuredIntl = intlResults.filter { it != TlsOutcome.NOT_RUN }
             val sni = sniEvidence(SNI_PAIRS.mapIndexed { k, (i, _) -> intlResults[i] to sensitive[k].await() })
             val udpResult = udp.await()
-            val quicStatus = quicStatus(quic.map { it.await() }, udpResult, measuredIntl.any { it == TlsOutcome.COMPLETED })
+            val quicAnswers = quic.map { it.await() }
+            val quicStatus = quicStatus(quicAnswers, udpResult, measuredIntl.any { it == TlsOutcome.COMPLETED })
             NetworkCapabilityProfile(
                 transport = transport,
                 networkIdentity = measuredIdentity,
                 ipv4Available = hasV4,
                 ipv6Available = hasV6,
-                udpAvailable = udpResult,
+                udpAvailable = udpAvailable(udpResult, quicAnswers),
                 tcpAvailable = tcp.await(),
                 tlsAvailable = tlsResult?.first,
                 http2Available = tlsResult?.second,
@@ -159,7 +170,9 @@ object NetworkCapabilityDetector {
                 recursiveDnsEgress = null,
                 sniPairs = sni.pairs,
                 sniCut = sni.cut,
-                ipv6TlsOk = cf6Tls
+                ipv6TlsOk = cf6Tls,
+                cloudflareEdgesOk = edges?.ok?.takeIf { edges.tried > 0 },
+                cloudflareEdgesTried = edges?.tried?.takeIf { it > 0 }
             ).takeIf { NetworkIdentity.current(context) == measuredIdentity }?.also { last = it }
         }
     }
@@ -221,11 +234,11 @@ object NetworkCapabilityDetector {
         val network = physical(cm) ?: return null
         val hasV4 = cm.getLinkProperties(network)?.linkAddresses.orEmpty().any { it.address is Inet4Address }
         if (!hasV4) return null
-        val (ip, name) = INTERNATIONAL.first()
-        return verifiedCloudflareTls(literalTls(network, InetAddress.getByAddress(ip), name, timeoutMs = timeoutMs))
+        // 2026-12-03: several edges, fixed and DNS-resolved, instead of 1.1.1.1 alone (CloudflareEdgeProbe).
+        return CloudflareEdgeProbe.probe(network, timeoutMs).reachable
     }
 
-    private fun literalTls(network: Network, address: InetAddress, sni: String, port: Int = 443,
+    internal fun literalTls(network: Network, address: InetAddress, sni: String, port: Int = 443,
                            timeoutMs: Int = TIMEOUT_MS): TlsOutcome {
         val raw = try {
             network.socketFactory.createSocket().also { it.connect(InetSocketAddress(address, port), timeoutMs) }
@@ -290,13 +303,13 @@ object NetworkCapabilityDetector {
     }
 
     /** True if any domestic reference accepts TCP; null when none of their names resolved (no evidence either way). */
-    private fun domesticProbe(network: Network): Boolean? {
+    private fun domesticProbe(network: Network, t: Int): Boolean? {
         var resolved = false
         for (host in DOMESTIC) {
             val address = try { network.getAllByName(host).firstOrNull { !com.example.vpn.EndpointResolver.isBlockedAnswer(it) } } catch (_: Exception) { null }
                 ?: continue
             resolved = true
-            if (probe { tcpConnect(network, address, 443) } == true) return true
+            if (probe { tcpConnect(network, address, 443, t) } == true) return true
         }
         return if (resolved) false else null
     }
@@ -317,20 +330,20 @@ object NetworkCapabilityDetector {
         false
     }
 
-    private fun tcpConnect(network: Network, address: InetAddress, port: Int): Boolean =
+    private fun tcpConnect(network: Network, address: InetAddress, port: Int, t: Int): Boolean =
         network.socketFactory.createSocket().use { s ->
-            s.connect(InetSocketAddress(address, port), TIMEOUT_MS)
+            s.connect(InetSocketAddress(address, port), t)
             s.isConnected
         }
 
     /** (handshake completed, HTTP/2 offered by ALPN) or null when the probe could not run. */
-    private fun tlsProbe(network: Network, host: String): Pair<Boolean, Boolean?>? = try {
+    private fun tlsProbe(network: Network, host: String, t: Int): Pair<Boolean, Boolean?>? = try {
         val address = network.getAllByName(host).first()
         val raw = network.socketFactory.createSocket()
-        raw.connect(InetSocketAddress(address, 443), TIMEOUT_MS)
+        raw.connect(InetSocketAddress(address, 443), t)
         val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 443, true) as SSLSocket
         ssl.use {
-            it.soTimeout = TIMEOUT_MS
+            it.soTimeout = t
             val params = it.sslParameters
             params.serverNames = listOf(SNIHostName(host))
             params.endpointIdentificationAlgorithm = "HTTPS"
@@ -346,8 +359,39 @@ object NetworkCapabilityDetector {
         false to null
     }
 
-    /** A DNS query for "example.com" over UDP to 1.1.1.1:53; true when any answer comes back. */
-    private fun udpDns(network: Network): Boolean {
+    /** UDP resolvers abroad from independent operators; one silent resolver is not "UDP blocked". */
+    internal val UDP_RESOLVERS = listOf(byteArrayOf(1, 1, 1, 1), byteArrayOf(8, 8, 8, 8), byteArrayOf(9, 9, 9, 9))
+
+    /**
+     * Direct UDP DNS to [UDP_RESOLVERS] at the same time: true when any answers, false when every one that could be
+     * asked stayed silent, null when none could be asked (2026-12-03: a single 1.1.1.1 query decided "UDP blocked").
+     */
+    private fun udpAnswered(network: Network, t: Int): Boolean? {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(UDP_RESOLVERS.size) { r -> Thread(r, "udp-probe").apply { isDaemon = true } }
+        return try {
+            val tasks = UDP_RESOLVERS.map { ip -> pool.submit<Boolean?> { probe { udpDns(network, ip, t) } } }
+            combineUdp(tasks.map { f -> runCatching { f.get(t + 1_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(false) })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** Any answer is UDP; all asked and silent is no UDP; nothing asked is unknown. Pure. */
+    internal fun combineUdp(answers: List<Boolean?>): Boolean? = when {
+        answers.any { it == true } -> true
+        answers.any { it == false } -> false
+        else -> null
+    }
+
+    /**
+     * What the profile reports as UDP abroad: a QUIC endpoint that answered proves UDP works even if every DNS
+     * resolver was silent (port 53 alone may be filtered). Pure.
+     */
+    internal fun udpAvailable(dns: Boolean?, quicAnswers: List<Boolean?>): Boolean? =
+        if (dns == true || quicAnswers.any { it == true }) true else dns
+
+    /** A DNS query for "example.com" over UDP to [resolver]:53; true when any answer comes back. */
+    private fun udpDns(network: Network, resolver: ByteArray, t: Int): Boolean {
         val query = byteArrayOf(
             0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
             7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
@@ -355,8 +399,8 @@ object NetworkCapabilityDetector {
         )
         java.net.DatagramSocket().use { socket ->
             network.bindSocket(socket)
-            socket.soTimeout = TIMEOUT_MS
-            val server = InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1))
+            socket.soTimeout = t
+            val server = InetAddress.getByAddress(resolver)
             socket.send(DatagramPacket(query, query.size, server, 53))
             val buffer = ByteArray(512)
             val answer = DatagramPacket(buffer, buffer.size)
@@ -397,10 +441,10 @@ object NetworkCapabilityDetector {
      * any QUIC server answer with a Version Negotiation packet (RFC 9000 section 6). True on an answer,
      * false after two silent attempts, null when the probe could not run.
      */
-    private fun quicAnswered(network: Network, target: ByteArray): Boolean? {
+    private fun quicAnswered(network: Network, target: ByteArray, t: Int): Boolean? {
         repeat(2) {
             val answered = try {
-                quicOnce(network, InetAddress.getByAddress(target))
+                quicOnce(network, InetAddress.getByAddress(target), t)
             } catch (_: java.net.SocketTimeoutException) {
                 false
             } catch (_: SecurityException) {
@@ -413,14 +457,14 @@ object NetworkCapabilityDetector {
         return false
     }
 
-    private fun quicOnce(network: Network, target: InetAddress): Boolean {
+    private fun quicOnce(network: Network, target: InetAddress, t: Int): Boolean {
         val random = java.security.SecureRandom()
         val dcid = ByteArray(8).also(random::nextBytes)
         val scid = ByteArray(8).also(random::nextBytes)
         val packet = quicVersionProbe(dcid, scid)
         java.net.DatagramSocket().use { socket ->
             network.bindSocket(socket)
-            socket.soTimeout = TIMEOUT_MS / 2
+            socket.soTimeout = t / 2
             socket.send(DatagramPacket(packet, packet.size, target, 443))
             val buffer = ByteArray(1500)
             val answer = DatagramPacket(buffer, buffer.size)

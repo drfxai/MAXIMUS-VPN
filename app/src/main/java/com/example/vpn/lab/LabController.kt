@@ -1040,7 +1040,9 @@ class LabController(
      */
     private fun parallelExcluded(cap: NetworkCapabilityProfile?, pool: List<FullAnalysis.Pick>): Set<String> =
         pool.filter { it.family == PathFamily.PSIPHON_RADIANCE ||
-            ExperimentPlanner.cloudflareDeferred(cap, it.family, Sidecars.forProfile(it.profile)?.id) }
+            ExperimentPlanner.cloudflareDeferred(cap, it.family, Sidecars.forProfile(it.profile)?.id) ||
+            // 2026-12-03 roadmap: UDP measured dead here (network profile): a UDP family cannot win the quick round.
+            (it.family.udp && ExperimentPlanner.udpDead(cap)) }
             .map { it.profile.id }.toSet()
 
     /** The family of a saved config from its fields: Tor by its bridge transport, Mihomo by its proxy type. */
