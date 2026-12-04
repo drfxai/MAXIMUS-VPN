@@ -34,6 +34,8 @@ data class ConfigDraft(
     val xhttpMode: String = "",
     val security: String = "none",
     val fingerprint: String = "",
+    /** TLS cipherSuites (`cs` in v2rayN / PattN links): Go TLS names, ':' or ',' separated; they apply with fp=unsafe. */
+    val cipherSuites: String = "",
     val sni: String = "",
     val alpn: String = "",
     val allowInsecure: Boolean = false,
@@ -52,7 +54,7 @@ data class ConfigDraft(
         val PROTOCOLS = listOf("vless", "vmess", "trojan", "ss", "hysteria2", "tuic", "wireguard")
         val NETWORKS = listOf("tcp", "ws", "grpc", "httpupgrade", "http", "xhttp")
         val SECURITIES = listOf("none", "tls", "reality")
-        val FINGERPRINTS = listOf("", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized")
+        val FINGERPRINTS = listOf("", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized", "unsafe")
         val ALPNS = listOf("", "h2", "http/1.1", "h2,http/1.1", "h3")
         val FLOWS = listOf("", "xtls-rprx-vision")
         val SS_METHODS = listOf("aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305")
@@ -60,7 +62,8 @@ data class ConfigDraft(
         val XHTTP_MODES = listOf("", "auto", "packet-up", "stream-up", "stream-one")
 
         private val KNOWN = setOf("type", "security", "encryption", "flow", "host", "path", "servicename", "mode", "fp", "sni", "alpn",
-            "allowinsecure", "insecure", "pbk", "sid", "spx", "obfs", "obfs-password", "publickey", "address", "headertype")
+            "allowinsecure", "insecure", "pbk", "sid", "spx", "obfs", "obfs-password", "publickey", "address", "headertype",
+            "cs", "ciphersuites", "cipher_suites")
 
         fun blank(protocol: String): ConfigDraft = when (protocol) {
             "vmess" -> ConfigDraft(protocol = "vmess", encryption = "auto")
@@ -97,6 +100,7 @@ data class ConfigDraft(
                 host = q["host"].orEmpty(), path = q["path"].orEmpty(), serviceName = q["servicename"].orEmpty(), xhttpMode = q["mode"].orEmpty(),
                 security = q["security"] ?: if (proto in setOf("trojan", "hysteria2", "tuic")) "tls" else "none",
                 fingerprint = q["fp"].orEmpty(), sni = q["sni"].orEmpty(), alpn = q["alpn"].orEmpty(),
+                cipherSuites = (q["cs"] ?: q["ciphersuites"] ?: q["cipher_suites"]).orEmpty(),
                 allowInsecure = (q["allowinsecure"] ?: q["insecure"]).let { it == "1" || it == "true" },
                 publicKey = q["pbk"].orEmpty(), shortId = q["sid"].orEmpty(), spiderX = q["spx"].orEmpty(),
                 obfsPassword = q["obfs-password"].orEmpty(), peerPublicKey = q["publickey"].orEmpty(), localAddress = q["address"].orEmpty(),
@@ -146,7 +150,10 @@ data class ConfigDraft(
                     else -> { if (host.isNotBlank()) q["host"] = host.trim(); if (path.isNotBlank()) q["path"] = path.trim(); if (network == "xhttp" && xhttpMode.isNotBlank()) q["mode"] = xhttpMode }
                 }
                 if (security != "none") { if (sni.isNotBlank()) q["sni"] = sni.trim(); if (fingerprint.isNotBlank()) q["fp"] = fingerprint.trim() }
-                if (security == "tls") { if (alpn.isNotBlank()) q["alpn"] = alpn.trim(); if (allowInsecure) q["allowInsecure"] = "1" }
+                if (security == "tls") {
+                    if (alpn.isNotBlank()) q["alpn"] = alpn.trim(); if (allowInsecure) q["allowInsecure"] = "1"
+                    if (cipherSuites.isNotBlank()) q["cs"] = cipherSuites.trim()
+                }
                 if (security == "reality") { q["pbk"] = publicKey.trim(); if (shortId.isNotBlank()) q["sid"] = shortId.trim(); if (spiderX.isNotBlank()) q["spx"] = spiderX.trim() }
             }
             "hysteria2", "tuic" -> {
