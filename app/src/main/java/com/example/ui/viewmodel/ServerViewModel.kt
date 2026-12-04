@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RayApplication
 import com.example.core.AppResult
+import com.example.data.model.ServerTestResult
 import com.example.data.model.ServerTestStatus
 import com.example.data.model.VlessProfile
 import com.example.data.repository.ServerRepository
@@ -31,9 +32,13 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.map
 
 enum class ServerSortOption {
     DEFAULT,
+    /** Working on this network first, then slow, untested, dead and unresolved (ServerHealthBook.bestHere). */
+    BEST_HERE,
     SCORE,
     LATENCY,
     DOWNLOAD_SPEED,
@@ -79,8 +84,34 @@ class ServerViewModel(
     private val _showGeneratedDialog = MutableStateFlow(false)
     val showGeneratedDialog: StateFlow<Boolean> = _showGeneratedDialog.asStateFlow()
 
+    private val healthPrefs by lazy { RayApplication.instance.getSharedPreferences("server_health", android.content.Context.MODE_PRIVATE) }
+    private val healthBook by lazy {
+        com.example.vpn.health.ServerHealthBook({ healthPrefs.getString("v", null) }, { healthPrefs.edit().putString("v", it).apply() })
+    }
+    private fun healthNetwork(): String = runCatching { com.example.vpn.smart.NetworkKey.current(RayApplication.instance) }.getOrDefault("unknown")
+
+    private val _networkHealth = MutableStateFlow<Map<String, com.example.vpn.health.ServerHealthBook.Entry>>(emptyMap())
+    /** What the last test of each server found on the current network (working, slow, dead, unresolved). */
+    val networkHealth: StateFlow<Map<String, com.example.vpn.health.ServerHealthBook.Entry>> = _networkHealth.asStateFlow()
+
+    private val _groupBySubscription = MutableStateFlow(false)
+    val groupBySubscription: StateFlow<Boolean> = _groupBySubscription.asStateFlow()
+    fun toggleGroupBySubscription() { _groupBySubscription.value = !_groupBySubscription.value }
+
+    /** Subscription address -> its name, for the group headers. */
+    val subscriptionNames: StateFlow<Map<String, String>> = runCatching { RayApplication.instance.subscriptionRepository.allSubscriptions }
+        .getOrNull()?.map { subs -> subs.associate { it.url to it.name } }
+        ?.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+        ?: MutableStateFlow(emptyMap<String, String>()).asStateFlow()
+
+    /** Re-reads the current network's results (after a network change or a test). */
+    fun refreshNetworkHealth() {
+        viewModelScope.launch(Dispatchers.IO) { _networkHealth.value = runCatching { healthBook.forNetwork(healthNetwork()) }.getOrDefault(emptyMap()) }
+    }
+
     init {
         refreshPanels()
+        refreshNetworkHealth()
     }
 
     fun refreshPanels() {
@@ -218,8 +249,9 @@ class ServerViewModel(
         repository.allProfiles,
         _searchQuery,
         _onlyFavorites,
-        _sortOption
-    ) { profiles, query, favoritesOnly, sort ->
+        _sortOption,
+        _networkHealth
+    ) { profiles, query, favoritesOnly, sort, health ->
         var list = profiles
         if (favoritesOnly) {
             list = list.filter { it.isFavorite }
@@ -240,6 +272,7 @@ class ServerViewModel(
             ServerSortOption.STABILITY -> list.sortedByDescending { it.stability }
             ServerSortOption.NAME -> list.sortedBy { it.name.lowercase() }
             ServerSortOption.DEFAULT -> list
+            ServerSortOption.BEST_HERE -> com.example.vpn.health.ServerHealthBook.bestHere(list, health, System.currentTimeMillis())
         }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -460,9 +493,20 @@ class ServerViewModel(
             var done = 0
             var measured = false
             try {
+                val network = healthNetwork()
                 for (batch in com.example.vpn.health.NodeHealth.batches(currentProfiles)) {
                     _serverTestingStates.value = _serverTestingStates.value + batch.associate { it.id to ServerTestStatus.Testing }
-                    val results = ServerTester.testServers(batch, timeoutMs = 3000)
+                    // A name the network's DNS does not answer (or answers with a block page) is looked up over DNS-over-
+                    // HTTPS and tested at that address, SNI and Host unchanged; one that resolves nowhere is "unresolved".
+                    val prepared = withContext(Dispatchers.IO) { batch.map { p -> async { prepareForTest(p) } }.map { it.await() } }
+                    val unresolved = prepared.mapNotNull { it.second?.let { why -> ServerTestResult(it.first.id, ServerTestStatus.Unavailable(why)) } }
+                    val tested = prepared.filter { it.second == null }.map { it.first }
+                    val results = (if (tested.isEmpty()) emptyList() else ServerTester.testServers(tested, timeoutMs = 3000)) + unresolved
+                    val now = System.currentTimeMillis()
+                    runCatching {
+                        healthBook.record(network, results.mapNotNull { r -> com.example.vpn.health.ServerHealthBook.entryOf(r.status, now)?.let { r.serverId to it } }.toMap())
+                    }
+                    _networkHealth.value = runCatching { healthBook.forNetwork(network) }.getOrDefault(_networkHealth.value)
                     for (result in results) {
                         _serverTestingStates.value = _serverTestingStates.value + (result.serverId to result.status)
                         val latency = when (result.status) {
@@ -479,7 +523,7 @@ class ServerViewModel(
                     done += batch.size
                     _testAllProgress.value = done to currentProfiles.size
                 }
-                if (measured && _sortOption.value == ServerSortOption.DEFAULT) _sortOption.value = ServerSortOption.LATENCY
+                if (measured && _sortOption.value == ServerSortOption.DEFAULT) _sortOption.value = ServerSortOption.BEST_HERE
             } finally {
                 // A stopped run leaves no row spinning.
                 _serverTestingStates.value = _serverTestingStates.value.filterValues { it !is ServerTestStatus.Testing }
@@ -488,9 +532,56 @@ class ServerViewModel(
         }
     }
 
-    /** Subscription/free nodes the last "Ping all" proved dead on this network (see NodeHealth.unreachable). */
-    fun unreachableAfterTest(): List<VlessProfile> = com.example.vpn.health.NodeHealth.unreachable(
-        serverList.value, _serverTestingStates.value, selectedProfileId.value)
+    /**
+     * The test copy of [p] and, when its name resolved nowhere, why. A domain address is looked up like a connect does
+     * (the network's DNS, then DNS-over-HTTPS by address); an answer only DoH gave pins the address for the test.
+     * Engine programs, raw JSON configs and literal addresses are tested as they are, and nothing is looked up while
+     * the VPN is up (its tests do not run then).
+     */
+    private fun prepareForTest(p: VlessProfile): Pair<VlessProfile, String?> {
+        val host = p.address.trim().removePrefix("[").removeSuffix("]")
+        val literal = com.example.vpn.cleanip.CdnRanges.ipv4(host) != null || host.contains(':')
+        val skip = literal || host.isBlank() || p.profileType == com.example.data.model.ProfileType.XRAY_JSON ||
+            com.example.vpn.sidecar.Sidecars.isEngineProfile(p) ||
+            com.example.vpn.VpnController.connectionState.value.let { it.isTunnelUp || it.isBusy }
+        if (skip) return p to null
+        return runCatching {
+            val r = com.example.vpn.EndpointResolver.resolve(host,
+                system = { java.net.InetAddress.getAllByName(it).toList() },
+                open = { url -> url.openConnection() as java.net.HttpURLConnection })
+            (if (r.viaDoh) com.example.vpn.smart.RouteRecipe.pinEndpoint(p, r.address) else p) to null
+        }.getOrElse { p to "${com.example.vpn.health.ServerHealthBook.UNRESOLVED_PREFIX} (network DNS and DNS-over-HTTPS)" }
+    }
+
+    /**
+     * Subscription/free nodes proven dead on this network: by the last "Ping all", or by a test within the last day
+     * (dead, or unresolved even over DNS-over-HTTPS). See NodeHealth.unreachable for what is never removed.
+     */
+    fun unreachableAfterTest(): List<VlessProfile> {
+        val now = System.currentTimeMillis()
+        val remembered = _networkHealth.value.mapNotNull { (id, e) ->
+            com.example.vpn.health.ServerHealthBook.fresh(e, now)?.takeIf {
+                it.status == com.example.vpn.health.ServerHealthBook.Status.DEAD || it.status == com.example.vpn.health.ServerHealthBook.Status.UNRESOLVED
+            }?.let { id to (ServerTestStatus.Unavailable(it.detail ?: "dead on this network") as ServerTestStatus) }
+        }.toMap()
+        return com.example.vpn.health.NodeHealth.unreachable(serverList.value, remembered + _serverTestingStates.value, selectedProfileId.value)
+    }
+
+    /** Saved servers that are exact duplicates of another (see ServerDedupe); one of each is kept. */
+    fun duplicates(): List<String> = com.example.vpn.health.ServerDedupe.duplicates(serverList.value, selectedProfileId.value)
+
+    /** Removes [duplicates] after the user confirmed; [onDone] gets how many were removed. */
+    fun removeDuplicates(onDone: (Int) -> Unit) {
+        val ids = duplicates()
+        viewModelScope.launch {
+            var removed = 0
+            for (id in ids) runCatching { repository.delete(id); removed++ }
+                .onFailure { XrayLogManager.w("UI", "Could not remove a duplicate server: ${it.message}") }
+            runCatching { healthBook.forget(ids) }
+            XrayLogManager.i("UI", "Removed $removed duplicate servers.")
+            onDone(removed)
+        }
+    }
 
     /** Removes [unreachableAfterTest] after the user confirmed; [onDone] gets how many were removed. */
     fun removeUnreachable(onDone: (Int) -> Unit) {
@@ -504,6 +595,8 @@ class ServerViewModel(
                 }.onFailure { XrayLogManager.w("UI", "Could not remove an unreachable node: ${it.message}") }
             }
             _serverTestingStates.value = _serverTestingStates.value - dead.map { it.id }.toSet()
+            runCatching { healthBook.forget(dead.map { it.id }) }
+            _networkHealth.value = _networkHealth.value - dead.map { it.id }.toSet()
             XrayLogManager.i("UI", "Removed $removed unreachable subscription nodes after Ping All.")
             onDone(removed)
         }

@@ -2012,4 +2012,53 @@
     <string name="picker_title_cloudflare_relay_lantern">رله‌ی Cloudflare + Lantern (برای سایت‌های Cloudflare)</string>
     <string name="picker_desc_cloudflare_relay_lantern">رله‌ی شما؛ سایت‌هایی که روی Cloudflare میزبانی می‌شوند از طریق Lantern باز می‌شوند</string>
     <string name="ui_cfr_cf_sites_split">برای باز کردن آن‌ها همراه با رله، «رله‌ی Cloudflare + Lantern» را انتخاب کنید یا از «اتصال هوشمند» استفاده کنید: آن سایت‌ها از طریق Lantern و بقیه از طریق رله‌ی شما می‌روند. انتخاب ساده‌ی رله نمی‌تواند آن‌ها را باز کند.</string>
+
+    <!-- Panels & Servers: per-network health, grouping, dedupe, subscription health and edit -->
+    <string name="ps_dead_here">اینجا کار نمی‌کند</string>
+    <string name="ps_unresolved">آدرس پیدا نشد</string>
+    <string name="ps_dedupe_title">%1$d سرور تکراری حذف شود؟</string>
+    <string name="ps_dedupe_body">این‌ها همان سرور با همان اطلاعات ورود و تنظیمات هستند که بیش از یک بار ذخیره شده‌اند. از هر کدام یکی نگه داشته می‌شود (مورد علاقه، انتخاب‌شده یا سریع‌ترین).</string>
+    <string name="ps_dedupe_done">%1$d مورد تکراری حذف شد</string>
+    <string name="ps_sort_best_here">بهترین در این شبکه</string>
+    <string name="ps_group_by_subscription">گروه‌بندی بر اساس اشتراک</string>
+    <string name="ps_ungroup_by_subscription">بدون گروه‌بندی بر اساس اشتراک</string>
+    <string name="ps_remove_duplicates">حذف %1$d مورد تکراری</string>
+    <string name="ps_group_added_by_you">افزوده‌شده توسط شما</string>
+    <string name="ps_group_subscription">اشتراک</string>
+    <string name="ps_group_header">%1$s · %2$d</string>
+    <string name="ps_group_header_working">%1$s · %2$d · %3$d مورد اینجا کار می‌کند</string>
+    <string name="ps_sub_edit">ویرایش</string>
+    <string name="ps_sub_last_update">آخرین به‌روزرسانی: %1$d مورد پیدا شد</string>
+    <string name="ps_sub_last_update_new">آخرین به‌روزرسانی: %1$d مورد پیدا شد، %2$d مورد جدید</string>
+    <string name="ps_sub_broken">پیوند خراب</string>
+    <string name="ps_sub_failing">ناموفق</string>
+    <string name="ps_sub_failures_after_connect">%1$d بار پشت سر هم · پس از اتصال بعدی دوباره امتحان می‌شود</string>
+    <string name="ps_sub_failures_next_try">%1$d بار پشت سر هم · تلاش بعدی تا %2$s دیگر</string>
+    <string name="ps_sub_broken_hint">این آدرس با HTTP %1$s پاسخ داد. پیوند را با ارائه‌دهنده‌ی خود بررسی کنید و سپس همین‌جا ویرایشش کنید.</string>
+    <string name="ps_sub_retry_now">اکنون دوباره امتحان کن</string>
+    <string name="ps_sub_edit_link">ویرایش پیوند</string>
+    <string name="ps_duration_under_minute">کمتر از یک دقیقه</string>
+    <string name="ps_duration_minutes">%1$d دقیقه</string>
+    <string name="ps_duration_hours">%1$d ساعت</string>
+    <string name="ps_interval_days_short">%1$d روز</string>
+    <string name="ps_sub_edit_title">ویرایش اشتراک</string>
+    <string name="ps_sub_link_mirrors">پیوند (آینه‌ها در خطوط بعدی)</string>
+    <string name="ps_sub_update_automatically">به‌روزرسانی خودکار</string>
+    <string name="ps_sub_every">هر</string>
+    <string name="ps_usage_unlimited">%1$s مصرف‌شده · نامحدود</string>
+    <string name="ps_usage_of_total">%1$s از %2$s مصرف‌شده · %3$s باقی‌مانده</string>
+    <string name="ps_expired_today">امروز منقضی شد</string>
+    <string name="ps_expires_today">امروز منقضی می‌شود</string>
+    <plurals name="ps_duration_days">
+        <item quantity="one">%d روز</item>
+        <item quantity="other">%d روز</item>
+    </plurals>
+    <plurals name="ps_expired_days_ago">
+        <item quantity="one">%d روز پیش منقضی شد</item>
+        <item quantity="other">%d روز پیش منقضی شد</item>
+    </plurals>
+    <plurals name="ps_expires_in_days">
+        <item quantity="one">%d روز دیگر منقضی می‌شود</item>
+        <item quantity="other">%d روز دیگر منقضی می‌شود</item>
+    </plurals>
 </resources>

@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.SecretRedactor
 import com.example.data.model.SubscriptionInfo
 import com.example.vpn.hub.FreeConfigList
+import com.example.vpn.subscription.SubscriptionHealth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,6 +88,7 @@ fun SubscriptionsScreen(
 ) {
     val subscriptions by viewModel.subscriptionsList.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val healthVersion by viewModel.healthVersion.collectAsStateWithLifecycle()
 
     SubscriptionsContent(
         subscriptions = subscriptions,
@@ -100,7 +102,9 @@ fun SubscriptionsScreen(
         onDelete = { viewModel.deleteSubscription(it) },
         onDismissMessages = { viewModel.clearMessages() },
         onPreset = { sub, preset -> viewModel.savePreset(sub, preset) },
-        presetOf = { viewModel.preset(it) }
+        presetOf = { viewModel.preset(it) },
+        healthOf = { healthVersion.let { _ -> viewModel.health(it) } },
+        onEdit = { sub, name, url, auto, interval -> viewModel.editSubscription(sub, name, url, auto, interval) }
     )
 
     if (uiState.showAddDialog) {
@@ -129,11 +133,19 @@ internal fun SubscriptionsContent(
     onDismissMessages: () -> Unit,
     initialHubExpanded: Boolean = false,
     onPreset: (SubscriptionInfo, com.example.vpn.subscription.SubscriptionPreset) -> Unit = { _, _ -> },
-    presetOf: (SubscriptionInfo) -> com.example.vpn.subscription.SubscriptionPreset = { com.example.vpn.subscription.SubscriptionPreset() }
+    presetOf: (SubscriptionInfo) -> com.example.vpn.subscription.SubscriptionPreset = { com.example.vpn.subscription.SubscriptionPreset() },
+    healthOf: (SubscriptionInfo) -> SubscriptionHealth.State = { SubscriptionHealth.State() },
+    onEdit: (SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) -> Unit = { _, _, _, _, _ -> }
 ) {
     var hubExpanded by remember { mutableStateOf(initialHubExpanded) }
     var pendingDelete by remember { mutableStateOf<SubscriptionInfo?>(null) }
     var pendingPreset by remember { mutableStateOf<SubscriptionInfo?>(null) }
+    var pendingEdit by remember { mutableStateOf<SubscriptionInfo?>(null) }
+    pendingEdit?.let { sub ->
+        EditSubscriptionDialog(sub, onDismiss = { pendingEdit = null }) { name, url, auto, interval ->
+            onEdit(sub, name, url, auto, interval); pendingEdit = null
+        }
+    }
     pendingPreset?.let { sub ->
         SubscriptionPresetDialog(sub, presetOf(sub), onDismiss = { pendingPreset = null }) {
             onPreset(sub, it); pendingPreset = null
@@ -219,7 +231,9 @@ internal fun SubscriptionsContent(
                         syncEnabled = !uiState.isSyncing,
                         onSync = { onSync(sub) },
                         onDelete = { pendingDelete = sub },
-                        onPreset = { pendingPreset = sub }
+                        onPreset = { pendingPreset = sub },
+                        health = healthOf(sub),
+                        onEdit = { pendingEdit = sub }
                     )
                 }
             }
@@ -396,7 +410,9 @@ private fun SubscriptionCard(
     syncEnabled: Boolean,
     onSync: () -> Unit,
     onDelete: () -> Unit,
-    onPreset: () -> Unit = {}
+    onPreset: () -> Unit = {},
+    health: SubscriptionHealth.State = SubscriptionHealth.State(),
+    onEdit: () -> Unit = {}
 ) {
     val failing = subscription.lastError != null
     SurfaceCard(
@@ -452,6 +468,8 @@ private fun SubscriptionCard(
             }
         }
 
+        SubscriptionHealthBlock(subscription, health, isSyncing, onRetry = onSync, onEdit = onEdit)
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         Row(
@@ -488,8 +506,171 @@ private fun SubscriptionCard(
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
             TextButton(onClick = onPreset, enabled = syncEnabled) { Text(stringResource(R.string.ui_preset)) }
+            TextButton(onClick = onEdit, enabled = syncEnabled, modifier = Modifier.testTag("edit_subscription_${subscription.id}")) { Text(stringResource(R.string.ps_sub_edit)) }
         }
     }
+}
+
+/**
+ * Usage and expiry the panel reported (subscription-userinfo), the last sync's result, and a broken link: a badge with
+ * the last error, when the next automatic try is, and Retry / Edit.
+ */
+@Composable
+private fun SubscriptionHealthBlock(
+    subscription: SubscriptionInfo,
+    health: SubscriptionHealth.State,
+    syncing: Boolean,
+    onRetry: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val now = System.currentTimeMillis()
+    val usage = health.usage
+    val usageText = usage?.let { usageLine(it) }
+    val expiryText = usage?.let { expiryLine(it, now) }
+    val result = health.lastFound?.let { found ->
+        health.lastAdded?.let { stringResource(R.string.ps_sub_last_update_new, found, it) } ?: stringResource(R.string.ps_sub_last_update, found)
+    }
+    if (usageText == null && expiryText == null && result == null && !health.broken && health.failures == 0) return
+    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).testTag("subscription_health_${subscription.id}")) {
+        if (usage != null && !usage.unlimited) {
+            val total = usage.total ?: 0L
+            val fraction = if (total > 0) ((usage.used ?: 0L).toFloat() / total).coerceIn(0f, 1f) else 0f
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                    .background(if (fraction >= 0.9f) Failing else Healthy))
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        listOfNotNull(usageText, expiryText).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+            Text(it, fontSize = 12.sp,
+                color = if (usage != null && SubscriptionHealth.exhausted(usage, now)) Failing else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        result?.takeIf { health.failures == 0 }?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        if (health.failures > 0 && !syncing) {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Failing.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                    Text(stringResource(if (health.broken) R.string.ps_sub_broken else R.string.ps_sub_failing), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Failing,
+                        modifier = Modifier.testTag("subscription_broken_${subscription.id}"))
+                }
+                Spacer(Modifier.width(8.dp))
+                val wait = (health.nextRetryAt - now).coerceAtLeast(0L)
+                Text(
+                    text = if (wait <= 0) stringResource(R.string.ps_sub_failures_after_connect, health.failures)
+                        else stringResource(R.string.ps_sub_failures_next_try, health.failures, duration(wait)),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            health.lastError?.let {
+                Text(SecretRedactor.redact(it), fontSize = 12.sp, color = Failing, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (health.broken) Text(stringResource(R.string.ps_sub_broken_hint, health.lastCode?.toString() ?: "?"),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row {
+                TextButton(onClick = onRetry, modifier = Modifier.testTag("retry_subscription_${subscription.id}")) { Text(stringResource(R.string.ps_sub_retry_now)) }
+                TextButton(onClick = onEdit) { Text(stringResource(R.string.ps_sub_edit_link)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun duration(ms: Long): String {
+    val min = ms / 60_000L
+    return when {
+        min < 1 -> stringResource(R.string.ps_duration_under_minute)
+        min < 60 -> stringResource(R.string.ps_duration_minutes, min.toInt())
+        min < 48 * 60 -> stringResource(R.string.ps_duration_hours, (min / 60).toInt())
+        else -> (min / (24 * 60)).toInt().let {
+            androidx.compose.ui.platform.LocalContext.current.resources.getQuantityString(R.plurals.ps_duration_days, it, it)
+        }
+    }
+}
+
+/** Localized form of [SubscriptionHealth.usageLine]. */
+@Composable
+private fun usageLine(u: SubscriptionHealth.Usage): String? {
+    val used = u.used
+    return when {
+        u.unlimited && used == null -> null
+        u.unlimited -> stringResource(R.string.ps_usage_unlimited, SubscriptionHealth.bytes(used!!))
+        else -> stringResource(R.string.ps_usage_of_total, SubscriptionHealth.bytes(used ?: 0L),
+            SubscriptionHealth.bytes(u.total!!), SubscriptionHealth.bytes(u.remaining ?: 0L))
+    }
+}
+
+/** Localized form of [SubscriptionHealth.expiryLine]. */
+@Composable
+private fun expiryLine(u: SubscriptionHealth.Usage, now: Long): String? {
+    val at = u.expiresAtMs ?: return null
+    val res = androidx.compose.ui.platform.LocalContext.current.resources
+    val days = ((at - now) / 86_400_000L).toInt()
+    return when {
+        at <= now -> ((now - at) / 86_400_000L).toInt().let {
+            if (it <= 0) stringResource(R.string.ps_expired_today) else res.getQuantityString(R.plurals.ps_expired_days_ago, it, it)
+        }
+        days <= 0 -> stringResource(R.string.ps_expires_today)
+        else -> res.getQuantityString(R.plurals.ps_expires_in_days, days, days)
+    }
+}
+
+@Composable
+private fun EditSubscriptionDialog(
+    subscription: SubscriptionInfo,
+    onDismiss: () -> Unit,
+    onSave: (name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) -> Unit
+) {
+    var name by remember { mutableStateOf(subscription.name) }
+    var url by remember { mutableStateOf((listOf(subscription.url) + subscription.mirrors).joinToString("\n")) }
+    var auto by remember { mutableStateOf(subscription.autoRefresh) }
+    var interval by remember { mutableStateOf(subscription.refreshIntervalMinutes) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ps_sub_edit_title), fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.ui_name)) },
+                    modifier = Modifier.fillMaxWidth().testTag("edit_sub_name"))
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text(stringResource(R.string.ps_sub_link_mirrors)) },
+                    modifier = Modifier.fillMaxWidth().testTag("edit_sub_url"))
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { auto = !auto }) {
+                    androidx.compose.material3.Switch(checked = auto, onCheckedChange = { auto = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.ps_sub_update_automatically))
+                }
+                if (auto) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.ps_sub_every), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SubscriptionHealth.INTERVAL_CHOICES.forEach { m ->
+                            val selected = m == interval
+                            Box(
+                                Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { interval = m }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (m < 1440) stringResource(R.string.ps_duration_hours, m / 60) else stringResource(R.string.ps_interval_days_short, m / 1440), fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(name, url, auto, interval) }, enabled = url.isNotBlank(), modifier = Modifier.testTag("save_edit_sub")) {
+                Text(stringResource(R.string.ui_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_cancel)) } }
+    )
 }
 
 private fun statusLine(sub: SubscriptionInfo, syncing: Boolean): String {
