@@ -108,10 +108,10 @@ fun ConnectionScreen(c: AppController, lang: String) {
             ConfigMethodRow(S.PSIPHON_OVER_LANTERN.t(lang), AndroidStrings.PICKER_DESC_PSIPHON_RADIANCE.t(lang), Rounded.Layers, accent,
                 settings.selection == EngineId.PSIPHON_OVER_LANTERN.key, { pick(EngineId.PSIPHON_OVER_LANTERN.key) })
             PickerDivider()
-            ConfigMethodRow(S.PSIPHON.t(lang), AndroidStrings.PICKER_DESC_PSIPHON.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Shield, accent,
+            ConfigMethodRow(S.PSIPHON.t(lang), AndroidStrings.PICKER_DESC_PSIPHON.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Shield, accent,
                 settings.selection == EngineId.PSIPHON.key, { pick(EngineId.PSIPHON.key) })
             PickerDivider()
-            ConfigMethodRow(S.SHIROKHORSHID.t(lang), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
+            ConfigMethodRow(S.SHIROKHORSHID.t(lang), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
                 settings.selection == EngineId.SHIROKHORSHID.key, { pick(EngineId.SHIROKHORSHID.key) })
             PickerDivider()
             ConfigMethodRow(S.SHIROKHORSHID_OVER_LANTERN.t(lang), S.SHIROKHORSHID_OVER_LANTERN_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Rounded.Layers, accent,
@@ -137,13 +137,17 @@ fun ConnectionScreen(c: AppController, lang: String) {
             }
             book.nodes.forEachIndexed { i, n ->
                 if (i > 0) PickerDivider()
-                ConfigMethodRow(n.name, "${n.protocol.label} · ${nodeTestText(n, lang)}", Filled.Dns, colors.primary,
+                ConfigMethodRow(n.name, "${n.protocol.label}${udpNote(n, lang)} · ${nodeTestText(n, lang)}", Filled.Dns, colors.primary,
                     settings.selection == "node:${n.id}", { pick("node:${n.id}") }, chip = protocolChip(n))
             }
         }
         Spacer(Modifier.height(16.dp))
     }
 }
+
+/** " · needs UDP" for a personal config that rides UDP (WireGuard, Hysteria2, TUIC, QUIC transport), else "". */
+fun udpNote(n: Node, lang: String): String =
+    if (com.drfxai.maximus.core.link.NodeTransport.needsUdp(n.protocol, n.outbound)) " · " + S.NEEDS_UDP.t(lang) else ""
 
 fun protocolChip(n: Node): String = when (n.protocol.label) {
     "VLESS" -> "VL"; "VMess" -> "VM"; "Trojan" -> "TR"; "Shadowsocks" -> "SS"; "Hysteria2" -> "HY2"; "TUIC" -> "TU"; "WireGuard" -> "WG"
@@ -210,7 +214,7 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, o
                 val busy = n.id in testing
                 val detail = buildString {
                     n.personalKind?.let { append(S.PERSONAL_BADGE.t(lang)).append(" · ").append(ltr(it)).append("\n") }
-                    append(ltr("${n.protocol.label} · ${n.server}:${n.port}") + " · ")
+                    append(ltr("${n.protocol.label} · ${n.server}:${n.port}") + udpNote(n, lang) + " · ")
                     append(if (busy) S.TESTING.t(lang) else nodeTestText(n, lang))
                     n.lastError?.let { append("\n").append(it) }
                 }

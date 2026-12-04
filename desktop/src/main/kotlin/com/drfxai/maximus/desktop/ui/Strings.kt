@@ -1,6 +1,7 @@
 package com.drfxai.maximus.desktop.ui
 
 import com.drfxai.maximus.core.failure.FailureCode
+import com.drfxai.maximus.core.engine.EngineId
 import com.drfxai.maximus.core.ipc.TunnelState
 
 /** UI text in English and Persian. Every key carries both, so a missing translation cannot compile. */
@@ -29,6 +30,8 @@ enum class S(val en: String, val fa: String) {
     LANTERN("Lantern / Radiance", "لنترن / رادیانس"),
     PSIPHON_OVER_LANTERN("Psiphon over Lantern", "سایفون روی لنترن"),
     PSIPHON("Psiphon", "سایفون"),
+    NEEDS_UDP("needs UDP", "نیازمند UDP"),
+    USUALLY_BLOCKED("usually blocked on filtered networks", "معمولاً در شبکه‌های فیلترشده مسدود است"),
     MANUAL_HINT("A manual pick runs exactly that method and never switches.", "انتخاب دستی فقط همان روش را اجرا می‌کند و تغییر نمی‌کند."),
     PERSONAL_CONFIGS("Personal configs", "کانفیگ‌های شخصی"),
     NO_NODES("No personal configs yet. Add one in Personal configs.", "هنوز کانفیگ شخصی ندارید. از بخش کانفیگ‌های شخصی اضافه کنید."),
@@ -350,14 +353,20 @@ fun stateText(state: TunnelState, lang: String): String = when (state) {
     TunnelState.DISCONNECTING -> if (lang == "fa") "در حال قطع…" else "Disconnecting…"
 }
 
-fun failureText(code: FailureCode, lang: String): String {
+/**
+ * The failure's sentence. [offer] is the one-tap chain [com.drfxai.maximus.core.engine.SmartConnectPlanner.lanternChainOffer]
+ * gives for this failure (null when there is none): PSIPHON_NO_TUNNEL suggests only that, so a failed chain never
+ * suggests itself and a row without an offer suggests nothing.
+ */
+fun failureText(code: FailureCode, lang: String, offer: EngineId? = null): String {
     val fa = lang == "fa"
     return when (code) {
         FailureCode.ENGINE_MISSING -> if (fa) "فایل موتور در این نسخه وجود ندارد." else "An engine file is missing from this build."
         FailureCode.ENGINE_CRASHED -> if (fa) "موتور به‌طور غیرمنتظره بسته شد." else "The engine stopped unexpectedly."
         FailureCode.ENGINE_TIMEOUT -> if (fa) "موتور در زمان مقرر آماده نشد." else "The engine was not ready in time."
         FailureCode.LANTERN_NO_ROUTE -> if (fa) "لنترن مسیری پیدا نکرد." else "Lantern could not find a route."
-        FailureCode.PSIPHON_NO_TUNNEL -> if (fa) "سایفون در زمان مقرر تونلی نساخت. «سایفون روی لنترن» یا «شیر و خورشید روی لنترن» را امتحان کنید." else "Psiphon built no tunnel in time. Try Psiphon over Lantern or Shir o Khorshid over Lantern."
+        FailureCode.PSIPHON_NO_TUNNEL -> (if (fa) "سایفون در زمان مقرر تونلی نساخت." else "Psiphon built no tunnel in time.") +
+            (chainOfferLabel(offer, lang)?.let { if (fa) " «$it» را امتحان کنید." else " Try $it." } ?: "")
         FailureCode.PORT_IN_USE -> if (fa) "پورت محلی در حال استفاده است." else "A local port is already in use."
         FailureCode.TUN_ACCESS_DENIED -> if (fa) "ساخت آداپتور شبکه اجازه نگرفت (دسترسی مدیر لازم است)." else "Creating the network adapter was denied (administrator rights needed)."
         FailureCode.WINTUN_MISSING -> if (fa) "فایل wintun.dll پیدا نشد." else "wintun.dll was not found."
@@ -372,4 +381,11 @@ fun failureText(code: FailureCode, lang: String): String {
         FailureCode.CANCELLED -> if (fa) "لغو شد." else "Cancelled."
         FailureCode.UNKNOWN -> if (fa) "خطای ناشناخته." else "Unknown error."
     }
+}
+
+/** The label of a Lantern chain offered after a failed pick, or null. */
+fun chainOfferLabel(offer: EngineId?, lang: String): String? = when (offer) {
+    EngineId.PSIPHON_OVER_LANTERN -> S.PSIPHON_OVER_LANTERN.t(lang)
+    EngineId.SHIROKHORSHID_OVER_LANTERN -> S.SHIROKHORSHID_OVER_LANTERN.t(lang)
+    else -> null
 }
