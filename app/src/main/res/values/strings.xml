@@ -2072,4 +2072,21 @@
         <item quantity="one">expires in %d day</item>
         <item quantity="other">expires in %d days</item>
     </plurals>
+    <string name="deeplink_title_subscription">Add this subscription?</string>
+    <string name="deeplink_title_config">Add these configs?</string>
+    <string name="deeplink_from_host">From: %1$s</string>
+    <string name="deeplink_insecure_http">This address is plain HTTP: anyone on the network can read or change the list.</string>
+    <string name="deeplink_only_trusted">A link opened this. Add it only if you trust where it came from.</string>
+    <string name="deeplink_add">Add</string>
+    <string name="deeplink_added_subscription">Subscription added: %1$d configs</string>
+    <string name="deeplink_failed">Could not add it: %1$s</string>
+    <string name="deeplink_added_configs">Configs added</string>
+    <string name="deeplink_not_supported">This import link is not supported.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d config</item>
+        <item quantity="other">%d configs</item>
+    </plurals>
+    <string name="xdrive_badge_google">Google-fronted</string>
+    <string name="xdrive_help_title">XDRIVE over Google Drive</string>
+    <string name="xdrive_help_body">This config carries your traffic as files in a Google Drive folder, so the network only sees Google. It is slow to start (a few seconds) and has about 1.5 s of delay, and Smart Connect never picks it by itself. Google can suspend an account used this way: use a separate Google account made only for this, never your main one.</string>
 </resources>

@@ -507,6 +507,27 @@ class AppController {
         return true
     }
 
+    // --- One-tap import links (maximus:// and the other clients' link formats, core DeepLinkImport) ---
+    /** The link waiting on the confirm dialog; nothing is added until the user presses Add. */
+    val pendingLink = MutableStateFlow<com.example.vpn.engine.DeepLinkImport.Request?>(null)
+
+    /** Reads a link from the command line or another start; an unsupported one only shows a message. */
+    fun offerLink(link: String) {
+        val r = com.example.vpn.engine.DeepLinkImport.parse(link)
+        if (r == null) message.value = com.drfxai.maximus.desktop.ui.S.LINK_NOT_SUPPORTED.t(lang.value) else pendingLink.value = r
+    }
+
+    fun acceptLink() {
+        val r = pendingLink.value ?: return
+        pendingLink.value = null
+        when (r) {
+            is com.example.vpn.engine.DeepLinkImport.Request.Subscription -> addSubscription(r.name, r.url)
+            is com.example.vpn.engine.DeepLinkImport.Request.Config -> import(r.text)
+        }
+    }
+
+    fun dismissLink() { pendingLink.value = null }
+
     /** Subscriptions: add one by URL with an optional name, then fetch it. */
     fun addSubscription(name: String, url: String) = scope.launch {
         val u = url.trim()

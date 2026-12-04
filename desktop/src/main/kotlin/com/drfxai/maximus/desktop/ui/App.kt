@@ -147,6 +147,7 @@ fun MaximusApp(c: AppController, initial: Screen = Screen.HOME, settingsPage: Se
                     c.message.value = S3.LINK_COPIED.t(lang) }) { sharing = null }
             }
             LaunchOverlays(c, lang) { screen = Screen.ENGINES }
+            DeepLinkDialog(c, lang)
             }
             }
         }

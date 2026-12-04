@@ -1,5 +1,6 @@
 package com.drfxai.maximus.desktop
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +21,7 @@ import com.drfxai.maximus.desktop.ui.MaximusApp
 import com.drfxai.maximus.desktop.ui.Res
 import com.drfxai.maximus.desktop.ui.S
 import java.awt.Dimension
+import kotlinx.coroutines.flow.MutableStateFlow
 
 fun main(args: Array<String>) {
     if (HelperArgs.HELPER in args) {
@@ -45,14 +47,28 @@ fun main(args: Array<String>) {
 }
 
 private fun ui(args: Array<String>) {
+    // One app per user: a second start (a maximus: link from the browser, or the shortcut) hands its link over and exits.
+    val link = SingleInstance.linkFromArgs(args)
+    val handedOff = MutableStateFlow<Pair<Int, String?>?>(null)
+    var handOffs = 0
+    if (!SingleInstance.claim(link) { got -> handedOff.value = (++handOffs) to got }) return
     // Smooth animation on Windows: Direct3D rendering with vsync (the Compose default, stated so it is not lost).
     System.setProperty("skiko.vsync.enabled", "true")
     val controller = AppController()
+    // The installed app registers the maximus: URL protocol for this user (HKCU), off the UI thread.
+    Thread({ com.drfxai.maximus.desktop.win.UrlProtocol.register() }, "maximus-url-protocol").apply { isDaemon = true }.start()
+    link?.let(controller::offerLink)
     // The Android launcher artwork (scripts/windows/make-brand.py): title bar, taskbar and tray.
     val windowIcon = Res.appIcon?.let(::BitmapPainter)
     val trayIcon = Res.trayIcon?.let(::BitmapPainter) ?: windowIcon
     application {
-        var visible by remember { mutableStateOf("--minimized" !in args) }
+        var visible by remember { mutableStateOf("--minimized" !in args || link != null) }
+        val handOff by handedOff.collectAsState()
+        LaunchedEffect(handOff) {
+            val (_, got) = handOff ?: return@LaunchedEffect
+            got?.let(controller::offerLink)
+            visible = true
+        }
         // The app's name in the chosen language: «ماکسیموس VPN» in Persian, MAXIMUS VPN in English.
         val lang by controller.lang.collectAsState()
         val appName = S.APP_NAME.t(lang)
@@ -64,6 +80,8 @@ private fun ui(args: Array<String>) {
         Window(onCloseRequest = { visible = false }, visible = visible, title = appName, icon = windowIcon,
             state = rememberWindowState(size = DpSize(1120.dp, 760.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))) {
             remember { window.minimumSize = Dimension(880, 600) }
+            // A link opened while the app ran: bring the window to the front over the browser.
+            LaunchedEffect(handOff) { if (handOff != null) { window.extendedState = window.extendedState and java.awt.Frame.ICONIFIED.inv(); window.toFront(); window.requestFocus() } }
             MaximusApp(controller)
         }
     }

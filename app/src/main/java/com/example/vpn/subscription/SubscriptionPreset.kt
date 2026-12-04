@@ -39,6 +39,8 @@ data class SubscriptionPreset(val core: EngineType? = null, val excludedCountrie
     companion object {
         const val AUTO_EXCLUDED = "subscriptionAutoExcluded"
         fun autoSelectable(p: VlessProfile): Boolean =
-            !com.example.vpn.sidecar.ServerlessSidecar.handles(p) && !ProfileExtras.read(p).optBoolean(AUTO_EXCLUDED)
+            !com.example.vpn.sidecar.ServerlessSidecar.handles(p) && !ProfileExtras.read(p).optBoolean(AUTO_EXCLUDED) &&
+                // XDRIVE (storage transport) is only ever a manual pick: slow to set up and tied to the user's account.
+                !com.example.vpn.engine.XDriveImport.isXDrive(p)
     }
 }

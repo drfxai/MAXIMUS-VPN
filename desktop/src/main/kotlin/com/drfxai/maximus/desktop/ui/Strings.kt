@@ -339,6 +339,17 @@ enum class S(val en: String, val fa: String) {
     AGO_MIN("%d min", "%d دقیقه"),
     AGO_HOURS("%d h", "%d ساعت"),
     AGO_DAYS("%d d", "%d روز"),
+    // One-tap import links (maximus://): always confirmed before anything is added.
+    LINK_TITLE_SUB("Add this subscription?", "این اشتراک اضافه شود؟"),
+    LINK_TITLE_CONFIG("Add these configs?", "این کانفیگ‌ها اضافه شوند؟"),
+    LINK_FROM("From: %s", "از: %s"),
+    LINK_COUNT("%d configs", "%d کانفیگ"),
+    LINK_INSECURE("This address is plain HTTP: anyone on the network can read or change the list.",
+        "این آدرس HTTP ساده است: هر کسی در شبکه می‌تواند فهرست را ببیند یا تغییر دهد."),
+    LINK_TRUST("A link opened this. Add it only if you trust where it came from.",
+        "این را یک لینک باز کرد. فقط اگر به منبع آن اعتماد دارید اضافه کنید."),
+    LINK_ADD("Add", "افزودن"),
+    LINK_NOT_SUPPORTED("This import link is not supported.", "این لینک وارد کردن پشتیبانی نمی‌شود."),
     ;
 
     fun t(lang: String): String = if (lang == "fa") fa else en
