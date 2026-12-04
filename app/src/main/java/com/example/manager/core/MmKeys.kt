@@ -23,7 +23,7 @@ object MmKeys {
         MmSsh.configureCrypto()
         val kp = KeyPair.genKeyPair(JSch(), type.jschType, type.bits)
         try {
-            val priv = ByteArrayOutputStream().also { kp.writePrivateKey(it) }.toString("US-ASCII")
+            val priv = ByteArrayOutputStream().also { kp.writeOpenSSHv1PrivateKey(it, null, comment) }.toString("US-ASCII")
             val pub = ByteArrayOutputStream().also { kp.writePublicKey(it, comment) }.toString("US-ASCII").trim()
             return Generated(type, priv, pub)
         } finally {

@@ -77,7 +77,7 @@ class MmParsersTest {
 
     @Test
     fun cpu() {
-        assertEquals(50, MmParsers.cpuPercent("cpu  100 0 100 800 0 0 0 0 0 0", "cpu  200 0 200 900 0 0 0 0 0 0"))
+        assertEquals(50, MmParsers.cpuPercent("cpu  100 0 100 800 0 0 0 0 0 0", "cpu  200 0 100 900 0 0 0 0 0 0"))
         assertEquals(0, MmParsers.cpuPercent("cpu 1 1 1 1", "cpu 1 1 1 1"))
         assertEquals(0, MmParsers.cpuPercent("nonsense", "cpu 1 2 3 4"))
     }
