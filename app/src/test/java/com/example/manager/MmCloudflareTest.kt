@@ -128,15 +128,30 @@ class MmCloudflareTest {
     }
 
     @Test
-    fun updateKeepsKvAndSetupKey() {
+    fun updateKeepsKvSetupKeyAndTheUsersOwnSecrets() {
         val first = cf().deploy(MmCloudflare.Account("acc1", "Mine"), "mx-panel", MmPanelBuild("V1", worker, ""))
+        val deployBody = requests.first { it.method == "PUT" && it.path == "/cf/accounts/acc1/workers/scripts/mx-panel" }.body.readUtf8()
+        assertTrue("a new deploy sets SETUP_KEY", deployBody.contains(first.setupKey))
+        assertFalse(deployBody.contains("keep_bindings"))
         requests.clear()
         val next = cf().update(first, MmPanelBuild("V2", worker, ""))
         assertEquals("V2", next.version)
+        assertEquals(first.setupKey, next.setupKey)
         val body = requests.first { it.method == "PUT" && it.path == "/cf/accounts/acc1/workers/scripts/mx-panel" }.body.readUtf8()
         assertTrue(body.contains("\"namespace_id\":\"kv1\""))
-        assertTrue(body.contains(first.setupKey))
+        // An upload replaces every binding: the update keeps the Worker's secrets (SETUP_KEY, a BOT_TOKEN set in the
+        // dashboard) instead of re-sending or dropping them.
+        assertTrue(body.contains("\"keep_bindings\":[\"secret_text\",\"secret_key\"]"))
+        assertFalse(body.contains(first.setupKey))
         assertFalse(requests.any { it.path!!.contains("/storage/kv/namespaces") })
+    }
+
+    @Test
+    fun metadataWithoutASetupKeySendsNoSecret() {
+        val m = MmCloudflare.metadata("kv1", "", keepSecrets = true)
+        val b = m.getJSONArray("bindings")
+        assertFalse((0 until b.length()).any { b.getJSONObject(it).getString("type") == "secret_text" })
+        assertEquals(listOf("secret_text", "secret_key"), m.getJSONArray("keep_bindings").let { a -> (0 until a.length()).map(a::getString) })
     }
 
     @Test

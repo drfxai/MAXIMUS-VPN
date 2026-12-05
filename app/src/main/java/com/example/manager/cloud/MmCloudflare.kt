@@ -83,9 +83,14 @@ class MmCloudflare(
     fun scriptExists(accountId: String, script: String): Boolean =
         http.newCall(get("/accounts/$accountId/workers/scripts/$script/settings")).execute().use { it.isSuccessful }
 
-    /** Uploads the Worker with its bindings. */
-    fun upload(accountId: String, script: String, build: MmPanelBuild, kvId: String, setupKey: String, panelPath: String = PANEL_PATH) {
-        val metadata = metadata(kvId, setupKey, panelPath)
+    /**
+     * Uploads the Worker with its bindings. [keepSecrets] (updates) keeps the Worker's existing secrets, the way
+     * wrangler deploy does: a script upload replaces every binding, so without it an update would delete SETUP_KEY and
+     * any secret the user added in the dashboard (BOT_TOKEN, for example).
+     */
+    fun upload(accountId: String, script: String, build: MmPanelBuild, kvId: String, setupKey: String,
+               panelPath: String = PANEL_PATH, keepSecrets: Boolean = false) {
+        val metadata = metadata(kvId, setupKey, panelPath, keepSecrets)
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("metadata", null, metadata.toString().toRequestBody(JSON))
             .addFormDataPart(MODULE, MODULE, build.workerJs.toRequestBody(JS))
@@ -145,7 +150,8 @@ class MmCloudflare(
     /** Uploads [build] over an existing deploy, keeping its KV namespace (users, settings) and setup key. */
     fun update(deploy: MmCloudflareDeploy, build: MmPanelBuild, onLog: (String) -> Unit = {}): MmCloudflareDeploy {
         onLog("Uploading Maximus-Panel ${build.version}")
-        upload(deploy.accountId, deploy.scriptName, build, deploy.kvNamespaceId, deploy.setupKey)
+        // SETUP_KEY is not re-sent: it and the user's own secrets are kept on Cloudflare (keep_bindings).
+        upload(deploy.accountId, deploy.scriptName, build, deploy.kvNamespaceId, setupKey = "", keepSecrets = true)
         setCron(deploy.accountId, deploy.scriptName)
         return deploy.copy(version = build.version, deployedAt = System.currentTimeMillis())
     }
@@ -179,15 +185,25 @@ class MmCloudflare(
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
 
-        /** The upload metadata, matching Maximus-Panel's wrangler.toml. */
-        fun metadata(kvId: String, setupKey: String, panelPath: String = PANEL_PATH): JSONObject = JSONObject()
-            .put("main_module", MODULE)
-            .put("compatibility_date", COMPATIBILITY_DATE)
-            .put("compatibility_flags", JSONArray(COMPATIBILITY_FLAGS))
-            .put("bindings", JSONArray()
+        /** Binding types an update keeps from the Worker's previous version (wrangler's default for secrets). */
+        val KEEP_ON_UPDATE = listOf("secret_text", "secret_key")
+
+        /**
+         * The upload metadata, matching Maximus-Panel's wrangler.toml. A blank [setupKey] sends no SETUP_KEY binding;
+         * [keepSecrets] adds `keep_bindings` so the Worker's existing secrets survive the upload.
+         */
+        fun metadata(kvId: String, setupKey: String, panelPath: String = PANEL_PATH, keepSecrets: Boolean = false): JSONObject {
+            val bindings = JSONArray()
                 .put(JSONObject().put("type", "kv_namespace").put("name", "KV").put("namespace_id", kvId))
                 .put(JSONObject().put("type", "plain_text").put("name", "PANEL_PATH").put("text", panelPath))
-                .put(JSONObject().put("type", "secret_text").put("name", "SETUP_KEY").put("text", setupKey)))
+            if (setupKey.isNotBlank()) bindings.put(JSONObject().put("type", "secret_text").put("name", "SETUP_KEY").put("text", setupKey))
+            return JSONObject()
+                .put("main_module", MODULE)
+                .put("compatibility_date", COMPATIBILITY_DATE)
+                .put("compatibility_flags", JSONArray(COMPATIBILITY_FLAGS))
+                .put("bindings", bindings)
+                .apply { if (keepSecrets) put("keep_bindings", JSONArray(KEEP_ON_UPDATE)) }
+        }
 
         /** `sha256  name` lines (sha256sum output) to name → hash. */
         fun parseSums(text: String): Map<String, String> = text.lineSequence().mapNotNull { line ->
