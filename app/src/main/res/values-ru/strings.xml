@@ -2100,6 +2100,13 @@
     <string name="deeplink_failed">Не удалось добавить: %1$s</string>
     <string name="deeplink_added_configs">Конфигурации добавлены</string>
     <string name="deeplink_not_supported">Эта ссылка импорта не поддерживается.</string>
+    <string name="deeplink_type_subscription">Подписка: список серверов скачивается с этого адреса сейчас и обновляется позже.</string>
+    <string name="deeplink_type_config">Конфигурации серверов: ваш трафик пойдёт через эти серверы.</string>
+    <string name="deeplink_unknown_server">сервер в ссылке не указан</string>
+    <string name="deeplink_more">и ещё %1$d</string>
+    <string name="deeplink_link_name">Название из ссылки (не проверено): %1$s</string>
+    <string name="deeplink_busy">Другая ссылка импорта ещё ждёт вашего ответа.</string>
+    <string name="deeplink_local_host">Не добавлено: этот адрес на вашем устройстве или в локальной сети.</string>
     <plurals name="deeplink_config_count">
         <item quantity="one">%d конфигурация</item>
         <item quantity="few">%d конфигурации</item>

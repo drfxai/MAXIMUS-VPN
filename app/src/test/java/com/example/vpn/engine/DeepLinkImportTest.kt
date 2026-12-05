@@ -108,6 +108,43 @@ class DeepLinkImportTest {
         assertEquals(link, cfg("maximus://import?url=${link.replace("#", "%23")}").text)
     }
 
+    @Test fun unencodedUrlKeepsItsOwnParameters() {
+        val r = sub("v2rayng://install-sub?url=https://x.example.com/sub?token=a&b=c#Mine")
+        assertEquals("https://x.example.com/sub?token=a&b=c", r.url)
+        assertEquals("Mine", r.name)
+        assertEquals("https://x.example.com/s?k=1&t=2", sub("clash://install-config?name=N&url=https://x.example.com/s?k=1&t=2").url)
+        assertEquals("N", sub("clash://install-config?name=N&url=https://x.example.com/s?k=1&t=2").name)
+        assertEquals("https://x.example.com/x", sub("v2rayng://install-sub/?url=${enc("https://x.example.com/x")}").url)
+    }
+
+    @Test fun pathFormNeverReadsTheEmbeddedUrlsQueryAsTheName() {
+        val r = sub("maximus://import/https://sub.example.com/s?name=Official")
+        assertEquals("https://sub.example.com/s?name=Official", r.url)
+        assertEquals("", r.name)
+    }
+
+    @Test fun refusesLocalAndPrivateHosts() {
+        listOf("http://127.0.0.1:8080/x", "http://localhost/x", "http://LOCALHOST./x", "http://router.local/", "http://a.localhost/",
+            "http://192.168.1.1/", "http://10.0.0.5/", "http://172.20.1.1/", "http://169.254.169.254/latest", "http://100.64.0.1/",
+            "http://0.0.0.0/", "http://[::1]/x", "http://[fe80::1]/", "http://[fd00::1]/", "http://[::ffff:127.0.0.1]/",
+            "http://2130706433/", "http://0x7f.0.0.1/", "http://127.1/", "http://nas.lan/", "http://box.home.arpa/",
+        ).forEach { u -> assertNull(u, DeepLinkImport.parse("maximus://import?url=${enc(u)}")) }
+        // Public hosts are fine.
+        assertEquals("https://8.8.8.8/x", sub("maximus://import?url=${enc("https://8.8.8.8/x")}").url)
+        assertEquals("https://[2606:4700::1]/x", sub("maximus://import?url=${enc("https://[2606:4700::1]/x")}").url)
+        assertTrue(DeepLinkImport.isLocalAddress(byteArrayOf(127, 0, 0, 1)))
+        assertTrue(!DeepLinkImport.isLocalAddress(byteArrayOf(1, 1, 1, 1)))
+    }
+
+    @Test fun configsListWhereTrafficGoes() {
+        val vmessJson = """{"v":"2","ps":"x","add":"vm.example.net","port":"8443","id":"a"}"""
+        val vmess = "vmess://" + Base64.getEncoder().encodeToString(vmessJson.toByteArray())
+        val ssLegacy = "ss://" + Base64.getEncoder().encodeToString("aes-256-gcm:pw@ss.example.org:8388".toByteArray()) + "#s"
+        val r = cfg("maximus://add/" + Base64.getUrlEncoder().encodeToString("$vless\n$trojan\n$vmess\n$ssLegacy\nhy2://pw@[2001:db8::1]:443".toByteArray()))
+        assertEquals(listOf("VLESS \u00B7 example.com:443", "Trojan \u00B7 example.org:443", "VMess \u00B7 vm.example.net:8443",
+            "Shadowsocks \u00B7 ss.example.org:8388", "Hysteria2 \u00B7 [2001:db8::1]:443"), r.endpoints.map { it.toString() })
+    }
+
     @Test fun shareLinkDetection() {
         assertTrue(DeepLinkImport.isShareLink(vless))
         assertTrue(DeepLinkImport.isShareLink("HY2://pw@h:443"))

@@ -5,7 +5,9 @@ import com.drfxai.maximus.desktop.AppPaths
 /**
  * The `maximus:` URL protocol for this Windows user (HKCU\Software\Classes\maximus), written on each start of the
  * installed app so it follows the app when it moves or updates. Per user, so no elevation and nothing machine-wide.
- * Windows starts `"<launcher>" "<link>"`; a running app receives the link through [com.drfxai.maximus.desktop.SingleInstance].
+ * Windows starts `"<launcher>" --open-url "<link>"`; [com.drfxai.maximus.desktop.SingleInstance.linkFromArgs] then takes
+ * exactly one argument after `--open-url` and ignores every other flag (a link that breaks out of its quotes cannot add
+ * `--helper` or `--selftest`). A running app receives the link through [com.drfxai.maximus.desktop.SingleInstance].
  * Nothing is added from a link without the confirm dialog.
  */
 object UrlProtocol {
@@ -13,7 +15,7 @@ object UrlProtocol {
     private const val KEY = "Software\\Classes\\$SCHEME"
 
     /** The `shell\open\command` value for [exe]. */
-    fun command(exe: String): String = "\"$exe\" \"%1\""
+    fun command(exe: String): String = "\"$exe\" ${com.drfxai.maximus.desktop.SingleInstance.OPEN_URL} \"%1\""
 
     /** The values to write, key path to (value name to data); "" is the key's default value. */
     fun entries(exe: String): Map<String, Map<String, String>> = linkedMapOf(

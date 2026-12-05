@@ -2095,6 +2095,13 @@
     <string name="deeplink_failed">Could not add it: %1$s</string>
     <string name="deeplink_added_configs">Configs added</string>
     <string name="deeplink_not_supported">This import link is not supported.</string>
+    <string name="deeplink_type_subscription">Subscription: its server list is downloaded from this address now and refreshed later.</string>
+    <string name="deeplink_type_config">Server configs: your traffic will go through these servers.</string>
+    <string name="deeplink_unknown_server">server not shown in the link</string>
+    <string name="deeplink_more">and %1$d more</string>
+    <string name="deeplink_link_name">Name given by the link (not checked): %1$s</string>
+    <string name="deeplink_busy">Another import link is still waiting for your answer.</string>
+    <string name="deeplink_local_host">Not added: this address is on your device or local network.</string>
     <plurals name="deeplink_config_count">
         <item quantity="one">%d config</item>
         <item quantity="other">%d configs</item>

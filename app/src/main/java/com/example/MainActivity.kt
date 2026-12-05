@@ -92,8 +92,14 @@ class MainActivity : ComponentActivity() {
     /** An import link (maximus://, hiddify://, v2rayng://, clash://, sing-box://) waits for the confirm sheet. */
     private fun handleImportIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
+        // Reopened from Recents: the link was already answered when it first arrived.
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val link = intent.dataString ?: return
-        if (!DeepLinkInbox.offer(link)) Toast.makeText(this, getString(R.string.deeplink_not_supported), Toast.LENGTH_LONG).show()
+        when (DeepLinkInbox.offer(link)) {
+            DeepLinkInbox.Offer.WAITING -> Unit
+            DeepLinkInbox.Offer.BUSY -> Toast.makeText(this, getString(R.string.deeplink_busy), Toast.LENGTH_LONG).show()
+            DeepLinkInbox.Offer.UNSUPPORTED -> Toast.makeText(this, getString(R.string.deeplink_not_supported), Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -113,6 +119,16 @@ class MainActivity : ComponentActivity() {
             }
             is DeepLinkImport.Request.Subscription -> lifecycleScope.launch {
                 val app = application as RayApplication
+                // A link must not make the app fetch from this device or the local network, even through a public name
+                // that resolves there. A name that does not resolve here is left to the fetch (it may go through the tunnel).
+                val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { java.net.InetAddress.getAllByName(request.host).any { DeepLinkImport.isLocalAddress(it.address) } }
+                        .getOrDefault(false)
+                }
+                if (local) {
+                    Toast.makeText(this@MainActivity, getString(R.string.deeplink_local_host), Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 val result = runCatching {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         app.subscriptionManager.addAndSyncSubscription(request.name.ifBlank { request.host }, request.url)
@@ -146,8 +162,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val importRequest by DeepLinkInbox.request.collectAsStateWithLifecycle()
                     if (!needsLanguageChoice) importRequest?.let { request ->
+                        // Add takes exactly the request the sheet rendered; a swapped or answered one adds nothing.
                         DeepLinkConfirmDialog(request,
-                            onAdd = { DeepLinkInbox.clear(); addFromLink(request) },
+                            onAdd = { shown -> DeepLinkInbox.take(shown)?.let(::addFromLink) },
                             onCancel = { DeepLinkInbox.clear() })
                     }
                     if (needsLanguageChoice) {

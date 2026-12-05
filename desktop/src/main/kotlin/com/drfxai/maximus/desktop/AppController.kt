@@ -511,18 +511,31 @@ class AppController {
     /** The link waiting on the confirm dialog; nothing is added until the user presses Add. */
     val pendingLink = MutableStateFlow<com.example.vpn.engine.DeepLinkImport.Request?>(null)
 
-    /** Reads a link from the command line or another start; an unsupported one only shows a message. */
+    /**
+     * Reads a link from the command line or another start; an unsupported one only shows a message. A link that waits
+     * on the dialog is never replaced: a second one is refused until the first is answered, so it cannot swap what Add adds.
+     */
     fun offerLink(link: String) {
         val r = com.example.vpn.engine.DeepLinkImport.parse(link)
-        if (r == null) message.value = com.drfxai.maximus.desktop.ui.S.LINK_NOT_SUPPORTED.t(lang.value) else pendingLink.value = r
+        when {
+            r == null -> message.value = com.drfxai.maximus.desktop.ui.S.LINK_NOT_SUPPORTED.t(lang.value)
+            !pendingLink.compareAndSet(null, r) -> message.value = com.drfxai.maximus.desktop.ui.S.LINK_BUSY.t(lang.value)
+        }
     }
 
-    fun acceptLink() {
-        val r = pendingLink.value ?: return
-        pendingLink.value = null
-        when (r) {
-            is com.example.vpn.engine.DeepLinkImport.Request.Subscription -> addSubscription(r.name, r.url)
-            is com.example.vpn.engine.DeepLinkImport.Request.Config -> import(r.text)
+    /** Adds [shown], the request the dialog rendered, only if it is still the pending one. */
+    fun acceptLink(shown: com.example.vpn.engine.DeepLinkImport.Request) {
+        if (!pendingLink.compareAndSet(shown, null)) return
+        when (shown) {
+            is com.example.vpn.engine.DeepLinkImport.Request.Subscription -> scope.launch {
+                // Never fetch from this device or the local network for a link, even through a public name resolving there.
+                val local = runCatching {
+                    java.net.InetAddress.getAllByName(shown.host).any { com.example.vpn.engine.DeepLinkImport.isLocalAddress(it.address) }
+                }.getOrDefault(false)
+                if (local) message.value = com.drfxai.maximus.desktop.ui.S.LINK_LOCAL.t(lang.value)
+                else addSubscription(shown.name, shown.url)
+            }
+            is com.example.vpn.engine.DeepLinkImport.Request.Config -> import(shown.text)
         }
     }
 

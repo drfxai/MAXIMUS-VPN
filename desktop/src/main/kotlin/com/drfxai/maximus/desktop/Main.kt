@@ -24,11 +24,14 @@ import java.awt.Dimension
 import kotlinx.coroutines.flow.MutableStateFlow
 
 fun main(args: Array<String>) {
-    if (HelperArgs.HELPER in args) {
+    // A start from a link (the maximus: protocol runs `"<exe>" --open-url "%1"`) is only ever the app with that link:
+    // a URL that broke out of its quotes must never start the helper or the self-test with arguments it chose.
+    val byLink = SingleInstance.launchedByLink(args)
+    if (!byLink && HelperArgs.HELPER in args) {
         HelperMain.main(args)
         return
     }
-    if (SelfTest.ARG in args) {
+    if (!byLink && SelfTest.ARG in args) {
         SelfTest.main(args)
         return
     }
@@ -62,7 +65,7 @@ private fun ui(args: Array<String>) {
     val windowIcon = Res.appIcon?.let(::BitmapPainter)
     val trayIcon = Res.trayIcon?.let(::BitmapPainter) ?: windowIcon
     application {
-        var visible by remember { mutableStateOf("--minimized" !in args || link != null) }
+        var visible by remember { mutableStateOf("--minimized" !in args || SingleInstance.launchedByLink(args)) }
         val handOff by handedOff.collectAsState()
         LaunchedEffect(handOff) {
             val (_, got) = handOff ?: return@LaunchedEffect

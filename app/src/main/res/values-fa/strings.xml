@@ -2084,6 +2084,13 @@
     <string name="deeplink_failed">اضافه نشد: %1$s</string>
     <string name="deeplink_added_configs">کانفیگ‌ها اضافه شدند</string>
     <string name="deeplink_not_supported">این لینک وارد کردن پشتیبانی نمی‌شود.</string>
+    <string name="deeplink_type_subscription">اشتراک: فهرست سرورهایش الان از این آدرس دانلود و بعداً به‌روز می‌شود.</string>
+    <string name="deeplink_type_config">کانفیگ سرور: ترافیک شما از این سرورها عبور می‌کند.</string>
+    <string name="deeplink_unknown_server">سرور در لینک مشخص نیست</string>
+    <string name="deeplink_more">و %1$d مورد دیگر</string>
+    <string name="deeplink_link_name">نامی که لینک داده (بررسی‌نشده): %1$s</string>
+    <string name="deeplink_busy">یک لینک وارد کردن دیگر هنوز منتظر پاسخ شماست.</string>
+    <string name="deeplink_local_host">اضافه نشد: این آدرس روی دستگاه یا شبکه‌ی محلی شماست.</string>
     <plurals name="deeplink_config_count">
         <item quantity="one">%d کانفیگ</item>
         <item quantity="other">%d کانفیگ</item>

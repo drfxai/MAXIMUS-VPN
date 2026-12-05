@@ -17,11 +17,35 @@ class DeepLinkDesktopTest {
         assertNull(SingleInstance.linkFromArgs(arrayOf("https://example.com", "file://c/x")))
     }
 
+    @Test fun openUrlTakesExactlyOneCleanMaximusLink() {
+        assertEquals("maximus://import?url=x", SingleInstance.linkFromArgs(arrayOf("--open-url", "maximus://import?url=x")))
+        assertTrue(SingleInstance.launchedByLink(arrayOf("--open-url", "maximus://import?url=x")))
+        // A link that broke out of its quotes: extra arguments mean nothing is taken, and helper flags are never honoured.
+        val injected = arrayOf("--open-url", "maximus://x", "--helper", "--control-dir", "C:\\evil")
+        assertNull(SingleInstance.linkFromArgs(injected))
+        assertTrue(SingleInstance.launchedByLink(injected))
+        assertTrue(SingleInstance.launchedByLink(arrayOf("maximus://x\"", "--selftest")))
+        // Only maximus: through the protocol; no quotes, spaces or control characters.
+        assertNull(SingleInstance.linkFromArgs(arrayOf("--open-url", "hiddify://import/https://a.b")))
+        assertNull(SingleInstance.linkFromArgs(arrayOf("--open-url", "maximus://x\" --helper")))
+        assertNull(SingleInstance.linkFromArgs(arrayOf("--open-url", "maximus://")))
+        assertNull(SingleInstance.linkFromArgs(arrayOf("maximus://a b")))
+        assertFalse(SingleInstance.launchedByLink(arrayOf("--helper", "--control-dir", "C:\\x")))
+        assertFalse(SingleInstance.launchedByLink(arrayOf("--minimized")))
+    }
+
+    @Test fun handoffLinesAreBounded() {
+        val ok = SingleInstance.readBoundedLine("tok\r\nmaximus://a\n".byteInputStream(), 16)
+        assertEquals("tok", ok)
+        assertNull(SingleInstance.readBoundedLine(("x".repeat(100) + "\n").byteInputStream(), 16))
+        assertNull(SingleInstance.readBoundedLine("".byteInputStream(), 16))
+    }
+
     @Test fun protocolKeysPointAtTheLauncher() {
         val exe = "C:\\Program Files\\MAXIMUS VPN\\MAXIMUS VPN.exe"
         val e = UrlProtocol.entries(exe)
         assertEquals("", e["Software\\Classes\\maximus"]!!["URL Protocol"])
-        assertEquals("\"$exe\" \"%1\"", e["Software\\Classes\\maximus\\shell\\open\\command"]!![""])
+        assertEquals("\"$exe\" --open-url \"%1\"", e["Software\\Classes\\maximus\\shell\\open\\command"]!![""])
         assertTrue(e.keys.all { it.startsWith("Software\\Classes\\maximus") })
     }
 

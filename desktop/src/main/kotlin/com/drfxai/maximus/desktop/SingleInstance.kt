@@ -21,10 +21,49 @@ object SingleInstance {
     private var lock: FileLock? = null
     private var server: ServerSocket? = null
 
-    /** The import link Windows passed on the command line (`"<exe>" "maximus://…"`), if any. */
-    fun linkFromArgs(args: Array<String>): String? = args.asSequence().map { it.trim().removeSurrounding("\"") }.firstOrNull { a ->
-        val scheme = a.substringBefore("://", "").lowercase(Locale.ROOT)
-        scheme in DeepLinkImport.SCHEMES && a.length <= DeepLinkImport.MAX_LINK
+    /** The flag the `maximus:` protocol command puts before the link (`"<exe>" --open-url "%1"`). */
+    const val OPEN_URL = "--open-url"
+
+    /**
+     * True when this start came from a link: the protocol command's [OPEN_URL] first, or any argument that is an import
+     * link (an older `"<exe>" "%1"` registration). Such a start is only ever the app; helper and self-test flags in the
+     * same command line are ignored, because a link that broke out of its quotes may have put them there.
+     */
+    fun launchedByLink(args: Array<String>): Boolean =
+        args.firstOrNull() == OPEN_URL || args.any { a -> a.trim().removeSurrounding("\"").let { schemeOf(it) in DeepLinkImport.SCHEMES } }
+
+    /**
+     * The import link on the command line, if any. After [OPEN_URL] exactly one argument must follow, and it must be a
+     * clean `maximus://` link; any extra argument means the link broke out of its quotes, and nothing is taken. Without
+     * the flag (older registration, or a link given by hand) the first clean import link of a supported scheme is taken.
+     */
+    fun linkFromArgs(args: Array<String>): String? {
+        if (args.firstOrNull() == OPEN_URL) {
+            if (args.size != 2) return null
+            return args[1].trim().takeIf { cleanLink(it) && schemeOf(it) == com.drfxai.maximus.desktop.win.UrlProtocol.SCHEME }
+        }
+        return args.asSequence().map { it.trim().removeSurrounding("\"") }.firstOrNull { a ->
+            schemeOf(a) in DeepLinkImport.SCHEMES && cleanLink(a)
+        }
+    }
+
+    private fun schemeOf(a: String): String = a.substringBefore("://", "").lowercase(Locale.ROOT)
+
+    /** A link as one URL: within the size cap, with no quotes, spaces or control characters (browsers encode them). */
+    private fun cleanLink(a: String): Boolean = a.length <= DeepLinkImport.MAX_LINK &&
+        a.substringAfter("://", "").isNotEmpty() && a.none { it == '"' || it.isWhitespace() || it.isISOControl() }
+
+    /** One line of at most [max] bytes from [input], without its line end; null at end of stream or when longer. */
+    internal fun readBoundedLine(input: java.io.InputStream, max: Int): String? {
+        val buf = java.io.ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (buf.size() == 0) null else buf.toString(Charsets.UTF_8.name())
+            if (b == '\n'.code) break
+            if (buf.size() >= max) return null
+            buf.write(b)
+        }
+        return buf.toString(Charsets.UTF_8.name()).removeSuffix("\r")
     }
 
     /** The two lines a second start sends: the token, then the link (empty: only show the window). */
@@ -66,7 +105,10 @@ object SingleInstance {
                     runCatching {
                         c.use { sock ->
                             sock.soTimeout = 3000
-                            val lines = sock.getInputStream().bufferedReader().let { r -> listOfNotNull(r.readLine()?.take(MAX_LINE), r.readLine()?.take(MAX_LINE)) }
+                            // Bounded reads: a local process cannot make this hold an unbounded line before the token check.
+                            val input = java.io.BufferedInputStream(sock.getInputStream())
+                            val first = readBoundedLine(input, MAX_LINE)
+                            val lines = if (first == null) emptyList() else listOfNotNull(first, readBoundedLine(input, MAX_LINE))
                             val got = read(lines, token)
                             sock.getOutputStream().write((if (got != null) "ok\n" else "no\n").toByteArray())
                             if (got != null) onMessage(got.ifEmpty { null })

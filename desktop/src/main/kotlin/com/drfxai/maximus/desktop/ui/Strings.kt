@@ -350,6 +350,14 @@ enum class S(val en: String, val fa: String) {
         "این را یک لینک باز کرد. فقط اگر به منبع آن اعتماد دارید اضافه کنید."),
     LINK_ADD("Add", "افزودن"),
     LINK_NOT_SUPPORTED("This import link is not supported.", "این لینک وارد کردن پشتیبانی نمی‌شود."),
+    LINK_BUSY("Another import link is still waiting for your answer.", "یک لینک وارد کردن دیگر هنوز منتظر پاسخ شماست."),
+    LINK_LOCAL("Not added: this address is on this computer or the local network.", "اضافه نشد: این آدرس روی این رایانه یا شبکه‌ی محلی است."),
+    LINK_TYPE_SUB("Subscription: its server list is downloaded from this address now and refreshed later.",
+        "اشتراک: فهرست سرورهایش الان از این آدرس دانلود و بعداً به‌روز می‌شود."),
+    LINK_TYPE_CONFIG("Server configs: your traffic will go through these servers.", "کانفیگ سرور: ترافیک شما از این سرورها عبور می‌کند."),
+    LINK_UNKNOWN_SERVER("server not shown in the link", "سرور در لینک مشخص نیست"),
+    LINK_MORE("and %d more", "و %d مورد دیگر"),
+    LINK_NAME("Name given by the link (not checked): %s", "نامی که لینک داده (بررسی‌نشده): %s"),
     ;
 
     fun t(lang: String): String = if (lang == "fa") fa else en
