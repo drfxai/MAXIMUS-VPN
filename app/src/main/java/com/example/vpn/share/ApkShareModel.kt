@@ -36,8 +36,17 @@ object ApkShareModel {
         return "MAXIMUS-VPN-$v-$versionCode.apk"
     }
 
-    /** Files in the share cache that are not [keep] (older versions), to delete before copying. */
-    fun stale(names: List<String>, keep: String): List<String> = names.filter { it != keep && it.endsWith(".apk") }
+    /** Files in the share cache that are not [keep] or its install marker (older versions), to delete before copying. */
+    fun stale(names: List<String>, keep: String): List<String> =
+        names.filter { it != keep && it != "$keep.key" && (it.endsWith(".apk") || it.endsWith(".apk.key") || it.endsWith(".apk.part")) }
+
+    /**
+     * Whether the copy already in the share cache can be sent as is: it must exist, have the installed file's size,
+     * carry the same install key ([cacheKey]) and be newer than the install's last update. A same-version, same-size
+     * rebuild (re-signed CI build, debug vs release) changes the update time, so the stale copy is replaced.
+     */
+    fun reuseCopy(exists: Boolean, copySize: Long, copyModified: Long, recordedKey: String?, apkSize: Long, lastUpdateTime: Long): Boolean =
+        exists && copySize == apkSize && copyModified >= lastUpdateTime && recordedKey == cacheKey(lastUpdateTime, apkSize)
 
     /** The SHA-256 of [input] as lower-case hex; reads it to the end in 64 KiB blocks. */
     fun sha256Hex(input: InputStream): String {

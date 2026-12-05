@@ -5,7 +5,7 @@ import com.example.vpn.connections.BuiltinConnections.ConfigFreeMethod
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Phase A UX: every built-in connection has a plain label; the engine's name leads the detail row. */
+/** Phase A UX: every built-in connection has a plain label; the row title is the label plus the engine's name. */
 class MethodCategoryTest {
     @Test fun `each method maps to the plain label it is chosen by`() {
         assertEquals(MethodCategory.FAST, MethodCategory.of(ConfigFreeMethod.AETHER_WARP))
@@ -29,9 +29,10 @@ class MethodCategoryTest {
         ConfigFreeMethod.entries.forEach { assertEquals(true, MethodCategory.of(it).label in labels) }
     }
 
-    @Test fun `detail row leads with the engine name`() {
-        assertEquals("Psiphon over Lantern \u00B7 Lantern carries the connection",
-            MethodCategory.detail("Psiphon over Lantern", "Lantern carries the connection"))
-        assertEquals("Tor / Snowflake", MethodCategory.detail("Tor / Snowflake", ""))
+    @Test fun `row title pairs the plain label with the engine name`() {
+        assertEquals("Fast \u00B7 WARP H2", MethodCategory.title("Fast", "WARP H2"))
+        assertEquals("Hard to block \u00B7 Psiphon over Lantern", MethodCategory.title("Hard to block", "Psiphon over Lantern"))
+        assertEquals("Direct", MethodCategory.title("Direct", ""))
+        assertEquals("Direct", MethodCategory.title("Direct", "Direct"))
     }
 }

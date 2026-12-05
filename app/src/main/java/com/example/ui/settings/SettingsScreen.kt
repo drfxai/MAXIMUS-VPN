@@ -471,14 +471,19 @@ fun SettingsScreen(
                         if (apkPreparing.value) return@SharingSettingsPage
                         apkPreparing.value = true
                         scope.launch {
-                            runCatching {
+                            try {
                                 val hash = apkHash.value ?: com.example.vpn.share.ApkSelfShare.sha256(context, info).also { apkHash.value = it }
                                 val uri = com.example.vpn.share.ApkSelfShare.prepare(context, info)
                                 context.startActivity(com.example.vpn.share.ApkSelfShare.chooser(uri, shareTitle,
                                     com.example.vpn.share.ApkShareModel.shareText(info.versionName, hash))
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }.onFailure { Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show() }
-                            apkPreparing.value = false
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Toast.makeText(context, shareFailed, Toast.LENGTH_SHORT).show()
+                            } finally {
+                                apkPreparing.value = false
+                            }
                         }
                     }
                 )

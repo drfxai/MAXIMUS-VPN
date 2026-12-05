@@ -1594,10 +1594,10 @@ private fun ConfigFreeMethodPicker(
                                             (com.example.vpn.connections.ConnectionEngineRunner.CF_FILTERED_MANUAL_BUDGET_MS / 1000).toInt())
                                         else stringResource(ConfigFreeMethodText.description(method))
                                     // Phase A UX: the Methods tab leads with a plain label (Fast, Hard to block, Anonymous, Own
-                                    // server, Direct); the engine's name stays in the detail row. Transports keep their names.
+                                    // server, Direct) followed by the engine's name, so rows stay distinct. Transports keep their names.
                                     val plain = if (transports) null else MethodCategory.of(method)
-                                    ConfigMethodRow(plain?.let { stringResource(it.label) } ?: engineTitle,
-                                        if (plain != null) MethodCategory.detail(engineTitle, rowDetail) else rowDetail, method.pickerIcon(), accent,
+                                    ConfigMethodRow(plain?.let { MethodCategory.title(stringResource(it.label), engineTitle) } ?: engineTitle,
+                                        rowDetail, method.pickerIcon(), accent,
                                         if (problem == null) ({ onSelect(method) }) else null,
                                         badge = method.pickerBadge(), chip = when (method) {
                                             ConfigFreeMethod.AETHER_H2 -> "H2"

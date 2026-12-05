@@ -56,10 +56,19 @@ object ApkSelfShare {
         val name = ApkShareModel.fileName(info.versionName, info.versionCode)
         ApkShareModel.stale(dir.list()?.toList().orEmpty(), name).forEach { File(dir, it).delete() }
         val out = File(dir, name)
-        if (!out.isFile || out.length() != info.apk.length()) {
+        // Reuse the copy only if it was made from this very install: same size, made after the install's last update
+        // (a rebuilt APK with the same version and size, e.g. re-signed, has a newer update time), and its recorded
+        // install key matches. Otherwise copy again so the file sent always matches the hash shown.
+        val marker = File(dir, "$name.key")
+        val key = ApkShareModel.cacheKey(info.lastUpdateTime, info.apk.length())
+        val recorded = runCatching { marker.takeIf { it.isFile }?.readText() }.getOrNull()
+        if (!ApkShareModel.reuseCopy(out.isFile, out.length(), out.lastModified(), recorded, info.apk.length(), info.lastUpdateTime)) {
+            marker.delete()
             val tmp = File(dir, "$name.part")
             info.apk.inputStream().use { input -> tmp.outputStream().use { input.copyTo(it, 64 * 1024) } }
+            out.delete()
             check(tmp.renameTo(out)) { "Could not prepare the APK" }
+            marker.writeText(key)
         }
         FileProvider.getUriForFile(context, "${context.packageName}.reports", out)
     }

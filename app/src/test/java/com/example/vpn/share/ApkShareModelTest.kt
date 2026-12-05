@@ -22,7 +22,7 @@ class ApkShareModelTest {
 
     @Test fun `older copies are cleaned, the current one kept`() {
         assertEquals(listOf("MAXIMUS-VPN-1.0.4-184.apk", "MAXIMUS-VPN-1.0.5-189.apk"),
-            ApkShareModel.stale(listOf("MAXIMUS-VPN-1.0.4-184.apk", "MAXIMUS-VPN-1.0.5-190.apk", "MAXIMUS-VPN-1.0.5-189.apk", "notes.txt"),
+            ApkShareModel.stale(listOf("MAXIMUS-VPN-1.0.4-184.apk", "MAXIMUS-VPN-1.0.5-190.apk", "MAXIMUS-VPN-1.0.5-190.apk.key", "MAXIMUS-VPN-1.0.5-189.apk", "notes.txt"),
                 "MAXIMUS-VPN-1.0.5-190.apk"))
     }
 
@@ -33,6 +33,18 @@ class ApkShareModelTest {
         // Larger than one read block.
         val big = ByteArray(200_000) { (it % 251).toByte() }
         assertEquals(64, ApkShareModel.sha256Hex(ByteArrayInputStream(big)).length)
+    }
+
+    @Test fun `cached copy is reused only for the same install`() {
+        val key = ApkShareModel.cacheKey(1000, 500)
+        assertEquals(true, ApkShareModel.reuseCopy(true, 500, 2000, key, 500, 1000))
+        // Missing file, different size, missing or different install key, copy older than the install.
+        assertEquals(false, ApkShareModel.reuseCopy(false, 500, 2000, key, 500, 1000))
+        assertEquals(false, ApkShareModel.reuseCopy(true, 499, 2000, key, 500, 1000))
+        assertEquals(false, ApkShareModel.reuseCopy(true, 500, 2000, null, 500, 1000))
+        // Same version and size, rebuilt and reinstalled later: new update time, so the old copy is replaced.
+        assertEquals(false, ApkShareModel.reuseCopy(true, 500, 2000, key, 500, 3000))
+        assertEquals(false, ApkShareModel.reuseCopy(true, 500, 4000, key, 500, 3000))
     }
 
     @Test fun `share text and cache key`() {

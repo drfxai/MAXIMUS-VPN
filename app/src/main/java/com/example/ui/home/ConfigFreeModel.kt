@@ -194,8 +194,11 @@ internal enum class MethodCategory(val label: Int) {
             ConfigFreeMethod.SERVERLESS, ConfigFreeMethod.SERVERLESS_LANTERN -> DIRECT
         }
 
-        /** The picker's detail row: the engine's name first, then what the row said before. */
-        fun detail(engineTitle: String, description: String): String =
-            if (description.isBlank()) engineTitle else "$engineTitle \u00B7 $description"
+        /**
+         * The picker row's title: the plain label, then the engine's name ("Fast · WARP H2"), so rows in the same
+         * category stay distinct at a glance. The detail row keeps the engine's own description.
+         */
+        fun title(label: String, engineTitle: String): String =
+            if (engineTitle.isBlank() || engineTitle == label) label else "$label \u00B7 $engineTitle"
     }
 }
