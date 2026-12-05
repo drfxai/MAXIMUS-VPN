@@ -498,3 +498,9 @@ ui_learned_network_data
 ui_clear_learned_network_data
 ui_clear_learned_network_data_2
 ui_learned_network_data_cleared
+# Phase A UX: plain method labels on the Connection page
+method_fast
+method_hard_to_block
+method_anonymous
+method_own_server
+method_direct

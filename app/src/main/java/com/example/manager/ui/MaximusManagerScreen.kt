@@ -68,6 +68,7 @@ internal sealed class MmRoute {
     data class Dashboard(val serverId: String) : MmRoute()
     data class Logs(val serverId: String) : MmRoute()
     data class Terminal(val serverId: String) : MmRoute()
+    data class Install(val serverId: String) : MmRoute()
 }
 
 /** The entry card the Servers & Panels screen shows. */
@@ -110,10 +111,15 @@ fun MaximusManagerScreen(onBack: () -> Unit) {
                 val server = vm.server(route.serverId)
                 if (server == null) pop() else MmDashboard(vm, state, server, onBack = ::pop,
                     onEdit = { push(MmRoute.Edit(server.id)) }, onLogs = { push(MmRoute.Logs(server.id)) },
-                    onTerminal = { push(MmRoute.Terminal(server.id)) }, onDeleted = ::pop)
+                    onTerminal = { push(MmRoute.Terminal(server.id)) }, onDeleted = ::pop,
+                    onInstall = { push(MmRoute.Install(server.id)) })
             }
             is MmRoute.Logs -> MmLogs(vm, state, route.serverId, onBack = { vm.stopLogs(); pop() })
             is MmRoute.Terminal -> MmTerminal(vm, state, route.serverId, onBack = { vm.closeTerminal(); pop() })
+            is MmRoute.Install -> {
+                val server = vm.server(route.serverId)
+                if (server == null) pop() else MmInstallScreen(vm, state, server, onBack = { if (!state.installing) { vm.clearInstall(); pop() } })
+            }
         }
     }
 
