@@ -44,6 +44,13 @@ data class ConnectionState(
     val activeEngineName: String? = null,
     /** Actual resolved runtime route; cleared for every new attempt. */
     val activeRoute: String? = null,
+    /**
+     * Which variant of the connection carried the traffic that verified this attempt ([com.example.vpn.smart.ConnectedVia]):
+     * "As saved", a stealth alternate ("TLS handshake split into small pieces"), a chain, a revived copy. Null until verified.
+     */
+    val connectedVia: String? = null,
+    /** [connectedVia]'s kind for the report: as-saved, fragment, tls-profile, junk-packets, ech, record-slice, chain, revived. */
+    val connectedViaKind: String? = null,
     val connectedDurationSeconds: Long = 0,
     val uploadBytes: Long = 0,
     val downloadBytes: Long = 0,

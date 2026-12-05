@@ -267,6 +267,9 @@ object XrayConfigParser {
             }
             rejectInsecure(root)
             fun rejectHostnameEndpoints(value: Any?) {
+                // An XDRIVE outbound never dials its address (it talks only to the storage API), so it is not checked.
+                if (value is JSONObject && value.optJSONObject("streamSettings")?.optString("network")
+                        .equals(com.example.vpn.engine.XDriveImport.NETWORK, true)) return
                 when (value) {
                     is JSONObject -> value.keys().forEach { key ->
                         if (key == "address") require(com.example.vpn.tunnel.ProxyDnsTransport.isLiteralAddress(value.optString(key))) {

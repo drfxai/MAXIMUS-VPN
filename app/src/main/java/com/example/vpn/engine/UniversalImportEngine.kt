@@ -690,6 +690,12 @@ object UniversalImportEngine {
     }
 
     private fun parseJsonConfig(jsonStr: String, fileName: String?, subUrl: String?): List<ParsedItem> {
+        // XDRIVE (storage transport): kept whole, checked against Xray's VLESS Encryption + Mux rules (XDriveImport).
+        when (val xd = XDriveImport.parse(jsonStr, fileName, subUrl)) {
+            is XDriveImport.Result.Ok -> return listOf(ParsedItem.Success(xd.profile))
+            is XDriveImport.Result.Refused -> return listOf(ParsedItem.Invalid("XDRIVE config [redacted]", xd.reason))
+            null -> Unit
+        }
         val parsedProfiles = XrayConfigParser.parseJson(jsonStr)
         if (parsedProfiles.isEmpty()) {
             // Check if sing-box JSON format
