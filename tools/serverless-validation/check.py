@@ -7,7 +7,7 @@ args=parser.parse_args()
 repo=pathlib.Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('traffic', repo/'tools/singbox-validation/check.py')
 traffic=importlib.util.module_from_spec(spec);spec.loader.exec_module(traffic)
-rev='7131abd488e066687c77590dcc54697e5c9979ad'
+rev='15494e07126ff81ca9fbd898aabfeabb9690aa4e'
 with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
     root=pathlib.Path(tmp); source=root/'source'; source.mkdir()
     subprocess.run(['git','init','-q',str(source)],check=True)
@@ -70,7 +70,9 @@ with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
             # or accidentally occupied by another process during the assertion.
             with socket.socket() as unavailable:
                 unavailable.bind(('127.0.0.1',0))
-                config['outbounds'][-1]['settings']['servers'][0]['port']=unavailable.getsockname()[1]
+                # patterniha/Xray-core v26.12.1 takes the flat outbound form (ForkConfigFormat); keep the nested one readable.
+                exit_settings=config['outbounds'][-1]['settings']
+                (exit_settings['servers'][0] if 'servers' in exit_settings else exit_settings)['port']=unavailable.getsockname()[1]
                 active=root/'exit-config.json';active.write_text(json.dumps(config))
                 subprocess.run([str(binary),'run','-test','-c',str(active)],check=True,capture_output=True)
                 p=subprocess.Popen([str(binary),'run','-c',str(active)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

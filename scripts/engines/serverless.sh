@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Patterniha's separate Xray fork: v26.11.24 (7131abd; v65 profiles need >= v26.11.23 for TCP fallback semantics).
+# Patterniha's separate Xray fork: v26.12.1 (15494e0; ttl dialMode, TLS record and race fixes; v65 profiles need >= v26.11.23 for TCP fallback semantics).
+# v26.12.1 accepts only the flat outbound form (no settings.vnext / settings.servers): app/.../vpn/sidecar/ForkConfigFormat.kt converts every config the app writes for it.
 set -euo pipefail
 export GOTOOLCHAIN=go1.27.0
 source "$(dirname "$0")/common.sh"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=7131abd488e066687c77590dcc54697e5c9979ad
+REV=15494e07126ff81ca9fbd898aabfeabb9690aa4e
 source_dir="$TASK_ROOT/build/serverless-source-$REV"
 if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
  mkdir -p "$source_dir"

@@ -173,18 +173,21 @@ object EndpointResolver {
             )) || (b.size == 16 && b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8)
     }
 
-    internal fun queryDoh(url: String, open: (URL) -> HttpURLConnection): String? {
+    internal fun queryDoh(url: String, open: (URL) -> HttpURLConnection): String? = queryDohAll(url, open).firstOrNull()
+
+    /** Every public IPv4 answer of a DNS JSON query, in answer order. */
+    internal fun queryDohAll(url: String, open: (URL) -> HttpURLConnection): List<String> {
         val connection = open(URL(url))
         try {
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/dns-json")
-            if (connection.responseCode != 200) return null
+            if (connection.responseCode != 200) return emptyList()
             val host = URL(url).query.orEmpty().split('&').firstOrNull { it.startsWith("name=") }
                 ?.substringAfter('=')?.let { java.net.URLDecoder.decode(it, "UTF-8") }
                 ?: throw java.io.IOException("DNS JSON query has no name")
-            return parseDohAnswer(connection.inputStream.use { readBounded(it).toString(Charsets.UTF_8) }, host)
+            return parseDohAnswers(connection.inputStream.use { readBounded(it).toString(Charsets.UTF_8) }, host)
         } finally {
             connection.disconnect()
         }
@@ -202,7 +205,10 @@ object EndpointResolver {
     }
 
     /** RFC 8484 GET with a wire-format A query. */
-    internal fun queryWire(url: String, host: String, open: (URL) -> HttpURLConnection): String? {
+    internal fun queryWire(url: String, host: String, open: (URL) -> HttpURLConnection): String? =
+        queryWireAll(url, host, open).firstOrNull()
+
+    internal fun queryWireAll(url: String, host: String, open: (URL) -> HttpURLConnection): List<String> {
         val query = wireQuery(host)
         val encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(query)
         val connection = open(URL("$url?dns=$encoded"))
@@ -211,8 +217,8 @@ object EndpointResolver {
             connection.readTimeout = TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/dns-message")
-            if (connection.responseCode != 200) return null
-            return parseWireAnswer(query, connection.inputStream.use { readBounded(it) })
+            if (connection.responseCode != 200) return emptyList()
+            return parseWireAnswers(query, connection.inputStream.use { readBounded(it) })
         } finally {
             connection.disconnect()
         }
@@ -233,17 +239,22 @@ object EndpointResolver {
     }
 
     /** First public IPv4 address among the answers of a wire-format response to [query]. */
-    internal fun parseWireAnswer(query: ByteArray, response: ByteArray): String? {
-        return com.example.vpn.dns.DnsMessageValidator.addressAnswers(query, response, response.size)
+    internal fun parseWireAnswer(query: ByteArray, response: ByteArray): String? = parseWireAnswers(query, response).firstOrNull()
+
+    /** Every public address among the answers of a wire-format response to [query], in answer order. */
+    internal fun parseWireAnswers(query: ByteArray, response: ByteArray): List<String> =
+        com.example.vpn.dns.DnsMessageValidator.addressAnswers(query, response, response.size)
             .map { InetAddress.getByAddress(it) }
-            .firstOrNull { !isBlockedAnswer(it) }?.hostAddress
-    }
+            .filterNot { isBlockedAnswer(it) }.mapNotNull { it.hostAddress }.distinct()
 
     /** First public IPv4 address in a DNS JSON response, following CNAMEs. */
-    internal fun parseDohAnswer(body: String, host: String? = null): String? {
+    internal fun parseDohAnswer(body: String, host: String? = null): String? = parseDohAnswers(body, host).firstOrNull()
+
+    /** Every public IPv4 address in a DNS JSON response, following CNAMEs, in answer order. */
+    internal fun parseDohAnswers(body: String, host: String? = null): List<String> {
         val root = JSONObject(body)
-        if (root.optInt("Status", -1) != 0 || root.optBoolean("TC", false)) return null
-        val answers = root.optJSONArray("Answer") ?: return null
+        if (root.optInt("Status", -1) != 0 || root.optBoolean("TC", false)) return emptyList()
+        val answers = root.optJSONArray("Answer") ?: return emptyList()
         val records = (0 until answers.length()).mapNotNull { answers.optJSONObject(it) }
         fun canonical(value: String): String = java.net.IDN.toASCII(value.trim().trimEnd('.')).lowercase(java.util.Locale.ROOT)
         // Real lookups must bind every address to the requested name or its CNAME chain.
@@ -253,20 +264,53 @@ object EndpointResolver {
             val visited = mutableSetOf<String>()
             var terminal: String? = null
             for (hops in 0..16) {
-                if (!visited.add(current)) return null
+                if (!visited.add(current)) return emptyList()
                 val here = records.filter { canonical(it.optString("name")) == current }
                 val aliases = here.filter { it.optInt("type") == 5 }.map { canonical(it.optString("data")) }.distinct()
                 if (aliases.isEmpty()) { terminal = current; break }
-                if (aliases.size != 1 || here.any { it.optInt("type") == 1 }) return null
+                if (aliases.size != 1 || here.any { it.optInt("type") == 1 }) return emptyList()
                 current = aliases.single()
             }
-            terminal ?: return null
+            terminal ?: return emptyList()
         }
         return records.filter { it.optInt("type") == 1 && (owner == null || canonical(it.optString("name")) == owner) }
             .map { it.optString("data").trim() }
-            .firstOrNull { ip ->
+            .filter { ip ->
                 ip.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) && ip.split('.').all { it.toInt() in 0..255 } &&
                     !isBlockedAnswer(InetAddress.getByName(ip))
+            }.distinct()
+    }
+
+    /**
+     * Every public IPv4 address of [host] from the first DNS-over-HTTPS resolver that answers (never the network's
+     * own DNS, like [resolve] with `private`), at most [max]. For the patterniha fork's Happy Eyeballs race over a
+     * CDN name ([com.example.vpn.sidecar.ForkHappyEyeballs]). Empty when no resolver answered within the timeout.
+     */
+    fun resolveAll(host: String, open: (URL) -> HttpURLConnection, doh: List<String> = DOH_ENDPOINTS, max: Int = 4): List<String> {
+        val resolvers = doh.ifEmpty { DOH_ENDPOINTS }.distinct().take(8)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(resolvers.size.coerceAtLeast(1)) { r ->
+            Thread(r, "endpoint-resolver-all").apply { isDaemon = true }
+        }
+        try {
+            val done = java.util.concurrent.ExecutorCompletionService<List<String>>(pool)
+            resolvers.forEach { endpoint ->
+                done.submit {
+                    try {
+                        if (endpoint.startsWith("wire:")) queryWireAll(endpoint.removePrefix("wire:"), host, open)
+                        else queryDohAll(String.format(endpoint, URLEncoder.encode(host, "UTF-8")), open)
+                    } catch (e: Exception) { emptyList() }
+                }
             }
+            val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000L
+            repeat(resolvers.size) {
+                val left = deadline - System.nanoTime()
+                val next = if (left > 0) done.poll(left, java.util.concurrent.TimeUnit.NANOSECONDS) else null
+                val answers = next?.get() ?: return emptyList()
+                if (answers.isNotEmpty()) return answers.take(max)
+            }
+            return emptyList()
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

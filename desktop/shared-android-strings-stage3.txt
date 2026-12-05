@@ -504,3 +504,9 @@ exit_truth_match
 exit_truth_mismatch
 exit_truth_measured
 exit_truth_tor
+# Phase A UX: plain method labels on the Connection page
+method_fast
+method_hard_to_block
+method_anonymous
+method_own_server
+method_direct

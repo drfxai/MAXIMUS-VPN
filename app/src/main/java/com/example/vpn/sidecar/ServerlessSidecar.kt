@@ -13,7 +13,15 @@ object ServerlessSidecar : SidecarEngine {
     override val id = ID
     override val binary = ID
     val resolvers = listOf("auto", "cloudflare", "google")
-    val variants = listOf("auto", "fragA", "fragB", "oob")
+    /**
+     * "ttl" (patterniha/Xray-core v26.12.1 `ttl` dialMode) is the "oob" profile with every `oob.0,0` dialMode replaced by
+     * [com.example.vpn.engine.PatternihaFields.TTL_DIAL_MODE]: a manual pick only, not in the automatic order
+     * ([com.example.vpn.connections.ConnectionEngineRunner.serverlessOrder]) until a device test shows where it helps.
+     */
+    val variants = listOf("auto", "fragA", "fragB", "oob", "ttl")
+
+    /** The pinned upstream profile a variant is built from ("ttl" is derived from "oob"). */
+    fun assetFor(variant: String): String = "serverless/Serverless-${if (variant == "ttl") "oob" else variant}.jsonc"
     override fun handles(profile: VlessProfile) = ProfileExtras.read(profile).optString("engine") == ID
     override fun problem(profile: VlessProfile): String? = when {
         ProfileExtras.read(profile).optString("variant", "auto") !in variants -> "Unsupported serverless profile"
@@ -29,10 +37,11 @@ object ServerlessSidecar : SidecarEngine {
     }
     /** Adapt the upstream profiles to an authenticated Android sidecar with end-to-end TLS. */
     fun config(source: String, port: Int, user: String, password: String, family: String, resolver: String = "auto", advanced: AetherSettings = AetherSettings(),
-        exitOutbound: JSONObject? = null): JSONObject {
+        exitOutbound: JSONObject? = null, ttl: Boolean = false): JSONObject {
         require(port in 1..65535 && user.isNotBlank() && password.isNotBlank())
         require(family in AetherSidecar.families && resolver in resolvers)
         val root = JSONObject(source)
+        if (ttl) ttlPreset(root)
         root.remove("__Credits__"); root.remove("remarks"); root.remove("version")
         val inbound = root.getJSONArray("inbounds").getJSONObject(0)
         inbound.put("listen", "127.0.0.1").put("port", port)
@@ -160,6 +169,19 @@ object ServerlessSidecar : SidecarEngine {
                 }
             }
         }
+        return ForkConfigFormat.config(root)
+    }
+    /**
+     * Rewrites every `sockopt.dialMode` of the source profile's outbounds to the TTL preset, in
+     * place. The fragmentation masks stay: the first fragment is the write that leaves with TTL 1. Returns [root].
+     */
+    fun ttlPreset(root: JSONObject): JSONObject {
+        root.optJSONArray("outbounds")?.let { out ->
+            for (i in 0 until out.length()) {
+                val sock = out.optJSONObject(i)?.optJSONObject("streamSettings")?.optJSONObject("sockopt") ?: continue
+                if (sock.has("dialMode")) sock.put("dialMode", com.example.vpn.engine.PatternihaFields.TTL_DIAL_MODE)
+            }
+        }
         return root
     }
     /** Extras key: sites the direct path cannot reach go through Lantern (Build 181, an explicit labelled pick only). */
@@ -256,10 +278,10 @@ object ServerlessSidecar : SidecarEngine {
         val advanced = AetherSettings.read(e)
         val exit = BuiltinExitNode.selected(advanced, settings)
         val variant = e.optString("variant", "auto").let { if (it == "auto") "fragA" else it }
-        val source = Sidecars.openAsset?.invoke("serverless/Serverless-$variant.jsonc")?.bufferedReader()?.use { it.readText() }
+        val source = Sidecars.openAsset?.invoke(assetFor(variant))?.bufferedReader()?.use { it.readText() }
             ?: error("Pinned serverless configuration is missing")
         val file = File(context.workDir, CONFIG_FILE).apply {
-            parentFile?.mkdirs(); writeText(config(source, context.socksPort, context.socksUser, context.socksPass, e.optString("family", "auto"), e.optString("resolver", "auto"), advanced, exit).toString())
+            parentFile?.mkdirs(); writeText(config(source, context.socksPort, context.socksUser, context.socksPass, e.optString("family", "auto"), e.optString("resolver", "auto"), advanced, exit, ttl = variant == "ttl").toString())
             setReadable(false, false); setReadable(true, true); setWritable(false, false); setWritable(true, true)
         }
         return SidecarLaunch(listOf(context.executable.absolutePath, "run", "-c", file.absolutePath),

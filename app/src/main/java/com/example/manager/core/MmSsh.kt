@@ -162,12 +162,22 @@ class MmSession internal constructor(private val session: Session, val server: M
      * process list), streaming redacted output lines to [onLine]. When the account is not root, the
      * script gets `SUDO` set to `sudo -n` (after unlocking sudo with the account password when the
      * server was added with a password).
+     *
+     * With [redactLines] false, [onLine] gets the lines as the server wrote them; the caller then
+     * redacts whatever it shows (an installer reads its own generated credentials from the output).
+     * The returned output is always redacted.
      */
-    fun run(script: String, timeoutMs: Long = 120_000, onLine: (String) -> Unit = {}, cancelled: () -> Boolean = { false }): MmExecResult {
+    fun run(
+        script: String,
+        timeoutMs: Long = 120_000,
+        onLine: (String) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+        redactLines: Boolean = true
+    ): MmExecResult {
         val channel = session.openChannel("exec") as ChannelExec
         channel.setCommand("sh -s")
         channel.setInputStream(ByteArrayInputStream(MmCommands.withSudo(script, server).toByteArray(Charsets.UTF_8)))
-        return pump(channel, timeoutMs, onLine, cancelled)
+        return pump(channel, timeoutMs, if (redactLines) { line -> onLine(redact(line)) } else onLine, cancelled)
     }
 
     /** Runs one short read-only command line (already validated by [MmCommands]). */
@@ -177,7 +187,7 @@ class MmSession internal constructor(private val session: Session, val server: M
         val stdout = channel.inputStream
         val stderr = channel.errStream
         val output = ByteArrayOutputStream()
-        val lines = LineSplitter { onLine(redact(it)) }
+        val lines = LineSplitter(onLine)
         try {
             channel.connect(15_000)
             val deadline = System.nanoTime() + timeoutMs * 1_000_000

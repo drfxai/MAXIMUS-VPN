@@ -42,7 +42,8 @@ object ServerTester {
         // Xray refuses plain VLESS to a public address; those servers run on the Kotlin tunnel, so
         // they get the reachability probe.
         val valid = profiles.filter {
-            invalid[it.id] == null && !com.example.vpn.engine.EngineSelectionPolicy.usesKotlinPacketTunnel(it)
+            invalid[it.id] == null && !com.example.vpn.engine.EngineSelectionPolicy.usesKotlinPacketTunnel(it) &&
+                !com.example.vpn.health.LatencyExempt.exempt(it)
         }
         val outcomes = if (valid.isEmpty()) emptyList()
         else RealDelayProbe.measure(valid, realDelayTimeoutSec(timeoutMs))
@@ -51,6 +52,10 @@ object ServerTester {
             invalid[profile.id]?.let { msg ->
                 XrayLogManager.w("SERVER", "Validation check failed for '${profile.name}': $msg")
                 return@map ServerTestResult(serverId = profile.id, status = ServerTestStatus.InvalidConfig(msg))
+            }
+            if (com.example.vpn.health.LatencyExempt.exempt(profile)) {
+                XrayLogManager.d("SERVER", "'${profile.name}' is not latency-tested: ${com.example.vpn.health.LatencyExempt.REASON}.")
+                return@map ServerTestResult(serverId = profile.id, status = ServerTestStatus.Idle)
             }
             when (val outcome = real[profile]) {
                 is RealDelayProbe.Outcome.Delay -> {

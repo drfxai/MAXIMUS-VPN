@@ -1596,9 +1596,15 @@ private fun ConfigFreeMethodPicker(
                                     if (index > 0) PickerDivider()
                                     val cfWarning = problem == null && cloudflareFiltered &&
                                         com.example.vpn.connections.AetherCloudflareNotice.appliesTo(method)
-                                    ConfigMethodRow(ConfigFreeMethodText.title(method)?.let { stringResource(it) } ?: method.title, problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
+                                    val engineTitle = ConfigFreeMethodText.title(method)?.let { stringResource(it) } ?: method.title
+                                    val rowDetail = problem ?: if (cfWarning) stringResource(R.string.picker_aether_cf_filtered,
                                             (com.example.vpn.connections.ConnectionEngineRunner.CF_FILTERED_MANUAL_BUDGET_MS / 1000).toInt())
-                                        else stringResource(ConfigFreeMethodText.description(method)), method.pickerIcon(), accent,
+                                        else stringResource(ConfigFreeMethodText.description(method))
+                                    // Phase A UX: the Methods tab leads with a plain label (Fast, Hard to block, Anonymous, Own
+                                    // server, Direct) followed by the engine's name, so rows stay distinct. Transports keep their names.
+                                    val plain = if (transports) null else MethodCategory.of(method)
+                                    ConfigMethodRow(plain?.let { MethodCategory.title(stringResource(it.label), engineTitle) } ?: engineTitle,
+                                        rowDetail, method.pickerIcon(), accent,
                                         if (problem == null) ({ onSelect(method) }) else null,
                                         badge = method.pickerBadge(), chip = when (method) {
                                             ConfigFreeMethod.AETHER_H2 -> "H2"

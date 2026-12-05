@@ -78,7 +78,20 @@ func TestBuiltinHostDomainHandoff(t *testing.T) {
             var config map[string]any
             if err := json.Unmarshal(data, &config); err != nil { t.Fatal(err) }
             first := config["outbounds"].([]any)[0].(map[string]any)
-            first["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)["port"] = innerPort
+            // The host config is written for the app's stock libXray (nested settings.servers); this test runs it on
+            // patterniha/Xray-core v26.12.1, which only reads the flat form (upstream #7505), so flatten it here.
+            settings := first["settings"].(map[string]any)
+            if servers, ok := settings["servers"].([]any); ok && len(servers) > 0 {
+                server := servers[0].(map[string]any)
+                flat := map[string]any{"address": server["address"], "port": server["port"]}
+                if users, ok := server["users"].([]any); ok && len(users) > 0 {
+                    user := users[0].(map[string]any)
+                    flat["user"], flat["pass"] = user["user"], user["pass"]
+                }
+                settings = flat
+                first["settings"] = flat
+            }
+            settings["port"] = innerPort
             // The SOCKS adapter uses the same fakedns sniffer the Android TUN installs.
             outerPort := freePort()
             config["inbounds"] = []any{map[string]any{
