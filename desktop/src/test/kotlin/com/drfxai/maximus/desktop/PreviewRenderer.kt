@@ -361,7 +361,7 @@ fun main(args: Array<String>) {
         c.book.value = NodeBook(nodes, listOf(Subscription("s1", "sub.example.com", "https://sub.example.com/link", lastUpdatedAt = 1L)))
         c.publicIp.value = com.drfxai.maximus.core.net.PublicIp("203.0.113.42", "DE", "Germany", "Frankfurt", "AS64500", "Example Hosting")
         s.setup(c)
-        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { MaximusApp(c, s.screen, s.page, smartSheetOpen = s.sheet, shareOpen = s.share, labSection = s.lab, unlockSheetOpen = s.unlock) }
+        val scene = ImageComposeScene((s.w * density).toInt(), (s.h * density).toInt(), Density(density)) { androidx.compose.runtime.CompositionLocalProvider(com.drfxai.maximus.desktop.ui.LocalPreviewMode provides true) { MaximusApp(c, s.screen, s.page, smartSheetOpen = s.sheet, shareOpen = s.share, labSection = s.lab, unlockSheetOpen = s.unlock) } }
         // Run the animations (globe rotation, fades, pulses) for 2.5 s of scene time before the capture.
         var t = 0L
         repeat(150) { scene.render(t); t += 16_666_667L }

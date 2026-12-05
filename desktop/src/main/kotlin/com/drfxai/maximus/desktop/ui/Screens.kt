@@ -295,7 +295,10 @@ fun LogsScreen(c: AppController, lang: String) {
     val logs = remember(raw) { LogPrivacy.redactAll(raw, LogFiles.identity) }
     val cats = remember(logs) { logs.map { LogLines.categories(it) } }
     val connected = status?.state == TunnelState.CONNECTED
-    val listState = rememberLazyListState()
+    // Preview renders (ImageComposeScene on the main thread) must not scroll from a LaunchedEffect: that effect resumes on
+    // the Swing dispatcher and measures the list concurrently with the scene's render (performMeasureAndLayout during layout).
+    val preview = LocalPreviewMode.current
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (preview) maxOf(0, logs.size - 1) else 0)
 
     if (showReport) ReportErrorDialog(lang, { showReport = false }) { title, desc ->
         c.reportIssue(title, desc); c.message.value = AndroidStrings.UI_ERROR_REPORT_SUBMITTED_LOGGED_TO.t(lang); showReport = false
@@ -428,7 +431,7 @@ fun LogsScreen(c: AppController, lang: String) {
         val display = remember(logs, cats, query, filter) {
             logs.indices.filter { i -> (query.isBlank() || logs[i].contains(query, ignoreCase = true)) && (filter == null || filter in cats[i]) }.map { logs[it] }
         }
-        LaunchedEffect(display.size) { if (display.isNotEmpty()) listState.scrollToItem(display.size - 1) }
+        LaunchedEffect(display.size) { if (!preview && display.isNotEmpty()) listState.scrollToItem(display.size - 1) }
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.fillMaxWidth().weight(1f).clip(shape).background(colors.consoleBackground).border(1.dp, colors.borderSubtle, shape)) {
             if (display.isEmpty()) {
@@ -558,3 +561,6 @@ private fun saveLogDialog(): java.io.File? {
 
 /** The picker row title under a plain label: "Hard to block · Lantern" (Android MethodCategory.title). */
 internal fun plainTitle(label: String, engine: String): String = if (engine.isBlank() || engine == label) label else "$label · $engine"
+
+/** True only while the test preview renderer draws screens off-window; screens skip effects that would race its render. */
+val LocalPreviewMode = androidx.compose.runtime.staticCompositionLocalOf { false }
