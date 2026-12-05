@@ -31,6 +31,11 @@ import com.example.ui.viewmodel.ServerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.VpnViewModel
 import com.example.vpn.VpnController
+import com.example.ui.importing.DeepLinkConfirmDialog
+import com.example.ui.importing.DeepLinkInbox
+import com.example.vpn.engine.DeepLinkImport
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -84,9 +89,65 @@ class MainActivity : ComponentActivity() {
         vpnPermissionLauncher.launch(intent)
     }
 
+    /** An import link (maximus://, hiddify://, v2rayng://, clash://, sing-box://) waits for the confirm sheet. */
+    private fun handleImportIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        // Reopened from Recents: the link was already answered when it first arrived.
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val link = intent.dataString ?: return
+        when (DeepLinkInbox.offer(link)) {
+            DeepLinkInbox.Offer.WAITING -> Unit
+            DeepLinkInbox.Offer.BUSY -> Toast.makeText(this, getString(R.string.deeplink_busy), Toast.LENGTH_LONG).show()
+            DeepLinkInbox.Offer.UNSUPPORTED -> Toast.makeText(this, getString(R.string.deeplink_not_supported), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleImportIntent(intent)
+    }
+
+    private fun addFromLink(request: DeepLinkImport.Request) {
+        when (request) {
+            is DeepLinkImport.Request.Config -> {
+                val message = when (val r = serverViewModel.importConfigurationUniversal(request.text)) {
+                    is com.example.core.AppResult.Success -> getString(R.string.deeplink_added_configs)
+                    is com.example.core.AppResult.Error -> getString(R.string.deeplink_failed, r.userFriendlyMessage)
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+            is DeepLinkImport.Request.Subscription -> lifecycleScope.launch {
+                val app = application as RayApplication
+                // A link must not make the app fetch from this device or the local network, even through a public name
+                // that resolves there. A name that does not resolve here is left to the fetch (it may go through the tunnel).
+                val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { java.net.InetAddress.getAllByName(request.host).any { DeepLinkImport.isLocalAddress(it.address) } }
+                        .getOrDefault(false)
+                }
+                if (local) {
+                    Toast.makeText(this@MainActivity, getString(R.string.deeplink_local_host), Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val result = runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.subscriptionManager.addAndSyncSubscription(request.name.ifBlank { request.host }, request.url)
+                    }
+                }
+                val message = result.fold({ r ->
+                    if (r.isSuccess) getString(R.string.deeplink_added_subscription, r.totalFound)
+                    else getString(R.string.deeplink_failed, r.errorMessage.orEmpty())
+                }, { e -> getString(R.string.deeplink_failed, e.javaClass.simpleName) })
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A recreated activity (rotation, language change) must not show the same link again.
+        if (savedInstanceState == null) handleImportIntent(intent)
 
         needsLanguageChoice = LanguageStore.needsFirstLaunchChoice(this)
         if (!needsLanguageChoice) requestNotificationPermissionIfNeeded()
@@ -99,6 +160,13 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = AppTheme.colors.background
                 ) {
+                    val importRequest by DeepLinkInbox.request.collectAsStateWithLifecycle()
+                    if (!needsLanguageChoice) importRequest?.let { request ->
+                        // Add takes exactly the request the sheet rendered; a swapped or answered one adds nothing.
+                        DeepLinkConfirmDialog(request,
+                            onAdd = { shown -> DeepLinkInbox.take(shown)?.let(::addFromLink) },
+                            onCancel = { DeepLinkInbox.clear() })
+                    }
                     if (needsLanguageChoice) {
                         LanguagePickerScreen(
                             initial = AppLanguage.defaultFor(LanguageStore.deviceLanguageTag()),

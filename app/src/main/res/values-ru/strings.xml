@@ -355,6 +355,12 @@
     <string name="ui_tap_the_button_to_stop">%1$s · нажмите кнопку, чтобы остановить</string>
     <string name="ui_tap_the_button_to_connect">Нажмите кнопку, чтобы подключиться</string>
     <string name="ui_active_connection_path">АКТИВНЫЙ ПУТЬ ПОДКЛЮЧЕНИЯ</string>
+    <string name="connected_via">Подключено через: %1$s</string>
+    <string name="exit_truth_match">Выход: %1$s, как указано в названии конфигурации</string>
+    <string name="exit_truth_mismatch">Выход: %1$s, а не %2$s, как указано в названии конфигурации</string>
+    <string name="exit_truth_measured">Измеренный выход: %1$s</string>
+    <string name="exit_truth_tor">Выход: сеть Tor</string>
+    <string name="exit_truth_unknown">Страна выхода: неизвестна (ещё не измерена)</string>
     <string name="ui_device_direct_dpi_bypass_internet">Устройство → Прямой обход DPI → Интернет · IP провайдера</string>
     <string name="ui_device_android_vpn_internet">Устройство → Android VPN → %1$s → Интернет</string>
     <string name="ui_connection_analytics">Аналитика подключения</string>
@@ -2090,4 +2096,30 @@
         <item quantity="many">истекает через %d дней</item>
         <item quantity="other">истекает через %d дня</item>
     </plurals>
+    <string name="deeplink_title_subscription">Добавить эту подписку?</string>
+    <string name="deeplink_title_config">Добавить эти конфигурации?</string>
+    <string name="deeplink_from_host">Источник: %1$s</string>
+    <string name="deeplink_insecure_http">Это обычный HTTP: любой в сети может прочитать или подменить список.</string>
+    <string name="deeplink_only_trusted">Это открыла ссылка. Добавляйте, только если доверяете источнику.</string>
+    <string name="deeplink_add">Добавить</string>
+    <string name="deeplink_added_subscription">Подписка добавлена: %1$d конфигураций</string>
+    <string name="deeplink_failed">Не удалось добавить: %1$s</string>
+    <string name="deeplink_added_configs">Конфигурации добавлены</string>
+    <string name="deeplink_not_supported">Эта ссылка импорта не поддерживается.</string>
+    <string name="deeplink_type_subscription">Подписка: список серверов скачивается с этого адреса сейчас и обновляется позже.</string>
+    <string name="deeplink_type_config">Конфигурации серверов: ваш трафик пойдёт через эти серверы.</string>
+    <string name="deeplink_unknown_server">сервер в ссылке не указан</string>
+    <string name="deeplink_more">и ещё %1$d</string>
+    <string name="deeplink_link_name">Название из ссылки (не проверено): %1$s</string>
+    <string name="deeplink_busy">Другая ссылка импорта ещё ждёт вашего ответа.</string>
+    <string name="deeplink_local_host">Не добавлено: этот адрес на вашем устройстве или в локальной сети.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d конфигурация</item>
+        <item quantity="few">%d конфигурации</item>
+        <item quantity="many">%d конфигураций</item>
+        <item quantity="other">%d конфигурации</item>
+    </plurals>
+    <string name="xdrive_badge_google">Через Google</string>
+    <string name="xdrive_help_title">XDRIVE через Google Диск</string>
+    <string name="xdrive_help_body">Этот конфиг передаёт трафик файлами в папке Google Диска, поэтому сеть видит только Google. Он долго запускается (несколько секунд) и даёт задержку около 1,5 с, а умное подключение никогда не выбирает его само. Google может заблокировать аккаунт, используемый так: заведите для этого отдельный аккаунт Google, а не основной.</string>
 </resources>

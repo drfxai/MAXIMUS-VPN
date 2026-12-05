@@ -344,6 +344,12 @@
     <string name="ui_tap_the_button_to_stop">%1$s · برای توقف دکمه را لمس کنید</string>
     <string name="ui_tap_the_button_to_connect">برای اتصال، دکمه را لمس کنید</string>
     <string name="ui_active_connection_path">مسیر اتصال فعال</string>
+    <string name="connected_via">متصل از طریق: %1$s</string>
+    <string name="exit_truth_match">خروجی در %1$s، همان‌طور که نام کانفیگ می‌گوید</string>
+    <string name="exit_truth_mismatch">خروجی در %1$s است، نه %2$s که نام کانفیگ می‌گوید</string>
+    <string name="exit_truth_measured">خروجی اندازه‌گیری‌شده: %1$s</string>
+    <string name="exit_truth_tor">خروجی: شبکه‌ی Tor</string>
+    <string name="exit_truth_unknown">کشور خروجی: نامشخص (هنوز اندازه‌گیری نشده)</string>
     <string name="ui_device_direct_dpi_bypass_internet">دستگاه → دور زدن مستقیم DPI → اینترنت · IP خروجی ISP</string>
     <string name="ui_device_android_vpn_internet">دستگاه → Android VPN → %1$s → اینترنت</string>
     <string name="ui_connection_analytics">تحلیل اتصال</string>
@@ -2074,4 +2080,28 @@
         <item quantity="one">%d روز دیگر منقضی می‌شود</item>
         <item quantity="other">%d روز دیگر منقضی می‌شود</item>
     </plurals>
+    <string name="deeplink_title_subscription">این اشتراک اضافه شود؟</string>
+    <string name="deeplink_title_config">این کانفیگ‌ها اضافه شوند؟</string>
+    <string name="deeplink_from_host">از: %1$s</string>
+    <string name="deeplink_insecure_http">این آدرس HTTP ساده است: هر کسی در شبکه می‌تواند فهرست را ببیند یا تغییر دهد.</string>
+    <string name="deeplink_only_trusted">این را یک لینک باز کرد. فقط اگر به منبع آن اعتماد دارید اضافه کنید.</string>
+    <string name="deeplink_add">افزودن</string>
+    <string name="deeplink_added_subscription">اشتراک اضافه شد: %1$d کانفیگ</string>
+    <string name="deeplink_failed">اضافه نشد: %1$s</string>
+    <string name="deeplink_added_configs">کانفیگ‌ها اضافه شدند</string>
+    <string name="deeplink_not_supported">این لینک وارد کردن پشتیبانی نمی‌شود.</string>
+    <string name="deeplink_type_subscription">اشتراک: فهرست سرورهایش الان از این آدرس دانلود و بعداً به‌روز می‌شود.</string>
+    <string name="deeplink_type_config">کانفیگ سرور: ترافیک شما از این سرورها عبور می‌کند.</string>
+    <string name="deeplink_unknown_server">سرور در لینک مشخص نیست</string>
+    <string name="deeplink_more">و %1$d مورد دیگر</string>
+    <string name="deeplink_link_name">نامی که لینک داده (بررسی‌نشده): %1$s</string>
+    <string name="deeplink_busy">یک لینک وارد کردن دیگر هنوز منتظر پاسخ شماست.</string>
+    <string name="deeplink_local_host">اضافه نشد: این آدرس روی دستگاه یا شبکه‌ی محلی شماست.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d کانفیگ</item>
+        <item quantity="other">%d کانفیگ</item>
+    </plurals>
+    <string name="xdrive_badge_google">پوشش گوگل</string>
+    <string name="xdrive_help_title">XDRIVE روی گوگل درایو</string>
+    <string name="xdrive_help_body">این کانفیگ ترافیک شما را به‌صورت فایل در یک پوشه‌ی گوگل درایو جابه‌جا می‌کند، پس شبکه فقط گوگل را می‌بیند. شروعش کند است (چند ثانیه) و حدود ۱٫۵ ثانیه تأخیر دارد، و «اتصال هوشمند» هیچ‌وقت خودش آن را انتخاب نمی‌کند. گوگل ممکن است حسابی را که این‌طور استفاده می‌شود مسدود کند: از یک حساب گوگل جداگانه که فقط برای این ساخته‌اید استفاده کنید، نه حساب اصلی‌تان.</string>
 </resources>

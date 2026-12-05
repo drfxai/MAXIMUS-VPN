@@ -2777,6 +2777,23 @@ class RayVpnService : VpnService() {
                         com.example.core.SecretRedactor.redact(requestedProfile.name))
                 }
                 activeRoute = recordRoute(routeNetwork, requestedProfile, profile, chosenVariant, check.first ?: 0L)
+                // "Connected via": the variant that carried the verified traffic (#357 keeps the same key per network).
+                runCatching {
+                    val hops = engineChain?.hops?.map { com.example.vpn.sidecar.EngineChain.titleOf(it.engineId) }.orEmpty()
+                    val key = chosenVariant
+                    val via = com.example.vpn.smart.ConnectedVia.describe(com.example.vpn.smart.ConnectedVia.Input(
+                        variantKey = key,
+                        variantLabel = key?.let { k -> runCatching { com.example.vpn.stealth.StealthVariants.find(requestedProfile, k)?.label }.getOrNull() },
+                        chainHops = hops, recovered = activeRecovery != null,
+                        engineRoute = routeLabel, engine = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)))
+                    val kind = when {
+                        hops.size > 1 -> "chain"
+                        key == null && activeRecovery != null -> "revived"
+                        else -> com.example.vpn.smart.ConnectedVia.kindOf(key)
+                    }
+                    mutateState { if (it.attemptId == attemptId) it.copy(connectedVia = via, connectedViaKind = kind) else it }
+                    XrayLogManager.i("VPN", "Connected via: $via ($kind).")
+                }
                 retryAetherRelayInBackground(requestedProfile, routeNetwork, attemptId)
                 if (com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile) &&
                     com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService) == routeNetwork) {
