@@ -231,6 +231,13 @@ fun PanelManagerScreen(
         )
     ) return
 
+    // Maximus Manager: a self-contained screen for the user's own Ubuntu servers and Cloudflare.
+    var showMaximusManager by remember { mutableStateOf(false) }
+    if (showMaximusManager) {
+        com.example.manager.ui.MaximusManagerScreen(onBack = { showMaximusManager = false })
+        return
+    }
+
     // Cloudflare → Smart domains, full screen over the tabs.
     if (showSmartDomains) {
         BackHandler { showSmartDomains = false }
@@ -418,6 +425,7 @@ fun PanelManagerScreen(
 
                 // TAB 0: MY SERVERS (Iran and abroad, with flags)
                 if (selectedTab == 0) {
+                    com.example.manager.ui.MaximusManagerEntryCard(onOpen = { showMaximusManager = true })
                     ServersTabHost(serversVm, serversState, onInstallCenter = { selectedTab = 1 }, onTunnel = { selectedTab = 4 })
                 }
 

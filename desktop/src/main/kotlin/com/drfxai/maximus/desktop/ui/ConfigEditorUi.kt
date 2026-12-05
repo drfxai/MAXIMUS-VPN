@@ -113,6 +113,9 @@ fun ConfigEditorScreen(c: AppController, lang: String, node: Node?, onDone: () -
                         FieldBlock(AndroidStrings.UI_SNI_SERVER_NAME.t(lang)) { Field(d.sni, { d = d.copy(sni = it.trim()) }, "www.example.com", mono = true) }
                         if (d.protocol !in setOf("hysteria2", "tuic")) FieldBlock(AndroidStrings.UI_FINGERPRINT.t(lang)) {
                             SettingsChips(ConfigDraft.FINGERPRINTS, d.fingerprint, { it.ifEmpty { S3.NONE.t(lang) } }, { d = d.copy(fingerprint = it) }) }
+                        // cipherSuites take effect with the "unsafe" fingerprint (plain Go TLS); uTLS fixes its own list.
+                        if (d.security == "tls" && d.protocol in setOf("vless", "trojan")) FieldBlock(AndroidStrings.UI_CIPHER_SUITES.t(lang)) {
+                            Field(d.cipherSuites, { d = d.copy(cipherSuites = it.trim()) }, "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:…", mono = true) }
                         FieldBlock("ALPN") { SettingsChips(ConfigDraft.ALPNS, d.alpn, { it.ifEmpty { S3.NONE.t(lang) } }, { d = d.copy(alpn = it) }) }
                     }
                     if (d.security == "reality") {

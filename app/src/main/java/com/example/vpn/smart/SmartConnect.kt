@@ -42,9 +42,10 @@ object SmartConnect {
                 ManagedNodeEligibility.allowed(it, managedRecords, networkKey = networkKey)
         }
         val healthyProfiles = supportedProfiles.filter {
-            it.category != ServerCategory.OFFLINE &&
+            // Serverless / MITM-DF-type nodes are never rejected on a ping or latency reading (LatencyExempt).
+            com.example.vpn.health.LatencyExempt.exempt(it) || (it.category != ServerCategory.OFFLINE &&
                 it.packetLoss < 40.0 &&
-                (it.lastLatencyMs == null || it.lastLatencyMs > 0)
+                (it.lastLatencyMs == null || it.lastLatencyMs > 0))
         }
         val pool = if (healthyProfiles.isNotEmpty()) healthyProfiles else supportedProfiles
 

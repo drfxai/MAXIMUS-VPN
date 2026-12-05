@@ -44,6 +44,7 @@ object ConnectionRoute {
         val method = when (e.optString("engine")) {
             "serverless" -> "Direct Serverless · " + when (e.optString("variant")) {
                 "oob" -> "OOB"
+                "ttl" -> "TTL (disorder)"
                 "fragA" -> "Fragment A"
                 "fragB" -> "Fragment B"
                 else -> "method not reported"

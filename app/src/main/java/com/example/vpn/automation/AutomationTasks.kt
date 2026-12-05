@@ -69,11 +69,17 @@ class AutomationTasks(
         val tunnelUp = state.status == ConnectionStatus.CONNECTED
         val ownBlockOnly = vpnActive && !tunnelUp && onlyOurs && OwnVpnWindow.blockOnly()
         val metered = runCatching { cm?.isActiveNetworkMetered ?: true }.getOrDefault(true)
+        val battery = runCatching { context.getSystemService(android.os.BatteryManager::class.java) }.getOrNull()
+        val batteryPercent = runCatching { battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } }.getOrNull()
+        val charging = runCatching { battery?.isCharging }.getOrNull()
         AutomationEnv(
             network = network(), vpnActive = vpnActive, tunnelUp = tunnelUp, metered = metered, now = System.currentTimeMillis(),
             hasDnsTunnels = dnsTunnels(profiles).isNotEmpty(),
             hasFronted = fronted(profiles).isNotEmpty(),
-            hasRevivable = runCatching { app.configRevival.eligibleCount(revivable(profiles)) > 0 }.getOrDefault(false),
+            hasRevivable = runCatching {
+                app.configRevival.eligibleCount(revivable(profiles)) > 0 || stealthRevival.eligible(revivable(profiles), ::cdnRevivable).isNotEmpty()
+            }.getOrDefault(false),
+            batteryPercent = batteryPercent, charging = charging,
             geoNeedsTunnel = GeoFilesUpdater.viaVpn(context),
             ownBlockOnly = ownBlockOnly,
             // An engine program's session leaves this app out of its own VPN: its sockets reach the phone's network.
@@ -159,18 +165,35 @@ class AutomationTasks(
     private suspend fun cleanIps(env: AutomationEnv, profiles: List<VlessProfile>): TaskResult = withContext(Dispatchers.IO) {
         val finder = app.cdnCleanIps
         val country = app.networkCountry()
-        val targets = fronted(profiles).distinctBy { runCatching { finder.cdnOf(it) }.getOrNull() to CdnEdgeScanner.tlsName(it) }.take(MAX_CLEAN_IP_CONFIGS)
+        // Sized by the phone's state: light beside a tunnel and on metered data, none on a low battery (CleanScanBudget).
+        val budget = com.example.vpn.cleanip.CleanScanBudget.of(manual = env.manual, besideTunnel = AutomationPolicy.besideTunnel(AutomationTask.CLEAN_IP_SCAN, env),
+            metered = env.metered, batteryPercent = env.batteryPercent, charging = env.charging)
+            ?: return@withContext TaskResult(0, "skipped: battery low (${env.batteryPercent}%)")
+        val targets = fronted(profiles).distinctBy { runCatching { finder.cdnOf(it) }.getOrNull() to CdnEdgeScanner.tlsName(it) }.take(budget.configs)
         var found = 0
+        var verifiedCount = 0
         val notes = mutableListOf<String>()
         for (p in targets) {
             if (stopped() || !windowIntact()) break
-            val f = runCatching { finder.find(p, env.network, country) }.getOrNull() ?: continue
+            val f = runCatching { finder.find(p, env.network, country, speedTop = budget.speedTop, samples = budget.samples) }.getOrNull() ?: continue
             found += f.ips.size
             f.skipped?.let { notes += it }
+            // A real request through the config at the best edges (address swapped; SNI, Host, path and credentials kept):
+            // the ones that carried it lead this network's cache, the ones that did not leave it.
+            if (budget.verifyTop > 0 && f.cdn != null && f.ips.isNotEmpty() && !stopped() && windowIntact()) runCatching {
+                val top = f.ips.take(budget.verifyTop)
+                val outcomes = com.example.xray.RealDelayProbe.measure(top.map { com.example.vpn.smart.RouteRecipe.pinEndpoint(p, it) }, CLEAN_IP_VERIFY_SEC)
+                // Edge -> latency of its real request, or null when it carried none; edges the probe could not test are left out.
+                val verified = top.indices.filter { i -> outcomes.getOrNull(i).let { it != null && it !is com.example.xray.RealDelayProbe.Outcome.NotRun } }
+                    .associate { i -> top[i] to (outcomes[i] as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+                verifiedCount += verified.count { it.value != null }
+                sameNetwork(env)
+                app.cleanIpCache.put(env.network, f.cdn, CdnEdgeScanner.tlsName(p)!!, com.example.vpn.cleanip.CleanScanBudget.verifiedFirst(f.ips, verified))
+            }
         }
         sameNetwork(env)
         // Build 181 Phase 5: Smart SNI / clean-IP / ECH key refresh while idle on this network, at most every 30 min.
-        val smart = if (!stopped() && windowIntact() && com.example.vpn.cleanip.SmartIpScan.mayRefresh(
+        val smart = if (budget.smartScan && !stopped() && windowIntact() && com.example.vpn.cleanip.SmartIpScan.mayRefresh(
                 com.example.vpn.smartsni.SmartSniSettings.cleanIpScan, idle = !env.vpnActive,
                 com.example.vpn.cleanip.SmartIpScan.lastScanAt(env.network), env.now)) runCatching {
             val log: (String) -> Unit = { XrayLogManager.i("CLEANIP", it) }
@@ -181,15 +204,27 @@ class AutomationTasks(
             report
         }.getOrNull() else null
         sameNetwork(env)
-        TaskResult(found + (smart?.count ?: 0), (listOf("${targets.size} fronted configs") + listOfNotNull(smart?.let { "smart scan ${it.count}" }) +
+        TaskResult(found + (smart?.count ?: 0), (listOf("${targets.size} fronted configs", "${budget.label} scan") +
+            listOfNotNull(verifiedCount.takeIf { budget.verifyTop > 0 }?.let { "$it carried a real request" }, smart?.let { "smart scan ${it.count}" }) +
             notes.distinct().take(1)).joinToString(" · "))
     }
 
     private suspend fun revival(env: AutomationEnv, profiles: List<VlessProfile>): TaskResult = withContext(Dispatchers.IO) {
         // Revival keeps its winners under the carrier key, as the VPN reads them on connect.
         val coarse = NetworkKey.current(context)
-        val report = app.configRevival.run(revivable(profiles), coarse, cancelled = { stopped() || !windowIntact() })
+        val cdnReport = app.configRevival.run(revivable(profiles), coarse, cancelled = { stopped() || !windowIntact() })
         check(windowIntact()) { "the traffic block changed during the run" }
+        // The configs CDN revival does not cover (REALITY, TLS, Hysteria2, WireGuard...): their safe alternates, the
+        // winner kept as this network's alternate for the next connect (StealthRevival).
+        val variants = app.networkMemory.variants(coarse)
+        val stealthResults = if (stopped() || !windowIntact()) emptyList() else runCatching {
+            stealthRevival.run(stealthRevival.eligible(revivable(profiles), ::cdnRevivable), variants, cancelled = { stopped() || !windowIntact() })
+        }.getOrDefault(emptyList())
+        if (stealthResults.isNotEmpty()) {
+            check(windowIntact()) { "the traffic block changed during the run" }
+            if (NetworkKey.current(context) == coarse) runCatching { app.networkMemory.persist() }
+        }
+        val report = cdnReport.copy(results = cdnReport.results + stealthResults)
         val ok = setOf(ConfigRevival.Outcome.REVIVED, ConfigRevival.Outcome.ALREADY_WORKING)
         report.results.filter { it.outcome in ok }.forEach { r ->
             r.latencyMs?.let { runCatching { app.serverRepository.updateLatency(r.profileId, it) } }
@@ -213,7 +248,12 @@ class AutomationTasks(
         }
         val alive = report.results.count { it.outcome in ok }
         val revived = report.results.count { it.outcome == ConfigRevival.Outcome.REVIVED }
-        TaskResult(alive, "$alive of ${report.results.size} answer · $revived revived" + if (dropped > 0) " · $dropped dead removed" else "")
+        val stealthRevived = stealthResults.count { it.outcome == ConfigRevival.Outcome.REVIVED }
+        stealthResults.filter { it.outcome == ConfigRevival.Outcome.REVIVED }.forEach {
+            XrayLogManager.i("AUTO", "Revival: '${com.example.core.SecretRedactor.redact(it.name)}' carried traffic with ${it.detail.substringBefore(" · ")} (${it.latencyMs} ms)")
+        }
+        TaskResult(alive, "$alive of ${report.results.size} answer · $revived revived" +
+            (if (stealthResults.isNotEmpty()) " ($stealthRevived by stealth alternates)" else "") + if (dropped > 0) " · $dropped dead removed" else "")
     }
 
     private suspend fun geo(env: AutomationEnv): TaskResult {
@@ -223,10 +263,18 @@ class AutomationTasks(
         }
     }
 
+    private val stealthRevival by lazy {
+        com.example.vpn.lab.StealthRevival(probe = { list, sec -> com.example.xray.RealDelayProbe.measure(list, sec) })
+    }
+
+    /** Configs the CDN revival ([ConfigRevival]) works on; the stealth revival takes the others. */
+    private fun cdnRevivable(p: VlessProfile): Boolean = runCatching { app.configRevival.eligibleCount(listOf(p)) > 0 }.getOrDefault(false)
+
     companion object {
+        /** Seconds each real request through a scanned clean edge may take. */
+        const val CLEAN_IP_VERIFY_SEC = 6
         const val MAX_DOMAINS = 3
         const val MAX_RESOLVERS = 16
-        const val MAX_CLEAN_IP_CONFIGS = 3
         /** A worker gets ten minutes; the ladder keeps well inside that with the scans before it. */
         const val LADDER_BUDGET_MS = 4 * 60_000L
         const val LADDER_REQUEST_SEC = 20
