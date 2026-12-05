@@ -59,6 +59,11 @@ data class ConnectRequest(
     /** Real-path preflight (YouTube generate_204 + one more through the tunnel) before Connected. */
     val preflight: Boolean = true,
     val mode: ConnectionMode = ConnectionMode.TUN,
+    /**
+     * System Proxy mode's loopback port (Settings > Connection), or null for a free port each Connect (the default).
+     * See [com.drfxai.maximus.core.net.LocalProxyPort].
+     */
+    val localProxyPort: Int? = null,
     /** Unlock mode (mode = DNS_UNLOCK): the servers to answer from, best first, and query shaping. */
     val unlock: UnlockRequest? = null,
 )
@@ -129,6 +134,16 @@ data class HelperStatus(
     val unlockServices: Map<String, Boolean?> = emptyMap(),
     /** What the network classifier measured before this session planned (key=value summary, no addresses). */
     val network: String? = null,
+    /**
+     * "Connected via": which variant of the connection reached verified (a Psiphon ladder rung such as region DE over
+     * TCP only or CDN-fronted meek, a chain's hops); null for a connection that ran as saved.
+     */
+    val via: String? = null,
+    /**
+     * The exit country the connection claims (ISO code): the personal config's name (flag, code or country name) or the
+     * Psiphon region chosen in settings; null when it claims none. The UI compares it with the measured exit (ExitTruth).
+     */
+    val claimedCountry: String? = null,
 )
 
 @Serializable

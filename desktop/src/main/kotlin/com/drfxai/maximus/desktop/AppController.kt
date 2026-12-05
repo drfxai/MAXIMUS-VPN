@@ -186,8 +186,9 @@ class AppController {
                 message.value = com.drfxai.maximus.desktop.ui.S3.UNLOCK_NONE.t(languageFlow.value); return@launch
             }
             if (req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) {
+                localProxyPortProblem(st)?.let { message.value = it; return@launch }
                 localActive = true
-                onStatus(local.connect(req))
+                onStatus(local.connect(req.copy(localProxyPort = st.localProxyPort.takeIf { it != com.drfxai.maximus.core.net.LocalProxyPort.AUTO })))
                 return@launch
             }
             localActive = false
@@ -199,6 +200,22 @@ class AppController {
         } catch (e: Exception) {
             message.value = e.message
         } finally { busy.value = false }
+    }
+
+    /**
+     * System Proxy mode with a fixed local port: out of range, the LAN Gateway's port (while the gateway is on), or a
+     * port another program holds is reported before any engine starts. Null when the port is fine or automatic.
+     */
+    private fun localProxyPortProblem(st: DesktopSettings): String? {
+        val port = st.localProxyPort
+        if (port == com.drfxai.maximus.core.net.LocalProxyPort.AUTO) return null
+        val lang = languageFlow.value
+        return when (com.drfxai.maximus.core.net.LocalProxyPort.problem(port, st.gatewayPort.takeIf { st.gatewayEnabled })) {
+            com.drfxai.maximus.core.net.LocalProxyPort.Problem.OUT_OF_RANGE -> com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_RANGE.t(lang)
+            com.drfxai.maximus.core.net.LocalProxyPort.Problem.GATEWAY -> String.format(com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_GATEWAY.t(lang), port.toString())
+            else -> if (com.drfxai.maximus.core.net.LocalProxyPort.bindable(port)) null
+                else String.format(com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_IN_USE.t(lang), port.toString())
+        }
     }
 
     /** The Smart connect button: switch the selection to Smart Connect and connect. */
@@ -507,6 +524,40 @@ class AppController {
         return true
     }
 
+    // --- One-tap import links (maximus:// and the other clients' link formats, core DeepLinkImport) ---
+    /** The link waiting on the confirm dialog; nothing is added until the user presses Add. */
+    val pendingLink = MutableStateFlow<com.example.vpn.engine.DeepLinkImport.Request?>(null)
+
+    /**
+     * Reads a link from the command line or another start; an unsupported one only shows a message. A link that waits
+     * on the dialog is never replaced: a second one is refused until the first is answered, so it cannot swap what Add adds.
+     */
+    fun offerLink(link: String) {
+        val r = com.example.vpn.engine.DeepLinkImport.parse(link)
+        when {
+            r == null -> message.value = com.drfxai.maximus.desktop.ui.S.LINK_NOT_SUPPORTED.t(lang.value)
+            !pendingLink.compareAndSet(null, r) -> message.value = com.drfxai.maximus.desktop.ui.S.LINK_BUSY.t(lang.value)
+        }
+    }
+
+    /** Adds [shown], the request the dialog rendered, only if it is still the pending one. */
+    fun acceptLink(shown: com.example.vpn.engine.DeepLinkImport.Request) {
+        if (!pendingLink.compareAndSet(shown, null)) return
+        when (shown) {
+            is com.example.vpn.engine.DeepLinkImport.Request.Subscription -> scope.launch {
+                // Never fetch from this device or the local network for a link, even through a public name resolving there.
+                val local = runCatching {
+                    java.net.InetAddress.getAllByName(shown.host).any { com.example.vpn.engine.DeepLinkImport.isLocalAddress(it.address) }
+                }.getOrDefault(false)
+                if (local) message.value = com.drfxai.maximus.desktop.ui.S.LINK_LOCAL.t(lang.value)
+                else addSubscription(shown.name, shown.url)
+            }
+            is com.example.vpn.engine.DeepLinkImport.Request.Config -> import(shown.text)
+        }
+    }
+
+    fun dismissLink() { pendingLink.value = null }
+
     /** Subscriptions: add one by URL with an optional name, then fetch it. */
     fun addSubscription(name: String, url: String) = scope.launch {
         val u = url.trim()
@@ -670,6 +721,10 @@ class AppController {
             add("Cloudflare direct: ${CloudflareProbe().probe().label}")
             add("node store: ${if (AppPaths.isWindows) "DPAPI (current user)" else "plain (non-Windows dev)"}, ${book.value.nodes.size} nodes")
             add("state: ${s?.state ?: "IDLE"}, mode: ${s?.mode ?: settings.value.mode}, via: ${s?.currentLabel ?: "-"}, exit: ${s?.exit?.country ?: "-"}")
+            if (s?.state == TunnelState.CONNECTED) {
+                add("connected via: ${s.via ?: "As saved"}")
+                add("exit truth: ${com.example.vpn.verify.ExitTruth.describe(com.example.vpn.verify.ExitTruth.compare(s.claimedCountry, s.exit?.country))}")
+            }
             s?.failure?.let { add("last failure: ${it.code} ${it.detail}") }
             s?.attempts?.forEach { a -> add("attempt: ${a.label} ${if (a.ok) "ok" else "failed"} in ${a.seconds}s ${a.failure?.code ?: ""}") }
         }

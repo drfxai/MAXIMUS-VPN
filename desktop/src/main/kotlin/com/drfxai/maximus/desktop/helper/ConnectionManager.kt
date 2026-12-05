@@ -267,9 +267,13 @@ class ConnectionManager(
             val seconds = (clock() - started) / 1000
             if (outcome.exit != null) {
                 attempts += Attempt(c.key, cLabel, true, seconds)
+                val via = race.outcome.via ?: outcome.via
+                val claimed = ConnectedViaText.claimedCountry(c.engine, nodes[c.nodeId]?.name, req.psiphonRegion)
                 update(gen) { it.copy(state = TunnelState.CONNECTED, current = c.key, currentLabel = cLabel, exit = outcome.exit, failure = null, attempts = attempts.toList(),
-                    connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = outcome.localProxyPort, gatewayAddress = outcome.gatewayAddress) }
-                log.add("helper", "connected via $cLabel in ${seconds}s, exit ${outcome.exit.country ?: "?"}")
+                    connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = outcome.localProxyPort, gatewayAddress = outcome.gatewayAddress,
+                    via = via, claimedCountry = claimed) }
+                log.add("helper", "connected via $cLabel in ${seconds}s, exit ${outcome.exit.country ?: "?"}; variant: ${via ?: ConnectedViaText.AS_SAVED}; " +
+                    com.example.vpn.verify.ExitTruth.describe(com.example.vpn.verify.ExitTruth.compare(claimed, outcome.exit.country)))
                 if (req.smart) networkKey?.let { k -> runCatching { memory.update { it.withWinner(k, c.key, clock()) } } }
                 watch(gen, req)
                 return
@@ -295,7 +299,8 @@ class ConnectionManager(
                 if (o.exit != null) {
                     attempts += Attempt(sc.key, label(sc, nodes), true, 0)
                     update(gen) { it.copy(state = TunnelState.CONNECTED, current = sc.key, currentLabel = label(sc, nodes), exit = o.exit, failure = null, attempts = attempts.toList(),
-                        connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = o.localProxyPort, gatewayAddress = o.gatewayAddress) }
+                        connectedSinceMs = clock(), message = "connected", mode = req.mode, localProxyPort = o.localProxyPort, gatewayAddress = o.gatewayAddress,
+                        via = o.via, claimedCountry = ConnectedViaText.claimedCountry(sc.engine, nodes[sc.nodeId]?.name, req.psiphonRegion)) }
                     networkKey?.let { k -> runCatching { memory.update { it.withWinner(k, sc.key, clock()) } } }
                     watch(gen, req); return
                 }
@@ -365,12 +370,16 @@ class ConnectionManager(
 
     private class Outcome(val exit: ExitInfo?, val failure: Failure?, val localProxyPort: Int? = null, val gatewayAddress: String? = null,
                           /** Set by [prepare] when the engine is up and verified through its own port. */
-                          val upstream: Upstream? = null)
+                          val upstream: Upstream? = null,
+                          /** Set by [prepare]: the variant that carried the verified traffic ("Connected via"), null = as saved. */
+                          val via: String? = null) {
+        fun withVia(v: String?): Outcome = Outcome(exit, failure, localProxyPort, gatewayAddress, upstream, v)
+    }
 
     private fun tryCandidate(gen: Int, c: Candidate, nodes: Map<String, NodeSpec>, req: ConnectRequest): Outcome {
         val p = prepare(gen, c, nodes, req)
         val upstream = p.upstream ?: return p
-        return finish(gen, req, upstream)
+        return finish(gen, req, upstream).withVia(p.via)
     }
 
     /** Starts [c]'s engines and verifies traffic through their local port (no system tunnel yet). */
@@ -383,6 +392,7 @@ class ConnectionManager(
             val o = runCatching { json.parseToJsonElement(n.outbound) as JsonObject }.getOrNull() ?: return null
             return o to n.endpoint
         }
+        var via: String? = null
         val upstream: Upstream = when (c.engine) {
             EngineId.LANTERN -> {
                 val l = startLantern(gen) ?: return fail(null, timedOut = false)
@@ -400,7 +410,7 @@ class ConnectionManager(
                 }
                 val r = startPsiphon(gen, req, hop, shirokhorshid = c.engine == EngineId.SHIROKHORSHID || c.engine == EngineId.SHIROKHORSHID_OVER_LANTERN, seconds = left())
                 val (port, sidecar) = when (r) {
-                    is PsiphonStart.Up -> r.port to r.sidecar
+                    is PsiphonStart.Up -> { via = ConnectedViaText.psiphon(r.variant, overLantern = hop != null); r.port to r.sidecar }
                     is PsiphonStart.Failed -> return r.outcome
                 }
                 verifySocksUntil(gen, sidecar, port, null, null, minOf(left(), PSIPHON_VERIFY_SECONDS))?.let { return Outcome(null, it) }
@@ -413,7 +423,7 @@ class ConnectionManager(
             EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_LANTERN_NODE -> {
                 val (o, endpoint) = nodeOutbound() ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found or outbound is not JSON"))
                 if (endpoint) return Outcome(null, Failure(FailureCode.NODE_INVALID, "WireGuard configs cannot be chained"))
-                val via = if (c.engine == EngineId.CHAIN_LANTERN_NODE) {
+                val viaHop = if (c.engine == EngineId.CHAIN_LANTERN_NODE) {
                     val l = startLantern(gen) ?: return fail(null, timedOut = false)
                     if (!l.sidecar.awaitReady(minOf(left(), EngineBudgets.LANTERN_SECONDS.toLong())) { cancelled(gen) }) return fail(l.sidecar, timedOut = l.sidecar.alive())
                     lanternWarmup(gen, l, left())?.let { return Outcome(null, it) }
@@ -425,7 +435,8 @@ class ConnectionManager(
                     }
                 }
                 log.add("helper", "chain: personal config through ${if (c.engine == EngineId.CHAIN_LANTERN_NODE) "Lantern" else "Psiphon"}")
-                Upstream.Chain(o, via)
+                via = ConnectedViaText.chain(listOf(if (c.engine == EngineId.CHAIN_LANTERN_NODE) "Lantern" else "Psiphon", "personal config"))
+                Upstream.Chain(o, viaHop)
             }
             EngineId.CHAIN_NODE_PSIPHON -> {
                 val (o, endpoint) = nodeOutbound() ?: return Outcome(null, Failure(FailureCode.NODE_INVALID, "node not found or outbound is not JSON"))
@@ -439,13 +450,14 @@ class ConnectionManager(
                 verifySocks(port, user, pass)?.let { return Outcome(null, it) }
                 log.add("helper", "chain: Psiphon through the personal config")
                 when (val r = startPsiphon(gen, req, PsiphonConfig.Upstream(port, user, pass), shirokhorshid = false, seconds = left())) {
-                    is PsiphonStart.Up -> { verifySocksUntil(gen, r.sidecar, r.port, null, null, minOf(left(), PSIPHON_VERIFY_SECONDS))?.let { return Outcome(null, it) }; Upstream.Socks(r.port) }
+                    is PsiphonStart.Up -> { verifySocksUntil(gen, r.sidecar, r.port, null, null, minOf(left(), PSIPHON_VERIFY_SECONDS))?.let { return Outcome(null, it) }
+                        via = ConnectedViaText.chain(listOf("personal config", "Psiphon"), ConnectedViaText.psiphon(r.variant, overLantern = false)); Upstream.Socks(r.port) }
                     is PsiphonStart.Failed -> return r.outcome
                 }
             }
         }
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
-        return Outcome(null, null, upstream = upstream)
+        return Outcome(null, null, upstream = upstream, via = via)
     }
 
     /** The system tunnel (TUN or System Proxy) on a prepared upstream, verified, with the real-path check. */
@@ -465,7 +477,14 @@ class ConnectionManager(
         val statsApi = com.drfxai.maximus.core.singbox.StatsApi(Ports.free(), secret(24)).also { stats = it }
         val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX)
         val proxyMode = req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
-        val localPort = if (proxyMode) Ports.free() else null
+        // A user-set System Proxy port (e.g. 10808) is used as is; a taken one fails clearly instead of a random port.
+        val localPort = if (!proxyMode) null else req.localProxyPort?.takeIf { it != com.drfxai.maximus.core.net.LocalProxyPort.AUTO }?.let { p ->
+            if (!com.drfxai.maximus.core.net.LocalProxyPort.bindable(p)) {
+                log.add("helper", "local proxy port $p is in use")
+                return Outcome(null, Failure(FailureCode.PORT_IN_USE, "local proxy port $p"))
+            }
+            p
+        } ?: Ports.free()
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
         val cfg = if (localPort != null) SingBoxConfig.systemProxy(upstream, localPort, routing, gateway, statsApi)
             else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi)
@@ -496,7 +515,8 @@ class ConnectionManager(
     }
 
     private sealed class PsiphonStart {
-        class Up(val port: Int, val sidecar: Sidecar) : PsiphonStart()
+        /** [variant]: the ladder rung that came up ("DE (TCP only)", "any (CDN-fronted meek)") and its connected region. */
+        class Up(val port: Int, val sidecar: Sidecar, val variant: String? = null) : PsiphonStart()
         class Failed(val outcome: Outcome) : PsiphonStart()
     }
 
@@ -525,7 +545,7 @@ class ConnectionManager(
         if (hop != null || shirokhorshid) {
             val p = launch(req.psiphonRegion, tcpOnly = false, fronted = false) ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.CANCELLED)))
             if (!p.sidecar.awaitReady(seconds) { cancelled(gen) }) return PsiphonStart.Failed(psiphonFail(p.sidecar, p.sidecar.alive(), p.notices, listOf(p.notices)))
-            return PsiphonStart.Up(p.port, p.sidecar)
+            return PsiphonStart.Up(p.port, p.sidecar, ConnectedViaText.psiphonRung(req.psiphonRegion.ifBlank { "any" }, p.notices.connectedRegion))
         }
         // Direct Psiphon: the ladder inside this attempt's own window (a manual pick is still only Psiphon).
         val net = networkKey
@@ -554,7 +574,8 @@ class ConnectionManager(
                 m.copy(psiphon = b)
             }
         }
-        if (winner != null) return PsiphonStart.Up(winner.port, winner.sidecar)
+        if (winner != null) return PsiphonStart.Up(winner.port, winner.sidecar,
+            outcome.winner?.let { ConnectedViaText.psiphonRung(it.step.label, it.connectedRegion) })
         outcome.failure?.let { return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.PSIPHON_NO_TUNNEL, it))) }
         val last = outcome.last ?: return PsiphonStart.Failed(Outcome(null, Failure(FailureCode.PSIPHON_NO_TUNNEL)))
         return PsiphonStart.Failed(psiphonFail(last.sidecar, timedOut = true, last.notices, all, starts = outcome.attempts.size))

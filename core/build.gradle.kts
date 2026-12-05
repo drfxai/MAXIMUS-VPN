@@ -24,12 +24,19 @@ val sharedAndroidSources = listOf(
   "com/example/chat/CryptoE2ee.kt",
   // Phase 3: the TCP-only personal-server profile check (VLESS REALITY, VLESS/Trojan over WS or gRPC with TLS).
   "com/example/vpn/personal/PersonalServerProfile.kt",
+  // Phase A UX: exit truth (the country a config's name claims vs the exit measured through the tunnel).
+  "com/example/vpn/verify/ExitTruth.kt",
+  // Phase A: one-tap import links (maximus://, hiddify://, v2rayng://, clash://, sing-box://), read by the Windows
+  // `maximus:` URL protocol handler too.
+  "com/example/vpn/engine/DeepLinkImport.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",
   "com/example/vpn/connections/PsiphonFallbackLadderTest.kt",
   "com/example/vpn/lab/ServiceCheckTest.kt",
   "com/example/vpn/personal/PersonalServerProfileTest.kt",
+  "com/example/vpn/verify/ExitTruthTest.kt",
+  "com/example/vpn/engine/DeepLinkImportTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")
 

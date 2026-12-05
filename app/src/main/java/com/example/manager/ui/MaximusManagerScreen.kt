@@ -2,6 +2,8 @@ package com.example.manager.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +72,7 @@ internal sealed class MmRoute {
     data class Logs(val serverId: String) : MmRoute()
     data class Terminal(val serverId: String) : MmRoute()
     data class Install(val serverId: String) : MmRoute()
+    data object Cloudflare : MmRoute()
 }
 
 /** The entry card the Servers & Panels screen shows. */
@@ -105,7 +109,8 @@ fun MaximusManagerScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when (route) {
-            MmRoute.Home -> MmHome(state, onBack = ::pop, onAdd = { push(MmRoute.Edit(null)) }, onOpen = { push(MmRoute.Dashboard(it)) })
+            MmRoute.Home -> MmHome(state, onBack = ::pop, onAdd = { push(MmRoute.Edit(null)) }, onOpen = { push(MmRoute.Dashboard(it)) },
+                onCloudflare = { push(MmRoute.Cloudflare) }, onAlerts = vm::setAlerts)
             is MmRoute.Edit -> MmEditServer(vm, state, vm.server(route.serverId), onDone = ::pop)
             is MmRoute.Dashboard -> {
                 val server = vm.server(route.serverId)
@@ -116,6 +121,7 @@ fun MaximusManagerScreen(onBack: () -> Unit) {
             }
             is MmRoute.Logs -> MmLogs(vm, state, route.serverId, onBack = { vm.stopLogs(); pop() })
             is MmRoute.Terminal -> MmTerminal(vm, state, route.serverId, onBack = { vm.closeTerminal(); pop() })
+            MmRoute.Cloudflare -> MmCloudflareScreen(vm, state, onBack = ::pop)
             is MmRoute.Install -> {
                 val server = vm.server(route.serverId)
                 if (server == null) pop() else MmInstallScreen(vm, state, server, onBack = { if (!state.installing) { vm.clearInstall(); pop() } })
@@ -147,7 +153,7 @@ internal fun MmStatusLine(state: MmUiState, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun MmHome(state: MmUiState, onBack: () -> Unit, onAdd: () -> Unit, onOpen: (String) -> Unit) {
+private fun MmHome(state: MmUiState, onBack: () -> Unit, onAdd: () -> Unit, onOpen: (String) -> Unit, onCloudflare: () -> Unit, onAlerts: (Boolean) -> Unit) {
     MmTopBar(stringResource(R.string.mm_title), stringResource(R.string.mm_home_subtitle), onBack = onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         state.storeError?.let { Text(it, color = MmColors.Red, style = MaterialTheme.typography.bodySmall) }
@@ -174,6 +180,34 @@ private fun MmHome(state: MmUiState, onBack: () -> Unit, onAdd: () -> Unit, onOp
         }
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Add, null); Spacer(Modifier.size(6.dp)); Text(stringResource(R.string.mm_add_server))
+        }
+        Text(stringResource(R.string.mm_cf_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        MmCard(Modifier.clickable(onClick = onCloudflare)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.mm_cf_entry), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.mm_cf_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (state.cfDeploys.isNotEmpty()) MmPill(stringResource(R.string.mm_installs_count, state.cfDeploys.size), MmColors.Gold)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
+        MmCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.mm_alerts), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.mm_alerts_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val context = LocalContext.current
+                val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                Switch(checked = state.alertsOn, onCheckedChange = { on ->
+                    if (on && android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context,
+                            android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    onAlerts(on)
+                })
+            }
         }
         Text(stringResource(R.string.mm_security_note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

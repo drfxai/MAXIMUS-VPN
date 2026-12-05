@@ -88,6 +88,9 @@ import com.example.ui.theme.AppTheme
 import com.example.vpn.lab.CoreCapabilityRegistry
 import com.example.vpn.sidecar.RadianceSidecar
 import com.example.vpn.sidecar.Sidecars
+import com.example.vpn.share.LocalProxyPort
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 
 /* ------------------------------------------------------------------ Connection */
 
@@ -183,6 +186,7 @@ fun ConnectionSettingsPage(
                             stringResource(R.string.ui_serves_the_selected_server_to),
                             color = AppTheme.colors.textMuted, fontSize = 12.5.sp, lineHeight = 17.sp
                         )
+                        LocalProxyPortField(settings, actions, enabled = !(localProxy.running || localProxy.starting))
                         localProxy.error?.let { Text(it, color = AppTheme.colors.statusWarning, fontSize = 12.5.sp) }
                         if (localProxy.running) {
                             SelectionContainer {
@@ -258,6 +262,47 @@ fun ConnectionSettingsPage(
             }
         }
     }
+}
+
+/**
+ * Proxy mode's local SOCKS5 port: blank = automatic (a free port each start); a valid port is saved as typed and
+ * used from the next start. Range and the app's own fixed ports are checked here; a port taken by another app is
+ * reported when the proxy starts.
+ */
+@Composable
+private fun LocalProxyPortField(settings: AppSettings, actions: SettingsActions, enabled: Boolean) {
+    var text by rememberSaveable(settings.localProxyPort) {
+        mutableStateOf(if (settings.localProxyPort == LocalProxyPort.AUTO) "" else settings.localProxyPort.toString())
+    }
+    val parsed = LocalProxyPort.parse(text)
+    val problem = if (parsed == null) LocalProxyPort.Problem.OUT_OF_RANGE else LocalProxyPort.problem(parsed, settings)
+    OutlinedTextField(
+        value = text,
+        onValueChange = { value ->
+            text = value.filter(Char::isDigit).take(5)
+            val port = LocalProxyPort.parse(text)
+            if (port != null && LocalProxyPort.problem(port, settings) == null && port != settings.localProxyPort)
+                actions.updateSettings(settings.copy(localProxyPort = port))
+        },
+        label = { Text(stringResource(R.string.ui_local_proxy_port)) },
+        placeholder = { Text(stringResource(R.string.ui_local_proxy_port_auto, LocalProxyPort.SUGGESTED.toString()), fontSize = 12.sp) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        enabled = enabled,
+        isError = problem != null,
+        singleLine = true,
+        colors = settingsFieldColors(),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("settings_local_proxy_port")
+    )
+    Text(
+        when (problem) {
+            LocalProxyPort.Problem.OUT_OF_RANGE -> stringResource(R.string.ui_local_proxy_port_range)
+            LocalProxyPort.Problem.RESERVED -> stringResource(R.string.ui_local_proxy_port_reserved, text)
+            else -> stringResource(R.string.ui_local_proxy_port_hint)
+        },
+        color = if (problem != null) AppTheme.colors.statusWarning else AppTheme.colors.textMuted,
+        fontSize = 12.sp, lineHeight = 16.sp
+    )
 }
 
 @Composable
