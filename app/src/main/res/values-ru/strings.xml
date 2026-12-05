@@ -1393,6 +1393,12 @@
     <string name="ui_local_socks5_proxy">Локальный прокси SOCKS5</string>
     <string name="ui_serves_the_selected_server_to">Предоставляет выбранный сервер приложениям, настроенным на SOCKS5. VPN для всего устройства и Kill Switch в этом режиме не работают.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nИмя пользователя: %2$s\nПароль: %3$s</string>
+    <string name="ui_local_proxy_port">Порт локального прокси</string>
+    <string name="ui_local_proxy_port_auto">Автоматически (например, %1$s)</string>
+    <string name="ui_local_proxy_port_hint">Оставьте пустым, чтобы каждый раз брать свободный порт. Применяется при следующем запуске режима прокси; прокси остаётся на 127.0.0.1 с паролем.</string>
+    <string name="ui_local_proxy_port_range">Введите порт от 1024 до 65535 или оставьте пустым для автоматического выбора.</string>
+    <string name="ui_local_proxy_port_reserved">Порт %1$s использует сам MAXIMUS (раздача точки доступа или движок). Выберите другой порт.</string>
+    <string name="ui_local_proxy_port_in_use">Порт %1$s уже занят на этом телефоне. Выберите другой порт или оставьте пустым для автоматического выбора.</string>
     <string name="ui_cancel_proxy_startup">Отменить запуск прокси</string>
     <string name="ui_stop_local_proxy">Остановить локальный прокси</string>
     <string name="ui_start_selected_server_as_local">Запустить выбранный сервер как локальный прокси</string>
