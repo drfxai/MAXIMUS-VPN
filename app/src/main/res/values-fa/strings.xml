@@ -1382,6 +1382,12 @@
     <string name="ui_local_socks5_proxy">پروکسی محلی SOCKS5</string>
     <string name="ui_serves_the_selected_server_to">سرور انتخاب‌شده را در اختیار برنامه‌های پیکربندی‌شده برای SOCKS5 قرار می‌دهد. در این حالت، VPN سراسری دستگاه و Kill Switch غیرفعال هستند.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nنام کاربری: %2$s\nرمز عبور: %3$s</string>
+    <string name="ui_local_proxy_port">پورت پروکسی محلی</string>
+    <string name="ui_local_proxy_port_auto">خودکار (مثلاً %1$s)</string>
+    <string name="ui_local_proxy_port_hint">برای یک پورت آزاد در هر بار، خالی بگذارید. از دفعهٔ بعد که حالت پروکسی شروع شود اعمال می‌شود؛ پروکسی روی 127.0.0.1 و با رمز عبور می‌ماند.</string>
+    <string name="ui_local_proxy_port_range">پورتی بین 1024 تا 65535 وارد کنید، یا برای حالت خودکار خالی بگذارید.</string>
+    <string name="ui_local_proxy_port_reserved">پورت %1$s را خود ماکسیموس استفاده می‌کند (اشتراک هات‌اسپات یا موتور). پورت دیگری انتخاب کنید.</string>
+    <string name="ui_local_proxy_port_in_use">پورت %1$s روی این گوشی در حال استفاده است. پورت دیگری انتخاب کنید یا برای حالت خودکار خالی بگذارید.</string>
     <string name="ui_cancel_proxy_startup">لغو راه‌اندازی پروکسی</string>
     <string name="ui_stop_local_proxy">توقف پروکسی محلی</string>
     <string name="ui_start_selected_server_as_local">اجرای سرور انتخاب‌شده به‌عنوان پروکسی محلی</string>
@@ -2089,4 +2095,28 @@
     <string name="sub_user_agent">User-Agent (اختیاری)</string>
     <string name="sub_user_agent_hint">پنل‌ها قالب را بر اساس آن انتخاب می‌کنند. خالی یعنی %1$s.</string>
     <string name="sub_support">پشتیبانی</string>
+    <string name="deeplink_title_subscription">این اشتراک اضافه شود؟</string>
+    <string name="deeplink_title_config">این کانفیگ‌ها اضافه شوند؟</string>
+    <string name="deeplink_from_host">از: %1$s</string>
+    <string name="deeplink_insecure_http">این آدرس HTTP ساده است: هر کسی در شبکه می‌تواند فهرست را ببیند یا تغییر دهد.</string>
+    <string name="deeplink_only_trusted">این را یک لینک باز کرد. فقط اگر به منبع آن اعتماد دارید اضافه کنید.</string>
+    <string name="deeplink_add">افزودن</string>
+    <string name="deeplink_added_subscription">اشتراک اضافه شد: %1$d کانفیگ</string>
+    <string name="deeplink_failed">اضافه نشد: %1$s</string>
+    <string name="deeplink_added_configs">کانفیگ‌ها اضافه شدند</string>
+    <string name="deeplink_not_supported">این لینک وارد کردن پشتیبانی نمی‌شود.</string>
+    <string name="deeplink_type_subscription">اشتراک: فهرست سرورهایش الان از این آدرس دانلود و بعداً به‌روز می‌شود.</string>
+    <string name="deeplink_type_config">کانفیگ سرور: ترافیک شما از این سرورها عبور می‌کند.</string>
+    <string name="deeplink_unknown_server">سرور در لینک مشخص نیست</string>
+    <string name="deeplink_more">و %1$d مورد دیگر</string>
+    <string name="deeplink_link_name">نامی که لینک داده (بررسی‌نشده): %1$s</string>
+    <string name="deeplink_busy">یک لینک وارد کردن دیگر هنوز منتظر پاسخ شماست.</string>
+    <string name="deeplink_local_host">اضافه نشد: این آدرس روی دستگاه یا شبکه‌ی محلی شماست.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d کانفیگ</item>
+        <item quantity="other">%d کانفیگ</item>
+    </plurals>
+    <string name="xdrive_badge_google">پوشش گوگل</string>
+    <string name="xdrive_help_title">XDRIVE روی گوگل درایو</string>
+    <string name="xdrive_help_body">این کانفیگ ترافیک شما را به‌صورت فایل در یک پوشه‌ی گوگل درایو جابه‌جا می‌کند، پس شبکه فقط گوگل را می‌بیند. شروعش کند است (چند ثانیه) و حدود ۱٫۵ ثانیه تأخیر دارد، و «اتصال هوشمند» هیچ‌وقت خودش آن را انتخاب نمی‌کند. گوگل ممکن است حسابی را که این‌طور استفاده می‌شود مسدود کند: از یک حساب گوگل جداگانه که فقط برای این ساخته‌اید استفاده کنید، نه حساب اصلی‌تان.</string>
 </resources>

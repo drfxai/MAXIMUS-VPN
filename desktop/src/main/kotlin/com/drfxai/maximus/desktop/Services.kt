@@ -187,6 +187,8 @@ data class DesktopSettings(
     /** Mobile/LAN Gateway: off by default. */
     val gatewayEnabled: Boolean = false,
     val gatewayPort: Int = 10808,
+    /** System Proxy mode's local port on 127.0.0.1; 0 = automatic (a free port each Connect). */
+    val localProxyPort: Int = 0,
     /**
      * Psiphon / Shir o Khorshid exit country; empty = Automatic (the Psiphon ladder rotates regions by what works on this
      * network). A fixed country narrows Psiphon's candidates to that region's servers.

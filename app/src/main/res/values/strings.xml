@@ -1390,6 +1390,12 @@
     <string name="ui_local_socks5_proxy">Local SOCKS5 proxy</string>
     <string name="ui_serves_the_selected_server_to">Serves the selected server to apps configured with SOCKS5. Device-wide VPN and the Kill Switch are inactive in this mode.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nUsername: %2$s\nPassword: %3$s</string>
+    <string name="ui_local_proxy_port">Local proxy port</string>
+    <string name="ui_local_proxy_port_auto">Automatic (e.g. %1$s)</string>
+    <string name="ui_local_proxy_port_hint">Leave empty for a free port each time. Applies the next time proxy mode starts; the proxy stays on 127.0.0.1 with a password.</string>
+    <string name="ui_local_proxy_port_range">Enter a port from 1024 to 65535, or leave it empty for automatic.</string>
+    <string name="ui_local_proxy_port_reserved">Port %1$s is used by MAXIMUS itself (hotspot sharing or the engine). Choose another port.</string>
+    <string name="ui_local_proxy_port_in_use">Port %1$s is already in use on this phone. Choose another port or leave it empty for automatic.</string>
     <string name="ui_cancel_proxy_startup">Cancel proxy startup</string>
     <string name="ui_stop_local_proxy">Stop local proxy</string>
     <string name="ui_start_selected_server_as_local">Start selected server as local proxy</string>
@@ -2100,4 +2106,28 @@
     <string name="sub_user_agent">User-Agent (optional)</string>
     <string name="sub_user_agent_hint">Panels choose the format by it. Empty uses %1$s.</string>
     <string name="sub_support">Support</string>
+    <string name="deeplink_title_subscription">Add this subscription?</string>
+    <string name="deeplink_title_config">Add these configs?</string>
+    <string name="deeplink_from_host">From: %1$s</string>
+    <string name="deeplink_insecure_http">This address is plain HTTP: anyone on the network can read or change the list.</string>
+    <string name="deeplink_only_trusted">A link opened this. Add it only if you trust where it came from.</string>
+    <string name="deeplink_add">Add</string>
+    <string name="deeplink_added_subscription">Subscription added: %1$d configs</string>
+    <string name="deeplink_failed">Could not add it: %1$s</string>
+    <string name="deeplink_added_configs">Configs added</string>
+    <string name="deeplink_not_supported">This import link is not supported.</string>
+    <string name="deeplink_type_subscription">Subscription: its server list is downloaded from this address now and refreshed later.</string>
+    <string name="deeplink_type_config">Server configs: your traffic will go through these servers.</string>
+    <string name="deeplink_unknown_server">server not shown in the link</string>
+    <string name="deeplink_more">and %1$d more</string>
+    <string name="deeplink_link_name">Name given by the link (not checked): %1$s</string>
+    <string name="deeplink_busy">Another import link is still waiting for your answer.</string>
+    <string name="deeplink_local_host">Not added: this address is on your device or local network.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d config</item>
+        <item quantity="other">%d configs</item>
+    </plurals>
+    <string name="xdrive_badge_google">Google-fronted</string>
+    <string name="xdrive_help_title">XDRIVE over Google Drive</string>
+    <string name="xdrive_help_body">This config carries your traffic as files in a Google Drive folder, so the network only sees Google. It is slow to start (a few seconds) and has about 1.5 s of delay, and Smart Connect never picks it by itself. Google can suspend an account used this way: use a separate Google account made only for this, never your main one.</string>
 </resources>

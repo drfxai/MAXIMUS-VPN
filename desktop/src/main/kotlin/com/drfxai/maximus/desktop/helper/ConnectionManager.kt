@@ -477,7 +477,14 @@ class ConnectionManager(
         val statsApi = com.drfxai.maximus.core.singbox.StatsApi(Ports.free(), secret(24)).also { stats = it }
         val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX)
         val proxyMode = req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
-        val localPort = if (proxyMode) Ports.free() else null
+        // A user-set System Proxy port (e.g. 10808) is used as is; a taken one fails clearly instead of a random port.
+        val localPort = if (!proxyMode) null else req.localProxyPort?.takeIf { it != com.drfxai.maximus.core.net.LocalProxyPort.AUTO }?.let { p ->
+            if (!com.drfxai.maximus.core.net.LocalProxyPort.bindable(p)) {
+                log.add("helper", "local proxy port $p is in use")
+                return Outcome(null, Failure(FailureCode.PORT_IN_USE, "local proxy port $p"))
+            }
+            p
+        } ?: Ports.free()
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
         val cfg = if (localPort != null) SingBoxConfig.systemProxy(upstream, localPort, routing, gateway, statsApi)
             else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi)

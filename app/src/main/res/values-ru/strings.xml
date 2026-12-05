@@ -1393,6 +1393,12 @@
     <string name="ui_local_socks5_proxy">Локальный прокси SOCKS5</string>
     <string name="ui_serves_the_selected_server_to">Предоставляет выбранный сервер приложениям, настроенным на SOCKS5. VPN для всего устройства и Kill Switch в этом режиме не работают.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nИмя пользователя: %2$s\nПароль: %3$s</string>
+    <string name="ui_local_proxy_port">Порт локального прокси</string>
+    <string name="ui_local_proxy_port_auto">Автоматически (например, %1$s)</string>
+    <string name="ui_local_proxy_port_hint">Оставьте пустым, чтобы каждый раз брать свободный порт. Применяется при следующем запуске режима прокси; прокси остаётся на 127.0.0.1 с паролем.</string>
+    <string name="ui_local_proxy_port_range">Введите порт от 1024 до 65535 или оставьте пустым для автоматического выбора.</string>
+    <string name="ui_local_proxy_port_reserved">Порт %1$s использует сам MAXIMUS (раздача точки доступа или движок). Выберите другой порт.</string>
+    <string name="ui_local_proxy_port_in_use">Порт %1$s уже занят на этом телефоне. Выберите другой порт или оставьте пустым для автоматического выбора.</string>
     <string name="ui_cancel_proxy_startup">Отменить запуск прокси</string>
     <string name="ui_stop_local_proxy">Остановить локальный прокси</string>
     <string name="ui_start_selected_server_as_local">Запустить выбранный сервер как локальный прокси</string>
@@ -2105,4 +2111,30 @@
     <string name="sub_user_agent">User-Agent (необязательно)</string>
     <string name="sub_user_agent_hint">Панели выбирают формат по нему. Пусто — %1$s.</string>
     <string name="sub_support">Поддержка</string>
+    <string name="deeplink_title_subscription">Добавить эту подписку?</string>
+    <string name="deeplink_title_config">Добавить эти конфигурации?</string>
+    <string name="deeplink_from_host">Источник: %1$s</string>
+    <string name="deeplink_insecure_http">Это обычный HTTP: любой в сети может прочитать или подменить список.</string>
+    <string name="deeplink_only_trusted">Это открыла ссылка. Добавляйте, только если доверяете источнику.</string>
+    <string name="deeplink_add">Добавить</string>
+    <string name="deeplink_added_subscription">Подписка добавлена: %1$d конфигураций</string>
+    <string name="deeplink_failed">Не удалось добавить: %1$s</string>
+    <string name="deeplink_added_configs">Конфигурации добавлены</string>
+    <string name="deeplink_not_supported">Эта ссылка импорта не поддерживается.</string>
+    <string name="deeplink_type_subscription">Подписка: список серверов скачивается с этого адреса сейчас и обновляется позже.</string>
+    <string name="deeplink_type_config">Конфигурации серверов: ваш трафик пойдёт через эти серверы.</string>
+    <string name="deeplink_unknown_server">сервер в ссылке не указан</string>
+    <string name="deeplink_more">и ещё %1$d</string>
+    <string name="deeplink_link_name">Название из ссылки (не проверено): %1$s</string>
+    <string name="deeplink_busy">Другая ссылка импорта ещё ждёт вашего ответа.</string>
+    <string name="deeplink_local_host">Не добавлено: этот адрес на вашем устройстве или в локальной сети.</string>
+    <plurals name="deeplink_config_count">
+        <item quantity="one">%d конфигурация</item>
+        <item quantity="few">%d конфигурации</item>
+        <item quantity="many">%d конфигураций</item>
+        <item quantity="other">%d конфигурации</item>
+    </plurals>
+    <string name="xdrive_badge_google">Через Google</string>
+    <string name="xdrive_help_title">XDRIVE через Google Диск</string>
+    <string name="xdrive_help_body">Этот конфиг передаёт трафик файлами в папке Google Диска, поэтому сеть видит только Google. Он долго запускается (несколько секунд) и даёт задержку около 1,5 с, а умное подключение никогда не выбирает его само. Google может заблокировать аккаунт, используемый так: заведите для этого отдельный аккаунт Google, а не основной.</string>
 </resources>

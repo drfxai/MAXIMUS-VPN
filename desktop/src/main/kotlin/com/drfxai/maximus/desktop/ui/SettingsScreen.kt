@@ -61,6 +61,7 @@ import com.drfxai.maximus.desktop.BuildInfo
 import com.drfxai.maximus.desktop.DesktopSettings
 import com.drfxai.maximus.desktop.ui.icons.AutoMirroredFilled
 import com.drfxai.maximus.desktop.ui.icons.Filled
+import com.drfxai.maximus.core.net.LocalProxyPort
 import com.example.ui.theme.AppTheme
 
 /** The Android Settings pages (SettingsModel.SettingsPage) the Windows app has, plus a Windows page; Routing opens its own screen. */
@@ -304,6 +305,7 @@ private fun ConnectionSettingsPage(c: AppController, s: DesktopSettings, lang: S
             SettingsChoiceRow(S.MODE_PROXY.t(lang), s.mode == ConnectionMode.SYSTEM_PROXY, { c.updateSettings { it.copy(mode = ConnectionMode.SYSTEM_PROXY) } },
                 S.MODE_PROXY_HINT.t(lang), Filled.Public)
         }
+        if (s.mode == ConnectionMode.SYSTEM_PROXY) LocalProxyPortField(c, s, lang)
         SettingsSectionLabel(S.SMART.t(lang))
         SettingsGroup {
             SettingsSwitchRow(S.QUALITY_SMART.t(lang), s.qualitySmart, { v -> c.updateSettings { it.copy(qualitySmart = v) } }, S.QUALITY_SMART_HINT.t(lang), Filled.Speed)
@@ -312,6 +314,35 @@ private fun ConnectionSettingsPage(c: AppController, s: DesktopSettings, lang: S
         }
         SettingsFootnote(S.SMART_HINT.t(lang))
     }
+
+/**
+ * System Proxy mode's local port: blank = automatic (a free port each Connect); a valid port is saved as typed and used
+ * from the next Connect. A port another program holds is reported on Connect.
+ */
+@Composable
+private fun LocalProxyPortField(c: AppController, s: DesktopSettings, lang: String) {
+    var text by remember(s.localProxyPort) { mutableStateOf(if (s.localProxyPort == LocalProxyPort.AUTO) "" else s.localProxyPort.toString()) }
+    val gateway = s.gatewayPort.takeIf { s.gatewayEnabled }
+    val parsed = LocalProxyPort.parse(text)
+    val problem = if (parsed == null) LocalProxyPort.Problem.OUT_OF_RANGE else LocalProxyPort.problem(parsed, gateway)
+    SettingsSectionLabel(S.LOCAL_PORT.t(lang))
+    SettingsGroup {
+        Column(Modifier.padding(16.dp)) {
+            Field(text, { v ->
+                text = v.filter(Char::isDigit).take(5)
+                val port = LocalProxyPort.parse(text)
+                if (port != null && LocalProxyPort.problem(port, gateway) == null && port != s.localProxyPort)
+                    c.updateSettings { it.copy(localProxyPort = port) }
+            }, S.LOCAL_PORT_AUTO.t(lang), mono = true)
+            when (problem) {
+                LocalProxyPort.Problem.OUT_OF_RANGE -> S.LOCAL_PORT_RANGE.t(lang)
+                LocalProxyPort.Problem.GATEWAY -> String.format(S.LOCAL_PORT_GATEWAY.t(lang), text)
+                else -> null
+            }?.let { Text(it, color = AppTheme.colors.statusError, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+        }
+    }
+    SettingsFootnote(S.LOCAL_PORT_HINT.t(lang))
+}
 
 @Composable
 private fun PrivacySettingsPage(c: AppController, s: DesktopSettings, lang: String, onBack: () -> Unit) =

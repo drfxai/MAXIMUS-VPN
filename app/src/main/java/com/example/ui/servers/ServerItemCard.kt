@@ -83,6 +83,7 @@ fun ServerItemCard(
     val clipboardManager = LocalClipboardManager.current
     var showMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showXDriveHelp by remember { mutableStateOf(false) }
 
     val borderColor = when {
         isSelected && isConnected -> AppTheme.colors.statusConnected
@@ -272,6 +273,12 @@ fun ServerItemCard(
                         text = profile.protocolType.displayName.uppercase(),
                         color = AppTheme.colors.metricDownload
                     )
+                    // XDRIVE over Google Drive: tap for what it means (and the Google-account risk).
+                    if (com.example.vpn.engine.XDriveImport.googleFronted(profile)) {
+                        Box(Modifier.clip(RoundedCornerShape(6.dp)).clickable { showXDriveHelp = true }.testTag("xdrive_badge")) {
+                            BadgeChip(text = stringResource(R.string.xdrive_badge_google), color = AppTheme.colors.statusWarning)
+                        }
+                    }
                     // Security or Node Count Badge
                     if (profile.nodeCount > 1) {
                         BadgeChip(
@@ -323,6 +330,20 @@ fun ServerItemCard(
                 }
             }
         }
+    }
+
+    if (showXDriveHelp) {
+        AlertDialog(
+            onDismissRequest = { showXDriveHelp = false },
+            title = { Text(stringResource(R.string.xdrive_help_title), color = AppTheme.colors.textPrimary) },
+            text = { Text(stringResource(R.string.xdrive_help_body), color = AppTheme.colors.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = { showXDriveHelp = false }) {
+                    Text(stringResource(R.string.ui_close), color = AppTheme.colors.primary)
+                }
+            },
+            containerColor = AppTheme.colors.surfaceCard
+        )
     }
 
     if (showDeleteConfirm) {

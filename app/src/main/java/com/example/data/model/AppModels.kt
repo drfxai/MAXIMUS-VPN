@@ -357,7 +357,12 @@ data class AppSettings(
     val hotspotShareEnabled: Boolean = false,
     val hotspotSharePort: Int = 8388,
     val hotspotShareUser: String = "",
-    val hotspotSharePassword: String = ""
+    val hotspotSharePassword: String = "",
+    /**
+     * Proxy mode (Settings > Connection > Local proxy mode): the loopback port of the local SOCKS5 entrance.
+     * 0 = automatic (a free port each start, as before). See [com.example.vpn.share.LocalProxyPort].
+     */
+    val localProxyPort: Int = 0
 )
 
 data class DiagnosticReport(

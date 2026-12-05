@@ -76,6 +76,13 @@ Transport support depends on the engine and configuration. **WARP over TCP uses 
 
 Android **7.0 or later** is required. To update, install the official APK over your current installation. Keep your profiles backed up. For protection when the app is not running, configure Android **Always-on VPN** and **Block connections without VPN**.
 
+### Local proxy port
+
+Proxy mode can listen on a fixed local port instead of a random one, for apps you point at `127.0.0.1` yourself
+(for example `10808`, as in v2rayN). Android: **Settings → Connection → Local proxy mode → Local proxy port** (the
+SOCKS5 entrance stays on 127.0.0.1 and keeps its username and password). Windows: **Settings → Connection → Windows
+System Proxy → Local proxy port**. Leave it empty for automatic; a port already in use is reported instead of moved.
+
 ## Documentation
 
 - [Documentation hub](docs/README.md) — user guides, engines and infrastructure.
