@@ -498,6 +498,13 @@ ui_learned_network_data
 ui_clear_learned_network_data
 ui_clear_learned_network_data_2
 ui_learned_network_data_cleared
+# Phase A UX: exit truth and "Connected via" on the route card
+connected_via
+exit_truth_match
+exit_truth_mismatch
+exit_truth_measured
+exit_truth_tor
+exit_truth_unknown
 # Phase A UX: plain method labels on the Connection page
 method_fast
 method_hard_to_block

@@ -670,6 +670,10 @@ class AppController {
             add("Cloudflare direct: ${CloudflareProbe().probe().label}")
             add("node store: ${if (AppPaths.isWindows) "DPAPI (current user)" else "plain (non-Windows dev)"}, ${book.value.nodes.size} nodes")
             add("state: ${s?.state ?: "IDLE"}, mode: ${s?.mode ?: settings.value.mode}, via: ${s?.currentLabel ?: "-"}, exit: ${s?.exit?.country ?: "-"}")
+            if (s?.state == TunnelState.CONNECTED) {
+                add("connected via: ${s.via ?: "As saved"}")
+                add("exit truth: ${com.example.vpn.verify.ExitTruth.describe(com.example.vpn.verify.ExitTruth.compare(s.claimedCountry, s.exit?.country))}")
+            }
             s?.failure?.let { add("last failure: ${it.code} ${it.detail}") }
             s?.attempts?.forEach { a -> add("attempt: ${a.label} ${if (a.ok) "ok" else "failed"} in ${a.seconds}s ${a.failure?.code ?: ""}") }
         }
