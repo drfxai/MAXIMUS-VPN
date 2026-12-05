@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,7 @@ import com.example.data.model.VlessProfile
 import com.example.ui.components.LatencyPill
 import com.example.ui.theme.AppTheme
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ServerItemCard(
     profile: VlessProfile,
@@ -77,7 +79,9 @@ fun ServerItemCard(
     onExportUri: (VlessProfile) -> String,
     modifier: Modifier = Modifier,
     onEdit: (() -> Unit)? = null,
-    onShareOffline: (() -> Unit)? = null
+    onShareOffline: (() -> Unit)? = null,
+    /** "TCP ping" in the node's menu; [onTestPing] is its "Real delay". */
+    onTcpPing: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -96,7 +100,8 @@ fun ServerItemCard(
             .fillMaxWidth()
             .shadow(if (isSelected) 4.dp else 1.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onSelect)
+            // A long press opens the node's menu (TCP ping, Real delay, edit, share...).
+            .combinedClickable(onClick = onSelect, onLongClick = { showMenu = true })
             .testTag("server_card_${profile.id}"),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) AppTheme.colors.surfaceElevated else AppTheme.colors.surfaceCard
@@ -181,15 +186,29 @@ fun ServerItemCard(
                                     modifier = Modifier.testTag("edit_config_${profile.id}")
                                 )
                             }
+                            if (onTcpPing != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ping_method_tcp), color = AppTheme.colors.textPrimary) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.NetworkPing, contentDescription = null, tint = AppTheme.colors.primary)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onTcpPing()
+                                    },
+                                    modifier = Modifier.testTag("tcp_ping_${profile.id}")
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.ui_test_connectivity), color = AppTheme.colors.textPrimary) },
+                                text = { Text(stringResource(if (onTcpPing != null) R.string.ping_method_real else R.string.ui_test_connectivity), color = AppTheme.colors.textPrimary) },
                                 leadingIcon = {
                                     Icon(Icons.Default.NetworkPing, contentDescription = null, tint = AppTheme.colors.primary)
                                 },
                                 onClick = {
                                     showMenu = false
                                     onTestPing()
-                                }
+                                },
+                                modifier = Modifier.testTag("real_delay_${profile.id}")
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.ui_duplicate_profile), color = AppTheme.colors.textPrimary) },

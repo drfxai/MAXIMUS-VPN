@@ -7,6 +7,7 @@ import com.example.vless.VlessValidator
 import com.example.xray.RealDelayProbe
 import com.example.xray.XrayLogManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -73,7 +74,15 @@ object ServerTester {
         timeoutMs: Int = 4000,
         protectSocket: ((Socket) -> Boolean)? = null,
         realOnly: Boolean = false
-    ): List<ServerTestResult> = withContext(Dispatchers.IO) {
+    ): List<ServerTestResult> = withContext(Dispatchers.IO) { testServersBlocking(profiles, timeoutMs, protectSocket, realOnly) }
+
+    /** [testServers] on the calling thread (a blocking call), so [Abandonable] can leave it behind on Stop. */
+    internal fun testServersBlocking(
+        profiles: List<VlessProfile>,
+        timeoutMs: Int = 4000,
+        protectSocket: ((Socket) -> Boolean)? = null,
+        realOnly: Boolean = false
+    ): List<ServerTestResult> {
         val invalid = profiles.associate { it.id to validationError(it) }
         // Xray refuses plain VLESS to a public address; those servers run on the Kotlin tunnel, so
         // they get the reachability probe.
@@ -87,7 +96,7 @@ object ServerTester {
             else first.mapIndexed { i, o -> if (retryAlone(o)) RealDelayProbe.measure(valid[i], realDelayTimeoutSec(timeoutMs)) else o }
         }
         val real = valid.zip(outcomes).toMap()
-        profiles.map { profile ->
+        return profiles.map { profile ->
             invalid[profile.id]?.let { msg ->
                 XrayLogManager.w("SERVER", "Validation check failed for '${profile.name}': $msg")
                 return@map ServerTestResult(serverId = profile.id, status = ServerTestStatus.InvalidConfig(msg))
@@ -126,6 +135,59 @@ object ServerTester {
                 }
             }
         }
+    }
+
+    /** The two tests a node offers, on its own (long-press menu) and for "Ping all" (same code path). */
+    enum class PingMethod {
+        /** A TCP (and TLS / WebSocket) handshake to the server, outside the VPN. Shown labelled "TCP", never stored. */
+        TCP,
+        /** A real HTTP request through the config (libXray), as the per-node "Real delay". */
+        REAL_DELAY,
+    }
+
+    /** Longest a TCP ping of one node may take before it reads "Timeout" (DNS + TCP + TLS + WebSocket). */
+    const val TCP_PING_TIMEOUT_MS = 5000
+    /** Per-node budget of the TCP ping, counted from when that node starts. */
+    const val TCP_PING_BUDGET_MS = 8_000L
+    /**
+     * Per-node budget of a real-delay test, counted from when that node holds the probe (libXray runs one test
+     * at a time): two targets of [realDelayTimeoutSec] each plus resolving the name and building the config.
+     */
+    const val REAL_DELAY_BUDGET_MS = 25_000L
+
+    /**
+     * Sockets the TCP ping opens; the VPN service installs one that keeps them outside the tunnel, so a TCP ping
+     * measures the phone's own path to the server even while the VPN is on.
+     */
+    @Volatile var tcpSocketProtector: ((Socket) -> Boolean)? = null
+
+    /** libXray holds one lock for every real-delay test, so they are taken one at a time and each timed from its start. */
+    private val realDelayGate = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * One node, one method: the single code path of the long-press "TCP ping" / "Real delay" and of "Ping all".
+     * Cancelling returns at once (the blocking test is left behind and sends nothing more); a node over its budget
+     * reads "Timeout".
+     */
+    suspend fun ping(profile: VlessProfile, method: PingMethod): ServerTestResult = when (method) {
+        PingMethod.TCP -> kotlinx.coroutines.withTimeoutOrNull(TCP_PING_BUDGET_MS) {
+            Abandonable.run { tcpPingBlocking(profile, TCP_PING_TIMEOUT_MS) }
+        } ?: timedOut(profile, TCP_PING_BUDGET_MS)
+        PingMethod.REAL_DELAY -> realDelayGate.withLock {
+            kotlinx.coroutines.withTimeoutOrNull(REAL_DELAY_BUDGET_MS) {
+                Abandonable.run { testServersBlocking(listOf(profile), 4000).first() }
+            } ?: timedOut(profile, REAL_DELAY_BUDGET_MS)
+        }
+    }
+
+    internal fun timedOut(profile: VlessProfile, budgetMs: Long) =
+        ServerTestResult(profile.id, ServerTestStatus.Unavailable("Timed out (${budgetMs / 1000} s)"))
+
+    /** The TCP ping: validation, then the reachability handshake only (never a real request). Blocking. */
+    internal fun tcpPingBlocking(profile: VlessProfile, timeoutMs: Int): ServerTestResult {
+        validationError(profile)?.let { return ServerTestResult(profile.id, ServerTestStatus.InvalidConfig(it)) }
+        if (com.example.vpn.health.LatencyExempt.exempt(profile)) return ServerTestResult(profile.id, ServerTestStatus.Idle)
+        return testTransport(profile, timeoutMs, tcpSocketProtector)
     }
 
     /** The start of the reason a config gets when its real test could not run at all in "Ping all". */

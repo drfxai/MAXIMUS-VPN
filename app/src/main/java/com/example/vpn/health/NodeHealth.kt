@@ -52,6 +52,16 @@ object NodeHealth {
             com.example.data.model.CanonicalFingerprint.computeFromProfile(current) ==
             com.example.data.model.CanonicalFingerprint.computeFromProfile(tested)
 
+    /**
+     * The latency sort: nodes with a stored real latency first (fastest first), then nodes that only answered a TCP
+     * ping this session ([tcpMs], fastest first), then the rest in their order. A TCP time never outranks a real one. Pure.
+     */
+    fun byLatency(profiles: List<VlessProfile>, tcpMs: Map<String, Long>): List<VlessProfile> =
+        profiles.sortedWith(compareBy<VlessProfile>(
+            { if (it.lastLatencyMs != null) 0 else if (tcpMs[it.id] != null) 1 else 2 },
+            { it.lastLatencyMs ?: tcpMs[it.id] ?: Long.MAX_VALUE }
+        ))
+
     /** A failure that ran out of time ("Timeout" rather than "Unavailable" on the row). Pure. */
     fun timedOut(status: ServerTestStatus.Unavailable): Boolean =
         listOf("timeout", "timed out", "deadline exceeded").any { status.reason.contains(it, ignoreCase = true) }

@@ -122,6 +122,7 @@ fun ServersScreen(
     val freeConfigsEnabled = appSettings.freeConfigsEnabled
 
     var showSortMenu by remember { mutableStateOf(false) }
+    var showPingAllMenu by remember { mutableStateOf(false) }
     var confirmDeleteFree by remember { mutableStateOf(false) }
     var confirmRemoveDead by remember { mutableStateOf(false) }
     var confirmDedupe by remember { mutableStateOf(false) }
@@ -277,33 +278,59 @@ fun ServersScreen(
                     }
                 }
 
-                TextButton(
-                    // While a run is going the button stops it.
-                    onClick = { if (isTestingAll) serverViewModel.stopTestAll() else serverViewModel.testAllServers() },
-                    enabled = isTestingAll || serverList.isNotEmpty(),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("test_all_servers_button")
-                ) {
-                    if (isTestingAll) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 2.dp,
-                            color = AppTheme.colors.primary
+                Box {
+                    TextButton(
+                        // While a run is going the button stops it; otherwise it asks which test to run on every node.
+                        onClick = { if (isTestingAll) serverViewModel.stopTestAll() else showPingAllMenu = true },
+                        enabled = isTestingAll || serverList.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("test_all_servers_button")
+                    ) {
+                        if (isTestingAll) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 2.dp,
+                                color = AppTheme.colors.primary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.ui_stop_2, testAllProgress.first, testAllProgress.second), color = AppTheme.colors.primary, fontSize = 12.sp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.NetworkPing,
+                                contentDescription = "Ping All",
+                                tint = AppTheme.colors.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.ui_ping_all), color = AppTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showPingAllMenu,
+                        onDismissRequest = { showPingAllMenu = false },
+                        modifier = Modifier.background(AppTheme.colors.surfaceCard).testTag("ping_all_menu")
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ping_method_tcp), color = AppTheme.colors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.NetworkPing, contentDescription = null, tint = AppTheme.colors.primary) },
+                            onClick = {
+                                showPingAllMenu = false
+                                serverViewModel.pingAll(com.example.vpn.ServerTester.PingMethod.TCP)
+                            },
+                            modifier = Modifier.testTag("ping_all_tcp")
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.ui_stop_2, testAllProgress.first, testAllProgress.second), color = AppTheme.colors.primary, fontSize = 12.sp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.NetworkPing,
-                            contentDescription = "Ping All",
-                            tint = AppTheme.colors.primary,
-                            modifier = Modifier.size(14.dp)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ping_method_real), color = AppTheme.colors.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Speed, contentDescription = null, tint = AppTheme.colors.primary) },
+                            onClick = {
+                                showPingAllMenu = false
+                                serverViewModel.pingAll(com.example.vpn.ServerTester.PingMethod.REAL_DELAY)
+                            },
+                            modifier = Modifier.testTag("ping_all_real")
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.ui_ping_all), color = AppTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 }
@@ -671,7 +698,10 @@ fun ServersScreen(
                                 serverViewModel.toggleFavorite(profile)
                             },
                             onTestPing = {
-                                serverViewModel.testServer(profile)
+                                serverViewModel.pingServer(profile, com.example.vpn.ServerTester.PingMethod.REAL_DELAY)
+                            },
+                            onTcpPing = {
+                                serverViewModel.pingServer(profile, com.example.vpn.ServerTester.PingMethod.TCP)
                             },
                             onDuplicate = {
                                 serverViewModel.duplicateServer(profile)

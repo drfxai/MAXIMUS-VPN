@@ -1321,6 +1321,8 @@
     <string name="ui_delete_free">Удалить бесплатные</string>
     <string name="ui_stop_2">Стоп · %1$s/%2$s</string>
     <string name="ui_ping_all">Пинг всех</string>
+    <string name="ping_method_tcp">TCP-пинг</string>
+    <string name="ping_method_real">Реальная задержка</string>
     <string name="ui_remove_unreachable">Удалить недоступные: %1$s</string>
     <string name="ui_remove_unreachable_nodes">Удалить недоступные узлы (%1$s)?</string>
     <string name="ui_removed_unreachable_nodes">Удалено недоступных узлов: %1$s</string>

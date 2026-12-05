@@ -1310,6 +1310,8 @@
     <string name="ui_delete_free">حذف رایگان‌ها</string>
     <string name="ui_stop_2">توقف · %1$s/%2$s</string>
     <string name="ui_ping_all">پینگ همه</string>
+    <string name="ping_method_tcp">پینگ TCP</string>
+    <string name="ping_method_real">تأخیر واقعی</string>
     <string name="ui_remove_unreachable">حذف %1$s مورد غیرقابل دسترس</string>
     <string name="ui_remove_unreachable_nodes">آیا %1$s نود غیرقابل دسترس حذف شوند؟</string>
     <string name="ui_removed_unreachable_nodes">%1$s نود غیرقابل‌دسترس حذف شد</string>
