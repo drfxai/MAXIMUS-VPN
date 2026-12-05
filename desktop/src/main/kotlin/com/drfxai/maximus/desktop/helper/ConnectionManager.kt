@@ -34,8 +34,11 @@ import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
 
-/** The bundled engine files the helper runs. */
-class EngineFiles(private val dir: File) {
+/**
+ * The engine files the helper runs: the bundled ones in [dir], and the downloaded ones in [store] (null: none, e.g.
+ * when the administrators-only folder is not available or for the UI's own System Proxy runs before the store exists).
+ */
+class EngineFiles(private val dir: File, val store: EngineStore? = null) {
     val radiance get() = File(dir, EngineId.RADIANCE)
     val psiphon get() = File(dir, EngineId.PSIPHON_EXE)
     val singbox get() = File(dir, EngineId.SINGBOX)
@@ -68,9 +71,17 @@ class EngineFiles(private val dir: File) {
         if (radiance.isFile && psiphon.isFile && psiphonSettings.isFile) add(EngineId.PSIPHON_OVER_LANTERN)
         if (shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID)
         if (radiance.isFile && shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID_OVER_LANTERN)
+        if (tor != null) add(EngineId.TOR)
+        if (usque != null) add(EngineId.MASQUE)
     }
 
     fun missing(): List<String> = listOf(singbox, wintun, radiance, psiphon, psiphonSettings).filter { !it.isFile }.map { it.name }
+
+    /** Downloaded Tor (Expert Bundle layout: tor/tor.exe, tor/pluggable_transports/lyrebird.exe, data/geoip*). */
+    val tor: File? get() = store?.program("tor")
+    val torFolder: File? get() = store?.takeIf { it.installedVersion("tor") != null }?.folder("tor")
+    /** Downloaded usque (MASQUE). */
+    val usque: File? get() = store?.program("masque")
 }
 
 /**
@@ -443,6 +454,21 @@ class ConnectionManager(
                     is PsiphonStart.Failed -> return r.outcome
                 }
             }
+            EngineId.TOR -> {
+                val s = startTor(gen) ?: return Outcome(null, Failure(FailureCode.ENGINE_MISSING, "Tor is not downloaded or does not match its pinned hash"))
+                if (!s.second.awaitReady(left()) { cancelled(gen) }) return fail(s.second, timedOut = s.second.alive())
+                verifySocksUntil(gen, s.second, s.first, null, null, minOf(left(), 30))?.let { return Outcome(null, it) }
+                Upstream.Socks(s.first)
+            }
+            EngineId.MASQUE -> {
+                val m = startMasque(gen, left()) ?: return Outcome(null, Failure(FailureCode.ENGINE_MISSING, "MASQUE (usque) is not downloaded or does not match its pinned hash"))
+                if (m.failure != null) return Outcome(null, m.failure)
+                val sc = m.sidecar!!
+                // usque prints no stable ready line: ready is its SOCKS port accepting a connection.
+                if (!awaitPort(gen, sc, m.port, left())) return fail(sc, timedOut = sc.alive())
+                verifySocksUntil(gen, sc, m.port, m.user, m.pass, minOf(left(), 20))?.let { return Outcome(null, it) }
+                Upstream.Socks(m.port, m.user, m.pass)
+            }
         }
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
         return Outcome(null, null, upstream = upstream)
@@ -463,7 +489,7 @@ class ConnectionManager(
         val routing = com.drfxai.maximus.core.singbox.RoutingInput(req.routing, files.rulesDir.absolutePath.takeIf { files.rulesAvailable() })
         val gateway = req.gatewayPort?.let { com.drfxai.maximus.core.singbox.Gateway(it, username = req.gatewayUser, password = req.gatewayPass) }
         val statsApi = com.drfxai.maximus.core.singbox.StatsApi(Ports.free(), secret(24)).also { stats = it }
-        val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX)
+        val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX, EngineId.TOR_EXE, "lyrebird.exe", EngineId.USQUE_EXE)
         val proxyMode = req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
         val localPort = if (proxyMode) Ports.free() else null
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
@@ -602,6 +628,67 @@ class ConnectionManager(
         return Lantern(s, port, user, pass)
     }
 
+    /** Tor through its built-in Snowflake bridges, on a fresh loopback port; (port, sidecar) or null when not installed. */
+    private fun startTor(gen: Int): Pair<Int, Sidecar>? {
+        val folder = files.torFolder ?: return null
+        val exe = files.tor ?: return null
+        // The downloaded files are checked against the pinned SHA-256 right before every start.
+        if (files.store?.intact("tor") != true) { log.add("helper", "tor: files do not match the pinned manifest"); return null }
+        val port = Ports.free()
+        val data = File(engineData, "tor").apply { mkdirs() }
+        val geoip = File(folder, "data/geoip").takeIf { it.isFile }?.absolutePath
+        val geoip6 = File(folder, "data/geoip6").takeIf { it.isFile }?.absolutePath
+        val torrc = File(runDir, "torrc").apply {
+            parentFile.mkdirs()
+            writeText(com.drfxai.maximus.core.engine.TorConfig.torrc(port, "pluggable_transports\\lyrebird.exe", data.absolutePath, geoip, geoip6))
+        }
+        val s = start(gen, Sidecar("tor", listOf(exe.absolutePath, "-f", torrc.absolutePath), emptyMap(), exe.parentFile, log,
+            com.drfxai.maximus.core.engine.TorConfig.READY)) ?: return null
+        return port to s
+    }
+
+    private class Masque(val sidecar: Sidecar?, val port: Int, val user: String, val pass: String, val failure: Failure? = null)
+
+    /**
+     * usque (Cloudflare WARP over MASQUE) as a local SOCKS with a per-session user and password. The first start
+     * registers a WARP device (usque register --accept-tos, as on Android) into the helper's own data folder.
+     */
+    private fun startMasque(gen: Int, seconds: Long): Masque? {
+        val exe = files.usque ?: return null
+        if (files.store?.intact("masque") != true) { log.add("helper", "masque: files do not match the pinned manifest"); return null }
+        val data = File(engineData, "masque").apply { mkdirs() }
+        val config = File(data, "config.json")
+        if (!config.isFile || config.length() == 0L) {
+            log.add("helper", "masque: registering a WARP device")
+            val reg = Sidecar("masque-register", listOf(exe.absolutePath, "--config", config.absolutePath, "register", "--accept-tos", "--model", "PC"),
+                emptyMap(), data, log, Regex("(?!)"))
+            start(gen, reg) ?: return null
+            val deadline = System.currentTimeMillis() + minOf(seconds, 40) * 1000
+            while (reg.alive() && System.currentTimeMillis() < deadline && !cancelled(gen)) Thread.sleep(200)
+            reg.stop()
+            synchronized(this) { running.remove(reg) }
+            if (!config.isFile || config.length() == 0L) {
+                return Masque(null, 0, "", "", Failure(FailureCode.ENGINE_CRASHED, "MASQUE registration failed: " + reg.lastLines().lastOrNull().orEmpty().take(200)))
+            }
+        }
+        val port = Ports.free(); val user = secret(12); val pass = secret(24)
+        val s = start(gen, Sidecar("masque", listOf(exe.absolutePath, "--config", config.absolutePath, "socks",
+            "--bind", "127.0.0.1", "--port", port.toString(), "--username", user, "--password", pass),
+            emptyMap(), data, log, Regex("(?!)"))) ?: return null
+        return Masque(s, port, user, pass)
+    }
+
+    /** True once [port] on loopback accepts a connection while [s] runs, within [seconds]. */
+    private fun awaitPort(gen: Int, s: Sidecar, port: Int, seconds: Long): Boolean {
+        val deadline = System.currentTimeMillis() + seconds * 1000
+        while (System.currentTimeMillis() < deadline && !cancelled(gen) && s.alive()) {
+            val open = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port), 500) }; true }.getOrDefault(false)
+            if (open) return true
+            Thread.sleep(300)
+        }
+        return false
+    }
+
     private fun startTunnel(gen: Int, config: JsonObject): Sidecar? {
         val cfgFile = File(runDir, "sing-box.json").apply { parentFile.mkdirs(); writeText(SingBoxConfig.render(config)) }
         val work = File(runDir, "sing-box").apply { mkdirs() }
@@ -692,7 +779,7 @@ class ConnectionManager(
     }
 
     private fun deleteRunFiles() {
-        listOf("sing-box.json", "psiphon.json", "shirokhorshid.json", "chain-node.json").forEach { File(runDir, it).delete() }
+        listOf("sing-box.json", "psiphon.json", "shirokhorshid.json", "chain-node.json", "torrc").forEach { File(runDir, it).delete() }
     }
 
     private fun label(c: Candidate, nodes: Map<String, NodeSpec>): String {
@@ -707,6 +794,8 @@ class ConnectionManager(
             EngineId.CHAIN_PSIPHON_NODE -> "Psiphon → $node"
             EngineId.CHAIN_NODE_PSIPHON -> "$node → Psiphon"
             EngineId.CHAIN_LANTERN_NODE -> "Lantern → $node"
+            EngineId.TOR -> "Tor (Snowflake)"
+            EngineId.MASQUE -> "Cloudflare WARP (MASQUE)"
         }
     }
 

@@ -4,7 +4,9 @@ name: Windows desktop (x64)
 # (bundle MAXIMUS-VPN-V<version>-Windows-x64), with UI previews. It never creates a release or a tag; the Android
 # release workflow (release.yml) is separate and unchanged. Only a manual run with `release_tag` set attaches the
 # MSI, setup.exe, portable ZIP and SHA256SUMS-windows.txt to that EXISTING V*.*.* release (publish job), replacing
-# the release's earlier Windows files and never touching its Android ones.
+# the release's earlier Windows files and never touching its Android ones. That run also attaches the lower-use engines the
+# app downloads on demand (MAXIMUS-VPN-Windows-engine-*.zip, pinned in the app by windows-engines.json) and the signed
+# Windows update manifest (windows-update.json + windows-update.json.sig) the in-app updater requires.
 on:
   push:
     branches: [main]
@@ -15,6 +17,12 @@ on:
       - 'scripts/radiance/**'
       - 'scripts/engines/common.sh'
       - 'scripts/engines/psiphon.sh'
+      - 'scripts/engines/tor-expert-bundle.sh'
+      - 'scripts/engines/usque.sh'
+      - 'scripts/engines/serverless.sh'
+      - 'scripts/engines/mihomo.sh'
+      - 'scripts/engines/dnstt.sh'
+      - 'scripts/engines/dnstt-*.patch'
       - 'app/src/main/assets/psiphon/public-config.json'
       - 'app/src/main/java/com/example/core/SecretRedactor.kt'
       - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
@@ -38,6 +46,12 @@ on:
       - 'scripts/radiance/**'
       - 'scripts/engines/common.sh'
       - 'scripts/engines/psiphon.sh'
+      - 'scripts/engines/tor-expert-bundle.sh'
+      - 'scripts/engines/usque.sh'
+      - 'scripts/engines/serverless.sh'
+      - 'scripts/engines/mihomo.sh'
+      - 'scripts/engines/dnstt.sh'
+      - 'scripts/engines/dnstt-*.patch'
       - 'app/src/main/assets/psiphon/public-config.json'
       - 'app/src/main/java/com/example/core/SecretRedactor.kt'
       - 'app/src/main/java/com/example/vpn/ManualEnginePick.kt'
@@ -148,9 +162,35 @@ jobs:
           path: build/windows-source/
           if-no-files-found: warn
 
+  downloadable-engines:
+    name: Downloadable engines for windows/amd64 (pinned manifest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Build or fetch Tor, MASQUE (usque), Xray, Serverless, Mihomo and dnstt; pack them with their manifest
+        env:
+          OUT: build/windows-downloadable
+        run: bash scripts/windows/build-downloadable-engines.sh
+      - name: Every ZIP matches the manifest, file by file
+        run: |
+          set -euo pipefail
+          python3 scripts/windows/engine_manifest.py check build/windows-downloadable/windows-engines.json build/windows-downloadable
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); ids=sorted(e["id"] for e in m["engines"]); print(ids); assert ids==sorted(["tor","masque","xray","serverless","mihomo","dnstt"]), ids' build/windows-downloadable/windows-engines.json
+          ls -l build/windows-downloadable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-downloadable-engines
+          path: build/windows-downloadable/
+          if-no-files-found: error
+
   desktop:
     name: Desktop app, MSI and portable ZIP
-    needs: engines
+    needs: [engines, downloadable-engines]
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -166,6 +206,18 @@ jobs:
         with:
           name: windows-engines
           path: desktop/resources/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-downloadable-engines
+          path: build/windows-downloadable
+      - name: Pinned manifest of the downloadable engines (built into the app; the ZIPs are not bundled)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s build/windows-downloadable/windows-engines.json
+          echo "ENGINE_MANIFEST_FILE=$PWD/build/windows-downloadable/windows-engines.json" >> "$GITHUB_ENV"
+          # Only the manifest goes into the app; keep the ZIPs out of the MSI and the portable ZIP.
+          test ! -e desktop/resources/windows/windows-engines.json
       - name: Free config list key
         # As in release.yml: only the public half of HUB_SIGNING_KEY goes into the build (the free list's signature
         # check). Without the secret (forks) the free list stays off, exactly like an Android build without it.
@@ -225,6 +277,28 @@ jobs:
         shell: pwsh
         # packageBrandedMsi: jpackage on the app image with the Maximus WiX resources (desktop/build.gradle.kts).
         run: ./gradlew.bat --no-daemon -p desktop createDistributable packageBrandedMsi; if ($LASTEXITCODE) { exit 1 }
+      - name: The app carries the pinned engine manifest and no downloadable engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $app = (Get-ChildItem -Directory desktop/build/compose/binaries/main/app | Select-Object -First 1).FullName
+          $found = $null
+          foreach ($jar in Get-ChildItem -Recurse "$app\app" -Filter *.jar) {
+            $z = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            $e = $z.Entries | Where-Object { $_.FullName -eq 'engines/windows-engines.json' }
+            if ($e) { $r = New-Object System.IO.StreamReader($e.Open()); $found = $r.ReadToEnd(); $r.Close() }
+            $z.Dispose()
+          }
+          if (-not $found) { throw 'engines/windows-engines.json is missing from the app' }
+          $m = $found | ConvertFrom-Json
+          "pinned engines: $($m.engines.id -join ', ')"
+          if ($m.engines.Count -lt 6) { throw 'the pinned engine manifest lists fewer than 6 engines' }
+          foreach ($n in 'tor.exe', 'usque.exe', 'xray.exe', 'xray-serverless.exe', 'mihomo.exe', 'dnstt.exe') {
+            if (Get-ChildItem -Recurse $app -Filter $n) { throw "$n must be downloaded on demand, not bundled" }
+          }
+          $size = (Get-ChildItem -Recurse $app | Measure-Object -Property Length -Sum).Sum
+          "app image: $([math]::Round($size / 1MB, 1)) MB"
       - name: MSI carries the Maximus branding (bitmaps, icon, launch box, ARP links)
         shell: pwsh
         run: |
@@ -526,7 +600,8 @@ jobs:
   publish:
     name: Attach MSI/Setup.exe/ZIP to an existing release
     needs: desktop
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    # Only from main: a branch build never publishes (and never signs a Windows update manifest).
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -545,10 +620,39 @@ jobs:
             echo "::error::no release for tag $TAG; this workflow never creates releases"; exit 1
           fi
           cat release.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MAXIMUS-VPN-V${{ needs.desktop.outputs.version }}-Windows-x64
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-downloadable-engines
+          path: engines
+      - name: Signed Windows update manifest (the in-app updater refuses a release without it)
+        env:
+          HUB_SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          V: ${{ needs.desktop.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HUB_SIGNING_KEY" ]; then echo "::error::HUB_SIGNING_KEY is not set; refusing to publish an unsigned Windows update"; exit 1; fi
+          python3 src/scripts/windows/engine_manifest.py check engines/windows-engines.json engines
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.txt || : > notes.txt
+          python3 src/scripts/windows/update_manifest.py dist "$V" "$TAG" notes.txt > dist/windows-update.json
+          umask 077
+          key="$RUNNER_TEMP/hub.pem"
+          printf '%s\n' "$HUB_SIGNING_KEY" > "$key"
+          { printf 'MAXIMUS-WINDOWS-UPDATE-V1\n'; cat dist/windows-update.json; } > "$RUNNER_TEMP/signed.bin"
+          openssl dgst -sha256 -sign "$key" -out "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signed.bin"
+          openssl ec -in "$key" -pubout -out "$RUNNER_TEMP/pub.pem" 2>/dev/null
+          rm -f "$key"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/pub.pem" -signature "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signed.bin"
+          base64 -w0 "$RUNNER_TEMP/sig.der" > dist/windows-update.json.sig
+          cat dist/windows-update.json
       - name: Replace the release's Windows files (Android files untouched)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -571,13 +675,20 @@ jobs:
           # Earlier Windows files: only names that are Windows builds of this app, or the Windows sums file.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
           cat assets.txt
-          grep -E '^(MAXIMUS-VPN-.*-[Ww]indows-x64(-[A-Za-z]+)?\.(msi|exe|zip)|SHA256SUMS-windows\.txt)$' assets.txt > old-windows.txt || true
+          # Engine ZIPs of earlier builds stay (older apps pin them); the update manifest is replaced with the files it lists.
+          grep -E '^(MAXIMUS-VPN-.*-[Ww]indows-x64(-[A-Za-z]+)?\.(msi|exe|zip)|SHA256SUMS-windows\.txt|windows-update\.json(\.sig)?)$' assets.txt > old-windows.txt || true
           echo "Windows files to replace:"; cat old-windows.txt
           while IFS= read -r a; do
             case "$a" in *.apk|SHA256SUMS|*source*|*Resolver*) echo "::error::refusing to delete $a"; exit 1 ;; esac
             gh release delete-asset "$TAG" "$a" --repo "$GITHUB_REPOSITORY" --yes
           done < old-windows.txt
-          gh release upload "$TAG" "$msi" "$setup" "$zip" SHA256SUMS-windows.txt --repo "$GITHUB_REPOSITORY" --clobber
+          test -s windows-update.json && test -s windows-update.json.sig
+          gh release upload "$TAG" "$msi" "$setup" "$zip" SHA256SUMS-windows.txt windows-update.json windows-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+          # The downloadable engines: names carry their SHA-256 prefix, so an existing one is the same file.
+          for e in ../engines/MAXIMUS-VPN-Windows-engine-*.zip; do
+            n=$(basename "$e")
+            if grep -qxF "$n" assets.txt; then echo "$n already on the release"; else gh release upload "$TAG" "$e" --repo "$GITHUB_REPOSITORY"; fi
+          done
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"' | tee after.txt
           if grep -qi alpha after.txt; then echo "::error::an earlier Windows file is still on the release"; exit 1; fi
           # Android files are still all there.

@@ -175,9 +175,25 @@ val generateAndroidStrings by tasks.registering {
   }
 }
 
+// The pinned manifest of the downloadable engines (scripts/windows/engine_manifest.py), built into the app: the CI engine
+// job's windows-engines.json via ENGINE_MANIFEST_FILE, or an empty list (nothing downloadable) in a local build.
+val generateEngineManifest by tasks.registering {
+  val out = layout.buildDirectory.dir("generated/engine-manifest")
+  val src = System.getenv("ENGINE_MANIFEST_FILE").orEmpty().trim()
+  val text = if (src.isEmpty()) "{\"schema\":\"maximus-windows-engines/1\",\"engines\":[]}\n" else file(src).readText()
+  inputs.property("manifest", text)
+  outputs.dir(out)
+  doLast {
+    val f = out.get().file("engines/windows-engines.json").asFile
+    f.parentFile.mkdirs()
+    f.writeText(text)
+  }
+}
+
 sourceSets {
   main {
     kotlin.srcDir(generateBuildInfo)
+    resources.srcDir(generateEngineManifest)
     kotlin.srcDir(syncSharedUi)
     kotlin.srcDir(generateAndroidStrings)
     resources.srcDir(syncSharedUiResources)
