@@ -43,7 +43,10 @@ object SubscriptionHealth {
         val updateIntervalHours: Int? = null,
         /** Configurations found by the last successful sync. */
         val lastFound: Int? = null,
-        val lastAdded: Int? = null
+        val lastAdded: Int? = null,
+        /** The panel's `profile-title` and `support-url` from the last answer that sent them. */
+        val title: String? = null,
+        val supportUrl: String? = null
     ) {
         val permanent: Boolean get() = lastCode != null && lastCode in PERMANENT_CODES
         val broken: Boolean get() = failures >= BROKEN_AFTER && permanent
@@ -52,19 +55,10 @@ object SubscriptionHealth {
     }
 
     /** Parses `upload=1; download=2; total=3; expire=4` (any order, spaces, missing fields). Null when nothing is there. */
-    fun parseUserInfo(header: String?): Usage? {
-        if (header.isNullOrBlank()) return null
-        val fields = header.split(';', ',').mapNotNull { part ->
-            val kv = part.split('=', limit = 2)
-            if (kv.size != 2) null else kv[0].trim().lowercase() to kv[1].trim()
-        }.toMap()
-        fun num(k: String) = fields[k]?.let { v -> v.toLongOrNull() ?: v.toDoubleOrNull()?.toLong() }?.takeIf { it >= 0 }
-        val usage = Usage(num("upload"), num("download"), num("total"), num("expire"))
-        return if (usage.upload == null && usage.download == null && usage.total == null && usage.expire == null) null else usage
-    }
+    fun parseUserInfo(header: String?): Usage? = SubscriptionLink.usage(header)?.let { Usage(it.upload, it.download, it.total, it.expire) }
 
     /** `profile-update-interval` in hours, 1..168. */
-    fun parseUpdateInterval(header: String?): Int? = header?.trim()?.toDoubleOrNull()?.toInt()?.takeIf { it in 1..168 }
+    fun parseUpdateInterval(header: String?): Int? = SubscriptionLink.updateIntervalHours(header)
 
     /** The HTTP status in a failure text ("HTTP 404", "HTTP 503: ..."). */
     fun httpCode(reason: String?): Int? = reason?.let { Regex("HTTP (\\d{3})").find(it)?.groupValues?.get(1)?.toIntOrNull() }
@@ -155,10 +149,11 @@ object SubscriptionHealth {
             nextRetryAt = now + backoffMs(failures, permanent))
     }
 
-    fun afterSuccess(prev: State, usage: Usage?, intervalHours: Int?, found: Int, added: Int, now: Long): State =
+    fun afterSuccess(prev: State, usage: Usage?, intervalHours: Int?, found: Int, added: Int, now: Long,
+                     title: String? = null, supportUrl: String? = null): State =
         State(failures = 0, lastCode = null, lastError = null, lastAttemptAt = now, lastSuccessAt = now, nextRetryAt = 0L,
             usage = usage ?: prev.usage, updateIntervalHours = intervalHours ?: prev.updateIntervalHours,
-            lastFound = found, lastAdded = added)
+            lastFound = found, lastAdded = added, title = title ?: prev.title, supportUrl = supportUrl ?: prev.supportUrl)
 
     fun toJson(s: State): JSONObject = JSONObject()
         .put("f", s.failures).put("at", s.lastAttemptAt).put("ok", s.lastSuccessAt).put("next", s.nextRetryAt)
@@ -168,6 +163,8 @@ object SubscriptionHealth {
             s.updateIntervalHours?.let { put("ih", it) }
             s.lastFound?.let { put("found", it) }
             s.lastAdded?.let { put("added", it) }
+            s.title?.let { put("title", it) }
+            s.supportUrl?.let { put("support", it) }
             s.usage?.let { u ->
                 put("u", JSONObject().apply {
                     u.upload?.let { put("up", it) }; u.download?.let { put("down", it) }
@@ -186,7 +183,9 @@ object SubscriptionHealth {
             usage = u?.let { Usage(long(it, "up"), long(it, "down"), long(it, "total"), long(it, "exp")) },
             updateIntervalHours = if (o.has("ih")) o.optInt("ih") else null,
             lastFound = if (o.has("found")) o.optInt("found") else null,
-            lastAdded = if (o.has("added")) o.optInt("added") else null
+            lastAdded = if (o.has("added")) o.optInt("added") else null,
+            title = o.optString("title").takeIf { o.has("title") },
+            supportUrl = o.optString("support").takeIf { o.has("support") }
         )
     }
 }
@@ -212,5 +211,24 @@ interface SubscriptionHealthStore {
         override fun put(id: String, state: SubscriptionHealth.State) { prefs.edit().putString(id, SubscriptionHealth.toJson(state).toString()).apply() }
         override fun remove(id: String) { prefs.edit().remove(id).apply() }
         override fun all(): Map<String, SubscriptionHealth.State> = prefs.all.keys.associateWith { get(it) }
+    }
+}
+
+/** The User-Agent each subscription is fetched with, by subscription id (absent: [SubscriptionLink.DEFAULT_USER_AGENT]). */
+interface SubscriptionUserAgentStore {
+    fun get(id: String): String?
+    fun put(id: String, userAgent: String?)
+
+    class InMemory : SubscriptionUserAgentStore {
+        private val map = ConcurrentHashMap<String, String>()
+        override fun get(id: String): String? = map[id]
+        override fun put(id: String, userAgent: String?) { if (userAgent.isNullOrBlank()) map.remove(id) else map[id] = userAgent }
+    }
+
+    class Prefs(private val prefs: android.content.SharedPreferences) : SubscriptionUserAgentStore {
+        override fun get(id: String): String? = prefs.getString(id, null)
+        override fun put(id: String, userAgent: String?) {
+            if (userAgent.isNullOrBlank()) prefs.edit().remove(id).apply() else prefs.edit().putString(id, userAgent).apply()
+        }
     }
 }

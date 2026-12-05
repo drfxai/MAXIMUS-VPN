@@ -61,7 +61,7 @@ class SubscriptionAndConfigTest {
         assertEquals(2, SubscriptionDecoder.decode(links[1] + " " + links[2]).nodes.size)
     }
 
-    @Test fun clashYamlIsRefusedClearly() {
+    @Test fun clashYamlWithoutUsableProxiesSaysWhy() {
         val r = SubscriptionDecoder.decode("proxies:\n  - name: a\n    type: ss\n")
         assertTrue(r.isEmpty); assertTrue(r.errors.single().contains("Clash"))
     }

@@ -573,6 +573,7 @@ fun SubscriptionsScreen(c: AppController, lang: String, onBack: () -> Unit, now:
     val syncing by c.syncing.collectAsState()
     var adding by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
+    var editingAgent by remember { mutableStateOf<Subscription?>(null) }
     val scheme = MaterialTheme.colorScheme
     val subs = book.subscriptions
     val counts = subs.map { s -> book.nodes.count { it.subscriptionId == s.id } }
@@ -595,7 +596,8 @@ fun SubscriptionsScreen(c: AppController, lang: String, onBack: () -> Unit, now:
                 else {
                     SectionLabel(S.SUBS_YOURS.t(lang))
                     subs.forEachIndexed { i, sub ->
-                        SubscriptionCard(sub, counts[i], colorFor(i), syncing == sub.id, syncing == null, lang, onSync = { c.refresh(sub.id) }, onDelete = { pendingDelete = sub })
+                        SubscriptionCard(sub, counts[i], colorFor(i), syncing == sub.id, syncing == null, lang, onSync = { c.refresh(sub.id) }, onDelete = { pendingDelete = sub },
+                            onUserAgent = { editingAgent = sub }, now = now)
                     }
                 }
             }
@@ -612,7 +614,10 @@ fun SubscriptionsScreen(c: AppController, lang: String, onBack: () -> Unit, now:
             Text(AndroidStrings.UI_ADD_SUBSCRIPTION.t(lang), fontWeight = FontWeight.SemiBold, color = scheme.onPrimary)
         }
     }
-    if (adding) AddSubscriptionDialog(lang, onDismiss = { adding = false }) { name, url -> c.addSubscription(name, url); adding = false }
+    if (adding) AddSubscriptionDialog(lang, onDismiss = { adding = false }) { name, url, ua -> c.addSubscription(name, url, ua); adding = false }
+    editingAgent?.let { sub ->
+        UserAgentDialog(lang, sub.userAgent.orEmpty(), onDismiss = { editingAgent = null }) { ua -> c.setSubscriptionUserAgent(sub.id, ua); editingAgent = null }
+    }
     pendingDelete?.let { sub ->
         val n = book.nodes.count { it.subscriptionId == sub.id }
         AlertDialog(onDismissRequest = { pendingDelete = null }, containerColor = AppTheme.colors.surfaceCard,
@@ -677,7 +682,8 @@ private fun SectionLabel(title: String) {
 }
 
 @Composable
-private fun SubscriptionCard(sub: Subscription, count: Int, color: Color, isSyncing: Boolean, syncEnabled: Boolean, lang: String, onSync: () -> Unit, onDelete: () -> Unit) {
+private fun SubscriptionCard(sub: Subscription, count: Int, color: Color, isSyncing: Boolean, syncEnabled: Boolean, lang: String, onSync: () -> Unit, onDelete: () -> Unit,
+                             onUserAgent: () -> Unit = {}, now: Long = System.currentTimeMillis()) {
     val scheme = MaterialTheme.colorScheme
     val failing = sub.lastError != null
     SurfaceCard(borderColor = if (failing) Failing.copy(alpha = 0.4f) else null) {
@@ -697,6 +703,7 @@ private fun SubscriptionCard(sub: Subscription, count: Int, color: Color, isSync
                 Text(S.SUBS_CONFIGS.t(lang), fontSize = 11.5.sp, color = scheme.onSurfaceVariant)
             }
         }
+        SubscriptionUsage(sub, lang, now)
         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             val statusColor = when { failing -> Failing; (sub.lastUpdatedAt ?: 0) > 0 -> Healthy; else -> scheme.onSurfaceVariant }
@@ -708,11 +715,73 @@ private fun SubscriptionCard(sub: Subscription, count: Int, color: Color, isSync
                 if (isSyncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.primary)
                 else Icon(Filled.Refresh, contentDescription = S.REFRESH.t(lang), tint = if (syncEnabled) scheme.primary else scheme.outline, modifier = Modifier.size(20.dp))
             }
+            sub.supportUrl?.let { link ->
+                TextButton(onClick = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(link)) } }) { Text(S.SUBS_SUPPORT.t(lang), fontSize = 12.5.sp) }
+            }
+            TextButton(onClick = onUserAgent) { Text("UA", fontSize = 12.5.sp) }
             Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDelete), contentAlignment = Alignment.Center) {
                 Icon(Filled.DeleteOutline, contentDescription = AndroidStrings.UI_DELETE.t(lang), tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         }
     }
+}
+
+/** Used / total and expiry the panel reported (subscription-userinfo), with a bar for a plan that has a total. */
+@Composable
+private fun SubscriptionUsage(sub: Subscription, lang: String, now: Long) {
+    val line = subscriptionUsageLine(sub, lang, now) ?: return
+    val scheme = MaterialTheme.colorScheme
+    val total = sub.totalBytes?.takeIf { it > 0 }
+    val fraction = total?.let { ((sub.usedBytes ?: 0L).toFloat() / it).coerceIn(0f, 1f) }
+    val expired = sub.expiresAtMs?.let { it <= now } == true
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+        if (fraction != null) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(scheme.outline)) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(if (fraction >= 0.9f) Failing else Healthy))
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(line, fontSize = 12.sp, color = if (expired || (fraction ?: 0f) >= 1f) Failing else scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** "1.5 GB of 50 GB used · expires in 12 days", or null when the panel reported neither. */
+fun subscriptionUsageLine(sub: Subscription, lang: String, now: Long): String? {
+    val used = sub.usedBytes
+    val total = sub.totalBytes?.takeIf { it > 0 }
+    val usage = when {
+        total != null -> String.format(S.SUBS_USAGE.t(lang), ltr(bytesText(used ?: 0L)), ltr(bytesText(total)))
+        used != null -> String.format(S.SUBS_USAGE_UNLIMITED.t(lang), ltr(bytesText(used)))
+        else -> null
+    }
+    val expiry = sub.expiresAtMs?.let { at ->
+        val days = ((at - now) / 86_400_000L).toInt()
+        when {
+            at <= now -> S.SUBS_EXPIRED.t(lang)
+            days <= 0 -> S.SUBS_EXPIRES_TODAY.t(lang)
+            else -> String.format(S.SUBS_EXPIRES_IN.t(lang), days)
+        }
+    }
+    return listOfNotNull(usage, expiry).joinToString(" · ").ifEmpty { null }
+}
+
+@Composable
+private fun UserAgentDialog(lang: String, current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var ua by remember { mutableStateOf(current) }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = AppTheme.colors.surfaceCard, shape = RoundedCornerShape(24.dp),
+        title = { Text(S.SUBS_USER_AGENT.t(lang), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
+        text = {
+            Column(Modifier.widthIn(min = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(ua, { ua = it }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text(com.example.vpn.subscription.SubscriptionLink.DEFAULT_USER_AGENT) })
+                }
+                Text(String.format(S.SUBS_USER_AGENT_HINT.t(lang), com.example.vpn.subscription.SubscriptionLink.DEFAULT_USER_AGENT), fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { PrimaryButton(S.SUBS_SAVE.t(lang), Filled.Check) { onSave(ua) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(AndroidStrings.UI_CANCEL.t(lang), color = AppTheme.colors.textSecondary) } })
 }
 
 fun subscriptionStatus(sub: Subscription, syncing: Boolean, lang: String): String {
@@ -746,10 +815,21 @@ private fun EmptySubscriptions(lang: String, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun AddSubscriptionDialog(lang: String, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+private fun AddSubscriptionDialog(lang: String, onDismiss: () -> Unit, onAdd: (String, String, String?) -> Unit) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
-    val valid = com.drfxai.maximus.core.link.SubscriptionUrl.validate(url) == null
+    var ua by remember { mutableStateOf("") }
+    // What was pasted decides the action: an address is added as a subscription, config links are imported as configs.
+    val detected = com.example.vpn.subscription.SubscriptionLink.detect(url)
+    val isSub = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Subscription &&
+        com.drfxai.maximus.core.link.SubscriptionUrl.validate(detected.url) == null
+    val isConfigs = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Configs
+    val hint = when {
+        isSub -> S.SUBS_DETECTED_SUB.t(lang)
+        isConfigs -> S.SUBS_DETECTED_CONFIGS.t(lang)
+        detected is com.example.vpn.subscription.SubscriptionLink.Detected.Refused -> S.SUBS_DETECTED_REFUSED.t(lang)
+        else -> null
+    }
     AlertDialog(onDismissRequest = onDismiss, containerColor = AppTheme.colors.surfaceCard, shape = RoundedCornerShape(24.dp),
         title = { Text(AndroidStrings.UI_ADD_SUBSCRIPTION_2.t(lang), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
         text = {
@@ -757,11 +837,21 @@ private fun AddSubscriptionDialog(lang: String, onDismiss: () -> Unit, onAdd: (S
                 OutlinedTextField(name, { name = it }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
                     label = { Text(AndroidStrings.UI_PROVIDER_NAME_OPTIONAL.t(lang)) }, placeholder = { Text(AndroidStrings.UI_E_G_MY_PREMIUM_PROXY.t(lang)) })
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(url, { url = it }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(), isError = url.isNotBlank() && !valid,
+                    OutlinedTextField(url, { url = it }, maxLines = 4, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                        isError = url.isNotBlank() && !isSub && !isConfigs,
                         label = { Text(AndroidStrings.UI_SUBSCRIPTION_HTTPS_URL.t(lang)) }, placeholder = { Text("https://sub.example.com/link") })
+                }
+                hint?.let { Text(it, fontSize = 12.sp, color = if (isSub || isConfigs) MaterialTheme.colorScheme.onSurfaceVariant else Failing) }
+                if (isSub) CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(ua, { ua = it }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                        label = { Text(S.SUBS_USER_AGENT.t(lang)) }, placeholder = { Text(com.example.vpn.subscription.SubscriptionLink.DEFAULT_USER_AGENT) })
                 }
             }
         },
-        confirmButton = { PrimaryButton(AndroidStrings.UI_ADD_SYNC.t(lang), Filled.Sync, enabled = valid) { onAdd(name, url) } },
+        confirmButton = {
+            PrimaryButton(if (isConfigs) S.SUBS_IMPORT_CONFIGS.t(lang) else AndroidStrings.UI_ADD_SYNC.t(lang), Filled.Sync, enabled = isSub || isConfigs) {
+                onAdd(name, url, ua.ifBlank { null })
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(AndroidStrings.UI_CANCEL.t(lang), color = AppTheme.colors.textSecondary) } })
 }

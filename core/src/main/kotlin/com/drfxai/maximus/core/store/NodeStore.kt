@@ -82,9 +82,12 @@ class NodeStore(private val file: File, private val protector: DataProtector) {
 
     /**
      * Replaces the nodes of one subscription with what its URL returned now, keeping test results of nodes whose
-     * outbound did not change. Manual nodes are never touched.
+     * outbound did not change. Manual nodes are never touched. [meta] is what the answer's headers said (title, usage,
+     * expiry...). A subscription already stored keeps what the user changed meanwhile (its name, preset, User-Agent):
+     * only the update's own fields are written over it.
      */
-    fun applySubscription(sub: Subscription, body: String, now: Long): ImportResult {
+    fun applySubscription(sub: Subscription, body: String, now: Long,
+                          meta: com.example.vpn.subscription.SubscriptionLink.Meta = com.example.vpn.subscription.SubscriptionLink.Meta()): ImportResult {
         val result = SubscriptionDecoder.decode(body)
         update { book ->
             if (result.isEmpty) {
@@ -95,8 +98,8 @@ class NodeStore(private val file: File, private val protector: DataProtector) {
                     val n = toNode(p, NodeSource.SUBSCRIPTION, subscriptionId = sub.id)
                     old[n.outbound]?.let { prev -> n.copy(id = prev.id, lastTestAt = prev.lastTestAt, lastLatencyMs = prev.lastLatencyMs, lastTestOk = prev.lastTestOk) } ?: n
                 }.distinctBy { it.outbound }
-                val subs = if (book.subscriptions.any { it.id == sub.id }) book.subscriptions.map { if (it.id == sub.id) sub.copy(lastUpdatedAt = now, lastError = null) else it }
-                    else book.subscriptions + sub.copy(lastUpdatedAt = now, lastError = null)
+                val subs = if (book.subscriptions.any { it.id == sub.id }) book.subscriptions.map { if (it.id == sub.id) it.withMeta(meta).copy(lastUpdatedAt = now, lastError = null) else it }
+                    else book.subscriptions + sub.withMeta(meta).copy(lastUpdatedAt = now, lastError = null)
                 book.copy(nodes = book.nodes.filter { it.subscriptionId != sub.id } + fresh, subscriptions = subs)
             }
         }

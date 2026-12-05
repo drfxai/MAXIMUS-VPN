@@ -2080,4 +2080,13 @@
         <item quantity="one">%d روز دیگر منقضی می‌شود</item>
         <item quantity="other">%d روز دیگر منقضی می‌شود</item>
     </plurals>
+    <string name="ping_timeout">پایان مهلت</string>
+    <string name="ping_tcp_ms">TCP %1$d ms</string>
+    <string name="sub_detected_subscription">پیوند اشتراک: نودهایش دانلود و به‌روز نگه داشته می‌شوند.</string>
+    <string name="sub_detected_configs">این‌ها کانفیگ هستند، نه اشتراک: به‌عنوان نود اضافه می‌شوند.</string>
+    <string name="sub_detected_refused">این آدرس به همین دستگاه یا شبکهٔ محلی اشاره می‌کند و قابل استفاده نیست.</string>
+    <string name="sub_import_configs">وارد کردن نودها</string>
+    <string name="sub_user_agent">User-Agent (اختیاری)</string>
+    <string name="sub_user_agent_hint">پنل‌ها قالب را بر اساس آن انتخاب می‌کنند. خالی یعنی %1$s.</string>
+    <string name="sub_support">پشتیبانی</string>
 </resources>

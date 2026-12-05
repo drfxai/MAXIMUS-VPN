@@ -298,7 +298,13 @@ fun ServerItemCard(
                         Text(stringResource(R.string.ui_testing_3), color = AppTheme.colors.textMuted, fontSize = 11.sp)
                     }
                 } else if (testingStatus is ServerTestStatus.Unavailable) {
-                    Text(stringResource(R.string.ui_unavailable), color = AppTheme.colors.statusError, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(if (com.example.vpn.health.NodeHealth.timedOut(testingStatus)) R.string.ping_timeout else R.string.ui_unavailable),
+                        color = AppTheme.colors.statusError, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("server_ping_failed"))
+                } else if (testingStatus is ServerTestStatus.Available && testingStatus.viaTcp || testingStatus is ServerTestStatus.Slow && testingStatus.viaTcp) {
+                    // Only a TCP/TLS handshake answered: shown as such, never as the server's latency.
+                    val ms = (testingStatus as? ServerTestStatus.Available)?.latencyMs ?: (testingStatus as ServerTestStatus.Slow).latencyMs
+                    Text(stringResource(R.string.ping_tcp_ms, ms.toInt()), color = AppTheme.colors.textMuted, fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium, modifier = Modifier.testTag("server_ping_tcp"))
                 } else if (testingStatus is ServerTestStatus.Available) {
                     LatencyPill(latencyMs = testingStatus.latencyMs)
                 } else if (testingStatus is ServerTestStatus.Slow) {

@@ -25,8 +25,12 @@ data class TrafficStats(
 }
 
 sealed class ServerTestStatus {
-    data class Available(val latencyMs: Long) : ServerTestStatus()
-    data class Slow(val latencyMs: Long) : ServerTestStatus()
+    /**
+     * [viaTcp]: only a TCP/TLS handshake answered (no request through the proxy); shown labelled "TCP", never kept as
+     * the server's latency or as proof that it works here.
+     */
+    data class Available(val latencyMs: Long, val viaTcp: Boolean = false) : ServerTestStatus()
+    data class Slow(val latencyMs: Long, val viaTcp: Boolean = false) : ServerTestStatus()
     data class Unavailable(val reason: String) : ServerTestStatus()
     data class InvalidConfig(val error: String) : ServerTestStatus()
     object Testing : ServerTestStatus()

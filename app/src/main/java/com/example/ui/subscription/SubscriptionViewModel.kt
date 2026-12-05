@@ -41,18 +41,37 @@ class SubscriptionViewModel(
         _uiState.value = _uiState.value.copy(showAddDialog = show, errorMessage = null)
     }
 
-    fun addSubscription(name: String, url: String) {
+    /**
+     * Adds what was entered: a subscription address (with mirrors after it) is added and synced; config links pasted here
+     * are imported as nodes instead of failing as an "invalid URL"; a local address is refused. [userAgent] blank: default.
+     */
+    fun addSubscription(name: String, url: String, userAgent: String? = null) {
         if (_uiState.value.isSyncing) return
         if (url.isBlank()) {
             _uiState.value = _uiState.value.copy(errorMessage = "Subscription URL cannot be empty.")
             return
         }
+        when (val detected = com.example.vpn.subscription.SubscriptionLink.detect(url)) {
+            is com.example.vpn.subscription.SubscriptionLink.Detected.Refused -> {
+                _uiState.value = _uiState.value.copy(errorMessage = "Cannot add this subscription: ${detected.reason}.")
+                return
+            }
+            is com.example.vpn.subscription.SubscriptionLink.Detected.Configs -> {
+                // A bare domain/path is still a subscription address (SubscriptionInput); anything else is configs.
+                if (com.example.vpn.subscription.SubscriptionInput.url(detected.text) == null) {
+                    importConfigs(detected.text)
+                    return
+                }
+            }
+            else -> Unit
+        }
+        val target = com.example.vpn.subscription.SubscriptionInput.url(url.trim()) ?: url
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, showAddDialog = false)
             try {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    subscriptionManager.addAndSyncSubscription(name, url)
+                    subscriptionManager.addAndSyncSubscription(name, target, userAgent?.takeIf { it.isNotBlank() })
                 }
                 _uiState.value = _uiState.value.copy(
                     isSyncing = false,
@@ -69,6 +88,29 @@ class SubscriptionViewModel(
             }
         }
     }
+
+    /** Config links entered in the subscription box: imported as nodes. */
+    private fun importConfigs(text: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncing = true, showAddDialog = false, statusMessage = null, errorMessage = null)
+            try {
+                val (added, found) = subscriptionManager.importConfigs(text)
+                _uiState.value = _uiState.value.copy(
+                    isSyncing = false,
+                    statusMessage = if (found > 0) "These were config links, not a subscription: imported $added new nodes ($found found)." else null,
+                    errorMessage = if (found == 0) "No subscription address or valid config link was found." else null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(isSyncing = false,
+                    errorMessage = "Could not import the config links: ${e.localizedMessage ?: "Unexpected error"}")
+            }
+        }
+    }
+
+    /** The User-Agent [subscription] is fetched with, or null for the default. */
+    fun userAgent(subscription: SubscriptionInfo): String? = subscriptionManager.userAgent(subscription)
 
     fun syncSubscription(subscription: SubscriptionInfo) {
         if (_uiState.value.isSyncing) return
@@ -157,12 +199,12 @@ class SubscriptionViewModel(
         subscriptionManager.health.get(subscription.id)
 
     /** The user's edit of a subscription (name, address, automatic updates and interval). */
-    fun editSubscription(subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) {
+    fun editSubscription(subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int, userAgent: String? = null) {
         if (_uiState.value.isSyncing) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, syncingSubscriptionId = subscription.id, statusMessage = null, errorMessage = null)
             try {
-                val result = subscriptionManager.editSubscription(subscription, name, url, autoRefresh, intervalMinutes)
+                val result = subscriptionManager.editSubscription(subscription, name, url, autoRefresh, intervalMinutes, userAgent)
                 _uiState.value = _uiState.value.copy(
                     isSyncing = false, syncingSubscriptionId = null,
                     statusMessage = when {

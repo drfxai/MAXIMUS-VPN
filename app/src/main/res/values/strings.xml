@@ -2091,4 +2091,13 @@
         <item quantity="one">expires in %d day</item>
         <item quantity="other">expires in %d days</item>
     </plurals>
+    <string name="ping_timeout">Timeout</string>
+    <string name="ping_tcp_ms">TCP %1$d ms</string>
+    <string name="sub_detected_subscription">Subscription link: its nodes are downloaded and kept up to date.</string>
+    <string name="sub_detected_configs">Config links, not a subscription: they are added as nodes.</string>
+    <string name="sub_detected_refused">This address points to this device or a local network and cannot be used.</string>
+    <string name="sub_import_configs">Import nodes</string>
+    <string name="sub_user_agent">User-Agent (optional)</string>
+    <string name="sub_user_agent_hint">Panels choose the format by it. Empty uses %1$s.</string>
+    <string name="sub_support">Support</string>
 </resources>
