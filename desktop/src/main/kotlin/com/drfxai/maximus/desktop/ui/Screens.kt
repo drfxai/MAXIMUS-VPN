@@ -102,19 +102,20 @@ fun ConnectionScreen(c: AppController, lang: String) {
         }
         PickerGroupLabel(AndroidStrings.UI_PICKER_RELAY_NETWORKS.t(lang), AndroidStrings.UI_PICKER_RELAY_NETWORKS_HINT.t(lang))
         PickerGroupCard {
-            ConfigMethodRow(S.LANTERN.t(lang), AndroidStrings.PICKER_DESC_RADIANCE.t(lang), Filled.Lightbulb, accent,
+            // Phase A UX: plain label plus the engine's name ("Hard to block · Lantern"), as Android MethodCategory.title.
+            ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.LANTERN.t(lang)), AndroidStrings.PICKER_DESC_RADIANCE.t(lang), Filled.Lightbulb, accent,
                 settings.selection == EngineId.LANTERN.key, { pick(EngineId.LANTERN.key) }, badge = AndroidStrings.UI_PICKER_ENGINE.t(lang) to false)
             PickerDivider()
-            ConfigMethodRow(S.PSIPHON_OVER_LANTERN.t(lang), AndroidStrings.PICKER_DESC_PSIPHON_RADIANCE.t(lang), Rounded.Layers, accent,
+            ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.PSIPHON_OVER_LANTERN.t(lang)), AndroidStrings.PICKER_DESC_PSIPHON_RADIANCE.t(lang), Rounded.Layers, accent,
                 settings.selection == EngineId.PSIPHON_OVER_LANTERN.key, { pick(EngineId.PSIPHON_OVER_LANTERN.key) })
             PickerDivider()
-            ConfigMethodRow(S.PSIPHON.t(lang), AndroidStrings.PICKER_DESC_PSIPHON.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Shield, accent,
+            ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.PSIPHON.t(lang)), AndroidStrings.PICKER_DESC_PSIPHON.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Shield, accent,
                 settings.selection == EngineId.PSIPHON.key, { pick(EngineId.PSIPHON.key) })
             PickerDivider()
-            ConfigMethodRow(S.SHIROKHORSHID.t(lang), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
+            ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.SHIROKHORSHID.t(lang)), S.SHIROKHORSHID_DESC.t(lang) + " · " + S.USUALLY_BLOCKED.t(lang) + " · " + S.MANUAL_HINT.t(lang), Filled.Cloud, accent,
                 settings.selection == EngineId.SHIROKHORSHID.key, { pick(EngineId.SHIROKHORSHID.key) })
             PickerDivider()
-            ConfigMethodRow(S.SHIROKHORSHID_OVER_LANTERN.t(lang), S.SHIROKHORSHID_OVER_LANTERN_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Rounded.Layers, accent,
+            ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.SHIROKHORSHID_OVER_LANTERN.t(lang)), S.SHIROKHORSHID_OVER_LANTERN_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Rounded.Layers, accent,
                 settings.selection == EngineId.SHIROKHORSHID_OVER_LANTERN.key, { pick(EngineId.SHIROKHORSHID_OVER_LANTERN.key) })
         }
         PickerGroupLabel(S.CHAINS.t(lang), S.CHAINS_HINT.t(lang))
@@ -130,7 +131,7 @@ fun ConnectionScreen(c: AppController, lang: String) {
                 }
             }
         }
-        PickerGroupLabel(S.PERSONAL_CONFIGS.t(lang), book.nodes.size.toString())
+        PickerGroupLabel(AndroidStrings.METHOD_OWN_SERVER.t(lang), S.PERSONAL_CONFIGS.t(lang) + " · " + book.nodes.size)
         PickerGroupCard {
             if (book.nodes.isEmpty()) {
                 ConfigMethodRow(S.PERSONAL_CONFIGS.t(lang), S.NO_NODES.t(lang), Filled.Dns, colors.textMuted, onClick = null)
@@ -538,3 +539,7 @@ private fun saveLogDialog(): java.io.File? {
     return java.io.File(d.directory, fixed)
 }
 
+
+
+/** The picker row title under a plain label: "Hard to block · Lantern" (Android MethodCategory.title). */
+internal fun plainTitle(label: String, engine: String): String = if (engine.isBlank() || engine == label) label else "$label · $engine"
