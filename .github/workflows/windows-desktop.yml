@@ -211,13 +211,15 @@ jobs:
           name: windows-downloadable-engines
           path: build/windows-downloadable
       - name: Pinned manifest of the downloadable engines (built into the app; the ZIPs are not bundled)
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          test -s build/windows-downloadable/windows-engines.json
-          echo "ENGINE_MANIFEST_FILE=$PWD/build/windows-downloadable/windows-engines.json" >> "$GITHUB_ENV"
+          $ErrorActionPreference = 'Stop'
+          # A Windows path (Gradle reads it); bash's $PWD would be /d/a/..., which Java cannot open.
+          $m = (Resolve-Path build/windows-downloadable/windows-engines.json).Path
+          if ((Get-Item $m).Length -eq 0) { throw 'windows-engines.json is empty' }
+          "ENGINE_MANIFEST_FILE=$m" | Out-File -FilePath $env:GITHUB_ENV -Append
           # Only the manifest goes into the app; keep the ZIPs out of the MSI and the portable ZIP.
-          test ! -e desktop/resources/windows/windows-engines.json
+          if (Test-Path desktop/resources/windows/windows-engines.json) { throw 'the manifest must not be in the engine folder' }
       - name: Free config list key
         # As in release.yml: only the public half of HUB_SIGNING_KEY goes into the build (the free list's signature
         # check). Without the secret (forks) the free list stays off, exactly like an Android build without it.
