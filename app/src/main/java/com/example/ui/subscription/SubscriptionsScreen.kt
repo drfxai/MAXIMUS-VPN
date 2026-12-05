@@ -104,13 +104,15 @@ fun SubscriptionsScreen(
         onPreset = { sub, preset -> viewModel.savePreset(sub, preset) },
         presetOf = { viewModel.preset(it) },
         healthOf = { healthVersion.let { _ -> viewModel.health(it) } },
-        onEdit = { sub, name, url, auto, interval -> viewModel.editSubscription(sub, name, url, auto, interval) }
+        onEdit = { sub, name, url, auto, interval -> viewModel.editSubscription(sub, name, url, auto, interval) },
+        userAgentOf = { viewModel.userAgent(it) },
+        onEditWithAgent = { sub, name, url, auto, interval, ua -> viewModel.editSubscription(sub, name, url, auto, interval, ua) }
     )
 
     if (uiState.showAddDialog) {
         AddSubscriptionDialog(
             onDismiss = { viewModel.showAddDialog(false) },
-            onAdd = { name, url -> viewModel.addSubscription(name, url) }
+            onAdd = { name, url, ua -> viewModel.addSubscription(name, url, ua) }
         )
     }
 }
@@ -135,15 +137,19 @@ internal fun SubscriptionsContent(
     onPreset: (SubscriptionInfo, com.example.vpn.subscription.SubscriptionPreset) -> Unit = { _, _ -> },
     presetOf: (SubscriptionInfo) -> com.example.vpn.subscription.SubscriptionPreset = { com.example.vpn.subscription.SubscriptionPreset() },
     healthOf: (SubscriptionInfo) -> SubscriptionHealth.State = { SubscriptionHealth.State() },
-    onEdit: (SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) -> Unit = { _, _, _, _, _ -> }
+    onEdit: (SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) -> Unit = { _, _, _, _, _ -> },
+    /** The subscription's own User-Agent (null: the default); with [onEditWithAgent] the edit dialog can change it. */
+    userAgentOf: (SubscriptionInfo) -> String? = { null },
+    onEditWithAgent: ((SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int, userAgent: String) -> Unit)? = null
 ) {
     var hubExpanded by remember { mutableStateOf(initialHubExpanded) }
     var pendingDelete by remember { mutableStateOf<SubscriptionInfo?>(null) }
     var pendingPreset by remember { mutableStateOf<SubscriptionInfo?>(null) }
     var pendingEdit by remember { mutableStateOf<SubscriptionInfo?>(null) }
     pendingEdit?.let { sub ->
-        EditSubscriptionDialog(sub, onDismiss = { pendingEdit = null }) { name, url, auto, interval ->
-            onEdit(sub, name, url, auto, interval); pendingEdit = null
+        EditSubscriptionDialog(sub, userAgent = userAgentOf(sub), editAgent = onEditWithAgent != null, onDismiss = { pendingEdit = null }) { name, url, auto, interval, ua ->
+            onEditWithAgent?.invoke(sub, name, url, auto, interval, ua) ?: onEdit(sub, name, url, auto, interval)
+            pendingEdit = null
         }
     }
     pendingPreset?.let { sub ->
@@ -505,6 +511,12 @@ private fun SubscriptionCard(
             IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_subscription_${subscription.id}")) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
+            health.supportUrl?.let { link ->
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                TextButton(onClick = { runCatching { uriHandler.openUri(link) } }, modifier = Modifier.testTag("support_subscription_${subscription.id}")) {
+                    Text(stringResource(R.string.sub_support))
+                }
+            }
             TextButton(onClick = onPreset, enabled = syncEnabled) { Text(stringResource(R.string.ui_preset)) }
             TextButton(onClick = onEdit, enabled = syncEnabled, modifier = Modifier.testTag("edit_subscription_${subscription.id}")) { Text(stringResource(R.string.ps_sub_edit)) }
         }
@@ -621,9 +633,12 @@ private fun expiryLine(u: SubscriptionHealth.Usage, now: Long): String? {
 @Composable
 private fun EditSubscriptionDialog(
     subscription: SubscriptionInfo,
+    userAgent: String? = null,
+    editAgent: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int) -> Unit
+    onSave: (name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int, userAgent: String) -> Unit
 ) {
+    var agent by remember { mutableStateOf(userAgent.orEmpty()) }
     var name by remember { mutableStateOf(subscription.name) }
     var url by remember { mutableStateOf((listOf(subscription.url) + subscription.mirrors).joinToString("\n")) }
     var auto by remember { mutableStateOf(subscription.autoRefresh) }
@@ -638,6 +653,10 @@ private fun EditSubscriptionDialog(
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text(stringResource(R.string.ps_sub_link_mirrors)) },
                     modifier = Modifier.fillMaxWidth().testTag("edit_sub_url"))
+                if (editAgent) {
+                    Spacer(Modifier.height(10.dp))
+                    UserAgentField(agent) { agent = it }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { auto = !auto }) {
                     androidx.compose.material3.Switch(checked = auto, onCheckedChange = { auto = it })
@@ -665,7 +684,7 @@ private fun EditSubscriptionDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name, url, auto, interval) }, enabled = url.isNotBlank(), modifier = Modifier.testTag("save_edit_sub")) {
+            Button(onClick = { onSave(name, url, auto, interval, agent) }, enabled = url.isNotBlank(), modifier = Modifier.testTag("save_edit_sub")) {
                 Text(stringResource(R.string.ui_save))
             }
         },
@@ -896,10 +915,17 @@ private fun SubscriptionPresetDialog(
 @Composable
 private fun AddSubscriptionDialog(
     onDismiss: () -> Unit,
-    onAdd: (String, String) -> Unit
+    onAdd: (String, String, String?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var agent by remember { mutableStateOf("") }
+    // What was entered decides the action: an address is added as a subscription, config links are imported as nodes.
+    val detected = com.example.vpn.subscription.SubscriptionLink.detect(url)
+    val isConfigs = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Configs &&
+        com.example.vpn.subscription.SubscriptionInput.url(url) == null
+    val isRefused = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Refused
+    val isSubscription = url.isNotBlank() && !isConfigs && !isRefused
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -923,17 +949,34 @@ private fun AddSubscriptionDialog(
                     onValueChange = { url = it },
                     label = { Text(stringResource(R.string.ui_subscription_https_url)) },
                     placeholder = { Text("https://example.com/api/v1/client/subscribe?token=...") },
+                    isError = isRefused,
+                    maxLines = 4,
                     modifier = Modifier.fillMaxWidth().testTag("sub_url_input")
                 )
+                val hint = when {
+                    isRefused -> R.string.sub_detected_refused
+                    isConfigs -> R.string.sub_detected_configs
+                    isSubscription -> R.string.sub_detected_subscription
+                    else -> null
+                }
+                if (hint != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(stringResource(hint), fontSize = 12.sp, modifier = Modifier.testTag("sub_detected_hint"),
+                        color = if (isRefused) Failing else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isSubscription) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    UserAgentField(agent) { agent = it }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onAdd(name, url) },
-                enabled = url.isNotBlank(),
+                onClick = { onAdd(name, url, agent.ifBlank { null }) },
+                enabled = url.isNotBlank() && !isRefused,
                 modifier = Modifier.testTag("confirm_add_sub_button")
             ) {
-                Text(stringResource(R.string.ui_add_sync))
+                Text(stringResource(if (isConfigs) R.string.sub_import_configs else R.string.ui_add_sync))
             }
         },
         dismissButton = {
@@ -941,6 +984,20 @@ private fun AddSubscriptionDialog(
                 Text(stringResource(R.string.ui_cancel))
             }
         }
+    )
+}
+
+/** The User-Agent a subscription is fetched with; empty means the v2rayN-compatible default. */
+@Composable
+private fun UserAgentField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.filter { c -> c.code in 0x20..0x7E }.take(com.example.vpn.subscription.SubscriptionLink.MAX_USER_AGENT)) },
+        label = { Text(stringResource(R.string.sub_user_agent)) },
+        placeholder = { Text(com.example.vpn.subscription.SubscriptionLink.DEFAULT_USER_AGENT) },
+        singleLine = true,
+        supportingText = { Text(stringResource(R.string.sub_user_agent_hint, com.example.vpn.subscription.SubscriptionLink.DEFAULT_USER_AGENT)) },
+        modifier = Modifier.fillMaxWidth().testTag("sub_user_agent_input")
     )
 }
 

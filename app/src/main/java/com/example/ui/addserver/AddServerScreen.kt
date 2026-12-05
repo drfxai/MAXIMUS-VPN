@@ -573,8 +573,10 @@ fun AddServerScreen(
         // Test Result Indicator
         if (testResultStatus != null) {
             val (statusText, statusColor) = when (val res = testResultStatus!!) {
-                is ServerTestStatus.Available -> Pair("Available • ${res.latencyMs}ms roundtrip latency", AppTheme.colors.statusConnected)
-                is ServerTestStatus.Slow -> Pair("Slow • ${res.latencyMs}ms roundtrip latency", AppTheme.colors.statusWarning)
+                is ServerTestStatus.Available -> if (res.viaTcp) Pair("TCP ${res.latencyMs}ms • handshake only, not a real request", AppTheme.colors.textMuted)
+                    else Pair("Available • ${res.latencyMs}ms roundtrip latency", AppTheme.colors.statusConnected)
+                is ServerTestStatus.Slow -> if (res.viaTcp) Pair("TCP ${res.latencyMs}ms • handshake only, not a real request", AppTheme.colors.textMuted)
+                    else Pair("Slow • ${res.latencyMs}ms roundtrip latency", AppTheme.colors.statusWarning)
                 is ServerTestStatus.Unavailable -> Pair("Unavailable: ${res.reason}", AppTheme.colors.statusError)
                 is ServerTestStatus.InvalidConfig -> Pair("Config Error: ${res.error}", AppTheme.colors.statusError)
                 else -> Pair("Testing...", AppTheme.colors.primary)

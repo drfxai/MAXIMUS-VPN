@@ -16,8 +16,9 @@ data class ImportResult(val nodes: List<ParsedNode>, val errors: List<String>) {
  * Turns whatever the user pasted, imported from a file or a subscription returned into nodes:
  *  - one or many share links (one per line, or separated by spaces),
  *  - a base64 (standard or URL-safe, padded or not) list of share links, as most subscriptions serve,
- *  - a sing-box JSON config (its "outbounds" and "endpoints") or a single sing-box outbound object or an array of them.
- * Clash/Mihomo YAML is recognised and refused with a clear reason (not in the Windows x64 app yet).
+ *  - a sing-box JSON config (its "outbounds" and "endpoints") or a single sing-box outbound object or an array of them,
+ *  - a Shadowsocks SIP008 JSON document (`{"version": 1, "servers": [...]}`),
+ *  - a Clash / Mihomo YAML config (its `proxies:` list, see [ClashYaml]).
  */
 object SubscriptionDecoder {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -31,18 +32,25 @@ object SubscriptionDecoder {
         val text = input.removePrefix("\uFEFF").trim()
         if (text.isEmpty()) return ImportResult(emptyList(), listOf("nothing to import"))
         if (text.startsWith("{") || text.startsWith("[")) return SingBoxJsonImporter.import(text)
-        if (Regex("(?m)^\\s*proxies\\s*:").containsMatchIn(text))
-            return ImportResult(emptyList(), listOf("Clash/Mihomo YAML is not supported yet; use a share-link or sing-box subscription"))
+        if (ClashYaml.looksLike(text)) return clash(text)
         val lines = if (looksLikeLinks(text)) text else {
             val decoded = decodeBase64TextLenient(text)
             when {
                 decoded == null -> text
                 decoded.trimStart().startsWith("{") || decoded.trimStart().startsWith("[") -> return SingBoxJsonImporter.import(decoded)
+                ClashYaml.looksLike(decoded) -> return clash(decoded)
                 looksLikeLinks(decoded) -> decoded
                 else -> text
             }
         }
         return decodeLines(lines)
+    }
+
+    private fun clash(text: String): ImportResult {
+        val converted = ClashYaml.toLinks(text)
+        if (converted.links.isEmpty()) return ImportResult(emptyList(), converted.errors)
+        val r = decodeLines(converted.links.joinToString("\n"))
+        return ImportResult(r.nodes, converted.errors + r.errors)
     }
 
     private fun looksLikeLinks(text: String) = text.lineSequence().any { line ->
@@ -93,7 +101,9 @@ object SingBoxJsonImporter {
         val endpoints: List<JsonElement>
         when (root) {
             is JsonArray -> { outbounds = root; endpoints = emptyList() }
-            is JsonObject -> if (root["outbounds"] is JsonArray || root["endpoints"] is JsonArray) {
+            is JsonObject -> if (root["outbounds"] == null && root["servers"] is JsonArray) {
+                return sip008(root["servers"] as JsonArray)
+            } else if (root["outbounds"] is JsonArray || root["endpoints"] is JsonArray) {
                 outbounds = (root["outbounds"] as? JsonArray).orEmpty()
                 endpoints = (root["endpoints"] as? JsonArray).orEmpty()
             } else if (root["type"] != null) {
@@ -106,6 +116,29 @@ object SingBoxJsonImporter {
         outbounds.forEachIndexed { i, el -> one(el, i, endpoint = false)?.let { r -> r.fold({ nodes += it }, { errors += it }) } }
         endpoints.forEachIndexed { i, el -> one(el, i, endpoint = true)?.let { r -> r.fold({ nodes += it }, { errors += it }) } }
         if (nodes.isEmpty() && errors.isEmpty()) errors += "JSON has no proxy outbounds"
+        return ImportResult(nodes, errors)
+    }
+
+    /** Shadowsocks SIP008: each server becomes an ss:// link for [ShareLinkParser]. */
+    private fun sip008(servers: JsonArray): ImportResult {
+        val nodes = ArrayList<ParsedNode>()
+        val errors = ArrayList<String>()
+        servers.forEachIndexed { i, el ->
+            val o = el as? JsonObject ?: run { errors += "server ${i + 1}: not an object"; return@forEachIndexed }
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.trim()?.ifEmpty { null }
+            val server = s("server"); val port = s("server_port")?.toIntOrNull(); val method = s("method")
+            if (server == null || port == null || method == null) { errors += "server ${i + 1}: needs server, server_port and method"; return@forEachIndexed }
+            fun enc(v: String) = java.net.URLEncoder.encode(v, Charsets.UTF_8).replace("+", "%20")
+            val host = if (server.contains(':') && !server.startsWith("[")) "[$server]" else server
+            val plugin = s("plugin")?.let { p -> s("plugin_opts")?.let { "$p;$it" } ?: p }
+            val link = "ss://" + enc("$method:${s("password") ?: ""}") + "@$host:$port" +
+                (plugin?.let { "?plugin=" + enc(it) } ?: "") + "#" + enc(s("remarks") ?: "SS $server:$port")
+            when (val r = ShareLinkParser.parse(link)) {
+                is ParseResult.Ok -> nodes += r.node
+                is ParseResult.Error -> errors += "server ${i + 1} (ss): ${r.reason}"
+            }
+        }
+        if (nodes.isEmpty() && errors.isEmpty()) errors += "SIP008 document has no servers"
         return ImportResult(nodes, errors)
     }
 
@@ -145,13 +178,16 @@ object SingBoxJsonImporter {
     }
 }
 
-/** Subscription URLs: http(s) only, with a host; no other schemes (file:, javascript:...). */
+/**
+ * Subscription URLs: http(s) only, with a host; no other schemes (file:, javascript:...), and never a loopback,
+ * private or link-local host (the same policy as the Android app, [com.example.vpn.subscription.SubscriptionLink]).
+ */
 object SubscriptionUrl {
     fun validate(url: String): String? {
         val u = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return "not a valid URL"
         if (u.scheme?.lowercase() !in setOf("https", "http")) return "subscription URLs must start with https:// or http://"
         if (u.host.isNullOrBlank()) return "subscription URL has no host"
-        return null
+        return com.example.vpn.subscription.SubscriptionLink.hostRefusal(url)
     }
 
     fun looksLikeSubscription(text: String): Boolean {

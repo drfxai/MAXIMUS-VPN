@@ -160,6 +160,7 @@ fun protocolChip(n: Node): String = when (n.protocol.label) {
 fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, onEdit: (Node?) -> Unit = {}, onShare: (Node?) -> Unit = {}) {
     val book by c.book.collectAsState()
     val testing by c.testing.collectAsState()
+    val testingAll by c.testingAll.collectAsState()
     val settings by c.settings.collectAsState()
     val colors = AppTheme.colors
     var input by remember { mutableStateOf("") }
@@ -186,7 +187,8 @@ fun NodesScreen(c: AppController, lang: String, onOpen: (Screen) -> Unit = {}, o
                     val d = FileDialog(null as Frame?, S.IMPORT_FILE.t(lang), FileDialog.LOAD).apply { isVisible = true }
                     if (d.file != null) c.importFile(File(d.directory, d.file))
                 }
-                SecondaryButton(S.TEST_ALL.t(lang), Filled.Speed, enabled = book.nodes.isNotEmpty()) { c.testAll() }
+                if (testingAll) SecondaryButton(AndroidStrings.UI_STOP.t(lang), Filled.Stop, accent = colors.statusError) { c.stopTestAll() }
+                else SecondaryButton(S.TEST_ALL.t(lang), Filled.Speed, enabled = book.nodes.isNotEmpty()) { c.testAll() }
             }
             // Phase 3: the user's own TCP-only server (VLESS REALITY, VLESS/Trojan over WS or gRPC with TLS).
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
