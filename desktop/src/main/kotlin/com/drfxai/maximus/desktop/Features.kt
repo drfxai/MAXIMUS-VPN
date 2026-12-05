@@ -12,6 +12,7 @@ import com.drfxai.maximus.core.quality.Via
 import com.drfxai.maximus.core.singbox.SingBoxConfig
 import com.drfxai.maximus.core.singbox.Upstream
 import com.drfxai.maximus.core.update.UpdateCheck
+import com.drfxai.maximus.core.update.UpdateManifest
 import com.drfxai.maximus.core.verify.CloudflareProbe
 import com.drfxai.maximus.core.verify.ExitInfo
 import com.drfxai.maximus.core.verify.MiniHttps
@@ -160,41 +161,121 @@ object WizardProbe {
     }
 }
 
-/** In-app update check (GitHub Releases), download, size + SHA-256 verification, then the installer. */
+/**
+ * In-app updates (GitHub Releases): check, show the changelog, download, verify, then install through the elevated
+ * helper. A download is accepted only against the release's signed manifest ([UpdateManifest]: ECDSA signature with
+ * the key built into this app, release, newer version, size, SHA-256); the helper repeats every check on its own copy
+ * and checks Authenticode before it runs the installer. A release without a signed manifest is not installed in-app.
+ */
 object UpdateService {
-    private fun get(url: String, timeoutMs: Int = 15_000, max: Int = 4_000_000): String {
+    private fun open(url: String, timeoutMs: Int): HttpURLConnection {
         val c = URI(url).toURL().openConnection() as HttpURLConnection
         c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
-        c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
-        return c.inputStream.use { it.readNBytes(max).toString(Charsets.UTF_8) }
+        return c
     }
 
-    fun check(preferSetup: Boolean): UpdateCheck.Offer? = UpdateCheck.pick(get(UpdateCheck.API), BuildInfo.VERSION, preferSetup)
+    private fun getBytes(url: String, timeoutMs: Int = 15_000, max: Int = 4_000_000): ByteArray {
+        val c = open(url, timeoutMs)
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        return c.inputStream.use { it.readNBytes(max) }
+    }
 
-    /** Downloads and verifies; returns the verified file or throws with the reason. */
-    fun download(offer: UpdateCheck.Offer, onStatus: (String) -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): File {
-        val sums = get(offer.sums.url, max = 64 * 1024)
+    /**
+     * The newest update, with its changelog: the signed manifest's notes when the release has a manifest that checks
+     * out (else the release text). Only display: the install checks the manifest again.
+     */
+    fun check(preferSetup: Boolean): UpdateCheck.Offer? {
+        val offer = UpdateCheck.pick(getBytes(UpdateCheck.API).toString(Charsets.UTF_8), BuildInfo.VERSION, preferSetup) ?: return null
+        val m = offer.manifest ?: return offer
+        val s = offer.signature ?: return offer
+        return runCatching {
+            val manifest = UpdateManifest.verify(getBytes(m.url, max = 64 * 1024), getBytes(s.url, max = 8 * 1024).toString(Charsets.US_ASCII), BuildInfo.HUB_PUBLIC_KEY)
+            offer.copy(notes = manifest.notes.ifBlank { offer.notes })
+        }.getOrDefault(offer)
+    }
+
+    /** A download that passed every check here; the helper checks it again before installing. */
+    class Verified(val file: File, val manifestBytes: ByteArray, val signature: String, val tag: String)
+
+    /** Downloads the signed manifest and the installer and verifies both; returns them or throws with the reason. */
+    fun download(offer: UpdateCheck.Offer, onStatus: (String) -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): Verified {
+        val manifestAsset = offer.manifest ?: throw IOException("this release has no signed update manifest; download it from the release page")
+        val sigAsset = offer.signature ?: throw IOException("this release's update manifest is not signed; download it from the release page")
+        val manifestBytes = getBytes(manifestAsset.url, max = 64 * 1024)
+        val signature = getBytes(sigAsset.url, max = 8 * 1024).toString(Charsets.US_ASCII).trim()
+        val m = UpdateManifest.verify(manifestBytes, signature, BuildInfo.HUB_PUBLIC_KEY)
+        val entry = UpdateManifest.entryFor(m, offer.tag, BuildInfo.VERSION, offer.installer.name)
         val dir = File(AppPaths.userDir, "updates").apply { mkdirs() }
-        val out = File(dir, offer.installer.name)
-        val c = URI(offer.installer.url).toURL().openConnection() as HttpURLConnection
-        c.connectTimeout = 15_000; c.readTimeout = 30_000
-        c.setRequestProperty("User-Agent", "MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
+        val out = File(dir, entry.name)
+        val c = open(offer.installer.url, 30_000)
         c.inputStream.use { inp -> out.outputStream().use { o ->
             val buf = ByteArray(1 shl 16); var total = 0L
-            while (true) { val n = inp.read(buf); if (n < 0) break; o.write(buf, 0, n); total += n; progress(total, offer.installer.size); if (total > offer.installer.size) break }
+            while (true) {
+                val n = inp.read(buf); if (n < 0) break
+                total += n
+                if (total > entry.size) throw IOException("update rejected: larger than the signed manifest says")
+                o.write(buf, 0, n); progress(total, entry.size)
+            }
         } }
         // The status line the shared UpdateProgressModel reads (the Android updater's own wording).
         onStatus("Checking SHA-256")
-        when (val v = UpdateCheck.verify(out, offer.installer, sums)) {
-            UpdateCheck.Verdict.Ok -> return out
+        when (val v = UpdateManifest.checkFile(out, entry)) {
+            UpdateManifest.FileVerdict.Ok -> return Verified(out, manifestBytes, signature, offer.tag)
             else -> { out.delete(); throw IOException("update rejected: $v") }
         }
     }
 
-    /** Starts the verified installer (Setup.exe or msiexec) and returns; the installer closes the app. */
-    fun launch(file: File) {
-        val cmd = if (file.name.endsWith(".msi", true)) listOf("msiexec.exe", "/i", file.absolutePath) else listOf(file.absolutePath)
-        ProcessBuilder(cmd).start()
+    fun installRequest(v: Verified): com.drfxai.maximus.core.ipc.UpdateInstallRequest =
+        com.drfxai.maximus.core.ipc.UpdateInstallRequest(v.file.absolutePath, java.util.Base64.getEncoder().encodeToString(v.manifestBytes),
+            v.signature, v.tag, v.file.name)
+}
+
+/**
+ * Downloads a lower-use engine's ZIP from the project's GitHub releases (the exact asset name the pinned manifest
+ * gives), checks its size and SHA-256 against that manifest, and hands it to the helper, which checks it again on its
+ * own copy and unpacks it into the administrators-only engine folder.
+ */
+object EngineDownloads {
+    private const val RELEASES = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=30"
+
+    /** The download URL of [asset] on the project's releases, or null. Pure over the releases JSON. */
+    fun urlOf(releasesJson: String, asset: String): String? {
+        val arr = runCatching { Json.parseToJsonElement(releasesJson) as kotlinx.serialization.json.JsonArray }.getOrNull() ?: return null
+        for (r in arr) {
+            val assets = (r as? JsonObject)?.get("assets") as? kotlinx.serialization.json.JsonArray ?: continue
+            for (a in assets) {
+                val o = a as? JsonObject ?: continue
+                val name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                val url = (o["browser_download_url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                if (name == asset && url != null && url.startsWith("https://github.com/drfxai/MAXIMUS-VPN/releases/download/")) return url
+            }
+        }
+        return null
+    }
+
+    fun download(e: com.drfxai.maximus.core.engine.EngineManifest.Engine, progress: (Long, Long) -> Unit): File {
+        val c = URI(RELEASES).toURL().openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000; c.readTimeout = 15_000
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.setRequestProperty("User-Agent", "MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
+        val json = c.inputStream.use { it.readNBytes(8_000_000) }.toString(Charsets.UTF_8)
+        val url = urlOf(json, e.asset) ?: throw IOException("${e.asset} is not on the project's releases yet")
+        val dir = File(AppPaths.userDir, "downloads").apply { mkdirs() }
+        val out = File(dir, e.asset)
+        val d = URI(url).toURL().openConnection() as HttpURLConnection
+        d.connectTimeout = 15_000; d.readTimeout = 30_000
+        d.setRequestProperty("User-Agent", "MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
+        d.inputStream.use { inp -> out.outputStream().use { o ->
+            val buf = ByteArray(1 shl 16); var total = 0L
+            while (true) {
+                val n = inp.read(buf); if (n < 0) break
+                total += n
+                if (total > e.size) throw IOException("${e.id}: larger than pinned")
+                o.write(buf, 0, n); progress(total, e.size)
+            }
+        } }
+        runCatching { com.drfxai.maximus.core.engine.EngineManifest.checkZip(out, e) }.onFailure { out.delete(); throw it }
+        return out
     }
 }

@@ -56,7 +56,7 @@ class AppController {
 
     // --- System Proxy mode runs the engines in this (non-elevated) process ---
     private val proxyLog = com.drfxai.maximus.desktop.helper.LogBook(fileSink = File(AppPaths.userDir, "logs/proxy-mode.log"))
-    private val local by lazy { com.drfxai.maximus.desktop.helper.ConnectionManager(EngineFiles(AppPaths.engineDir), File(AppPaths.userDir, "run-proxy").apply { mkdirs() }, proxyLog, engineData = File(AppPaths.userDir, "engines-proxy")) }
+    private val local by lazy { com.drfxai.maximus.desktop.helper.ConnectionManager(EngineFiles(AppPaths.engineDir, com.drfxai.maximus.desktop.helper.EngineStore(com.drfxai.maximus.desktop.helper.SecureDirs.programs)), File(AppPaths.userDir, "run-proxy").apply { mkdirs() }, proxyLog, engineData = File(AppPaths.userDir, "engines-proxy")) }
     @Volatile private var localActive = false
     @Volatile private var proxyApplied: Int? = null
 
@@ -408,12 +408,39 @@ class AppController {
     @Volatile private var updCancel = false
     private var updJob: kotlinx.coroutines.Job? = null
 
-    /** The sheet's main button: download and verify, or start the verified installer. */
+    /** The full verified download (manifest and signature for the helper's own re-check). */
+    @Volatile private var updVerifiedFull: UpdateService.Verified? = null
+    /** The helper accepted the update and is starting the installer; the app exits. */
+    val updInstalling = MutableStateFlow(false)
+
+    /**
+     * The sheet's main button: download and verify against the signed manifest, or hand the verified file to the
+     * elevated helper, which checks it again (signature, size, SHA-256, Authenticode) and runs the installer. A release
+     * without a signed manifest, or a portable copy, opens the release page instead.
+     */
     fun updatePrimary() {
         val offer = update.value ?: return
-        val verified = updVerified.value?.takeIf { it.isFile }
+        if (!offer.signed || !installedApp()) {
+            com.drfxai.maximus.desktop.ui.Links.open(offer.notesUrl ?: com.drfxai.maximus.desktop.ui.Links.GITHUB + "/releases")
+            updError.value = com.drfxai.maximus.desktop.ui.S.UPDATE_MANUAL.t(lang.value)
+            return
+        }
+        val verified = updVerifiedFull?.takeIf { it.file.isFile && updVerified.value != null }
         if (verified != null) {
-            runCatching { UpdateService.launch(verified) }.onFailure { updError.value = it.message ?: "the installer did not start" }
+            if (updInstalling.value) return
+            updInstalling.value = true; updError.value = null
+            scope.launch {
+                runCatching { helper.call(IpcOp.INSTALL_UPDATE, update = UpdateService.installRequest(verified), answerTimeoutMs = 180_000) }
+                    .onSuccess { r ->
+                        if (r.ok) {
+                            updStatus.value = com.drfxai.maximus.desktop.ui.S.UPDATE_INSTALLING.t(lang.value)
+                            delay(1200)
+                            shutdown()
+                            kotlin.system.exitProcess(0)
+                        } else { updInstalling.value = false; updError.value = r.error ?: "the helper refused the update" }
+                    }
+                    .onFailure { updInstalling.value = false; updError.value = it.message ?: "the installer did not start" }
+            }
             return
         }
         if (updDownloading.value) return
@@ -425,9 +452,54 @@ class AppController {
                     updPercent.value = (done * 100 / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
                     updStatus.value = "Received ${done / 1024} / ${total / 1024} KiB"
                 }
-            }.onSuccess { updVerified.value = it; updateState.value = "verified" }
+            }.onSuccess { updVerifiedFull = it; updVerified.value = it.file; updateState.value = "verified" }
                 .onFailure { if (!updCancel) { updError.value = it.message ?: "download failed"; updateState.value = "error: ${it.message}" } }
             updDownloading.value = false
+        }
+    }
+
+    /** Installed under Program Files (MSI or Setup.exe), so the helper may install over it; a portable copy is not. */
+    private fun installedApp(): Boolean = AppPaths.launcher?.let { com.drfxai.maximus.desktop.helper.HelperMain.installedUnderProgramFiles(it) } ?: false
+
+    // --- Downloadable engines (Settings > Engine updates) ---
+    private val engineStore by lazy { com.drfxai.maximus.desktop.helper.EngineStore(com.drfxai.maximus.desktop.helper.SecureDirs.programs) }
+    /** What the administrators-only engine folder holds (read directly: Users may read it; no helper needed). */
+    val engineStates = MutableStateFlow<List<com.drfxai.maximus.core.ipc.EngineState>>(emptyList())
+    /** The engine being downloaded or changed, its percent, and the last error per engine. */
+    val engineBusy = MutableStateFlow<String?>(null)
+    val enginePercent = MutableStateFlow(0)
+    val engineError = MutableStateFlow<Pair<String, String>?>(null)
+
+    fun refreshEngines() { engineStates.value = runCatching { engineStore.states() }.getOrDefault(emptyList()) }
+
+    fun downloadEngine(id: String) {
+        if (engineBusy.value != null) return
+        val e = com.drfxai.maximus.desktop.helper.PinnedEngines.manifest.engine(id) ?: run {
+            engineError.value = id to com.drfxai.maximus.desktop.ui.S.ENGINE_NOT_IN_BUILD.t(lang.value); return
+        }
+        engineBusy.value = id; enginePercent.value = 0; engineError.value = null
+        scope.launch {
+            runCatching {
+                val zip = EngineDownloads.download(e) { done, total -> enginePercent.value = (done * 100 / total.coerceAtLeast(1)).toInt().coerceIn(0, 100) }
+                val r = helper.call(IpcOp.INSTALL_ENGINE, engine = com.drfxai.maximus.core.ipc.EngineInstallRequest(id, zip.absolutePath), answerTimeoutMs = 180_000)
+                zip.delete()
+                if (!r.ok) throw java.io.IOException(r.error ?: "the helper refused the engine")
+            }.onFailure { engineError.value = id to (it.message ?: "download failed") }
+            refreshEngines()
+            engineBusy.value = null
+        }
+    }
+
+    fun removeEngine(id: String) {
+        if (engineBusy.value != null) return
+        engineBusy.value = id; engineError.value = null
+        scope.launch {
+            runCatching {
+                val r = helper.call(IpcOp.REMOVE_ENGINE, engine = com.drfxai.maximus.core.ipc.EngineInstallRequest(id))
+                if (!r.ok) throw java.io.IOException(r.error ?: "the helper refused")
+            }.onFailure { engineError.value = id to (it.message ?: "remove failed") }
+            refreshEngines()
+            engineBusy.value = null
         }
     }
 

@@ -27,7 +27,38 @@ import java.util.concurrent.atomic.AtomicBoolean
  * answers nothing else to a request without it. The helper binds 127.0.0.1 only.
  */
 @Serializable
-enum class IpcOp { PING, STATUS, CONNECT, DISCONNECT, VERIFY, LOGS, INSTALL_TASK, REMOVE_TASK, SHUTDOWN }
+enum class IpcOp {
+    PING, STATUS, CONNECT, DISCONNECT, VERIFY, LOGS, INSTALL_TASK, REMOVE_TASK, SHUTDOWN,
+    /** Install a downloaded update: the helper copies it to its own folder, re-checks the signed manifest, size,
+     *  SHA-256 and Authenticode there, then starts the installer and exits ([UpdateInstallRequest]). */
+    INSTALL_UPDATE,
+    /** The downloadable engines and their state ([IpcResponse.engines]). */
+    ENGINES,
+    /** Install a downloaded engine ZIP against the pinned manifest ([EngineInstallRequest]). */
+    INSTALL_ENGINE,
+    /** Remove a downloaded engine ([EngineInstallRequest.id]). */
+    REMOVE_ENGINE,
+}
+
+/** The UI downloaded and checked an update; the helper checks it again on its own copy before installing. */
+@Serializable
+data class UpdateInstallRequest(
+    /** The downloaded installer (in the user's folder). */
+    val path: String,
+    /** windows-update.json as downloaded (base64, so its exact bytes reach the signature check) and its signature. */
+    val manifestBase64: String,
+    val signatureBase64: String,
+    /** The release the manifest was found on, and the installer's file name. */
+    val tag: String,
+    val name: String,
+)
+
+@Serializable
+data class EngineInstallRequest(val id: String, val path: String? = null)
+
+/** A downloadable engine as the helper has it. */
+@Serializable
+data class EngineState(val id: String, val pinnedVersion: String?, val installedVersion: String?, val size: Long = 0, val asset: String? = null)
 
 @Serializable
 data class ConnectRequest(
@@ -147,10 +178,12 @@ data class HelperStatus(
 )
 
 @Serializable
-data class IpcRequest(val token: String, val op: IpcOp, val connect: ConnectRequest? = null)
+data class IpcRequest(val token: String, val op: IpcOp, val connect: ConnectRequest? = null,
+                      val update: UpdateInstallRequest? = null, val engine: EngineInstallRequest? = null)
 
 @Serializable
-data class IpcResponse(val ok: Boolean, val error: String? = null, val status: HelperStatus? = null, val logs: List<String>? = null)
+data class IpcResponse(val ok: Boolean, val error: String? = null, val status: HelperStatus? = null, val logs: List<String>? = null,
+                       val engines: List<EngineState>? = null)
 
 object IpcCodec {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
@@ -224,12 +257,15 @@ class IpcServer(
 }
 
 class IpcClient(private val port: Int, private val token: String, private val timeoutMs: Int = 10_000) {
-    fun call(op: IpcOp, connect: ConnectRequest? = null): IpcResponse {
+    fun call(op: IpcOp, connect: ConnectRequest? = null): IpcResponse = call(op, connect, null, null, timeoutMs)
+
+    /** As [call], with the update / engine payloads and a longer answer timeout (an engine unpack checks every file). */
+    fun call(op: IpcOp, connect: ConnectRequest?, update: UpdateInstallRequest?, engine: EngineInstallRequest?, answerTimeoutMs: Int): IpcResponse {
         Socket().use { s ->
             s.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeoutMs)
-            s.soTimeout = timeoutMs
+            s.soTimeout = answerTimeoutMs
             val writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
-            writer.write(IpcCodec.json.encodeToString(IpcRequest.serializer(), IpcRequest(token, op, connect)) + "\n")
+            writer.write(IpcCodec.json.encodeToString(IpcRequest.serializer(), IpcRequest(token, op, connect, update, engine)) + "\n")
             writer.flush()
             val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
             val line = IpcCodec.readLine(reader) ?: throw IOException("helper closed the connection")

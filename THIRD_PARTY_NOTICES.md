@@ -902,6 +902,16 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   template, GPL-2.0 with the Classpath Exception, plus the Maximus bitmaps and launch box); the Setup (`setup.exe`) is
   built with Inno Setup 6.7 (Inno Setup License) and its unofficial Farsi translation (`desktop/packaging/inno/Farsi.isl`,
   from jrsoftware/issrc tag `is-6_7_1`).
+- **Downloadable engines** (not in the installers; downloaded in-app from this project's GitHub releases as
+  `MAXIMUS-VPN-Windows-engine-<id>-<version>-<sha12>.zip`, checked against the manifest pinned in the app, built by
+  `scripts/windows/build-downloadable-engines.sh`): the **Tor Expert Bundle 16.0.3** for windows-x86_64 (tor, BSD-3-Clause;
+  lyrebird, BSD-3-Clause with GPL-3.0 parts; licences in its `docs/`), unmodified, SHA-256 pinned in
+  `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` by `scripts/engines/usque.sh`);
+  **Xray-core v26.11.9** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
+  `1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d`; its `LICENSE` ships in the ZIP); patterniha's
+  **Xray fork v26.12.1** ("Serverless", MPL-2.0, commit `15494e07`, `scripts/engines/serverless.sh`; corresponding source as
+  `Serverless-source.tar.gz` on the release); **Mihomo v1.19.34** (GPL-3.0, `scripts/engines/mihomo.sh`); **dnstt**
+  `v1.20260501.0` with this project's patches (CC0-1.0, `scripts/engines/dnstt.sh`).
 
 ## Cinzel typeface (SIL Open Font License 1.1) — Windows installer artwork only
 

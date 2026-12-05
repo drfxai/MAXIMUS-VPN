@@ -285,7 +285,8 @@ fun UpdatePopupContent(lang: String, version: String, onLater: () -> Unit, onDow
 /**
  * The verified update sheet (the Android VerifiedUpdateDialog). Everything it shows comes from the download's real
  * status through the shared UpdateProgressModel: no invented progress, speed or step, and the installer starts only on
- * "Install now" after the size and SHA-256 matched the release's SHA256SUMS-windows.txt.
+ * "Install now" after the release's signed manifest checked out and the size and SHA-256 matched it; the elevated helper
+ * repeats those checks (and Authenticode) on its own copy before it runs the installer.
  */
 @Composable
 fun VerifiedUpdateSheet(c: AppController, lang: String) {

@@ -33,6 +33,7 @@ object ConnectedViaText {
             com.example.vpn.verify.ExitTruth.claimedCountry(nodeName)
         EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID, EngineId.SHIROKHORSHID_OVER_LANTERN,
         EngineId.CHAIN_NODE_PSIPHON -> com.example.vpn.verify.ExitTruth.normalize(psiphonRegion)
-        EngineId.LANTERN -> null
+        // Lantern, Tor and WARP choose their own exit; none is claimed.
+        EngineId.LANTERN, EngineId.TOR, EngineId.MASQUE -> null
     }
 }

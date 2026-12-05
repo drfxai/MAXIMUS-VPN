@@ -118,6 +118,19 @@ fun ConnectionScreen(c: AppController, lang: String) {
             ConfigMethodRow(plainTitle(AndroidStrings.METHOD_HARD_TO_BLOCK.t(lang), S.SHIROKHORSHID_OVER_LANTERN.t(lang)), S.SHIROKHORSHID_OVER_LANTERN_DESC.t(lang) + " · " + S.MANUAL_HINT.t(lang), Rounded.Layers, accent,
                 settings.selection == EngineId.SHIROKHORSHID_OVER_LANTERN.key, { pick(EngineId.SHIROKHORSHID_OVER_LANTERN.key) })
         }
+        // Downloadable engines (Android parity): Tor through Snowflake and Cloudflare WARP over MASQUE, once downloaded.
+        val engines by c.engineStates.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(Unit) { c.refreshEngines() }
+        PickerGroupLabel(S.DOWNLOADABLE_METHODS.t(lang), S.DOWNLOADABLE_HINT.t(lang))
+        PickerGroupCard {
+            listOf(Triple(EngineId.TOR, S.TOR, S.TOR_DESC), Triple(EngineId.MASQUE, S.MASQUE, S.MASQUE_DESC)).forEachIndexed { i, (e, name, desc) ->
+                if (i > 0) PickerDivider()
+                val installed = engines.firstOrNull { it.id == e.downloadable }?.installedVersion != null
+                val note = if (installed) S.MANUAL_HINT.t(lang) else S.ENGINE_NOT_DOWNLOADED.t(lang) + " · " + S.DOWNLOADABLE_HINT.t(lang)
+                ConfigMethodRow(name.t(lang), desc.t(lang) + " · " + note, if (e == EngineId.TOR) Filled.Security else Filled.Public,
+                    if (installed) accent else colors.textMuted, settings.selection == e.key, if (installed) ({ pick(e.key) }) else null)
+            }
+        }
         PickerGroupLabel(S.CHAINS.t(lang), S.CHAINS_HINT.t(lang))
         PickerGroupCard {
             if (book.nodes.isEmpty()) ConfigMethodRow(S.CHAINS.t(lang), S.CHAIN_NEEDS_NODE.t(lang), Filled.Link, colors.textMuted, onClick = null)
@@ -282,7 +295,10 @@ fun LogsScreen(c: AppController, lang: String) {
     val logs = remember(raw) { LogPrivacy.redactAll(raw, LogFiles.identity) }
     val cats = remember(logs) { logs.map { LogLines.categories(it) } }
     val connected = status?.state == TunnelState.CONNECTED
-    val listState = rememberLazyListState()
+    // Preview renders (ImageComposeScene on the main thread) must not scroll from a LaunchedEffect: that effect resumes on
+    // the Swing dispatcher and measures the list concurrently with the scene's render (performMeasureAndLayout during layout).
+    val preview = LocalPreviewMode.current
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (preview) maxOf(0, logs.size - 1) else 0)
 
     if (showReport) ReportErrorDialog(lang, { showReport = false }) { title, desc ->
         c.reportIssue(title, desc); c.message.value = AndroidStrings.UI_ERROR_REPORT_SUBMITTED_LOGGED_TO.t(lang); showReport = false
@@ -415,7 +431,7 @@ fun LogsScreen(c: AppController, lang: String) {
         val display = remember(logs, cats, query, filter) {
             logs.indices.filter { i -> (query.isBlank() || logs[i].contains(query, ignoreCase = true)) && (filter == null || filter in cats[i]) }.map { logs[it] }
         }
-        LaunchedEffect(display.size) { if (display.isNotEmpty()) listState.scrollToItem(display.size - 1) }
+        LaunchedEffect(display.size) { if (!preview && display.isNotEmpty()) listState.scrollToItem(display.size - 1) }
         val shape = RoundedCornerShape(14.dp)
         Box(Modifier.fillMaxWidth().weight(1f).clip(shape).background(colors.consoleBackground).border(1.dp, colors.borderSubtle, shape)) {
             if (display.isEmpty()) {
@@ -545,3 +561,6 @@ private fun saveLogDialog(): java.io.File? {
 
 /** The picker row title under a plain label: "Hard to block · Lantern" (Android MethodCategory.title). */
 internal fun plainTitle(label: String, engine: String): String = if (engine.isBlank() || engine == label) label else "$label · $engine"
+
+/** True only while the test preview renderer draws screens off-window; screens skip effects that would race its render. */
+val LocalPreviewMode = androidx.compose.runtime.staticCompositionLocalOf { false }

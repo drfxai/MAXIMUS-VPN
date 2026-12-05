@@ -166,7 +166,7 @@ fun SettingsScreen(c: AppController, lang: String, initialPage: SettingsPage? = 
             SettingsPage.ANTI_CENSORSHIP -> AntiCensorshipSettingsPage(c, settings, lang, back)
             SettingsPage.APPEARANCE -> AppearanceSettingsPage(c, settings, lang, back)
             SettingsPage.UPDATES -> UpdatesSettingsPage(c, settings, update, lang, back)
-            SettingsPage.ENGINES -> EngineUpdatesSettingsPage(lang, back)
+            SettingsPage.ENGINES -> EngineUpdatesSettingsPage(c, lang, back)
             SettingsPage.DIAGNOSTICS -> DiagnosticsSettingsPage(c, lang, back, onOpenLogs)
             SettingsPage.WINDOWS -> WindowsSettingsPage(c, lang, back)
             SettingsPage.ABOUT -> AboutSettingsPage(lang, back) { c.openTour() }
@@ -491,9 +491,17 @@ private fun UpdatesSettingsPage(c: AppController, s: DesktopSettings, update: Up
                 onClick = { if (o == null) c.checkUpdate() }
             )
         }
+        offer?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+            SettingsSectionLabel(S.UPDATE_CHANGELOG.t(lang) + " · " + ltr("V" + offer!!.version))
+            SettingsGroup {
+                Text(notes, color = colors.textSecondary, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            }
+        }
         SettingsSectionLabel(S.UPDATES.t(lang))
         SettingsGroup {
             SettingsSwitchRow(S.AUTO_UPDATES.t(lang), s.checkUpdates, { v -> c.updateSettings { it.copy(checkUpdates = v) } }, S.UPDATE_VERIFY_NOTE.t(lang), Filled.Notifications)
+            SettingsDivider()
+            SettingsNavRow(S.UPDATE_CHECK_NOW.t(lang), null, Filled.Refresh, enabled = !update.checking) { c.checkUpdate() }
         }
     }
 
@@ -504,32 +512,88 @@ fun engineInventory(): List<Pair<String, Boolean>> = listOf(
 ).map { (name, file) -> name to AppPaths.engine(file).isFile }
 
 @Composable
-private fun EngineUpdatesSettingsPage(lang: String, onBack: () -> Unit) =
+private fun EngineUpdatesSettingsPage(c: AppController, lang: String, onBack: () -> Unit) =
     SettingsPageScaffold(AndroidStrings.UI_ENGINE_UPDATES.t(lang), null, onBack) {
         val inventory = remember { engineInventory() }
+        val states by c.engineStates.collectAsState()
+        val busy by c.engineBusy.collectAsState()
+        val percent by c.enginePercent.collectAsState()
+        val error by c.engineError.collectAsState()
+        LaunchedEffect(Unit) { c.refreshEngines() }
+        val colors = AppTheme.colors
         SettingsGroup {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 SettingsIconTile(Filled.Memory)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(AndroidStrings.UI_CONNECTION_ENGINES.t(lang), color = AppTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(AndroidStrings.UI_CONNECTION_ENGINES.t(lang), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(2.dp))
-                    Text(S.ENGINES_FOOTNOTE.t(lang), color = AppTheme.colors.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
+                    Text(S.ENGINES_FOOTNOTE.t(lang), color = colors.textSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
                 }
             }
         }
-        SettingsSectionLabel(AndroidStrings.UI_ENGINE_INVENTORY.t(lang))
+        SettingsSectionLabel(S.ENGINES_BUNDLED.t(lang))
         SettingsGroup {
             inventory.forEachIndexed { i, (name, bundled) ->
                 if (i > 0) SettingsDivider(inset = false)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ltr(name), color = AppTheme.colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(ltr(name), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     SettingsStatusChip(
                         (if (bundled) AndroidStrings.UI_INCLUDED_IN_THE_APP else AndroidStrings.UI_UNAVAILABLE_ON_THIS_DEVICE).t(lang),
-                        if (bundled) AppTheme.colors.statusConnected else AppTheme.colors.textMuted
+                        if (bundled) colors.statusConnected else colors.textMuted
                     )
                 }
             }
+        }
+        SettingsSectionLabel(S.ENGINES_DOWNLOADABLE.t(lang))
+        SettingsGroup {
+            com.drfxai.maximus.core.engine.WindowsEngines.downloadable.forEachIndexed { i, w ->
+                if (i > 0) SettingsDivider(inset = false)
+                val st = states.firstOrNull { it.id == w.id }
+                val installed = st?.installedVersion
+                val pinned = st?.pinnedVersion
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ltr(w.name), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            val detail = listOfNotNull(
+                                pinned?.let { ltr("v$it") }, st?.size?.takeIf { it > 0 }?.let { ltr("%.1f MB".format(it / 1_048_576.0)) }, ltr(w.license),
+                                if (w.usedBy.isEmpty()) S.ENGINE_ADVANCED_ONLY.t(lang) else null,
+                            ).joinToString(" · ")
+                            Text(detail, color = colors.textMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        when {
+                            busy == w.id -> SettingsStatusChip(String.format(S.ENGINE_WORKING.t(lang), percent), colors.primary)
+                            pinned == null -> SettingsStatusChip(S.ENGINE_NOT_IN_BUILD.t(lang).substringBefore('.').take(40), colors.textMuted)
+                            installed != null -> {
+                                SettingsStatusChip(String.format(S.ENGINE_INSTALLED.t(lang), ltr("v$installed")), colors.statusConnected)
+                                Spacer(Modifier.width(8.dp))
+                                SecondaryButton(S.ENGINE_REMOVE.t(lang), Filled.Delete, enabled = busy == null, accent = colors.statusError) { c.removeEngine(w.id) }
+                            }
+                            else -> PrimaryButton(S.ENGINE_DOWNLOAD.t(lang), Filled.Download, enabled = busy == null) { c.downloadEngine(w.id) }
+                        }
+                    }
+                    error?.takeIf { it.first == w.id }?.let { (_, msg) ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(msg.take(300), color = colors.statusError, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
+                }
+            }
+        }
+        SettingsSectionLabel(S.ENGINES_UNAVAILABLE.t(lang))
+        SettingsGroup {
+            com.drfxai.maximus.core.engine.WindowsEngines.ALL.filter { it.delivery == com.drfxai.maximus.core.engine.WindowsEngines.Delivery.NOT_ON_WINDOWS }
+                .forEachIndexed { i, w ->
+                    if (i > 0) SettingsDivider(inset = false)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ltr(w.name), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(ltr(w.note), color = colors.textMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                        SettingsStatusChip(S.ENGINE_NOT_ON_WINDOWS.t(lang), colors.textMuted)
+                    }
+                }
         }
     }
 

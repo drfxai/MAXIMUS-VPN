@@ -34,11 +34,14 @@ Exceptions (the engine has no local-port authentication):
 | Node latency / connect tests (`Services`, `Features`) | random UUID user / password per test |
 | sing-box Clash API (live traffic totals) | `127.0.0.1`, random port, `secret(24)` bearer secret |
 | LAN gateway (Settings) | user's username and password; off by default; the only non-loopback listener |
+| MASQUE / WARP (`ConnectionManager.startMasque`, downloaded usque) | `secret(12)` / `secret(24)` per start (`--username` / `--password`) |
 
 Exceptions:
 
 - **Psiphon / Shir o Khorshid** (`startPsiphon`): the same tunnel-core limit as on Android. Loopback only, random port,
   `DisableLocalHTTPProxy=true`. The sing-box tunnel in front of it is what other programs use.
+- **Tor** (`startTor`, downloaded Tor Expert Bundle): Tor reads a SOCKS user and password as circuit isolation, not as
+  a login (as on Android). Loopback only, a fresh random port per start; only the session's tunnel dials it.
 - **System Proxy mode inbound** (`SingBoxConfig.systemProxy`, tag `system-proxy-in`): Windows' system proxy setting
   (WinINet) has no way to hand credentials to the programs that follow it, so this port must be open to make System
   Proxy mode work at all. Loopback only, random port per session, removed with the system proxy setting on disconnect.

@@ -329,9 +329,10 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
           fi
           gh release edit "$RELEASE_TAG" --title "Android version $RELEASE_TAG" --notes "$notes" --draft=false --prerelease=false --latest
-          # The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP and SHA256SUMS-windows.txt to the same
-          # release; those are allowed and left alone here.
-          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name | select(test("^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\\.zip|-Setup\\.exe|\\.msi)|SHA256SUMS-windows\\.txt|MaximusEngine-.*)$") | not)] | sort | join(",")')"
+          # The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP, SHA256SUMS-windows.txt, the signed
+          # Windows update manifest (windows-update.json + .sig) and the downloadable Windows engine ZIPs to the same release; those
+          # are allowed and left alone here. Every other asset still fails this check.
+          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name | select(test("^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\\.zip|-Setup\\.exe|\\.msi)|SHA256SUMS-windows\\.txt|windows-update\\.json(\\.sig)?|MAXIMUS-VPN-Windows-engine-[a-z][a-z0-9-]+-[0-9A-Za-z.+-]+-[0-9a-f]{12}\\.zip|MaximusEngine-.*)$") | not)] | sort | join(",")')"
           test "$actual" = "Aether-source.tar.gz,MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MatrixTransport-source.tar.gz,MaximusEngines.json,MaximusResolverPack-${APP_VERSION}.zip,Radiance-source.tar.gz,SHA256SUMS,Serverless-source.tar.gz,Shirokhorshid-source.tar.gz" || { echo "Unexpected assets: $actual"; exit 1; }
           # Every engine asset is one the new or the previous build pins, and every new pin is published.
           engines="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))' | sort)"

@@ -35,8 +35,11 @@ class HelperClient(private val controlDir: File = AppPaths.controlDir) {
     fun reachable(): Boolean = runCatching { call(IpcOp.PING, start = false).ok }.getOrDefault(false)
 
     /** Calls the helper; when [start] and it is not running, starts it (UAC prompt) and waits up to 60 s. */
-    fun call(op: IpcOp, connect: ConnectRequest? = null, start: Boolean = true): IpcResponse {
-        port()?.let { p -> runCatching { return IpcClient(p, token).call(op, connect) } }
+    fun call(op: IpcOp, connect: ConnectRequest? = null, start: Boolean = true,
+             update: com.drfxai.maximus.core.ipc.UpdateInstallRequest? = null, engine: com.drfxai.maximus.core.ipc.EngineInstallRequest? = null,
+             answerTimeoutMs: Int = 10_000): IpcResponse {
+        fun send(p: Int) = IpcClient(p, token).call(op, connect, update, engine, answerTimeoutMs)
+        port()?.let { p -> runCatching { return send(p) } }
         if (!start) throw IOException("helper is not running")
         File(controlDir, HelperMain.PORT_FILE).delete()
         HelperLog.clearError(controlDir)
@@ -47,7 +50,7 @@ class HelperClient(private val controlDir: File = AppPaths.controlDir) {
             // The helper stopped at start-up and said why: show that, not a timeout.
             HelperLog.readError(controlDir)?.let { throw HelperStartException(HelperStartException.Reason.CRASHED, it, logPath()) }
             val p = port() ?: continue
-            runCatching { return IpcClient(p, token).call(op, connect) }
+            runCatching { return send(p) }
         }
         throw HelperStartException(HelperStartException.Reason.NO_ANSWER, HelperLog.readError(controlDir), logPath())
     }

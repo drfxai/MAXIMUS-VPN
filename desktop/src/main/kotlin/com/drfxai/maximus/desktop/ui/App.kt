@@ -272,6 +272,8 @@ fun selectionLabel(sel: String, nodes: List<Node>, lang: String): String = when 
         EngineId.PSIPHON -> S.PSIPHON.t(lang)
         EngineId.SHIROKHORSHID -> S.SHIROKHORSHID.t(lang)
         EngineId.SHIROKHORSHID_OVER_LANTERN -> S.SHIROKHORSHID_OVER_LANTERN.t(lang)
+        EngineId.TOR -> S.TOR.t(lang)
+        EngineId.MASQUE -> S.MASQUE.t(lang)
         else -> chainLabel(sel, nodes, lang) ?: sel
     }
 }

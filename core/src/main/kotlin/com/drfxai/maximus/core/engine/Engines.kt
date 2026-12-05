@@ -28,7 +28,11 @@ enum class EngineId(val key: String) {
     /** The personal config first, Psiphon through it (Psiphon's exit). */
     CHAIN_NODE_PSIPHON("chain-node-psiphon"),
     /** Lantern first, the personal config through it. */
-    CHAIN_LANTERN_NODE("chain-lantern-node");
+    CHAIN_LANTERN_NODE("chain-lantern-node"),
+    /** Tor through Tor's built-in Snowflake bridges (downloadable engine "tor"; a manual pick, not in Smart Connect). */
+    TOR("tor"),
+    /** Cloudflare WARP over MASQUE (usque; downloadable engine "masque"; a manual pick, not in Smart Connect). */
+    MASQUE("masque");
 
     /** True for connections that carry a personal config (a candidate then names its node). */
     val needsNode: Boolean get() = this == NODE || this == CHAIN_PSIPHON_NODE || this == CHAIN_NODE_PSIPHON || this == CHAIN_LANTERN_NODE
@@ -45,6 +49,15 @@ enum class EngineId(val key: String) {
         CHAIN_PSIPHON_NODE -> listOf(PSIPHON_EXE)
         CHAIN_NODE_PSIPHON -> listOf(SINGBOX, PSIPHON_EXE)
         CHAIN_LANTERN_NODE -> listOf(RADIANCE)
+        TOR -> listOf(TOR_EXE)
+        MASQUE -> listOf(USQUE_EXE)
+    }
+
+    /** The downloadable engine (WindowsEngines id) this connection needs, or null when it runs on bundled engines only. */
+    val downloadable: String? get() = when (this) {
+        TOR -> "tor"
+        MASQUE -> "masque"
+        else -> null
     }
 
     companion object {
@@ -52,6 +65,8 @@ enum class EngineId(val key: String) {
         const val PSIPHON_EXE = "psiphon.exe"
         const val SHIROKHORSHID_EXE = "shirokhorshid.exe"
         const val SINGBOX = "sing-box.exe"
+        const val TOR_EXE = "tor.exe"
+        const val USQUE_EXE = "usque.exe"
         fun fromKey(key: String): EngineId? = entries.firstOrNull { it.key == key }
     }
 }
@@ -99,6 +114,10 @@ object EngineBudgets {
     const val SHIROKHORSHID_SECONDS = 120
     /** Lantern first, then the fork's scan through it (Android: SHIROKHORSHID_CHAIN_MS 140 s). */
     const val SHIROKHORSHID_OVER_LANTERN_SECONDS = 140
+    /** Snowflake can need a minute or more to find a volunteer and build a circuit (Android TorSidecar: 120 s). */
+    const val TOR_SECONDS = 150
+    /** First start registers a WARP device, then the MASQUE handshake. */
+    const val MASQUE_SECONDS = 60
 
     fun seconds(engine: EngineId): Int = when (engine) {
         EngineId.LANTERN -> LANTERN_SECONDS
@@ -109,6 +128,8 @@ object EngineBudgets {
         EngineId.NODE -> NODE_SECONDS
         EngineId.CHAIN_PSIPHON_NODE, EngineId.CHAIN_NODE_PSIPHON -> PSIPHON_SECONDS + NODE_SECONDS
         EngineId.CHAIN_LANTERN_NODE -> LANTERN_SECONDS + NODE_SECONDS
+        EngineId.TOR -> TOR_SECONDS
+        EngineId.MASQUE -> MASQUE_SECONDS
     }
 }
 

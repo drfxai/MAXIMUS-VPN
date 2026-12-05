@@ -58,13 +58,21 @@ object HelperMain {
         val token = File(controlDir, TOKEN_FILE).takeIf { it.isFile }?.readText()?.trim()
         require(!token.isNullOrEmpty() && token.length >= 32) { "no control token in $controlDir" }
         val log = LogBook(fileSink = HelperLog.file)
-        val runDir = File(controlDir.parentFile, "run").apply { mkdirs() }
-        val manager = ConnectionManager(EngineFiles(AppPaths.engineDir), runDir, log, firewall = GatewayFirewall())
+        // Everything the elevated helper writes or later runs lives in the administrators-only %ProgramData% folder,
+        // never in the user's %LOCALAPPDATA% (which any program running as the user could change between two starts).
+        val secure = runCatching { SecureDirs.ensure { log.add("helper", it) }; true }
+            .onFailure { log.add("helper", "could not secure ${SecureDirs.root}: ${it.message}; downloaded engines and updates are off") }
+            .getOrDefault(false)
+        val runDir = SecureDirs.run.apply { mkdirs() }
+        val engineDir = engineDirFor(AppPaths.launcher, secure) { log.add("helper", it) }
+        val store = EngineStore(SecureDirs.programs)
+        val files = EngineFiles(engineDir, store.takeIf { secure })
+        val manager = ConnectionManager(files, runDir, log, firewall = GatewayFirewall())
         // An Unlock DNS session that did not end cleanly (crash, power loss) left the adapters on the loopback forwarder.
         runCatching { DnsAdapters.restore(runDir, UnlockSession::powershell) }
         val lastRequest = AtomicLong(System.currentTimeMillis())
         val stop = CountDownLatch(1)
-        log.add("helper", "helper started; engines in ${AppPaths.engineDir}; missing: ${EngineFiles(AppPaths.engineDir).missing()}")
+        log.add("helper", "helper started; engines in $engineDir; missing: ${files.missing()}")
         val server = IpcServer(token, { req ->
             lastRequest.set(System.currentTimeMillis())
             when (req.op) {
@@ -82,6 +90,39 @@ object HelperMain {
                 }
                 IpcOp.REMOVE_TASK -> Elevation.run(Elevation.removeTaskCommand()).let { (code, out) -> IpcResponse(code == 0, if (code == 0) null else out) }
                 IpcOp.SHUTDOWN -> { manager.disconnect(); stop.countDown(); IpcResponse(true) }
+                IpcOp.ENGINES -> IpcResponse(true, engines = store.states())
+                IpcOp.INSTALL_ENGINE, IpcOp.REMOVE_ENGINE -> {
+                    val r = req.engine
+                    when {
+                        r == null -> IpcResponse(false, "missing engine request")
+                        !secure -> IpcResponse(false, "the administrators-only engine folder is not available")
+                        manager.status().state != TunnelState.IDLE && manager.status().state != TunnelState.FAILED ->
+                            IpcResponse(false, "disconnect before changing engines")
+                        else -> runCatching {
+                            if (req.op == IpcOp.INSTALL_ENGINE) store.install(r.id, File(r.path ?: error("no file")))
+                            else store.remove(r.id)
+                            log.add("helper", "engine ${r.id} ${if (req.op == IpcOp.INSTALL_ENGINE) "installed" else "removed"}")
+                            IpcResponse(true, engines = store.states())
+                        }.getOrElse { IpcResponse(false, it.message ?: "engine change failed", engines = store.states()) }
+                    }
+                }
+                IpcOp.INSTALL_UPDATE -> {
+                    val r = req.update
+                    when {
+                        r == null -> IpcResponse(false, "missing update request")
+                        !secure -> IpcResponse(false, "the administrators-only update folder is not available")
+                        else -> runCatching {
+                            val checked = UpdateInstaller.check(r, SecureDirs.staging, com.drfxai.maximus.desktop.BuildInfo.VERSION,
+                                UpdateInstaller.publicKey(), UpdateInstaller::authenticodeOf)
+                            log.add("helper", "update V${checked.manifest.version} verified (signed manifest, size, SHA-256, Authenticode); installing")
+                            manager.disconnect()
+                            UpdateInstaller.launch(checked.file)
+                            // The installer replaces this program's files: answer, then exit.
+                            Thread({ Thread.sleep(1500); stop.countDown() }, "update-exit").apply { isDaemon = true }.start()
+                            IpcResponse(true)
+                        }.getOrElse { IpcResponse(false, it.message ?: "update refused") }
+                    }
+                }
             }
         }).start()
         File(controlDir, PORT_FILE).writeText(server.port.toString())
@@ -94,6 +135,17 @@ object HelperMain {
         manager.stopAll()
         server.close()
         File(controlDir, PORT_FILE).delete()
+    }
+
+    /**
+     * The engines the helper runs: the installed app's own folder under Program Files (administrators-only), or for a
+     * portable copy (a folder its user can change) a copy in the administrators-only folder, made at start.
+     */
+    fun engineDirFor(launcher: String?, secure: Boolean, log: (String) -> Unit): File {
+        val bundled = AppPaths.engineDir
+        if (!AppPaths.isWindows || (launcher != null && installedUnderProgramFiles(launcher))) return bundled
+        if (!secure) { log("portable copy: the administrators-only folder is not available; engines run from $bundled"); return bundled }
+        return runCatching { SecureDirs.bundledCopy(bundled, log) }.getOrElse { log("portable copy: ${it.message}; engines run from $bundled"); bundled }
     }
 
     fun installedUnderProgramFiles(exe: String): Boolean {

@@ -73,9 +73,10 @@ class DesktopTest {
         assertEquals(setOf(EngineId.NODE, EngineId.LANTERN, EngineId.CHAIN_LANTERN_NODE), files.available())
         File(dir, "psiphon.exe").writeText("x")
         File(dir, "psiphon").mkdirs(); File(dir, "psiphon/public-config.json").writeText("{}")
-        assertEquals(EngineId.entries.toSet() - EngineId.SHIROKHORSHID - EngineId.SHIROKHORSHID_OVER_LANTERN, files.available())
+        assertEquals(EngineId.entries.toSet() - EngineId.SHIROKHORSHID - EngineId.SHIROKHORSHID_OVER_LANTERN - EngineId.TOR - EngineId.MASQUE, files.available())
         File(dir, "shirokhorshid.exe").writeText("x")
-        assertEquals(EngineId.entries.toSet(), files.available())
+        // Tor and MASQUE are downloaded engines: never available from the bundled folder alone.
+        assertEquals(EngineId.entries.toSet() - EngineId.TOR - EngineId.MASQUE, files.available())
         dir.deleteRecursively()
     }
 

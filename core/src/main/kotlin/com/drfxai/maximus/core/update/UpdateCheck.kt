@@ -11,8 +11,8 @@ import java.security.MessageDigest
 
 /**
  * In-app update check against GitHub Releases: the newest non-draft release whose Windows files are newer than this
- * build. The download is accepted only when its size equals the release asset's size AND its SHA-256 equals the line
- * in the release's SHA256SUMS-windows.txt. Pure parts here; the desktop app does the HTTP.
+ * build. Installing in-app needs the release's signed manifest ([UpdateManifest]); SHA256SUMS-windows.txt alone is
+ * not trusted for an install. Pure parts here; the desktop app does the HTTP.
  */
 object UpdateCheck {
     const val API = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=10"
@@ -20,7 +20,15 @@ object UpdateCheck {
     private val json = Json { ignoreUnknownKeys = true }
 
     data class Asset(val name: String, val size: Long, val url: String)
-    data class Offer(val tag: String, val version: String, val installer: Asset, val sums: Asset, val notesUrl: String?)
+    data class Offer(
+        val tag: String, val version: String, val installer: Asset, val sums: Asset, val notesUrl: String?,
+        /** The signed update manifest and its signature ([UpdateManifest]); without both the update is not installed in-app. */
+        val manifest: Asset? = null, val signature: Asset? = null,
+        /** The release text (changelog), shown as plain text; never trusted for anything else. */
+        val notes: String = "",
+    ) {
+        val signed: Boolean get() = manifest != null && signature != null
+    }
 
     private val winName = Regex("^MAXIMUS-VPN-V(\\d+\\.\\d+\\.\\d+)-Windows-x64(-Setup\\.exe|\\.msi)$")
 
@@ -52,10 +60,16 @@ object UpdateCheck {
             val sums = assets.firstOrNull { it.name == SUMS } ?: return@mapNotNull null
             val wins = assets.mapNotNull { a -> winName.matchEntire(a.name)?.let { m -> Triple(a, m.groupValues[1], m.groupValues[2]) } }
             val chosen = wins.firstOrNull { (it.third == "-Setup.exe") == preferSetup } ?: wins.firstOrNull() ?: return@mapNotNull null
-            Offer(r.str("tag_name") ?: "", chosen.second, chosen.first, sums, r.str("html_url"))
+            Offer(r.str("tag_name") ?: "", chosen.second, chosen.first, sums, r.str("html_url"),
+                assets.firstOrNull { it.name == UpdateManifest.FILE }, assets.firstOrNull { it.name == UpdateManifest.SIGNATURE_FILE },
+                notes(r.str("body").orEmpty()))
         }
         return offers.filter { compare(it.version, current) > 0 }.maxWithOrNull { a, b -> compare(a.version, b.version) }
     }
+
+    /** The release text as plain changelog lines: no HTML comments, at most [max] characters. */
+    fun notes(body: String, max: Int = 4000): String =
+        body.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "").replace("\r\n", "\n").trim().let { if (it.length > max) it.take(max).trimEnd() + "…" else it }
 
     /** "Later" on the launch pop-up hides that version for a day (the Android AppUpdateChecker.SNOOZE_MS). */
     const val SNOOZE_MS = 24L * 60 * 60 * 1000
