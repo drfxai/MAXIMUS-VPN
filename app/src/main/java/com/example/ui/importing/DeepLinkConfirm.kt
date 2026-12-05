@@ -31,7 +31,8 @@ object DeepLinkInbox {
 
     /** Reads [link]; true when it was an import link (now waiting for the user), false when it was ignored. */
     fun offer(link: String?): Boolean {
-        val parsed = link?.let(DeepLinkImport::parse) ?: return false
+        // HTTPS only on Android: SubscriptionManager refuses plain-HTTP subscription URLs.
+        val parsed = link?.let { DeepLinkImport.parse(it, allowHttp = false) } ?: return false
         pending.value = parsed
         return true
     }

@@ -65,6 +65,20 @@ class DeepLinkImportTest {
         assertTrue(sub("maximus://import?url=${enc("http://sub.example.com/x")}").insecure)
     }
 
+    @Test fun plainHttpIsRefusedWhereOnlyHttpsWorks() {
+        assertNull(DeepLinkImport.parse("maximus://import?url=${enc("http://sub.example.com/x")}", allowHttp = false))
+        assertNull(DeepLinkImport.parse("hiddify://import/http://sub.example.com/x", allowHttp = false))
+        assertTrue(DeepLinkImport.parse("maximus://import?url=${enc("https://sub.example.com/x")}", allowHttp = false)
+            is DeepLinkImport.Request.Subscription)
+        // Share links are not URLs to fetch: unaffected.
+        assertEquals(1, (DeepLinkImport.parse("maximus://import?url=${enc(vless)}", allowHttp = false) as DeepLinkImport.Request.Config).count)
+    }
+
+    @Test fun namesLoseBidiOverridesAndZeroWidthCharacters() {
+        val r = sub("maximus://import?url=${enc("https://x.com/s")}&name=${enc("safe\u202Etxt.exe\u200B\u2066x")}")
+        assertEquals("safetxt.exex", r.name)
+    }
+
     @Test fun refusesUnsafeOrUnknownLinks() {
         listOf(
             "", "https://example.com", "tg://import?url=https://x.com", "maximus:import?url=https://x.com",

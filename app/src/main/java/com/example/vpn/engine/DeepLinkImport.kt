@@ -49,8 +49,12 @@ object DeepLinkImport {
         }
     }
 
-    /** The request [link] asks for, or null when it is not an import link this app accepts. */
-    fun parse(link: String): Request? {
+    /**
+     * The request [link] asks for, or null when it is not an import link this app accepts. [allowHttp] false refuses a
+     * plain-HTTP subscription URL outright: the Android app fetches subscriptions over HTTPS only
+     * (SubscriptionManager.isValidSubscriptionUrl, network_security_config), so a confirm sheet for one could never succeed.
+     */
+    fun parse(link: String, allowHttp: Boolean = true): Request? {
         val raw = link.trim()
         if (raw.isEmpty() || raw.length > MAX_LINK) return null
         val scheme = raw.substringBefore(':', "").lowercase(Locale.ROOT)
@@ -68,23 +72,24 @@ object DeepLinkImport {
         val name = clean(query["name"] ?: query["remarks"] ?: fragment)
         return when (scheme) {
             "maximus" -> when (action) {
-                "import" -> target(query["url"] ?: pathValue?.let { decodeOnce(it) }, name, raw)
+                "import" -> target(query["url"] ?: pathValue?.let { decodeOnce(it) }, name, raw, allowHttp)
                 "add" -> pathValue?.let { decodeBase64(it.substringBefore('?')) }?.let { config(it, name, raw) }
                 else -> null
             }
-            "hiddify" -> if (action == "import") target(pathValue?.let { decodeOnce(it) } ?: query["url"], name, raw) else null
-            "v2rayng" -> if (action == "install-config" || action == "install-sub") target(query["url"], name, raw) else null
-            "clash", "clashmeta" -> if (action == "install-config") target(query["url"], name, raw) else null
-            "sing-box" -> if (action == "import-remote-profile") target(query["url"], name, raw) else null
+            "hiddify" -> if (action == "import") target(pathValue?.let { decodeOnce(it) } ?: query["url"], name, raw, allowHttp) else null
+            "v2rayng" -> if (action == "install-config" || action == "install-sub") target(query["url"], name, raw, allowHttp) else null
+            "clash", "clashmeta" -> if (action == "install-config") target(query["url"], name, raw, allowHttp) else null
+            "sing-box" -> if (action == "import-remote-profile") target(query["url"], name, raw, allowHttp) else null
             else -> null
         }
     }
 
     /** A subscription when [value] is an http(s) URL, a config when it holds share links, else null. */
-    private fun target(value: String?, name: String, source: String): Request? {
+    private fun target(value: String?, name: String, source: String, allowHttp: Boolean): Request? {
         val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val lower = v.lowercase(Locale.ROOT)
         if (lower.startsWith("https://") || lower.startsWith("http://")) {
+            if (!allowHttp && lower.startsWith("http://")) return null
             val uri = runCatching { URI(v) }.getOrNull() ?: return null
             if (uri.host.isNullOrBlank() || uri.rawUserInfo != null) return null
             if (v.any { it.isWhitespace() || it.code < 0x20 }) return null
@@ -127,6 +132,10 @@ object DeepLinkImport {
         return text.takeIf { it.none { c -> c.code == 0 } }
     }
 
+    /**
+     * The link's name as shown on the confirm sheet: no control characters and no invisible format characters
+     * (bidi overrides such as U+202E, zero-width joiners), which could make a name read as something it is not.
+     */
     private fun clean(name: String): String =
-        name.filter { !it.isISOControl() }.trim().take(MAX_NAME)
+        name.filter { !it.isISOControl() && Character.getType(it) != Character.FORMAT.toInt() }.trim().take(MAX_NAME)
 }
