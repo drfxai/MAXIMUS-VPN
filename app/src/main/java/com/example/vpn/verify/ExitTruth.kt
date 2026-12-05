@@ -7,11 +7,15 @@ import java.util.Locale
  * country the exit check through the tunnel measured, with a warning when they differ.
  *
  * A config's name is a claim, not a measurement: free and shared lists often label a CDN-fronted server "🇩🇪 Germany"
- * while its traffic leaves from somewhere else. Only the name is read for the claim; the profile's stored country (set
- * by a clean-IP scan from the Cloudflare edge, for example) is not a claim about the exit.
+ * while its traffic leaves from somewhere else. Only explicit markers in the name are read for the claim (see
+ * [claimedCountry]); the profile's stored country (set by a clean-IP scan from the Cloudflare edge, for example) is not
+ * a claim about the exit.
+ *
+ * The measured side must come from a real geo lookup through the tunnel (the Cloudflare trace's loc); callers pass
+ * null when they have none, and the verdict is then NOT_MEASURED (shown as "unknown"), never a guess.
  *
  * Pure (java.util only) and shared: the Android app and the Windows app compile this same file
- * (desktop/build.gradle.kts, sharedAndroidUi).
+ * (core/build.gradle.kts, sharedAndroidSources).
  */
 object ExitTruth {
     enum class Verdict {
@@ -19,7 +23,7 @@ object ExitTruth {
         MATCH,
         /** The measured exit is another country than the name claims: warn. */
         MISMATCH,
-        /** Nothing in the name claims a country (built-in engines, plain names): the measured country alone is shown. */
+        /** Nothing in the name explicitly claims a country (built-in engines, plain names): the measured country alone is shown. */
         NO_CLAIM,
         /** The exit has not been measured yet (or its check failed). */
         NOT_MEASURED,
@@ -35,37 +39,15 @@ object ExitTruth {
 
     private val ISO: Set<String> by lazy { Locale.getISOCountries().toSet() }
 
-    /** Two-letter tokens that read as countries but mostly mean something else in config names. */
-    private val NOT_COUNTRIES = setOf(
-        "CF", // Cloudflare (Central African Republic)
-        "TG", // the free list's Telegram tag (Togo)
-        "YT", // YouTube tag (Mayotte)
-        "WS", // WebSocket (Samoa)
-        // English words written in capitals ("GO FAST", "MY VPN", "NO LIMIT")
-        "TO", "IN", "IT", "NO", "AM", "BE", "ME", "IS", "AS", "AT", "BY", "DO", "GO", "SO", "AN", "OR", "MY", "ID", "PM"
-    )
+    /** Common aliases in explicit markers ("[UK]" is GB in ISO 3166). */
+    private val ALIASES = mapOf("UK" to "GB")
 
-    /** Common aliases in names ("UK" is GB in ISO 3166). */
-    private val ALIASES = mapOf("UK" to "GB", "EN" to "GB")
-
-    /** Country names short or common enough as other words to give false claims. */
-    private val AMBIGUOUS_NAMES = setOf("chad", "jersey", "jordan", "georgia", "niger", "guinea", "turkey", "monaco", "panama", "dominica")
-
-    private val NAME_TO_CODE: List<Pair<Regex, String>> by lazy {
-        val names = HashMap<String, String>()
-        ISO.forEach { code ->
-            val n = Locale.Builder().setRegion(code).build().getDisplayCountry(Locale.ENGLISH)
-            if (n.length >= 5 && n != code && n.lowercase(Locale.ROOT) !in AMBIGUOUS_NAMES) names[n] = code
-        }
-        // Spellings config names often use that Locale writes otherwise.
-        mapOf("USA" to "US", "United States" to "US", "America" to "US", "Holland" to "NL", "Netherlands" to "NL",
-            "England" to "GB", "Britain" to "GB", "United Kingdom" to "GB", "Russia" to "RU", "Korea" to "KR",
-            "South Korea" to "KR", "Turkiye" to "TR", "Türkiye" to "TR", "Emirates" to "AE", "UAE" to "AE",
-            "Hong Kong" to "HK", "Taiwan" to "TW", "Vietnam" to "VN", "Iran" to "IR", "Czechia" to "CZ").forEach { (n, c) -> names[n] = c }
-        // Longest first, so "South Korea" is read before "Korea".
-        names.entries.sortedByDescending { it.key.length }
-            .map { (n, c) -> Regex("(?<![\\p{L}])" + Regex.escape(n) + "(?![\\p{L}])", RegexOption.IGNORE_CASE) to c }
-    }
+    /**
+     * Two-letter codes that are never taken as a claim even inside an explicit marker: tags and transport words that
+     * are also ISO codes (CF Cloudflare, TG Telegram, YT YouTube, WS WebSocket, SS Shadowsocks, LA Los Angeles, AI,
+     * TV...), and IR, because a connection from Iran is never meant to exit in Iran ("🇮🇷 → 🇩🇪" relays).
+     */
+    private val NEVER_CLAIMED = setOf("CF", "TG", "YT", "WS", "SS", "LA", "AI", "TV", "GG", "MS", "PS", "SA", "ST", "IR")
 
     /** A valid ISO 3166 alpha-2 code for [raw] (aliases applied), or null. */
     fun normalize(raw: String?): String? {
@@ -74,8 +56,9 @@ object ExitTruth {
         return code.takeIf { it in ISO }
     }
 
-    /** The country a flag emoji pair names (🇩🇪 -> DE), the first one in [text]; null when there is none. */
-    fun flagCountry(text: String): String? {
+    /** Every country flag emoji pair in [text], in order (🇩🇪 -> DE). */
+    fun flagCountries(text: String): List<String> {
+        val out = ArrayList<String>()
         var i = 0
         while (i < text.length) {
             val cp = text.codePointAt(i)
@@ -83,36 +66,40 @@ object ExitTruth {
             if (cp in 0x1F1E6..0x1F1FF && next < text.length) {
                 val cp2 = text.codePointAt(next)
                 if (cp2 in 0x1F1E6..0x1F1FF) {
-                    val code = "${'A' + (cp - 0x1F1E6)}${'A' + (cp2 - 0x1F1E6)}"
-                    normalize(code)?.let { return it }
+                    normalize("${'A' + (cp - 0x1F1E6)}${'A' + (cp2 - 0x1F1E6)}")?.let { out += it }
+                    i = next + Character.charCount(cp2)
+                    continue
                 }
             }
             i = next
         }
-        return null
+        return out
     }
 
-    /** The free config list's prefix ("DE · VLESS 12", FreeConfigList): always a country. */
+    /** The country a flag emoji pair names, the first one in [text]; null when there is none. */
+    fun flagCountry(text: String): String? = flagCountries(text).firstOrNull()
+
+    /** The free config list's prefix ("DE · VLESS 12", FreeConfigList, set from a geo lookup): always a country. */
     private val LIST_PREFIX = Regex("^([A-Z]{2}) \u00B7 ")
-    private val BRACKETED = Regex("[\\[(]([A-Za-z]{2})[\\])]")
-    private val LEADING = Regex("^\\s*([A-Z]{2})(?=$|[\\s·|_\\-:,./#])")
-    private val TOKEN = Regex("(?<![A-Za-z0-9])([A-Z]{2})(?![A-Za-z0-9])")
+    private val BRACKETED = Regex("[\\[(]([A-Z]{2})[\\])]")
 
     /**
-     * The country [name] claims: a flag, then a bracketed code ("[DE]", "(NL)"), then a leading upper-case code
-     * ("DE · VLESS 12", "US-1"), then a country name ("Germany 3"), then any other standalone upper-case code that is
-     * not a common transport or tag word. Null when the name claims nothing.
+     * The country [name] explicitly claims, or null. Only explicit markers count: a flag emoji (the last one when a
+     * name lists several, as in "🇮🇷 → 🇩🇪" relays), the free list's "DE · " prefix, or a bracketed upper-case code ("[DE]", "(NL)").
+     * Bare two-letter words, TLDs and country names in free text are not read: guessing from them gave false
+     * mismatches (SS Shadowsocks, LA Los Angeles, AI, TV, "Iran Tunnel"), so a name without a marker claims nothing
+     * and only the measured exit is shown.
      */
     fun claimedCountry(name: String?): String? {
         val n = name?.takeIf { it.isNotBlank() } ?: return null
-        flagCountry(n)?.let { return it }
-        LIST_PREFIX.find(n)?.groupValues?.get(1)?.let { normalize(it) }?.let { return it }
-        BRACKETED.find(n)?.groupValues?.get(1)?.let { normalize(it) }?.let { return it }
-        LEADING.find(n)?.groupValues?.get(1)?.let { raw -> normalize(raw)?.takeIf { raw !in NOT_COUNTRIES } }?.let { return it }
-        NAME_TO_CODE.firstOrNull { (re, _) -> re.containsMatchIn(n) }?.let { return it.second }
-        TOKEN.findAll(n).map { it.groupValues[1] }.firstOrNull { it !in NOT_COUNTRIES && normalize(it) != null }?.let { return normalize(it) }
+        flagCountries(n).lastOrNull { it !in NEVER_CLAIMED }?.let { return it }
+        if (flagCountries(n).isNotEmpty()) return null
+        LIST_PREFIX.find(n)?.groupValues?.get(1)?.let { claim(it) }?.let { return it }
+        BRACKETED.findAll(n).map { it.groupValues[1] }.mapNotNull { claim(it) }.lastOrNull()?.let { return it }
         return null
     }
+
+    private fun claim(raw: String): String? = normalize(raw)?.takeIf { raw.uppercase(Locale.ROOT) !in NEVER_CLAIMED && it !in NEVER_CLAIMED }
 
     /** [claimed] (an ISO code, or null) against [measured] (the trace's loc, or null). */
     fun compare(claimed: String?, measured: String?): Result {

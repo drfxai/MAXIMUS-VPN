@@ -579,7 +579,8 @@ fun HomeScreen(
                         else stringResource(R.string.ui_device_android_vpn_internet, connectionState.activeRoute ?: "selected route"),
                         color = AppTheme.colors.textPrimary, fontSize = 12.sp)
                     // Exit truth: the country the config's name claims next to the one measured through the tunnel.
-                    ExitTruthRow(connectionState.exitCountryCode, connectedProfile?.name)
+                    // Only an exit measured through the live tunnel counts; a stale code from an earlier attempt shows as unknown.
+                    ExitTruthRow(connectionState.exitCountryCode?.takeIf { connectionState.isTunnelUp }, connectedProfile?.name)
                     connectionState.connectedVia?.let { via ->
                         Text(stringResource(R.string.connected_via, via), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
                             modifier = Modifier.testTag("home_connected_via"))
@@ -1761,7 +1762,8 @@ private fun ConfigMethodRow(
 
 /**
  * Exit truth on the active path card: the measured exit country, with a check when it is the country the config's
- * name claims and a warning when it is another ([com.example.vpn.verify.ExitTruth]). Nothing while the exit is unmeasured.
+ * name explicitly claims and a warning when it is another ([com.example.vpn.verify.ExitTruth]). "Unknown" until the exit
+ * has been measured through the tunnel; never a guess.
  */
 @Composable
 private fun ExitTruthRow(measured: String?, configName: String?) {
@@ -1769,15 +1771,17 @@ private fun ExitTruthRow(measured: String?, configName: String?) {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     fun country(code: String?): String = code?.let { Locale("", it).getDisplayCountry(locale).takeIf { n -> n.isNotBlank() } ?: it } ?: ""
     val (text, warn) = when (r.verdict) {
-        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> return
+        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> stringResource(R.string.exit_truth_unknown) to false
         com.example.vpn.verify.ExitTruth.Verdict.TOR -> stringResource(R.string.exit_truth_tor) to false
         com.example.vpn.verify.ExitTruth.Verdict.NO_CLAIM -> stringResource(R.string.exit_truth_measured, country(r.measured)) to false
         com.example.vpn.verify.ExitTruth.Verdict.MATCH -> stringResource(R.string.exit_truth_match, country(r.measured)) to false
         com.example.vpn.verify.ExitTruth.Verdict.MISMATCH -> stringResource(R.string.exit_truth_mismatch, country(r.measured), country(r.claimed)) to true
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(if (warn) "home_exit_truth_mismatch" else "home_exit_truth")) {
+        val unknown = r.verdict == com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED
         Icon(if (warn) Icons.Default.Warning else Icons.Filled.CheckCircle, contentDescription = null,
-            tint = if (warn) Color(0xFFFFB74D) else AppTheme.colors.statusConnected, modifier = Modifier.size(16.dp))
+            tint = if (warn) Color(0xFFFFB74D) else if (unknown) AppTheme.colors.textMuted else AppTheme.colors.statusConnected,
+            modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
         Text(text, color = AppTheme.colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
     }

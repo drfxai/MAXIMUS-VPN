@@ -360,6 +360,7 @@
     <string name="exit_truth_mismatch">Выход: %1$s, а не %2$s, как указано в названии конфигурации</string>
     <string name="exit_truth_measured">Измеренный выход: %1$s</string>
     <string name="exit_truth_tor">Выход: сеть Tor</string>
+    <string name="exit_truth_unknown">Страна выхода: неизвестна (ещё не измерена)</string>
     <string name="ui_device_direct_dpi_bypass_internet">Устройство → Прямой обход DPI → Интернет · IP провайдера</string>
     <string name="ui_device_android_vpn_internet">Устройство → Android VPN → %1$s → Интернет</string>
     <string name="ui_connection_analytics">Аналитика подключения</string>

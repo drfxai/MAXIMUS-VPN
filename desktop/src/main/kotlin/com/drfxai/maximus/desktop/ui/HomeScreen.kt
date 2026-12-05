@@ -170,7 +170,7 @@ fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}
                 Spacer(Modifier.height(10.dp)); StatsCard(status, lang)
                 Spacer(Modifier.height(10.dp)); PublicIpCard(publicIp, status, lang) { c.refreshPublicIp() }
             }
-            RouteCard(status, lang, publicIp?.countryCode, onVerify = { c.verify() })
+            RouteCard(status, lang, onVerify = { c.verify() })
             FailureCard(status, lang, offer = com.drfxai.maximus.core.engine.SmartConnectPlanner.lanternChainOffer(
                 settings.selection, status?.state, c.installedEngines)) { c.connectEngine(it) }
             // A Smart Connect session shows its tries in the sheet; a manual pick keeps the attempts list.
@@ -332,7 +332,7 @@ fun methodIcon(selection: String) = when {
 
 /** While connected: the active path (Android "ACTIVE CONNECTION PATH" card) with Verify traffic. */
 @Composable
-private fun RouteCard(status: HelperStatus?, lang: String, publicIpCountry: String? = null, onVerify: () -> Unit) {
+private fun RouteCard(status: HelperStatus?, lang: String, onVerify: () -> Unit) {
     val colors = AppTheme.colors
     val show = status?.state == TunnelState.CONNECTED
     AnimatedVisibility(show, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -341,8 +341,9 @@ private fun RouteCard(status: HelperStatus?, lang: String, publicIpCountry: Stri
                 Text(AndroidStrings.UI_ACTIVE_CONNECTION_PATH.t(lang), color = colors.textSecondary, fontSize = 11.sp)
                 Text(listOfNotNull(status?.currentLabel, status?.exit?.country).joinToString(" → "), color = colors.primary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(S.ROUTE_LINE.t(lang), color = colors.textPrimary, fontSize = 12.sp)
-                // Exit truth: what the connection claims (config name, Psiphon region) vs the exit measured through it.
-                status?.let { ExitTruthLine(it.claimedCountry, it.exit?.country ?: publicIpCountry, lang) }
+                // Exit truth: what the connection claims (config name marker, Psiphon region) vs the exit the helper measured
+                // through the tunnel. The public-IP card is not used: it may be stale or measured before connecting.
+                status?.let { ExitTruthLine(it.claimedCountry, it.exit?.country, lang) }
                 status?.via?.let { Text(AndroidStrings.CONNECTED_VIA.t(lang).format(ltr(it)), color = colors.textSecondary, fontSize = 12.sp) }
                 status?.cloudflare?.let { Text("${S.CF_STATE.t(lang)}: ${ltr(it.label)}", color = colors.textSecondary, fontSize = 12.sp) }
                 Row(Modifier.padding(top = 4.dp)) { SecondaryButton(S.VERIFY.t(lang), Filled.CheckCircle, onClick = onVerify) }
@@ -409,14 +410,16 @@ private fun ExitTruthLine(claimed: String?, measured: String?, lang: String) {
     val r = com.example.vpn.verify.ExitTruth.compare(claimed, measured)
     fun country(code: String?) = code?.let { Locale("", it).getDisplayCountry(Locale(lang)).ifBlank { it } } ?: ""
     val text = when (r.verdict) {
-        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> return
+        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> AndroidStrings.EXIT_TRUTH_UNKNOWN.t(lang)
         com.example.vpn.verify.ExitTruth.Verdict.TOR -> AndroidStrings.EXIT_TRUTH_TOR.t(lang)
         com.example.vpn.verify.ExitTruth.Verdict.NO_CLAIM -> AndroidStrings.EXIT_TRUTH_MEASURED.t(lang).format(country(r.measured))
         com.example.vpn.verify.ExitTruth.Verdict.MATCH -> AndroidStrings.EXIT_TRUTH_MATCH.t(lang).format(country(r.measured))
         com.example.vpn.verify.ExitTruth.Verdict.MISMATCH -> AndroidStrings.EXIT_TRUTH_MISMATCH.t(lang).format(country(r.measured), country(r.claimed))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (r.warn) Filled.Warning else Filled.CheckCircle, null, tint = if (r.warn) colors.statusWarning else colors.statusConnected,
+        val unknown = r.verdict == com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED
+        Icon(if (r.warn) Filled.Warning else Filled.CheckCircle, null,
+            tint = if (r.warn) colors.statusWarning else if (unknown) colors.textMuted else colors.statusConnected,
             modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(text, color = colors.textPrimary, fontSize = 12.sp)

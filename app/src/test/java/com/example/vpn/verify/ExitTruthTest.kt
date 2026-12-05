@@ -14,27 +14,41 @@ class ExitTruthTest {
         assertEquals("NL", ExitTruth.claimedCountry("fast \uD83C\uDDF3\uD83C\uDDF1 #3"))
     }
 
-    @Test fun `free list prefix, brackets and leading codes`() {
+    @Test fun `relay names claim their last flag, never Iran`() {
+        // "🇮🇷 → 🇩🇪": the entry is in Iran, the exit is meant to be Germany.
+        assertEquals("DE", ExitTruth.claimedCountry("\uD83C\uDDEE\uD83C\uDDF7 \u2192 \uD83C\uDDE9\uD83C\uDDEA MCI relay"))
+        assertNull(ExitTruth.claimedCountry("\uD83C\uDDEE\uD83C\uDDF7 Iran tunnel"))
+    }
+
+    @Test fun `free list prefix and bracketed codes`() {
         assertEquals("DE", ExitTruth.claimedCountry("DE \u00B7 VLESS 12 \u00B7 YT TG X"))
         assertEquals("IN", ExitTruth.claimedCountry("IN \u00B7 Trojan 4"))
-        assertEquals("FR", ExitTruth.claimedCountry("my server [fr]"))
-        assertEquals("US", ExitTruth.claimedCountry("US-1 reality"))
-        assertEquals("GB", ExitTruth.claimedCountry("UK london"))
+        assertEquals("FR", ExitTruth.claimedCountry("my server [FR]"))
+        assertEquals("NL", ExitTruth.claimedCountry("hetzner (NL)"))
+        assertEquals("GB", ExitTruth.claimedCountry("london [UK]"))
     }
 
-    @Test fun `country names count, ambiguous words do not`() {
-        assertEquals("DE", ExitTruth.claimedCountry("Germany 3 ws"))
-        assertEquals("KR", ExitTruth.claimedCountry("South Korea gaming"))
-        assertEquals("NL", ExitTruth.claimedCountry("netherlands-hetzner"))
-        assertNull(ExitTruth.claimedCountry("Jordan's box"))
-        assertNull(ExitTruth.claimedCountry("Germanyx"))
+    @Test fun `names without an explicit marker claim nothing`() {
+        // Bare codes, country names and TLDs are guesses: they gave false mismatches before.
+        assertNull(ExitTruth.claimedCountry("US-1 reality"))
+        assertNull(ExitTruth.claimedCountry("Germany 3 ws"))
+        assertNull(ExitTruth.claimedCountry("SS-1"))
+        assertNull(ExitTruth.claimedCountry("LA 2"))
+        assertNull(ExitTruth.claimedCountry("AI Fast"))
+        assertNull(ExitTruth.claimedCountry("stream.tv node"))
+        assertNull(ExitTruth.claimedCountry("MCI-Iran \u2192 DE"))
+        assertNull(ExitTruth.claimedCountry("Iran Tunnel"))
+        assertNull(ExitTruth.claimedCountry("my server (it) [fr]"))
     }
 
-    @Test fun `transport words and tags are not countries`() {
+    @Test fun `tags and transport words are never claims, even bracketed`() {
+        assertNull(ExitTruth.claimedCountry("relay [SS]"))
+        assertNull(ExitTruth.claimedCountry("[LA] west"))
+        assertNull(ExitTruth.claimedCountry("SS \u00B7 node"))
         assertNull(ExitTruth.claimedCountry("CF relay WS"))
         assertNull(ExitTruth.claimedCountry("GO FAST MY VPN"))
         assertNull(ExitTruth.claimedCountry("Lantern / Radiance"))
-        assertNull(ExitTruth.claimedCountry("Aether WARP · MASQUE HTTP/2"))
+        assertNull(ExitTruth.claimedCountry("Aether WARP \u00B7 MASQUE HTTP/2"))
         assertNull(ExitTruth.claimedCountry(null))
         assertNull(ExitTruth.claimedCountry("   "))
     }
@@ -47,9 +61,12 @@ class ExitTruthTest {
         assertEquals("DE", m.claimed)
         assertEquals("US", m.measured)
         assertEquals(Verdict.NO_CLAIM, ExitTruth.of("NL", "Lantern / Radiance").verdict)
-        assertEquals(Verdict.NOT_MEASURED, ExitTruth.of(null, "Germany").verdict)
-        assertEquals(Verdict.NOT_MEASURED, ExitTruth.of("ZZ9", "Germany").verdict)
-        val tor = ExitTruth.of("T1", "Germany")
+        // A name-only guess never produces a mismatch.
+        assertEquals(Verdict.NO_CLAIM, ExitTruth.of("DE", "LA 2 fast").verdict)
+        assertEquals(Verdict.NO_CLAIM, ExitTruth.of("DE", "Iran Tunnel").verdict)
+        assertEquals(Verdict.NOT_MEASURED, ExitTruth.of(null, "[DE] x").verdict)
+        assertEquals(Verdict.NOT_MEASURED, ExitTruth.of("ZZ9", "[DE] x").verdict)
+        val tor = ExitTruth.of("T1", "[DE] x")
         assertEquals(Verdict.TOR, tor.verdict)
         assertFalse(tor.warn)
     }

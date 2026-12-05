@@ -349,6 +349,7 @@
     <string name="exit_truth_mismatch">خروجی در %1$s است، نه %2$s که نام کانفیگ می‌گوید</string>
     <string name="exit_truth_measured">خروجی اندازه‌گیری‌شده: %1$s</string>
     <string name="exit_truth_tor">خروجی: شبکه‌ی Tor</string>
+    <string name="exit_truth_unknown">کشور خروجی: نامشخص (هنوز اندازه‌گیری نشده)</string>
     <string name="ui_device_direct_dpi_bypass_internet">دستگاه → دور زدن مستقیم DPI → اینترنت · IP خروجی ISP</string>
     <string name="ui_device_android_vpn_internet">دستگاه → Android VPN → %1$s → اینترنت</string>
     <string name="ui_connection_analytics">تحلیل اتصال</string>

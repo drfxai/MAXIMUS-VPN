@@ -20,7 +20,9 @@ class PhaseAUxDesktopTest {
 
     @Test fun claimedCountryFollowsTheExitHop() {
         assertEquals("DE", ConnectedViaText.claimedCountry(EngineId.NODE, "\uD83C\uDDE9\uD83C\uDDEA Frankfurt", ""))
-        assertEquals("DE", ConnectedViaText.claimedCountry(EngineId.CHAIN_LANTERN_NODE, "Germany 2", "US"))
+        assertEquals("DE", ConnectedViaText.claimedCountry(EngineId.CHAIN_LANTERN_NODE, "[DE] Germany 2", "US"))
+        // A country word alone is not a claim (no false mismatches from guessed names).
+        assertNull(ConnectedViaText.claimedCountry(EngineId.NODE, "Germany 2", ""))
         // The node first, Psiphon exits: the Psiphon region is the claim.
         assertEquals("US", ConnectedViaText.claimedCountry(EngineId.CHAIN_NODE_PSIPHON, "Germany 2", "US"))
         assertNull(ConnectedViaText.claimedCountry(EngineId.PSIPHON, null, ""))
