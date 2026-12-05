@@ -1,0 +1,17 @@
+# Engine programs left out of the standard APKs and downloaded in the app when the user wants them.
+# One binary name per line (lib<name>.so). Single source of truth for:
+#   - app/build.gradle.kts, which excludes these from the APK unless built with -PallEngines=true
+#   - scripts/engines/downloadable-manifest.py, which hashes them into the manifest the APK carries
+#     (assets/engines/downloadable.json) and stages them as release assets
+#   - scripts/check-apk.py, which checks a standard APK leaves them out and a full APK keeps them
+# Everything not listed here (Xray, sing-box, Psiphon, Tor + lyrebird, Aether, Serverless, ByeDPI,
+# AmneziaWG) stays inside every APK.
+radiance        # Lantern / Radiance
+mihomo          # Mihomo (Clash.Meta)
+shirokhorshid   # Shir o Khorshid
+usque           # MASQUE
+cottendns       # CottenDNS
+matrixtransport # Matrix transport
+dnstt           # DNS tunnel (dnstt)
+slipstream      # Slipstream
+soar            # SOAR

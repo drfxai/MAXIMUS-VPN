@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_dl_section">موتورهای قابل دانلود</string>
+    <string name="engine_dl_footnote">این موتورها برای کم‌حجم ماندن برنامه داخل آن نیستند. هر دانلود از همین نسخه در گیت‌هاب گرفته می‌شود و پیش از استفاده با SHA-256 ثبت‌شده در برنامهٔ امضاشده بررسی می‌شود. اتصال هوشمند از موتورهای دانلودنشده می‌گذرد.</string>
+    <string name="engine_dl_download">دانلود (%1$s مگابایت)</string>
+    <string name="engine_dl_downloading">در حال دانلود… %1$d%%</string>
+    <string name="engine_dl_failed">دانلود ناموفق بود: %1$s</string>
+    <string name="engine_dl_installed">دانلود شده</string>
+    <string name="engine_dl_not_installed">دانلود نشده</string>
+    <string name="engine_dl_cancel">لغو</string>
+    <string name="engine_dl_delete">حذف</string>
+</resources>

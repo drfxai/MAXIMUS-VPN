@@ -27,6 +27,8 @@ object RuntimeCapabilities {
         // Profiles a separate engine program carries (Mihomo, Psiphon, Tor, DNS tunnel) are checked by it.
         com.example.vpn.sidecar.Sidecars.forProfile(profile)?.let { engine ->
             return engine.problem(profile) ?: if (com.example.vpn.sidecar.Sidecars.isBundled(engine)) null
+                else if (com.example.vpn.sidecar.Sidecars.canDownload(engine))
+                    "This profile needs the ${com.example.vpn.sidecar.EngineDownloads.displayName(engine.binary)} engine, which is not downloaded yet. Download it in Settings › Engine updates."
                 else "This profile needs the ${engine.id} engine, which is not included in this build for this phone."
         }
         return xrayProblem(profile)

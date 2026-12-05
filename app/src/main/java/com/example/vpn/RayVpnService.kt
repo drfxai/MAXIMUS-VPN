@@ -369,6 +369,7 @@ class RayVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         com.example.vpn.sidecar.Sidecars.nativeLibraryDir = applicationInfo.nativeLibraryDir
+        com.example.vpn.sidecar.EngineDownloads.init(this)
         EngineBudgetHint.attemptSource = { _vpnState.value.attemptId }
         com.example.vpn.sidecar.Sidecars.openAsset = { name -> assets.open(name) }
         com.example.vpn.sidecar.Sidecars.torStarter = { torrc, port -> com.example.vpn.sidecar.TorInApp.start(this, torrc, port) }
