@@ -59,6 +59,11 @@ data class ConnectRequest(
     /** Real-path preflight (YouTube generate_204 + one more through the tunnel) before Connected. */
     val preflight: Boolean = true,
     val mode: ConnectionMode = ConnectionMode.TUN,
+    /**
+     * System Proxy mode's loopback port (Settings > Connection), or null for a free port each Connect (the default).
+     * See [com.drfxai.maximus.core.net.LocalProxyPort].
+     */
+    val localProxyPort: Int? = null,
     /** Unlock mode (mode = DNS_UNLOCK): the servers to answer from, best first, and query shaping. */
     val unlock: UnlockRequest? = null,
 )

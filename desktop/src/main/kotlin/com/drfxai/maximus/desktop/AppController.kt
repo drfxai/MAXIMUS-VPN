@@ -186,8 +186,9 @@ class AppController {
                 message.value = com.drfxai.maximus.desktop.ui.S3.UNLOCK_NONE.t(languageFlow.value); return@launch
             }
             if (req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY) {
+                localProxyPortProblem(st)?.let { message.value = it; return@launch }
                 localActive = true
-                onStatus(local.connect(req))
+                onStatus(local.connect(req.copy(localProxyPort = st.localProxyPort.takeIf { it != com.drfxai.maximus.core.net.LocalProxyPort.AUTO })))
                 return@launch
             }
             localActive = false
@@ -199,6 +200,22 @@ class AppController {
         } catch (e: Exception) {
             message.value = e.message
         } finally { busy.value = false }
+    }
+
+    /**
+     * System Proxy mode with a fixed local port: out of range, the LAN Gateway's port (while the gateway is on), or a
+     * port another program holds is reported before any engine starts. Null when the port is fine or automatic.
+     */
+    private fun localProxyPortProblem(st: DesktopSettings): String? {
+        val port = st.localProxyPort
+        if (port == com.drfxai.maximus.core.net.LocalProxyPort.AUTO) return null
+        val lang = languageFlow.value
+        return when (com.drfxai.maximus.core.net.LocalProxyPort.problem(port, st.gatewayPort.takeIf { st.gatewayEnabled })) {
+            com.drfxai.maximus.core.net.LocalProxyPort.Problem.OUT_OF_RANGE -> com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_RANGE.t(lang)
+            com.drfxai.maximus.core.net.LocalProxyPort.Problem.GATEWAY -> String.format(com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_GATEWAY.t(lang), port.toString())
+            else -> if (com.drfxai.maximus.core.net.LocalProxyPort.bindable(port)) null
+                else String.format(com.drfxai.maximus.desktop.ui.S.LOCAL_PORT_IN_USE.t(lang), port.toString())
+        }
     }
 
     /** The Smart connect button: switch the selection to Smart Connect and connect. */

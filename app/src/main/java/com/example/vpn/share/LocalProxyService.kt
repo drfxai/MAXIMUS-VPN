@@ -58,6 +58,19 @@ class LocalProxyService : Service() {
                 }
                 val app = RayApplication.instance
                 val settings = app.settingsRepository.getSettings()
+                // A user-set port is checked and taken before any engine starts, so a clash fails fast with a clear
+                // message and no engine's random port can land on it meanwhile. AUTO keeps the free-port behaviour.
+                val wantedPort = settings.localProxyPort
+                val credentials = HotspotShare.newCredentials()
+                val upstream = java.util.concurrent.atomic.AtomicReference<Socks5.Endpoint?>()
+                val dial: (String, Int) -> java.net.Socket = { host, port ->
+                    Socks5.connect(upstream.get() ?: throw java.io.IOException("Engine not ready"), host, port, 10_000)
+                }
+                LocalProxyPort.problem(wantedPort, settings)?.let { throw PortException(it, wantedPort) }
+                if (wantedPort != LocalProxyPort.AUTO) {
+                    gateway = try { LoopbackSocksProxy(credentials.first, credentials.second, wantedPort, dial) }
+                        catch (_: java.io.IOException) { throw PortException(LocalProxyPort.Problem.IN_USE, wantedPort) }
+                }
                 var profile = app.serverRepository.getAllProfilesOnce().firstOrNull { it.id == settings.selectedProfileId }
                     ?: error("Select a server first.")
                 if (Sidecars.forProfile(profile) == null && SingBoxSidecar.conversionProblem(profile) == null)
@@ -76,15 +89,15 @@ class LocalProxyService : Service() {
                 engine = running
                 check(runInterruptible { running.awaitReady(launch.readyTimeoutMs) }) { "Engine did not become ready." }
                 ensureActive()
-                val credentials = HotspotShare.newCredentials()
-                val endpoint = Socks5.Endpoint("127.0.0.1", ctx.socksPort,
-                    ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth })
-                val proxy = LoopbackSocksProxy(credentials.first, credentials.second) { host, port -> Socks5.connect(endpoint, host, port, 10_000) }
+                upstream.set(Socks5.Endpoint("127.0.0.1", ctx.socksPort,
+                    ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth }))
+                val proxy = gateway ?: LoopbackSocksProxy(credentials.first, credentials.second, LocalProxyPort.AUTO, dial)
                 gateway = proxy
                 mutable.value = State(port = proxy.port, user = credentials.first, password = credentials.second)
                 while (isActive && running.isAlive) delay(1000)
                 if (isActive) error("Proxy engine stopped.")
             } catch (e: CancellationException) { throw e }
+            catch (e: PortException) { mutable.value = State(error = portError(e)) }
             catch (_: Exception) { mutable.value = State(error = "Proxy could not start or stopped. Check the selected engine and its settings.") }
             finally {
                 runCatching { gateway?.close() }; gateway = null
@@ -95,6 +108,17 @@ class LocalProxyService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    private class PortException(val problem: LocalProxyPort.Problem, val port: Int) : Exception()
+
+    private fun portError(e: PortException): String {
+        val res = com.example.ui.language.LanguageStore.localized(this)
+        return when (e.problem) {
+            LocalProxyPort.Problem.OUT_OF_RANGE -> res.getString(R.string.ui_local_proxy_port_range)
+            LocalProxyPort.Problem.RESERVED -> res.getString(R.string.ui_local_proxy_port_reserved, e.port.toString())
+            LocalProxyPort.Problem.IN_USE -> res.getString(R.string.ui_local_proxy_port_in_use, e.port.toString())
+        }
     }
 
     override fun onDestroy() {

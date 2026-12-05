@@ -14,10 +14,12 @@ import java.util.concurrent.Semaphore
 class LoopbackSocksProxy(
     private val user: String,
     private val password: String,
+    /** 0 = any free port; otherwise the user's [LocalProxyPort] (throws when it cannot be bound). */
+    bindPort: Int = LocalProxyPort.AUTO,
     private val dial: (String, Int) -> Socket
 ) : Closeable {
     init { require(user.toByteArray().size in 1..255 && password.toByteArray().size in 1..255) }
-    private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    private val listener: ServerSocket = LocalProxyPort.bind(bindPort)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val slots = Semaphore(16)
     private val workers = Executors.newFixedThreadPool(32) { task -> Thread(task, "local-proxy").apply { isDaemon = true } }

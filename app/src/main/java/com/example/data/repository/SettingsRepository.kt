@@ -99,7 +99,8 @@ class SettingsRepository(context: Context) {
             hotspotShareEnabled = prefs.getBoolean("hotspot_share", false),
             hotspotSharePort = prefs.getInt("hotspot_share_port", 8388),
             hotspotShareUser = prefs.getString("hotspot_share_user", "") ?: "",
-            hotspotSharePassword = prefs.getString("hotspot_share_pass", "") ?: ""
+            hotspotSharePassword = prefs.getString("hotspot_share_pass", "") ?: "",
+            localProxyPort = prefs.getInt("local_proxy_port", 0)
         )
     }
 
@@ -142,6 +143,7 @@ class SettingsRepository(context: Context) {
             .putInt("hotspot_share_port", settings.hotspotSharePort)
             .putString("hotspot_share_user", settings.hotspotShareUser)
             .putString("hotspot_share_pass", settings.hotspotSharePassword)
+            .putInt("local_proxy_port", settings.localProxyPort)
             .apply()
 
         _settingsFlow.value = settings
