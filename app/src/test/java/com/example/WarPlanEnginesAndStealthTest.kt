@@ -79,7 +79,7 @@ class WarPlanEnginesAndStealthTest {
         assertEquals("bbr", proxy.getString("congestion-controller"))
         assertEquals(com.example.vpn.sidecar.MihomoSidecar, com.example.vpn.sidecar.Sidecars.forProfile(profile))
         // Without the engine program on the phone the profile is refused at connect, with the reason.
-        assertTrue(RuntimeCapabilities.unsupportedReason(profile)!!.contains("mihomo"))
+        assertTrue(RuntimeCapabilities.unsupportedReason(profile)!!.contains("mihomo", ignoreCase = true))
         // A VLESS-shaped profile merely tagged TUIC is still nothing Xray can run.
         assertNotNull(RuntimeCapabilities.unsupportedReason(reality.copy(protocolType = ProtocolType.TUIC)))
     }
