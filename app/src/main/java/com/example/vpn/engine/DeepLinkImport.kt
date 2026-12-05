@@ -217,7 +217,7 @@ object DeepLinkImport {
                     else base64Text(body.substringBefore('?').trimEnd('/'))?.substringAfterLast('@')?.trim()?.takeIf { it.isNotEmpty() }
                 "ssr" -> base64Text(body)?.let { t ->
                     val parts = t.substringBefore('/').split(':')
-                    if (parts.size >= 6) server(parts.dropLast(5).joinToString(":"), parts[parts.size - 5]) else null
+                    if (parts.size >= 6) hostPort(parts.dropLast(5).joinToString(":"), parts[parts.size - 5]) else null
                 }
                 else -> authority(body)
             }
@@ -238,13 +238,13 @@ object DeepLinkImport {
         return decode(auth).takeIf { it.none { c -> c.isWhitespace() || c.isISOControl() } }
     }
 
-    private fun server(host: String, port: String): String = (if (host.contains(':') && !host.startsWith("[")) "[$host]" else host) + ":" + port
+    private fun hostPort(host: String, port: String): String = (if (host.contains(':') && !host.startsWith("[")) "[$host]" else host) + ":" + port
 
     private fun vmessServer(body: String): String? {
         val json = base64Text(body.substringBefore('?')) ?: return null
         val host = Regex("\"add\"\\s*:\\s*\"([^\"]+)\"").find(json)?.groupValues?.get(1) ?: return null
         val port = Regex("\"port\"\\s*:\\s*\"?(\\d{1,5})").find(json)?.groupValues?.get(1) ?: return host
-        return server(host, port)
+        return hostPort(host, port)
     }
 
     private fun base64Text(s: String): String? {
