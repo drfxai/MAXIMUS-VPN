@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_dl_section">Загружаемые движки</string>
+    <string name="engine_dl_footnote">Эти движки не входят в приложение, чтобы оно оставалось компактным. Каждый загружается из этого релиза на GitHub и перед использованием проверяется по SHA-256, встроенному в подписанное приложение. Умное подключение пропускает незагруженные движки.</string>
+    <string name="engine_dl_download">Загрузить (%1$s МБ)</string>
+    <string name="engine_dl_downloading">Загрузка… %1$d%%</string>
+    <string name="engine_dl_failed">Ошибка загрузки: %1$s</string>
+    <string name="engine_dl_installed">Загружен</string>
+    <string name="engine_dl_not_installed">Не загружен</string>
+    <string name="engine_dl_cancel">Отмена</string>
+    <string name="engine_dl_delete">Удалить</string>
+</resources>

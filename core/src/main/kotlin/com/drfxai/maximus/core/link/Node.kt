@@ -69,7 +69,36 @@ data class Subscription(
     val lastError: String? = null,
     /** Subscription preset: countries Smart Connect does not pick from this subscription (ISO codes). */
     val excludedCountries: List<String> = emptyList(),
-)
+    /** The User-Agent it is fetched with; null for the default (SubscriptionLink.DEFAULT_USER_AGENT). */
+    val userAgent: String? = null,
+    /** The name came from the address, not the user: the panel's `profile-title` replaces it. */
+    val autoName: Boolean = false,
+    /** What the panel's headers said on the last successful update (profile-title, subscription-userinfo, ...). */
+    val title: String? = null,
+    val uploadBytes: Long? = null,
+    val downloadBytes: Long? = null,
+    /** 0 or null: unlimited. */
+    val totalBytes: Long? = null,
+    /** Epoch seconds (or milliseconds), 0 or null: never. */
+    val expire: Long? = null,
+    val updateIntervalHours: Int? = null,
+    val supportUrl: String? = null,
+) {
+    val usedBytes: Long? get() = if (uploadBytes == null && downloadBytes == null) null else (uploadBytes ?: 0L) + (downloadBytes ?: 0L)
+    val expiresAtMs: Long? get() = expire?.takeIf { it > 0 }?.let { if (it < 100_000_000_000L) it * 1000 else it }
+
+    /** This subscription after an update whose headers said [meta]; what they left out stays as it was. */
+    fun withMeta(meta: com.example.vpn.subscription.SubscriptionLink.Meta): Subscription = copy(
+        name = if (autoName && meta.title != null) meta.title else name,
+        title = meta.title ?: title,
+        uploadBytes = meta.usage?.upload ?: if (meta.usage != null) null else uploadBytes,
+        downloadBytes = meta.usage?.download ?: if (meta.usage != null) null else downloadBytes,
+        totalBytes = meta.usage?.total ?: if (meta.usage != null) null else totalBytes,
+        expire = meta.usage?.expire ?: if (meta.usage != null) null else expire,
+        updateIntervalHours = meta.updateIntervalHours ?: updateIntervalHours,
+        supportUrl = meta.supportUrl ?: supportUrl,
+    )
+}
 
 /** The outcome of parsing one link or one JSON object. */
 sealed class ParseResult {

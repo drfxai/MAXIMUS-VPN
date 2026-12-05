@@ -92,7 +92,7 @@ object AetherIdentityRegistrar {
             }
             args += listOf("--register", TUNNEL_KIND)
             XrayLogManager.i("BUILTIN", "aether/keys · $TUNNEL_KIND · registering through $engineId (no saved WireGuard identity)")
-            process = ProcessBuilder(args).directory(staging).redirectErrorStream(true).apply {
+            process = ProcessBuilder(EngineExec.command(args)).directory(staging).redirectErrorStream(true).apply {
                 environment().putAll(launch.environment)
                 environment()["MAXIMUS_API_UPSTREAM"] = carrierUpstream
             }.start()

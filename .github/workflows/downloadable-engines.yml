@@ -1,0 +1,65 @@
+name: Downloadable engines
+# Downloaded engines live in app data, where Android 10+ refuses exec (W^X); the app starts them through the system
+# linker (EngineExec). This proves a pinned Go engine starts that way on Android 10 and Android 15.
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/java/com/example/vpn/sidecar/EngineDownloads.kt'
+      - 'scripts/engines/downloadable*'
+      - 'scripts/engines/mihomo.sh'
+      - '.github/workflows/downloadable-engines.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: downloadable-engines-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linker:
+    name: Engine through the linker (API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 35]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Install Android NDK
+        run: |
+          sdk_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          sdkmanager_bin=$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print -quit)
+          test -n "$sdkmanager_bin"
+          "$sdkmanager_bin" 'ndk;26.3.11579264'
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/26.3.11579264" >> "$GITHUB_ENV"
+      - name: Build pinned Mihomo for x86_64 and pack it like a release asset
+        env:
+          ABI: x86_64
+          OUT: build/dl-engines
+        run: |
+          bash scripts/engines/mihomo.sh
+          readelf -h build/dl-engines/libmihomo.so | grep -q 'X86-64'
+          python3 -c 'import gzip,sys; open(sys.argv[2],"wb").write(gzip.compress(open(sys.argv[1],"rb").read(), 9, mtime=0))' \
+            build/dl-engines/libmihomo.so build/dl-engines/mihomo.so.gz
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the engine through /system/bin/linker64
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            gzip -dc build/dl-engines/mihomo.so.gz > /tmp/libmihomo.so && cmp /tmp/libmihomo.so build/dl-engines/libmihomo.so
+            adb push /tmp/libmihomo.so /data/local/tmp/libmihomo.so
+            adb shell chmod 0500 /data/local/tmp/libmihomo.so
+            adb shell /system/bin/linker64 /data/local/tmp/libmihomo.so -v | tee /tmp/dl-engine.txt
+            grep -q Mihomo /tmp/dl-engine.txt

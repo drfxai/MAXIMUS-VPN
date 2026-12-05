@@ -140,7 +140,12 @@ object EngineRegistry {
         } else (engine as? com.example.vpn.sidecar.PsiphonSidecar)?.let { p ->
             runCatching { p.problem(com.example.vpn.sidecar.PsiphonSidecar.profile()) }.getOrElse { it.message ?: "settings could not be read" }
         }
-        ledger.status(d, network, bundled, problem)
+        val status = ledger.status(d, network, bundled, problem)
+        // A downloadable engine that is not downloaded yet: say where to get it instead of "not in this APK".
+        if (status.state == EngineState.NOT_BUNDLED && engine != null &&
+            runCatching { com.example.vpn.sidecar.Sidecars.canDownload(engine) }.getOrDefault(false))
+            status.copy(detail = "not downloaded yet; download it in Settings › Engine updates")
+        else status
     }
 
     fun status(engineId: String, network: String, ledger: EngineLedger = EngineLedger.shared): EngineStatus? =

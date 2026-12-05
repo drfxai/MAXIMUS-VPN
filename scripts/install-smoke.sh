@@ -25,8 +25,24 @@ if [[ -z "${2:-}" ]] && adb root >/dev/null 2>&1; then
   [[ "$abi" == x86_64 ]] && engine="$lib_dir/x86_64"
   [[ "$abi" == arm64-v8a ]] && engine="$lib_dir/arm64"
   adb shell ls -l "$engine/" | tee /tmp/maximus-engines.txt
-  adb shell "$engine/libmihomo.so" -v | tee -a /tmp/maximus-engines.txt
-  grep -q "Mihomo" /tmp/maximus-engines.txt
+  # A full APK carries Mihomo; a standard APK leaves it to be downloaded (checked below through the linker).
+  if adb shell test -f "$engine/libmihomo.so"; then
+    adb shell "$engine/libmihomo.so" -v | tee -a /tmp/maximus-engines.txt
+    grep -q "Mihomo" /tmp/maximus-engines.txt
+  fi
+fi
+
+# Downloaded engines run from app data, where Android 10+ refuses exec; the app starts them through the system
+# linker instead (EngineExec). Prove a downloaded Go engine (the release asset, unpacked) runs that way here.
+if [[ -n "${MAXIMUS_DOWNLOADED_MIHOMO:-}" ]]; then
+  test -s "$MAXIMUS_DOWNLOADED_MIHOMO"
+  gzip -dc "$MAXIMUS_DOWNLOADED_MIHOMO" > /tmp/maximus-dl-mihomo
+  adb push /tmp/maximus-dl-mihomo /data/local/tmp/maximus-dl-mihomo
+  adb shell chmod 0500 /data/local/tmp/maximus-dl-mihomo
+  linker=/system/bin/linker64
+  adb shell "$linker" /data/local/tmp/maximus-dl-mihomo -v | tee /tmp/maximus-dl-engine.txt
+  grep -q "Mihomo" /tmp/maximus-dl-engine.txt
+  adb shell rm -f /data/local/tmp/maximus-dl-mihomo
 fi
 
 # Exercise the two LAB executables on Android's linker, including their production config schema.

@@ -19,8 +19,40 @@ object NodeHealth {
     fun unreachable(profiles: List<VlessProfile>, results: Map<String, ServerTestStatus>, selectedId: String?): List<VlessProfile> =
         profiles.filter { p ->
             val status = results[p.id]
-            (status is ServerTestStatus.Unavailable || status is ServerTestStatus.InvalidConfig) &&
+            ((status is ServerTestStatus.Unavailable && !notProven(status)) || status is ServerTestStatus.InvalidConfig) &&
                 !p.isFavorite && p.id != selectedId &&
                 (!p.subscriptionUrl.isNullOrBlank() || !p.sourceSubscription.isNullOrBlank())
         }
+
+    /** A failure of the test itself (libXray refused or failed to load), not proof that the server is dead. */
+    fun notProven(status: ServerTestStatus.Unavailable): Boolean =
+        status.reason.startsWith(com.example.vpn.ServerTester.REAL_TEST_FAILED)
+
+    /** What a "Ping all" result writes as the server's stored latency. */
+    data class LatencyUpdate(val write: Boolean, val latencyMs: Long? = null)
+
+    /**
+     * Only a real request's time is stored; a failure clears the stored latency. A TCP handshake time and a result
+     * that measured nothing (VPN on, stopped) leave the stored value as it is. Pure.
+     */
+    fun latencyUpdate(status: ServerTestStatus): LatencyUpdate = when (status) {
+        is ServerTestStatus.Available -> if (status.viaTcp) LatencyUpdate(false) else LatencyUpdate(true, status.latencyMs)
+        is ServerTestStatus.Slow -> if (status.viaTcp) LatencyUpdate(false) else LatencyUpdate(true, status.latencyMs)
+        is ServerTestStatus.Unavailable, is ServerTestStatus.InvalidConfig -> LatencyUpdate(true, null)
+        ServerTestStatus.Testing, ServerTestStatus.Idle -> LatencyUpdate(false)
+    }
+
+    /**
+     * Whether [current] (the saved server now) is still the config [tested] measured. The user may edit a server while
+     * "Ping all" runs; a result for the old address, credentials or transport is dropped instead of written onto the
+     * edited one. A rename or a favourite does not change the config. Pure.
+     */
+    fun sameConfig(tested: VlessProfile, current: VlessProfile?): Boolean =
+        current != null && current.id == tested.id && current.rawConfig == tested.rawConfig &&
+            com.example.data.model.CanonicalFingerprint.computeFromProfile(current) ==
+            com.example.data.model.CanonicalFingerprint.computeFromProfile(tested)
+
+    /** A failure that ran out of time ("Timeout" rather than "Unavailable" on the row). Pure. */
+    fun timedOut(status: ServerTestStatus.Unavailable): Boolean =
+        listOf("timeout", "timed out", "deadline exceeded").any { status.reason.contains(it, ignoreCase = true) }
 }

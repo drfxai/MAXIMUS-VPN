@@ -160,6 +160,17 @@ jobs:
           pattern: release-engines-*
           merge-multiple: true
           path: .
+      - name: Pin the downloadable engines
+        # The standard APKs leave out the engines in scripts/engines/downloadable.txt. Their sizes and SHA-256 go
+        # into assets/engines/downloadable.json inside the APK (so the APK signature covers the pins; the app reads
+        # no remote manifest), and the programs are staged, gzip-compressed, as release assets.
+        env:
+          MAXIMUS_RELEASE_BUILD: ${{ github.run_number }}
+        run: |
+          python3 -m unittest discover -s scripts/engines -p 'test_*.py'
+          python3 scripts/engines/downloadable-manifest.py --tag "$APP_VERSION" --build "$MAXIMUS_RELEASE_BUILD" \
+            --repo "$GITHUB_REPOSITORY" --assets dist/engines
+          cp app/build/generated/engine-manifest/engines/downloadable.json MaximusEngines.json
       - name: Build, test and stage standalone APKs
         env:
           # The build number the in-app update pop-up compares; published with the release below.
@@ -177,11 +188,20 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-universal.apk
           bash gradlew --no-daemon -PtargetAbi=arm64-v8a :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk
+          # Full build: every engine inside, for phones that cannot reach the engine downloads.
+          bash gradlew --no-daemon -PtargetAbi=arm64-v8a -PallEngines=true :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk
       - name: Verify packaging, signatures and checksums
         run: |
-          python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk arm64-v8a
-          python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-universal.apk universal
+          python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk arm64-v8a standard
+          python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-universal.apk universal standard
+          python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk arm64-v8a full
+          # The pins inside each standard APK are exactly the staged engine assets.
           for apk in MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk; do
+            unzip -p "$apk" assets/engines/downloadable.json | cmp - MaximusEngines.json
+          done
+          python3 scripts/engines/downloadable-manifest.py --verify MaximusEngines.json dist/engines
+          for apk in MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk; do
             "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
           done
@@ -189,6 +209,8 @@ jobs:
           # Unlock mode server list (unlock_dns.txt, at most 4 KiB).
           python3 -c 'import zipfile,os; from pathlib import Path; v=os.environ["APP_VERSION"]; assets=Path("app/src/main/assets"); root=assets/"resolvers"; unlock=assets/"unlock/dns.txt"; assert 0 < unlock.stat().st_size <= 4096; out=f"MaximusResolverPack-{v}.zip"; z=zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED); [z.write(root/f"part_{i}.txt",f"part_{i}.txt") for i in range(1,7)]; z.write(unlock,"unlock_dns.txt"); z.close(); names=sorted(zipfile.ZipFile(out).namelist()); assert names == sorted([f"part_{i}.txt" for i in range(1,7)] + ["unlock_dns.txt"]), names; assert Path(out).stat().st_size < 2*1024*1024'
           sha256sum MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MaximusResolverPack-${APP_VERSION}.zip > SHA256SUMS
+          sha256sum MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk MaximusEngines.json >> SHA256SUMS
+          (cd dist/engines && sha256sum MaximusEngine-*) >> SHA256SUMS
           cp build/transport-offer/MatrixTransport-source.tar.gz MatrixTransport-source.tar.gz
           sha256sum MatrixTransport-source.tar.gz >> SHA256SUMS
           cp build/transport-offer/Aether-source.tar.gz Aether-source.tar.gz
@@ -196,13 +218,14 @@ jobs:
           cp build/transport-offer/Radiance-source.tar.gz Radiance-source.tar.gz
           cp build/transport-offer/Shirokhorshid-source.tar.gz Shirokhorshid-source.tar.gz
           sha256sum Aether-source.tar.gz Radiance-source.tar.gz Serverless-source.tar.gz Shirokhorshid-source.tar.gz >> SHA256SUMS
-          sha256sum --check SHA256SUMS
+          grep -v ' MaximusEngine-' SHA256SUMS | sha256sum --check -
+          (cd dist/engines && grep ' MaximusEngine-' ../../SHA256SUMS | sha256sum --check -)
       - name: Check the permanent signing certificate
         # Users compare this fingerprint (SECURITY.md); a release signed with any other key stops here.
         env:
           EXPECTED_CERT_SHA256: 83352d116d4bb06fc9e8c5e6347633412da2197410fe45fdb48c1ad8e4a9dcfe
         run: |
-          for apk in MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk; do
+          for apk in MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk; do
             got=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
             test "$got" = "$EXPECTED_CERT_SHA256" || { echo "$apk is signed with $got"; exit 1; }
           done
@@ -217,6 +240,9 @@ jobs:
           subject-path: |
             MAXIMUSVPN-${{ env.APP_VERSION }}-arm64-v8a.apk
             MAXIMUSVPN-${{ env.APP_VERSION }}-universal.apk
+            MAXIMUSVPN-${{ env.APP_VERSION }}-arm64-v8a-full.apk
+            MaximusEngines.json
+            dist/engines/MaximusEngine-*
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -230,7 +256,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            APP_PACKAGE=com.drfxai.maximusvpn bash scripts/install-smoke.sh MAXIMUSVPN-${APP_VERSION}-universal.apk
+            MAXIMUS_DOWNLOADED_MIHOMO=$(ls dist/engines/MaximusEngine-mihomo-x86_64-*.so.gz) APP_PACKAGE=com.drfxai.maximusvpn bash scripts/install-smoke.sh MAXIMUSVPN-${APP_VERSION}-universal.apk
             echo "ARM64 APK was independently package/signature verified; launch testing requires a physical ARM64 device."
       - name: Preserve installation diagnostics
         if: failure()
@@ -245,6 +271,9 @@ jobs:
           path: |
             MAXIMUSVPN-${{ env.APP_VERSION }}-arm64-v8a.apk
             MAXIMUSVPN-${{ env.APP_VERSION }}-universal.apk
+            MAXIMUSVPN-${{ env.APP_VERSION }}-arm64-v8a-full.apk
+            MaximusEngines.json
+            dist/engines/
             SHA256SUMS
             build/transport-offer/MatrixTransport-source.tar.gz
             build/transport-offer/Aether-source.tar.gz
@@ -284,7 +313,16 @@ jobs:
           fi
           # The hidden maximus-build line is what the in-app update check reads.
           notes=$(printf 'Build %s\n\n<!-- maximus-build: %s -->' "$MAXIMUS_RELEASE_BUILD" "$MAXIMUS_RELEASE_BUILD")
-          gh release upload "$RELEASE_TAG" MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MaximusResolverPack-${APP_VERSION}.zip SHA256SUMS build/transport-offer/MatrixTransport-source.tar.gz build/transport-offer/Aether-source.tar.gz build/transport-offer/Serverless-source.tar.gz build/transport-offer/Radiance-source.tar.gz build/transport-offer/Shirokhorshid-source.tar.gz --clobber
+          # Engine assets are named by their hash, so APKs from the previous build of this tag keep their downloads:
+          # keep the files the previous MaximusEngines.json pinned, upload the new ones, delete any older.
+          rm -f previous-engines.json
+          gh release download "$RELEASE_TAG" -p MaximusEngines.json -O previous-engines.json 2>/dev/null || echo '{"engines":[]}' > previous-engines.json
+          keep=$(python3 -c 'import json; names=set(); [names.update(e["url"].rsplit("/",1)[1] for e in json.load(open(f)).get("engines",[])) for f in ("MaximusEngines.json","previous-engines.json")]; print("\n".join(sorted(names)))')
+          gh release upload "$RELEASE_TAG" dist/engines/MaximusEngine-* --clobber
+          gh release upload "$RELEASE_TAG" MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk MaximusEngines.json MaximusResolverPack-${APP_VERSION}.zip SHA256SUMS build/transport-offer/MatrixTransport-source.tar.gz build/transport-offer/Aether-source.tar.gz build/transport-offer/Serverless-source.tar.gz build/transport-offer/Radiance-source.tar.gz build/transport-offer/Shirokhorshid-source.tar.gz --clobber
+          for old in $(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))'); do
+            if ! printf '%s\n' "$keep" | grep -qxF "$old"; then gh release delete-asset "$RELEASE_TAG" "$old" -y; fi
+          done
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" -F force=true
           else
@@ -294,8 +332,13 @@ jobs:
           # The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP, SHA256SUMS-windows.txt, the signed
           # Windows update manifest (windows-update.json + .sig) and the downloadable Windows engine ZIPs to the same release; those
           # are allowed and left alone here. Every other asset still fails this check.
-          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name | select(test("^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\\.zip|-Setup\\.exe|\\.msi)|SHA256SUMS-windows\\.txt|windows-update\\.json(\\.sig)?|MAXIMUS-VPN-Windows-engine-[a-z][a-z0-9-]+-[0-9A-Za-z.+-]+-[0-9a-f]{12}\\.zip)$") | not)] | sort | join(",")')"
-          test "$actual" = "Aether-source.tar.gz,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MatrixTransport-source.tar.gz,MaximusResolverPack-${APP_VERSION}.zip,Radiance-source.tar.gz,SHA256SUMS,Serverless-source.tar.gz,Shirokhorshid-source.tar.gz" || { echo "Unexpected assets: $actual"; exit 1; }
+          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name | select(test("^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\\.zip|-Setup\\.exe|\\.msi)|SHA256SUMS-windows\\.txt|windows-update\\.json(\\.sig)?|MAXIMUS-VPN-Windows-engine-[a-z][a-z0-9-]+-[0-9A-Za-z.+-]+-[0-9a-f]{12}\\.zip|MaximusEngine-.*)$") | not)] | sort | join(",")')"
+          test "$actual" = "Aether-source.tar.gz,MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MatrixTransport-source.tar.gz,MaximusEngines.json,MaximusResolverPack-${APP_VERSION}.zip,Radiance-source.tar.gz,SHA256SUMS,Serverless-source.tar.gz,Shirokhorshid-source.tar.gz" || { echo "Unexpected assets: $actual"; exit 1; }
+          # Every engine asset is one the new or the previous build pins, and every new pin is published.
+          engines="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))' | sort)"
+          extra="$(comm -23 <(printf '%s\n' "$engines") <(printf '%s\n' "$keep" | sort))"
+          missing="$(comm -13 <(printf '%s\n' "$engines") <(ls dist/engines | sort))"
+          test -z "$extra" && test -z "$missing" || { echo "Engine assets: extra=[$extra] missing=[$missing]"; exit 1; }
           echo 'Published APKs, checksums and the native transport corresponding-source archive.'
       - name: Publish update information for the in-app update pop-up
         # update.json on the update-info branch is what the app reads through jsDelivr/Statically when

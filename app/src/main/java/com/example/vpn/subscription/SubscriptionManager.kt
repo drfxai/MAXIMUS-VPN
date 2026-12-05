@@ -64,20 +64,38 @@ class SubscriptionManager(
     val health: SubscriptionHealthStore = runCatching {
         SubscriptionHealthStore.Prefs(com.example.RayApplication.instance.getSharedPreferences("subscription_health", android.content.Context.MODE_PRIVATE))
     }.getOrElse { SubscriptionHealthStore.InMemory() },
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    /** The User-Agent each subscription is fetched with (panels pick the list format by it). */
+    val userAgents: SubscriptionUserAgentStore = runCatching {
+        SubscriptionUserAgentStore.Prefs(com.example.RayApplication.instance.getSharedPreferences("subscription_user_agent", android.content.Context.MODE_PRIVATE))
+    }.getOrElse { SubscriptionUserAgentStore.InMemory() }
 ) {
-    /** Usage and update-interval headers of the last answer from each address (the default HTTP download only). */
-    private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, String?>>()
+    /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
+    private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, SubscriptionLink.Meta>()
 
     private val _healthVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
     /** Changes whenever a subscription's [SubscriptionHealth.State] changes, so screens re-read [health]. */
     val healthVersion: kotlinx.coroutines.flow.StateFlow<Int> = _healthVersion
 
-    private fun recordSuccess(subscription: SubscriptionInfo, url: String, found: Int, added: Int) {
-        val (info, interval) = answerHeaders.remove(url) ?: (null to null)
+    private fun recordSuccess(subscription: SubscriptionInfo, url: String, found: Int, added: Int): SubscriptionLink.Meta {
+        val meta = answerHeaders.remove(url) ?: SubscriptionLink.Meta()
         health.put(subscription.id, SubscriptionHealth.afterSuccess(health.get(subscription.id),
-            SubscriptionHealth.parseUserInfo(info), SubscriptionHealth.parseUpdateInterval(interval), found, added, clock()))
+            meta.usage?.let { SubscriptionHealth.Usage(it.upload, it.download, it.total, it.expire) }, meta.updateIntervalHours,
+            found, added, clock(), title = meta.title, supportUrl = meta.supportUrl))
         _healthVersion.value++
+        return meta
+    }
+
+    /**
+     * Names a subscription after the panel's `profile-title` while it still carries a name nobody chose (empty, the
+     * generic default or its host), so a pasted link shows the provider's name. A name the user typed is kept.
+     */
+    private suspend fun adoptTitle(subscription: SubscriptionInfo, title: String?) {
+        if (title == null || !autoNamed(subscription.name, subscription.url)) return
+        val current = subscriptionRepository.getSubscriptionById(subscription.id) ?: return
+        if (!autoNamed(current.name, current.url) || current.name == title) return
+        subscriptionRepository.insertOrUpdate(current.copy(name = title))
+        XrayLogManager.i("SUBSCRIPTION", "Named the subscription from ${runCatching { URI(current.url).host }.getOrNull() ?: "its address"} after the panel's title.")
     }
 
     private fun recordFailure(subscription: SubscriptionInfo, code: Int?, error: String) {
@@ -92,6 +110,19 @@ class SubscriptionManager(
 
     companion object {
         private const val MAX_SAFE_REDIRECTS = 5
+
+        /** The User-Agent of the app's own lists (free configs, official subscriptions). */
+        const val APP_USER_AGENT = "Maximus-VPN/1.0 (Android; Linux)"
+
+        /** The name of a subscription nobody named (before its panel's title is known). */
+        const val DEFAULT_NAME = "Subscription"
+
+        /** A name the app gave, not the user: replaced by the panel's `profile-title`. */
+        internal fun autoNamed(name: String, url: String): Boolean {
+            val n = name.trim()
+            return n.isEmpty() || n == DEFAULT_NAME || n == "Imported Subscription" ||
+                n.equals(runCatching { URI(url).host }.getOrNull() ?: "", ignoreCase = true)
+        }
 
         /** The sync result while the user has the free list turned off. */
         const val FREE_OFF = "Free configs are off in Settings"
@@ -293,18 +324,21 @@ class SubscriptionManager(
         val finishedAt: Long = System.currentTimeMillis()
     )
 
-    /** Downloads one address through the SSRF-safe client, resolving through DoH when DNS is blocked. */
-    private fun httpDownload(url: String): String {
+    /**
+     * Downloads one address through the SSRF-safe client, resolving through DoH when DNS is blocked. [userAgent] is the
+     * subscription's own or the v2rayN-compatible default, so panels answer with a share-link list.
+     */
+    private fun httpDownload(url: String, userAgent: String): String {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Maximus-VPN/1.0 (Android; Linux)")
+            .header("User-Agent", userAgent)
             .header("Accept", "*/*")
             .build()
         val response = try { client.newCall(request).execute() } catch (e: javax.net.ssl.SSLException) {
             throw java.io.IOException(SubscriptionInput.failure(e))
         }
         response.use { res ->
-            if (res.isSuccessful) answerHeaders[url] = res.header("subscription-userinfo") to res.header("profile-update-interval")
+            if (res.isSuccessful) answerHeaders[url] = SubscriptionLink.meta { res.header(it) }
             if (!res.isSuccessful) throw java.io.IOException(
                 if (res.code == 503) "HTTP 503: subscription service unavailable (the VPN connection is not affected)"
                 else "HTTP ${res.code}")
@@ -390,7 +424,10 @@ class SubscriptionManager(
             .filter { isValidSubscriptionUrl(it) }
         val verifiedSequence = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val fetcher = SubscriptionFetcher(
-            download = (download ?: ::httpDownload).let { get ->
+            // The app's own signed lists keep the app's User-Agent; a provider's panel gets the subscription's (v2rayN by default).
+            download = (download ?: { url: String ->
+                httpDownload(url, if (isFree || signedOfficial) APP_USER_AGENT else SubscriptionLink.userAgent(userAgents.get(subscription.id)))
+            }).let { get ->
                 when {
                     // The free list is taken from any address only with a valid signature beside it.
                     FreeConfigList.isList(subscription.url) -> { url: String -> FreeConfigList.download(url, get, freeListKey) }
@@ -411,7 +448,7 @@ class SubscriptionManager(
             when (val outcome = fetcher.fetch(candidates)) {
                 is SubscriptionFetcher.Outcome.Fetched -> {
                     val importResult = parse(outcome.payload, subscription)
-                    recordSuccess(subscription, outcome.url, importResult.configurationsFound, 0)
+                    val meta = recordSuccess(subscription, outcome.url, importResult.configurationsFound, 0)
                     if (isFree) {
                         // Downloaded and its signature checked (the download refuses unsigned lists).
                         _freeProgress.value = FreeRefreshProgress(FreeRefreshProgress.Stage.SWAPPING,
@@ -434,6 +471,7 @@ class SubscriptionManager(
                             "${importResult.configurationsFound} found, ${inserted.size} added, ${duplicates.size} duplicates."
                     )
                     health.put(subscription.id, health.get(subscription.id).copy(lastAdded = inserted.size))
+                    adoptTitle(subscription, meta.title)
                     SyncResult(subscription.id, importResult.configurationsFound, inserted.size, duplicates.size, true, viaMirror = viaMirror)
                 }
                 is SubscriptionFetcher.Outcome.AllFailed -> {
@@ -566,7 +604,7 @@ class SubscriptionManager(
         // Rules beside the list, accepted only when the same signed manifest names them.
         val sink = intelSink
         if (sink != null && outcome.configs > 0) {
-            val get: (String) -> String = download ?: { url -> httpDownload(url) }
+            val get: (String) -> String = download ?: { url -> httpDownload(url, APP_USER_AGENT) }
             try {
                 FreeConfigList.downloadIntel(outcome.url, get, freeListKey)?.let { sink(it) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -682,14 +720,15 @@ class SubscriptionManager(
      * Adds a new subscription and immediately triggers initial sync. [url] may hold several addresses
      * (by line, space or comma): the first is the subscription, the rest are its mirrors.
      */
-    suspend fun addAndSyncSubscription(name: String, url: String): SyncResult {
+    suspend fun addAndSyncSubscription(name: String, url: String, userAgent: String? = null): SyncResult {
         val (primary, mirrors) = SubscriptionSources.parseInput(url)
         if (!isValidSubscriptionUrl(primary)) {
             return SyncResult("", 0, 0, 0, false, "Invalid subscription URL")
         }
         val existing = subscriptionRepository.getSubscriptionByUrl(primary)
         val sub = existing?.copy(mirrors = (existing.mirrors + mirrors.filter { isValidSubscriptionUrl(it) }).distinct()) ?: SubscriptionInfo(
-            name = name.ifBlank { "Subscription" },
+            // Without a name the panel's profile-title names it after the first sync (see adoptTitle).
+            name = name.trim().ifBlank { runCatching { URI(primary).host }.getOrNull() ?: DEFAULT_NAME },
             url = primary,
             autoRefresh = true,
             lastUpdated = 0L,
@@ -697,8 +736,22 @@ class SubscriptionManager(
             mirrors = mirrors.filter { isValidSubscriptionUrl(it) }
         )
         subscriptionRepository.insertOrUpdate(sub)
+        if (!userAgent.isNullOrBlank()) userAgents.put(sub.id, SubscriptionLink.userAgent(userAgent))
         return syncSubscription(sub)
     }
+
+    /**
+     * Configuration text pasted where a subscription address was expected (share links, base64, JSON, YAML): imported
+     * as nodes with the universal importer. Returns (added, found).
+     */
+    suspend fun importConfigs(text: String): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val result = UniversalImportEngine.importText(text)
+        val (inserted, _) = serverRepository.insertAllWithDeduplication(result.validProfiles)
+        XrayLogManager.i("SUBSCRIPTION", "Config links pasted as a subscription were imported as nodes: ${inserted.size} added of ${result.validProfiles.size}.")
+        inserted.size to result.validProfiles.size
+    }
+
+    fun userAgent(subscription: SubscriptionInfo): String? = userAgents.get(subscription.id)
 
     /**
      * Turns the free list on or off. Off removes its saved servers (except [keepId], the server in use, so
@@ -721,8 +774,11 @@ class SubscriptionManager(
      * null when none ran.
      */
     suspend fun editSubscription(
-        subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int
+        subscription: SubscriptionInfo, name: String, url: String, autoRefresh: Boolean, intervalMinutes: Int,
+        userAgent: String? = null
     ): SyncResult? = withContext(Dispatchers.IO) {
+        // null leaves the User-Agent as it is; blank goes back to the default.
+        if (userAgent != null) userAgents.put(subscription.id, userAgent.takeIf { it.isNotBlank() }?.let(SubscriptionLink::userAgent))
         val (primary, mirrors) = SubscriptionSources.parseInput(url.ifBlank { subscription.url })
         require(isValidSubscriptionUrl(primary)) { "Invalid subscription URL" }
         val changed = primary != subscription.url
@@ -746,6 +802,7 @@ class SubscriptionManager(
         subscriptionRepository.delete(subscription.id)
         snapshots?.delete(subscription.id)
         health.remove(subscription.id)
+        userAgents.put(subscription.id, null)
         _healthVersion.value++
         XrayLogManager.i("SUBSCRIPTION", "Deleted subscription '${subscription.name}' and its associated nodes.")
     }

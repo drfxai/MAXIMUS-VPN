@@ -55,10 +55,10 @@ object MasqueSidecar : SidecarEngine {
      */
     private fun register(executable: File, config: File) {
         config.parentFile?.mkdirs()
-        val process = ProcessBuilder(
+        val process = ProcessBuilder(EngineExec.command(listOf(
             executable.absolutePath, "--config", config.absolutePath,
             "register", "--accept-tos", "--model", "PC"
-        ).redirectErrorStream(true).start()
+        ))).redirectErrorStream(true).start()
         // Drain the output on a thread so the child's pipe never fills and blocks it.
         val log = StringBuilder()
         val reader = Thread({

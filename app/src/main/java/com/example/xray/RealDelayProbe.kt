@@ -27,6 +27,9 @@ object RealDelayProbe {
     /** The [Outcome.NotRun] reason after the connect attempt that asked for the test was stopped. */
     const val STOPPED = "the connect attempt was stopped"
 
+    /** The [Outcome.NotRun] reason for a config another engine program carries (Mihomo, Psiphon...). */
+    const val ENGINE_CARRIED = "carried by its own engine"
+
     /** libXray accepts at most five configs per pingBatch call. */
     const val MAX_BATCH = 5
 
@@ -204,7 +207,7 @@ object RealDelayProbe {
         val runnable = configs.mapIndexedNotNull { index, config -> config?.getOrNull()?.let { index to it } }
         val results = arrayOfNulls<Outcome>(profiles.size)
         configs.forEachIndexed { index, config ->
-            if (config == null) results[index] = Outcome.NotRun("carried by its own engine")
+            if (config == null) results[index] = Outcome.NotRun(ENGINE_CARRIED)
             config?.exceptionOrNull()?.let { results[index] = Outcome.Failed(it.message ?: "Invalid configuration", request = false) }
         }
         if (runnable.isNotEmpty()) {

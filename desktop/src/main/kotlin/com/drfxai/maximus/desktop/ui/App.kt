@@ -281,7 +281,7 @@ fun selectionLabel(sel: String, nodes: List<Node>, lang: String): String = when 
 fun nodeTestText(n: Node, lang: String): String = when (n.lastTestOk) {
     null -> S.UNTESTED.t(lang)
     true -> ltr("${n.lastLatencyMs} ms")
-    false -> S.TEST_FAILED.t(lang)
+    false -> if (com.drfxai.maximus.desktop.NodeTestResults.timedOut(n.lastError)) S.TEST_TIMEOUT.t(lang) else S.TEST_FAILED.t(lang)
 }
 
 /** "chain-psiphon-node:<id>" -> "Psiphon → <config name>". */

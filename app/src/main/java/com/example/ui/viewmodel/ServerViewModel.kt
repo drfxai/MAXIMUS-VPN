@@ -180,8 +180,8 @@ class ServerViewModel(
                 settingsRepository.setSelectedProfileId(canonicalProfile.id)
 
                 val ping = when (val st = ServerTester.testServer(canonicalProfile).status) {
-                    is ServerTestStatus.Available -> "Ping ${st.latencyMs} ms ✓"
-                    is ServerTestStatus.Slow -> "Ping ${st.latencyMs} ms (slow link)"
+                    is ServerTestStatus.Available -> if (st.viaTcp) "TCP ${st.latencyMs} ms (handshake only)" else "Ping ${st.latencyMs} ms ✓"
+                    is ServerTestStatus.Slow -> if (st.viaTcp) "TCP ${st.latencyMs} ms (handshake only)" else "Ping ${st.latencyMs} ms (slow link)"
                     is ServerTestStatus.Unavailable -> "Ping failed: ${st.reason}"
                     is ServerTestStatus.InvalidConfig -> "Config check failed: ${st.error}"
                     else -> ""
@@ -462,13 +462,11 @@ class ServerViewModel(
             val result = ServerTester.testServer(profile)
             _serverTestingStates.value = _serverTestingStates.value + (profile.id to result.status)
 
-            when (result.status) {
-                is ServerTestStatus.Available -> repository.updateLatency(profile.id, result.status.latencyMs)
-                is ServerTestStatus.Slow -> repository.updateLatency(profile.id, result.status.latencyMs)
-                // Not measured (the VPN is on): the last result stays.
-                ServerTestStatus.Idle -> Unit
-                else -> repository.updateLatency(profile.id, null)
-            }
+            // Only a real request's time is stored; a TCP handshake time or "not measured" (VPN on) keeps the last value,
+            // and a result for a server the user edited meanwhile is not written onto the edited one.
+            val update = com.example.vpn.health.NodeHealth.latencyUpdate(result.status)
+            val current = repository.getProfileById(profile.id)
+            if (update.write && com.example.vpn.health.NodeHealth.sameConfig(profile, current)) repository.updateLatency(profile.id, update.latencyMs)
         }
     }
 
@@ -501,23 +499,30 @@ class ServerViewModel(
                     val prepared = withContext(Dispatchers.IO) { batch.map { p -> async { prepareForTest(p) } }.map { it.await() } }
                     val unresolved = prepared.mapNotNull { it.second?.let { why -> ServerTestResult(it.first.id, ServerTestStatus.Unavailable(why)) } }
                     val tested = prepared.filter { it.second == null }.map { it.first }
-                    val results = (if (tested.isEmpty()) emptyList() else ServerTester.testServers(tested, timeoutMs = 3000)) + unresolved
+                    // Real requests only: a config whose real test could not run is failed, never a TCP handshake time.
+                    val measuredResults = if (tested.isEmpty()) emptyList() else ServerTester.testServers(tested, timeoutMs = 3000, realOnly = true)
+                    // The user may have edited a server while its batch ran: its result is for the old config, drop it.
                     val now = System.currentTimeMillis()
+                    val saved = repository.getAllProfilesOnce().associateBy { it.id }
+                    val originals = batch.associateBy { it.id }
+                    val (results, stale) = (measuredResults + unresolved).partition { r ->
+                        originals[r.serverId]?.let { com.example.vpn.health.NodeHealth.sameConfig(it, saved[r.serverId]) } ?: false
+                    }
+                    if (stale.isNotEmpty()) {
+                        XrayLogManager.i("UI", "Ping all: ${stale.size} server(s) changed during the test; their results were dropped.")
+                        _serverTestingStates.value = _serverTestingStates.value - stale.map { it.serverId }.toSet()
+                    }
                     runCatching {
                         healthBook.record(network, results.mapNotNull { r -> com.example.vpn.health.ServerHealthBook.entryOf(r.status, now)?.let { r.serverId to it } }.toMap())
                     }
                     _networkHealth.value = runCatching { healthBook.forNetwork(network) }.getOrDefault(_networkHealth.value)
                     for (result in results) {
                         _serverTestingStates.value = _serverTestingStates.value + (result.serverId to result.status)
-                        val latency = when (result.status) {
-                            is ServerTestStatus.Available -> result.status.latencyMs
-                            is ServerTestStatus.Slow -> result.status.latencyMs
-                            else -> null
-                        }
-                        // Not measured (the VPN is on): the last result stays.
-                        if (result.status != ServerTestStatus.Idle) {
+                        // Only a real request's time is stored; a TCP handshake or "not measured" keeps the last value.
+                        val update = com.example.vpn.health.NodeHealth.latencyUpdate(result.status)
+                        if (update.write) {
                             measured = true
-                            repository.updateLatency(result.serverId, latency)
+                            repository.updateLatency(result.serverId, update.latencyMs)
                         }
                     }
                     done += batch.size
@@ -616,7 +621,7 @@ class ServerViewModel(
             try {
                 val syncResult = withContext(Dispatchers.IO) {
                     RayApplication.instance.subscriptionManager.addAndSyncSubscription(
-                        name = "Imported Subscription",
+                        name = "",
                         url = url
                     )
                 }

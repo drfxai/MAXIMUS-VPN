@@ -2102,6 +2102,15 @@
         <item quantity="many">истекает через %d дней</item>
         <item quantity="other">истекает через %d дня</item>
     </plurals>
+    <string name="ping_timeout">Тайм-аут</string>
+    <string name="ping_tcp_ms">TCP %1$d мс</string>
+    <string name="sub_detected_subscription">Ссылка на подписку: её узлы загружаются и обновляются.</string>
+    <string name="sub_detected_configs">Это ссылки на конфигурации, а не подписка: они будут добавлены как узлы.</string>
+    <string name="sub_detected_refused">Этот адрес указывает на это устройство или локальную сеть и не может быть использован.</string>
+    <string name="sub_import_configs">Импортировать узлы</string>
+    <string name="sub_user_agent">User-Agent (необязательно)</string>
+    <string name="sub_user_agent_hint">Панели выбирают формат по нему. Пусто — %1$s.</string>
+    <string name="sub_support">Поддержка</string>
     <string name="deeplink_title_subscription">Добавить эту подписку?</string>
     <string name="deeplink_title_config">Добавить эти конфигурации?</string>
     <string name="deeplink_from_host">Источник: %1$s</string>

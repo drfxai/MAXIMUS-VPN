@@ -6,6 +6,7 @@ import com.drfxai.maximus.core.ipc.IpcClient
 import com.drfxai.maximus.core.ipc.IpcOp
 import com.drfxai.maximus.core.ipc.IpcResponse
 import com.drfxai.maximus.core.link.Node
+import com.example.vpn.subscription.SubscriptionLink
 import com.drfxai.maximus.core.singbox.SingBoxConfig
 import com.drfxai.maximus.core.singbox.Upstream
 import com.drfxai.maximus.core.verify.ExitInfo
@@ -122,20 +123,56 @@ class NodeTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX), 
     }
 }
 
-/** Fetches a subscription URL (through whatever route the system has, so through the tunnel when connected). */
+/**
+ * Fetches a subscription URL (through whatever route the system has, so through the tunnel when connected).
+ *
+ * Every hop is checked before it is opened: http(s) only, never a loopback, private or link-local host or an address a
+ * name resolves to there ([SubscriptionLink], the Android policy), and redirects are followed by hand (at most
+ * [MAX_REDIRECTS]) so a redirect cannot reach a local service. The answer's panel headers come back as [Fetched.meta].
+ */
 object SubscriptionFetcher {
-    fun fetch(url: String, timeoutMs: Int = 20_000): String {
-        val c = URI(url).toURL().openConnection() as HttpURLConnection
-        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
-        c.instanceFollowRedirects = true
-        // Panels pick the base64 share-link format for v2rayN-compatible clients.
-        c.setRequestProperty("User-Agent", "v2rayN/7.10 MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
-        try {
-            if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
-            val bytes = c.inputStream.use { it.readNBytes(4 * 1024 * 1024 + 1) }
-            if (bytes.size > 4 * 1024 * 1024) throw IOException("subscription is larger than 4 MiB")
-            return String(bytes, Charsets.UTF_8)
-        } finally { c.disconnect() }
+    const val MAX_BYTES = 4 * 1024 * 1024
+    const val MAX_REDIRECTS = 5
+
+    data class Fetched(val body: String, val meta: SubscriptionLink.Meta)
+
+    fun fetch(url: String, timeoutMs: Int = 20_000): String = fetchWithMeta(url, null, timeoutMs).body
+
+    /** [userAgent] null or blank: [SubscriptionLink.DEFAULT_USER_AGENT] (v2rayN-compatible, so panels send share links). */
+    fun fetchWithMeta(url: String, userAgent: String?, timeoutMs: Int = 20_000,
+                      resolve: (String) -> List<java.net.InetAddress> = { java.net.InetAddress.getAllByName(it).toList() }): Fetched {
+        var current = url.trim()
+        repeat(MAX_REDIRECTS + 1) {
+            check(current, resolve)
+            val c = URI(current).toURL().openConnection() as HttpURLConnection
+            c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("User-Agent", SubscriptionLink.userAgent(userAgent))
+            c.setRequestProperty("Accept", "*/*")
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val location = c.getHeaderField("Location") ?: throw IOException("HTTP $code without a Location")
+                    current = URI(current).resolve(location.trim()).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) throw IOException("HTTP $code")
+                val bytes = c.inputStream.use { it.readNBytes(MAX_BYTES + 1) }
+                if (bytes.size > MAX_BYTES) throw IOException("subscription is larger than 4 MiB")
+                return Fetched(String(bytes, Charsets.UTF_8), SubscriptionLink.meta { name -> c.getHeaderField(name) })
+            } finally { c.disconnect() }
+        }
+        throw IOException("subscription redirected more than $MAX_REDIRECTS times")
+    }
+
+    /** Refuses [url] when its host, or any address its name resolves to, is local. */
+    internal fun check(url: String, resolve: (String) -> List<java.net.InetAddress>) {
+        SubscriptionLink.hostRefusal(url)?.let { throw IOException(it) }
+        val host = URI(url).host.trim('[', ']')
+        val addresses = runCatching { resolve(host) }.getOrElse { return } // the connection reports the lookup failure
+        addresses.firstOrNull { SubscriptionLink.isRestrictedHost(it.hostAddress) }?.let {
+            throw IOException("$host resolves to a local address (${it.hostAddress}); refused")
+        }
     }
 }
 

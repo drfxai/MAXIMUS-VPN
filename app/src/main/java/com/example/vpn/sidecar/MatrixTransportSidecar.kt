@@ -49,7 +49,7 @@ object MatrixTransportSidecar : SidecarEngine {
             "gool" -> command += "--gool"
         }
         return SidecarLaunch(command, socksAuth = false, readyTimeoutMs = 45_000L,
-            environment = mapOf("AETHER_API_CAMO" to "external", "RUST_LOG" to "warn", "LD_LIBRARY_PATH" to context.executable.parentFile.absolutePath))
+            environment = mapOf("AETHER_API_CAMO" to "external", "RUST_LOG" to "warn", "LD_LIBRARY_PATH" to listOfNotNull(context.executable.parentFile.absolutePath, Sidecars.nativeLibraryDir).distinct().joinToString(":")))
     }
 
     fun profile(mode: String = "h2"): VlessProfile {

@@ -64,11 +64,21 @@ object Sidecars {
 
     fun psiphon(): PsiphonSidecar = ENGINES.filterIsInstance<PsiphonSidecar>().single()
 
+    /**
+     * The engine's program: the one Android installed from the APK, or else one the user downloaded
+     * ([EngineDownloads], pinned by this APK). Start it with [EngineExec.command] so a downloaded one is checked and
+     * run through the linker.
+     */
     fun executable(engine: SidecarEngine): File? =
         nativeLibraryDir?.let { File(it, "lib${engine.binary}.so") }?.takeIf { it.isFile && it.canExecute() }
+            ?: runCatching { EngineDownloads.installed(engine.binary) }.getOrNull()
 
-    /** True when this build carries the engine's program for this phone's CPU. */
+    /** True when the engine's program is on this phone: inside this build, or downloaded. */
     fun isBundled(engine: SidecarEngine): Boolean = executable(engine) != null
+
+    /** True when this build left the engine out but can download it for this phone, and it is not downloaded yet. */
+    fun canDownload(engine: SidecarEngine): Boolean =
+        !isBundled(engine) && runCatching { EngineDownloads.isDownloadable(engine.binary) }.getOrDefault(false)
 
     fun forProfile(profile: VlessProfile): SidecarEngine? =
         if (com.example.vpn.engine.AmneziaNativeEngine.handles(profile)) null else ENGINES.firstOrNull { it.handles(profile) }

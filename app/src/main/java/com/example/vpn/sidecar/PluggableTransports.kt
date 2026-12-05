@@ -38,7 +38,7 @@ class PluggableTransports private constructor(
             require(transports.isNotEmpty())
             require((upstreamUser == null) == (upstreamPass == null))
             stateDir.mkdirs()
-            val builder = ProcessBuilder(binary.absolutePath).directory(stateDir).redirectErrorStream(true)
+            val builder = ProcessBuilder(EngineExec.command(listOf(binary.absolutePath))).directory(stateDir).redirectErrorStream(true)
             builder.environment().apply {
                 put("TOR_PT_MANAGED_TRANSPORT_VER", "1")
                 put("TOR_PT_CLIENT_TRANSPORTS", transports.joinToString(","))

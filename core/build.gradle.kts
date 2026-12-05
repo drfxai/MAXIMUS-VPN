@@ -26,6 +26,8 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/personal/PersonalServerProfile.kt",
   // Phase A UX: exit truth (the country a config's name claims vs the exit measured through the tunnel).
   "com/example/vpn/verify/ExitTruth.kt",
+  // Subscription links: what a pasted text is, the local-address refusal, the User-Agent and the panel headers.
+  "com/example/vpn/subscription/SubscriptionLink.kt",
   // Phase A: one-tap import links (maximus://, hiddify://, v2rayng://, clash://, sing-box://), read by the Windows
   // `maximus:` URL protocol handler too.
   "com/example/vpn/engine/DeepLinkImport.kt",
@@ -36,6 +38,7 @@ val sharedAndroidTests = listOf(
   "com/example/vpn/lab/ServiceCheckTest.kt",
   "com/example/vpn/personal/PersonalServerProfileTest.kt",
   "com/example/vpn/verify/ExitTruthTest.kt",
+  "com/example/vpn/subscription/SubscriptionLinkTest.kt",
   "com/example/vpn/engine/DeepLinkImportTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")

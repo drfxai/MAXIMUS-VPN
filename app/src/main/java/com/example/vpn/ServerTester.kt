@@ -32,11 +32,47 @@ object ServerTester {
         protectSocket: ((Socket) -> Boolean)? = null
     ): ServerTestResult = testServers(listOf(profile), timeoutMs, protectSocket).first()
 
-    /** Batch form of [testServer]; real-delay probes run up to five configs at a time. */
+    /**
+     * What a test does when the real request was not run for a config ([RealDelayProbe.Outcome.NotRun], or no outcome
+     * because the config never reaches the Xray core). Pure.
+     */
+    internal enum class NotRunAction {
+        /** The VPN's own core runs: the server in use reports its tunnel ping, the rest are not measured. */
+        TUNNEL_RUNS,
+        /** Nothing is reported (the run was stopped). */
+        NOT_MEASURED,
+        /** The reachability handshake, shown as a "TCP" time ([ServerTestStatus.Available.viaTcp]), never as latency. */
+        TCP_LABELED,
+        /** The real test itself broke (libXray refused the batch, gave no result, failed to load): a failure. */
+        FAILED,
+    }
+
+    internal fun notRunAction(reason: String?, realOnly: Boolean, protectedSocket: Boolean): NotRunAction = when {
+        reason == RealDelayProbe.CORE_RUNNING && !protectedSocket -> NotRunAction.TUNNEL_RUNS
+        reason == RealDelayProbe.STOPPED -> if (realOnly) NotRunAction.NOT_MEASURED else NotRunAction.TCP_LABELED
+        // Configs Xray cannot carry (another engine's program, the Kotlin tunnel): only a handshake can be checked here.
+        reason == null || reason == RealDelayProbe.ENGINE_CARRIED -> NotRunAction.TCP_LABELED
+        realOnly -> NotRunAction.FAILED
+        else -> NotRunAction.TCP_LABELED
+    }
+
+    /** Whether a not-run outcome may be retried on its own (a whole batch refused by libXray for one bad config). */
+    internal fun retryAlone(outcome: RealDelayProbe.Outcome?): Boolean =
+        outcome is RealDelayProbe.Outcome.NotRun && outcome.reason != RealDelayProbe.CORE_RUNNING &&
+            outcome.reason != RealDelayProbe.STOPPED && outcome.reason != RealDelayProbe.ENGINE_CARRIED
+
+    /**
+     * Batch form of [testServer]; real-delay probes run up to five configs at a time.
+     *
+     * [realOnly] ("Ping all"): every latency shown is a real request through the config. When libXray refuses a
+     * batch, each config is retried alone once, and a config whose real test still did not run is reported as failed,
+     * never replaced by a TCP handshake to its (often CDN) address, which answered in a few ms for dead configs.
+     */
     suspend fun testServers(
         profiles: List<VlessProfile>,
         timeoutMs: Int = 4000,
-        protectSocket: ((Socket) -> Boolean)? = null
+        protectSocket: ((Socket) -> Boolean)? = null,
+        realOnly: Boolean = false
     ): List<ServerTestResult> = withContext(Dispatchers.IO) {
         val invalid = profiles.associate { it.id to validationError(it) }
         // Xray refuses plain VLESS to a public address; those servers run on the Kotlin tunnel, so
@@ -46,7 +82,10 @@ object ServerTester {
                 !com.example.vpn.health.LatencyExempt.exempt(it)
         }
         val outcomes = if (valid.isEmpty()) emptyList()
-        else RealDelayProbe.measure(valid, realDelayTimeoutSec(timeoutMs))
+        else RealDelayProbe.measure(valid, realDelayTimeoutSec(timeoutMs)).let { first ->
+            if (!realOnly || valid.size < 2 || first.none(::retryAlone)) first
+            else first.mapIndexed { i, o -> if (retryAlone(o)) RealDelayProbe.measure(valid[i], realDelayTimeoutSec(timeoutMs)) else o }
+        }
         val real = valid.zip(outcomes).toMap()
         profiles.map { profile ->
             invalid[profile.id]?.let { msg ->
@@ -68,18 +107,29 @@ object ServerTester {
                     ServerTestResult(profile.id, ServerTestStatus.Unavailable("No traffic through the proxy: ${outcome.reason}"))
                 }
                 is RealDelayProbe.Outcome.NotRun, null -> {
-                    // An unprotected check while the VPN runs goes through the tunnel: it measures the
-                    // current server's exit, which cannot reach many servers (a Cloudflare Worker exit
-                    // cannot open Cloudflare addresses), so a working server would be reported as down.
-                    if (protectSocket == null && (outcome as? RealDelayProbe.Outcome.NotRun)?.reason == RealDelayProbe.CORE_RUNNING) {
-                        return@map whileTunnelRuns(profile, com.example.vpn.VpnController.connectionState.value)
+                    val reason = (outcome as? RealDelayProbe.Outcome.NotRun)?.reason
+                    when (notRunAction(reason, realOnly, protectSocket != null)) {
+                        // An unprotected check while the VPN runs goes through the tunnel: it measures the
+                        // current server's exit, which cannot reach many servers (a Cloudflare Worker exit
+                        // cannot open Cloudflare addresses), so a working server would be reported as down.
+                        NotRunAction.TUNNEL_RUNS -> whileTunnelRuns(profile, com.example.vpn.VpnController.connectionState.value)
+                        NotRunAction.NOT_MEASURED -> ServerTestResult(profile.id, ServerTestStatus.Idle)
+                        NotRunAction.FAILED -> {
+                            XrayLogManager.w("SERVER", "Real-delay test for '${profile.name}' did not run ($reason); reported as failed, not as a handshake time.")
+                            ServerTestResult(profile.id, ServerTestStatus.Unavailable("$REAL_TEST_FAILED: $reason"))
+                        }
+                        NotRunAction.TCP_LABELED -> {
+                            XrayLogManager.d("SERVER", "Real-delay test not run for '${profile.name}' (${reason ?: "not an Xray config"}); checking reachability only (TCP).")
+                            testTransport(profile, timeoutMs, protectSocket)
+                        }
                     }
-                    XrayLogManager.d("SERVER", "Real-delay test not run for '${profile.name}' (${(outcome as? RealDelayProbe.Outcome.NotRun)?.reason}); checking reachability only.")
-                    testTransport(profile, timeoutMs, protectSocket)
                 }
             }
         }
     }
+
+    /** The start of the reason a config gets when its real test could not run at all in "Ping all". */
+    const val REAL_TEST_FAILED = "Real test failed"
 
     /**
      * The result for [profile] while the VPN's core runs and no real test is possible: the server in use
@@ -186,10 +236,11 @@ object ServerTester {
                 sslLatency
             }
 
+            // A handshake time, not a request through the proxy: labelled TCP wherever it is shown.
             val status = if (finalLatency < 350) {
-                ServerTestStatus.Available(finalLatency)
+                ServerTestStatus.Available(finalLatency, viaTcp = true)
             } else {
-                ServerTestStatus.Slow(finalLatency)
+                ServerTestStatus.Slow(finalLatency, viaTcp = true)
             }
 
             XrayLogManager.i("SERVER", "Server '${profile.name}' is reachable in ${finalLatency}ms (handshake only, not a proxy request; Status: ${if (finalLatency < 350) "EXCELLENT" else "SLOW"})")

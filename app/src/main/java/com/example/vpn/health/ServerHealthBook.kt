@@ -78,9 +78,12 @@ class ServerHealthBook(private val load: () -> String?, private val save: (Strin
 
         /** The entry for a test result; null for a result that measured nothing (VPN on, still testing). Pure. */
         fun entryOf(status: ServerTestStatus, now: Long): Entry? = when (status) {
-            is ServerTestStatus.Available -> Entry(Status.WORKING, status.latencyMs, now)
-            is ServerTestStatus.Slow -> Entry(Status.SLOW, status.latencyMs, now)
-            is ServerTestStatus.Unavailable -> Entry(if (status.reason.startsWith(UNRESOLVED_PREFIX)) Status.UNRESOLVED else Status.DEAD, null, now, status.reason)
+            // A TCP handshake proves no traffic: it is no evidence for or against the server here.
+            is ServerTestStatus.Available -> if (status.viaTcp) null else Entry(Status.WORKING, status.latencyMs, now)
+            is ServerTestStatus.Slow -> if (status.viaTcp) null else Entry(Status.SLOW, status.latencyMs, now)
+            // A test that could not run proves nothing about the server.
+            is ServerTestStatus.Unavailable -> if (NodeHealth.notProven(status)) null
+                else Entry(if (status.reason.startsWith(UNRESOLVED_PREFIX)) Status.UNRESOLVED else Status.DEAD, null, now, status.reason)
             is ServerTestStatus.InvalidConfig -> Entry(Status.DEAD, null, now, status.error)
             ServerTestStatus.Testing, ServerTestStatus.Idle -> null
         }

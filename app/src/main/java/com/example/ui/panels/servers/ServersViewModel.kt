@@ -960,8 +960,10 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
             }
         } else {
             when (val st = com.example.vpn.ServerTester.testServer(profile, 8_000).status) {
-                is ServerTestStatus.Available -> true to "Real request passed in ${st.latencyMs} ms"
-                is ServerTestStatus.Slow -> true to "Passed, slowly (${st.latencyMs} ms)"
+                is ServerTestStatus.Available -> if (st.viaTcp) false to "Only a TCP handshake answered in ${st.latencyMs} ms (TCP); no real request was tested"
+                    else true to "Real request passed in ${st.latencyMs} ms"
+                is ServerTestStatus.Slow -> if (st.viaTcp) false to "Only a TCP handshake answered in ${st.latencyMs} ms (TCP); no real request was tested"
+                    else true to "Passed, slowly (${st.latencyMs} ms)"
                 is ServerTestStatus.Unavailable -> false to "Failed: ${st.reason}"
                 is ServerTestStatus.InvalidConfig -> false to "Config problem: ${st.error}"
                 else -> false to "Not tested"

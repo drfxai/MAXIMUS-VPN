@@ -933,8 +933,8 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun describePing(profile: com.example.data.model.VlessProfile): String =
         when (val st = com.example.vpn.ServerTester.testServer(profile).status) {
-            is com.example.data.model.ServerTestStatus.Available -> "Ping ${st.latencyMs} ms ✓"
-            is com.example.data.model.ServerTestStatus.Slow -> "Ping ${st.latencyMs} ms (slow link)"
+            is com.example.data.model.ServerTestStatus.Available -> if (st.viaTcp) "TCP ${st.latencyMs} ms (handshake only)" else "Ping ${st.latencyMs} ms ✓"
+            is com.example.data.model.ServerTestStatus.Slow -> if (st.viaTcp) "TCP ${st.latencyMs} ms (handshake only)" else "Ping ${st.latencyMs} ms (slow link)"
             is com.example.data.model.ServerTestStatus.Unavailable -> "Ping failed: ${st.reason}"
             is com.example.data.model.ServerTestStatus.InvalidConfig -> "Config check failed: ${st.error}"
             else -> ""

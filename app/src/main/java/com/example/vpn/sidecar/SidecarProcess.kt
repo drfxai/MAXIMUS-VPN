@@ -344,7 +344,7 @@ class SidecarProcess(
         private const val MAX_LOG_LINES = 2_000
 
         fun start(name: String, launch: SidecarLaunch, workDir: File, socksPort: Int): SidecarProcess {
-            val builder = ProcessBuilder(launch.command).directory(workDir).redirectErrorStream(true)
+            val builder = ProcessBuilder(EngineExec.command(launch.command)).directory(workDir).redirectErrorStream(true)
             builder.environment().putAll(launch.environment)
             val process = builder.start()
             process.outputStream.close() // Never leave a non-interactive engine waiting for terminal input.

@@ -15,6 +15,7 @@ import com.drfxai.maximus.core.link.SubscriptionDecoder
 import com.drfxai.maximus.core.link.SubscriptionUrl
 import com.drfxai.maximus.core.store.NodeBook
 import com.drfxai.maximus.core.store.NodeStore
+import com.example.vpn.subscription.SubscriptionLink
 import com.drfxai.maximus.core.verify.CloudflareProbe
 import com.drfxai.maximus.desktop.helper.EngineFiles
 import com.drfxai.maximus.desktop.win.Autostart
@@ -630,13 +631,36 @@ class AppController {
 
     fun dismissLink() { pendingLink.value = null }
 
-    /** Subscriptions: add one by URL with an optional name, then fetch it. */
-    fun addSubscription(name: String, url: String) = scope.launch {
-        val u = url.trim()
-        SubscriptionUrl.validate(u)?.let { message.value = it; return@launch }
-        val sub = Subscription(UUID.randomUUID().toString(), name.trim().ifEmpty { runCatching { java.net.URI(u).host }.getOrNull() ?: "subscription" }.take(80), u)
-        refreshSubscription(sub)
+    /**
+     * Subscriptions: add one by URL with an optional name and User-Agent, then fetch it. Without a name the panel's
+     * `profile-title` names it (the host until the first answer). Config links pasted here are imported as nodes.
+     */
+    fun addSubscription(name: String, url: String, userAgent: String? = null) = scope.launch {
+        when (val d = SubscriptionLink.detect(url)) {
+            is SubscriptionLink.Detected.Configs -> { importNow(d.text); return@launch }
+            is SubscriptionLink.Detected.Refused -> { message.value = d.reason; return@launch }
+            SubscriptionLink.Detected.Empty -> return@launch
+            is SubscriptionLink.Detected.Subscription -> {
+                SubscriptionUrl.validate(d.url)?.let { message.value = it; return@launch }
+                book.value.subscriptions.firstOrNull { it.url == d.url }?.let { refreshSubscription(it); return@launch }
+                refreshSubscription(newSubscription(d.url, name, userAgent))
+            }
+        }
     }
+
+    private fun newSubscription(url: String, name: String, userAgent: String?): Subscription {
+        val given = name.trim().take(80)
+        return Subscription(UUID.randomUUID().toString(), given.ifEmpty { runCatching { java.net.URI(url).host }.getOrNull() ?: "subscription" }, url,
+            userAgent = userAgent?.trim()?.ifEmpty { null }?.let(SubscriptionLink::userAgent), autoName = given.isEmpty())
+    }
+
+    /** Sets the User-Agent [subId] is fetched with (blank: the default). */
+    fun setSubscriptionUserAgent(subId: String, userAgent: String) = scope.launch {
+        val ua = userAgent.trim().ifEmpty { null }?.let(SubscriptionLink::userAgent)
+        store.update { b -> b.copy(subscriptions = b.subscriptions.map { if (it.id == subId) it.copy(userAgent = ua) else it }) }
+        book.value = store.load()
+    }
+
     val syncing = MutableStateFlow<String?>(null)
     private fun installedByMsi(): Boolean = AppPaths.launcher?.let { File(File(it).parentFile, "unins000.exe").isFile.not() } ?: true
 
@@ -662,14 +686,21 @@ class AppController {
 
     fun setAutostart(enabled: Boolean) { if (Autostart.set(enabled)) autostart.value = enabled else message.value = "autostart works in the installed app only" }
 
-    /** Paste box: links, JSON, base64 lists or a subscription URL. */
+    /** Paste box: links, JSON, base64 lists, Clash YAML, SIP008, or a subscription URL (added as a subscription). */
     fun import(text: String) = scope.launch {
-        val t = text.trim()
-        if (SubscriptionUrl.looksLikeSubscription(t)) {
-            val sub = Subscription(UUID.randomUUID().toString(), runCatching { java.net.URI(t).host }.getOrNull() ?: "subscription", t)
-            refreshSubscription(sub)
-            return@launch
+        when (val d = SubscriptionLink.detect(text)) {
+            is SubscriptionLink.Detected.Subscription -> {
+                SubscriptionUrl.validate(d.url)?.let { message.value = it; return@launch }
+                val existing = book.value.subscriptions.firstOrNull { it.url == d.url }
+                refreshSubscription(existing ?: newSubscription(d.url, "", null))
+            }
+            is SubscriptionLink.Detected.Refused -> message.value = d.reason
+            is SubscriptionLink.Detected.Configs -> importNow(d.text)
+            SubscriptionLink.Detected.Empty -> Unit
         }
+    }
+
+    private fun importNow(t: String) {
         val result = SubscriptionDecoder.decode(t)
         val links = if (t.startsWith("{") || t.startsWith("[")) emptyList() else t.lines().map { it.trim() }.filter { it.contains("://") }
         val added = runCatching { store.addImported(result, if (links.isEmpty()) NodeSource.JSON else NodeSource.LINK, links.takeIf { it.size == result.nodes.size } ?: emptyList()) }
@@ -721,10 +752,11 @@ class AppController {
     }
 
     private fun refreshSubscriptionNow(sub: Subscription) {
-        val body = runCatching { SubscriptionFetcher.fetch(sub.url) }
-        body.onSuccess { b ->
-            val r = store.applySubscription(sub, b, System.currentTimeMillis())
-            message.value = "${sub.name}: ${r.nodes.size}" + (r.errors.firstOrNull()?.let { " — $it" } ?: "")
+        val body = runCatching { SubscriptionFetcher.fetchWithMeta(sub.url, sub.userAgent) }
+        body.onSuccess { f ->
+            val r = store.applySubscription(sub, f.body, System.currentTimeMillis(), f.meta)
+            val shown = store.load().subscriptions.firstOrNull { it.id == sub.id }?.name ?: sub.name
+            message.value = "$shown: ${r.nodes.size}" + (r.errors.firstOrNull()?.let { " — $it" } ?: "")
         }.onFailure { e ->
             store.update { bk -> if (bk.subscriptions.any { it.id == sub.id }) bk.copy(subscriptions = bk.subscriptions.map { if (it.id == sub.id) it.copy(lastError = e.message) else it }) else bk }
             message.value = "${sub.name}: ${e.message}"
@@ -759,20 +791,43 @@ class AppController {
     }.getOrDefault(node.outbound)
 
     fun test(id: String) = scope.launch { testOne(id) }
-    fun testAll() = scope.launch { book.value.nodes.map { it.id }.forEach { testOne(it) } }
 
-    private fun testOne(id: String) {
+    /** True while "Test all" runs; a second press does nothing. */
+    val testingAll = MutableStateFlow(false)
+    private val testAllStop = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * "Test all": a real request through every config (sing-box, then an HTTPS fetch through it), [PING_ALL_THREADS]
+     * at a time with [PING_ALL_TIMEOUT_S] each. A config that carried nothing is failed (or timed out), never a
+     * handshake time. Each row updates as it finishes.
+     */
+    fun testAll() = scope.launch {
+        if (!testingAll.compareAndSet(false, true)) return@launch
+        testAllStop.set(false)
+        try {
+            val ids = book.value.nodes.map { it.id }
+            parallel(ids, PING_ALL_THREADS, testAllStop, { _: String, _: Unit -> }) { id -> testOne(id, PING_ALL_TIMEOUT_S) }
+        } finally { testingAll.value = false }
+    }
+
+    fun stopTestAll() { testAllStop.set(true) }
+
+    private fun testOne(id: String, timeoutSeconds: Long = 15) {
         val node = book.value.nodes.firstOrNull { it.id == id } ?: return
         testing.value = testing.value + id
-        val r = tester.test(node)
-        val now = System.currentTimeMillis()
-        val updated = r.fold(
-            { node.copy(lastTestAt = now, lastTestOk = true, lastLatencyMs = it.latencyMs, lastError = null) },
-            { node.copy(lastTestAt = now, lastTestOk = false, lastLatencyMs = null, lastError = (it.message ?: "failed").take(160)) },
-        )
-        runCatching { store.replace(updated) }
-        book.value = store.load()
-        testing.value = testing.value - id
+        try {
+            val r = tester.test(node, timeoutSeconds)
+            val now = System.currentTimeMillis()
+            // Written onto the node as it is now: a rename or edit made during the test stays, and a result for an
+            // outbound the user changed meanwhile is dropped (see NodeTestResults).
+            runCatching {
+                store.update { b -> b.copy(nodes = b.nodes.map { cur ->
+                    if (cur.id != id) cur
+                    else NodeTestResults.apply(cur, node, r.isSuccess, r.getOrNull()?.latencyMs, r.exceptionOrNull()?.let { it.message ?: "failed" }, now) ?: cur
+                }) }
+            }
+            book.value = store.load()
+        } finally { testing.value = testing.value - id }
     }
 
     fun diagnostics() = scope.launch {
