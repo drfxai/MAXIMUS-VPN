@@ -14,7 +14,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A Cloudflare or panel error, already worded for the user. [code] is Cloudflare's error code when it gave one. */
-class MmCloudflareError(message: String, val code: Int = 0, val httpCode: Int = 0) : Exception(message)
+open class MmCloudflareError(message: String, val code: Int = 0, val httpCode: Int = 0) : Exception(message)
+
+/**
+ * The account has no workers.dev subdomain yet. The app never creates or changes one (a PUT on an account that has one
+ * renames it and breaks every other *.workers.dev Worker there): the user picks it in the Cloudflare dashboard.
+ */
+class MmNoWorkersSubdomain : MmCloudflareError(
+    "This Cloudflare account has no workers.dev subdomain yet. Choose one in the Cloudflare dashboard (Workers & Pages), then deploy again.")
 
 /** A released Maximus-Panel build: the bundled Worker and the SHA-256 the release lists for it. */
 class MmPanelBuild(val version: String, val workerJs: ByteArray, val sha256: String)
@@ -66,13 +73,19 @@ class MmCloudflare(
             .filter { it.id.isNotBlank() }
     }
 
-    /** The account's workers.dev subdomain, created (from [preferred]) when it has none yet. */
-    fun workersSubdomain(accountId: String, preferred: String = "mx-" + random(8)): String {
-        val have = runCatching { cf(get("/accounts/$accountId/workers/subdomain")).optJSONObject("result")?.optString("subdomain").orEmpty() }
-            .getOrDefault("")
-        if (have.isNotBlank()) return have
-        val made = cf(req("/accounts/$accountId/workers/subdomain").put(JSONObject().put("subdomain", preferred).toString().toRequestBody(JSON)).build())
-        return made.optJSONObject("result")?.optString("subdomain").orEmpty().ifBlank { preferred }
+    /**
+     * The account's workers.dev subdomain. Read only: it is never created or changed here, because a PUT on an account
+     * that already has one renames it and breaks every other *.workers.dev Worker the user runs. An explicit "none yet"
+     * answer (HTTP 404 or Cloudflare code 10007) or an empty one is [MmNoWorkersSubdomain], so the user is told to pick
+     * it in the dashboard; any other failure (a token without Account Settings Read, 5xx, a timeout) is reported as is.
+     */
+    fun workersSubdomain(accountId: String): String {
+        val r = try {
+            cf(get("/accounts/$accountId/workers/subdomain"))
+        } catch (e: MmCloudflareError) {
+            if (e.httpCode == 404 || e.code == NOT_FOUND) throw MmNoWorkersSubdomain() else throw e
+        }
+        return r.optJSONObject("result")?.optString("subdomain").orEmpty().ifBlank { throw MmNoWorkersSubdomain() }
     }
 
     fun createKv(accountId: String, title: String): String {
@@ -80,8 +93,26 @@ class MmCloudflare(
         return r.optJSONObject("result")?.optString("id").orEmpty().ifBlank { throw MmCloudflareError("Cloudflare did not return a KV namespace") }
     }
 
+    /** True when the Worker exists; only a 404 means it does not. Any other error (401/403/5xx) is reported, never "absent". */
     fun scriptExists(accountId: String, script: String): Boolean =
-        http.newCall(get("/accounts/$accountId/workers/scripts/$script/settings")).execute().use { it.isSuccessful }
+        http.newCall(get("/accounts/$accountId/workers/scripts/$script/settings")).execute().use { r ->
+            when {
+                r.isSuccessful -> true
+                r.code == 404 -> false
+                else -> { parse(r); true }
+            }
+        }
+
+    /** The Worker's current settings (bindings, compatibility, observability...), as Cloudflare returns them. */
+    fun settings(accountId: String, script: String): JSONObject =
+        cf(get("/accounts/$accountId/workers/scripts/$script/settings")).optJSONObject("result") ?: JSONObject()
+
+    /** The Worker's current cron triggers. */
+    fun crons(accountId: String, script: String): List<String> {
+        val r = cf(get("/accounts/$accountId/workers/scripts/$script/schedules")).opt("result")
+        val list = (r as? JSONObject)?.optJSONArray("schedules") ?: (r as? JSONArray) ?: JSONArray()
+        return (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("cron")?.takeIf { c -> c.isNotBlank() } }
+    }
 
     /**
      * Uploads the Worker with its bindings. [keepSecrets] (updates) keeps the Worker's existing secrets, the way
@@ -90,7 +121,11 @@ class MmCloudflare(
      */
     fun upload(accountId: String, script: String, build: MmPanelBuild, kvId: String, setupKey: String,
                panelPath: String = PANEL_PATH, keepSecrets: Boolean = false) {
-        val metadata = metadata(kvId, setupKey, panelPath, keepSecrets)
+        upload(accountId, script, build, metadata(kvId, setupKey, panelPath, keepSecrets))
+    }
+
+    /** Uploads the Worker with [metadata] as given. */
+    fun upload(accountId: String, script: String, build: MmPanelBuild, metadata: JSONObject) {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("metadata", null, metadata.toString().toRequestBody(JSON))
             .addFormDataPart(MODULE, MODULE, build.workerJs.toRequestBody(JS))
@@ -129,12 +164,13 @@ class MmCloudflare(
         return MmPanelBuild(tag, bytes, actual)
     }
 
-    /** A new panel: KV namespace, Worker, cron and workers.dev route. */
+    /** A new panel: KV namespace, Worker, cron and workers.dev route. Needs the account's workers.dev subdomain to exist. */
     fun deploy(account: Account, script: String, build: MmPanelBuild, onLog: (String) -> Unit = {}): MmCloudflareDeploy {
         require(SCRIPT.matches(script)) { "Worker names use a-z, 0-9 and -, up to 54 characters" }
-        if (scriptExists(account.id, script)) throw MmCloudflareError("A Worker named $script already exists in this account; pick another name")
         onLog("workers.dev subdomain")
+        // Read first, before anything is created: without a subdomain the user is told to pick one; nothing is changed.
         val sub = workersSubdomain(account.id)
+        if (scriptExists(account.id, script)) throw MmCloudflareError("A Worker named $script already exists in this account; pick another name")
         onLog("KV namespace")
         val kv = createKv(account.id, "$script-kv")
         val setupKey = random(24)
@@ -147,12 +183,22 @@ class MmCloudflare(
         return MmCloudflareDeploy(account.id, account.name, script, kv, "https://$script.$sub.workers.dev$PANEL_PATH", build.version, setupKey = setupKey)
     }
 
-    /** Uploads [build] over an existing deploy, keeping its KV namespace (users, settings) and setup key. */
+    /**
+     * Uploads [build] over an existing deploy without losing anything the user set on the Worker: its current settings
+     * are read first, and every binding already there (the KV namespace, PANEL_PATH, SETUP_KEY, and any variable, secret,
+     * D1, KV or service binding added in the dashboard) is inherited from the running version rather than resent.
+     * Compatibility flags are merged, the newer compatibility date kept, observability/placement/logpush/tail consumers
+     * carried over, and the panel's cron added to the Worker's existing crons instead of replacing them.
+     */
     fun update(deploy: MmCloudflareDeploy, build: MmPanelBuild, onLog: (String) -> Unit = {}): MmCloudflareDeploy {
+        onLog("Reading the Worker's current settings")
+        val current = settings(deploy.accountId, deploy.scriptName)
         onLog("Uploading Maximus-Panel ${build.version}")
-        // SETUP_KEY is not re-sent: it and the user's own secrets are kept on Cloudflare (keep_bindings).
-        upload(deploy.accountId, deploy.scriptName, build, deploy.kvNamespaceId, setupKey = "", keepSecrets = true)
-        setCron(deploy.accountId, deploy.scriptName)
+        upload(deploy.accountId, deploy.scriptName, build, updateMetadata(current, deploy.kvNamespaceId, deploy.setupKey))
+        onLog("Hourly housekeeping (cron)")
+        val existing = runCatching { crons(deploy.accountId, deploy.scriptName) }.getOrNull()
+        // If the current crons cannot be read, leave them as they are rather than overwrite them.
+        if (existing != null && !existing.containsAll(CRONS)) setCron(deploy.accountId, deploy.scriptName, (existing + CRONS).distinct())
         return deploy.copy(version = build.version, deployedAt = System.currentTimeMillis())
     }
 
@@ -204,6 +250,35 @@ class MmCloudflare(
                 .put("bindings", bindings)
                 .apply { if (keepSecrets) put("keep_bindings", JSONArray(KEEP_ON_UPDATE)) }
         }
+
+        /**
+         * The upload metadata for an update over a Worker whose current settings are [current]: every binding already on
+         * the Worker is inherited by name (secrets keep their values, dashboard variables stay), and only the panel's own
+         * bindings that are missing are sent ([kvId], PANEL_PATH, [setupKey]). Other settings are carried over.
+         */
+        fun updateMetadata(current: JSONObject, kvId: String, setupKey: String, panelPath: String = PANEL_PATH): JSONObject {
+            val m = metadata(kvId, setupKey, panelPath)
+            val existing = current.optJSONArray("bindings") ?: JSONArray()
+            val names = (0 until existing.length()).mapNotNull { existing.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }.distinct()
+            val bindings = JSONArray()
+            names.forEach { bindings.put(JSONObject().put("type", "inherit").put("name", it)) }
+            val ours = m.getJSONArray("bindings")
+            (0 until ours.length()).map { ours.getJSONObject(it) }.filter { it.getString("name") !in names }.forEach { bindings.put(it) }
+            m.put("bindings", bindings)
+            // The newer compatibility date of the two (ISO dates compare as strings), and the union of the flags.
+            current.optString("compatibility_date").takeIf { it.isNotBlank() && it > COMPATIBILITY_DATE }?.let { m.put("compatibility_date", it) }
+            val flags = LinkedHashSet<String>(COMPATIBILITY_FLAGS)
+            current.optJSONArray("compatibility_flags")?.let { f -> (0 until f.length()).forEach { i -> f.optString(i).takeIf { it.isNotBlank() }?.let(flags::add) } }
+            m.put("compatibility_flags", JSONArray(flags.toList()))
+            KEPT_SETTINGS.forEach { k -> if (current.has(k) && !current.isNull(k)) m.put(k, current.get(k)) }
+            return m
+        }
+
+        /** Worker settings an update carries over unchanged when the Worker has them. */
+        val KEPT_SETTINGS = listOf("usage_model", "placement", "observability", "logpush", "tail_consumers", "limits")
+
+        /** Cloudflare's "not found" error code (no such Worker, no workers.dev subdomain). */
+        const val NOT_FOUND = 10007
 
         /** `sha256  name` lines (sha256sum output) to name → hash. */
         fun parseSums(text: String): Map<String, String> = text.lineSequence().mapNotNull { line ->

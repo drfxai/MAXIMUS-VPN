@@ -121,6 +121,7 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
             else -> e.message.orEmpty()
         }
         is MmUserError -> e.message.orEmpty()
+        is com.example.manager.cloud.MmNoWorkersSubdomain -> t(R.string.mm_cf_err_no_subdomain)
         is MmCloudflareError -> e.message.orEmpty()
         else -> e.message ?: e.javaClass.simpleName
     }

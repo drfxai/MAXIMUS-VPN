@@ -2,6 +2,7 @@ package com.example.manager
 
 import com.example.manager.cloud.MmCloudflare
 import com.example.manager.cloud.MmCloudflareError
+import com.example.manager.cloud.MmNoWorkersSubdomain
 import com.example.manager.cloud.MmPanelBuild
 import com.example.manager.core.MmHealth
 import okhttp3.OkHttpClient
@@ -39,10 +40,20 @@ class MmCloudflareTest {
                     p == "/cf/user/tokens/verify" -> ok(JSONObject().put("status", "active"))
                     p.startsWith("/cf/accounts?") -> ok(JSONArray().put(JSONObject().put("id", "acc1").put("name", "Mine")))
                     p == "/cf/accounts/acc1/workers/subdomain" && request.method == "GET" -> ok(JSONObject().put("subdomain", "sub"))
+                    // acc3 has no workers.dev subdomain yet; acc4's token cannot read account settings.
+                    p == "/cf/accounts/acc3/workers/subdomain" && request.method == "GET" -> MockResponse().setResponseCode(404)
+                        .setBody("{\"success\":false,\"errors\":[{\"code\":10007,\"message\":\"workers.api.error.not_found\"}]}")
+                    p == "/cf/accounts/acc4/workers/subdomain" && request.method == "GET" -> MockResponse().setResponseCode(403)
+                        .setBody("{\"success\":false,\"errors\":[{\"code\":10000,\"message\":\"Authentication error\"}]}")
+                    p == "/cf/accounts/acc1/workers/scripts/forbidden/settings" -> MockResponse().setResponseCode(403)
+                        .setBody("{\"success\":false,\"errors\":[{\"code\":10000,\"message\":\"Authentication error\"}]}")
                     p == "/cf/accounts/acc1/workers/scripts/taken/settings" -> ok()
+                    p == "/cf/accounts/acc1/workers/scripts/mx-panel/settings" && uploaded -> ok(currentSettings)
+                    p == "/cf/accounts/acc1/workers/scripts/mx-panel/schedules" && request.method == "GET" ->
+                        ok(JSONObject().put("schedules", JSONArray(currentCrons.map { JSONObject().put("cron", it) })))
                     p.endsWith("/settings") -> MockResponse().setResponseCode(404).setBody("{\"success\":false,\"errors\":[{\"code\":10007,\"message\":\"not found\"}]}")
                     p == "/cf/accounts/acc1/storage/kv/namespaces" -> ok(JSONObject().put("id", "kv1"))
-                    p == "/cf/accounts/acc1/workers/scripts/mx-panel" && request.method == "PUT" -> ok(JSONObject().put("id", "mx-panel"))
+                    p == "/cf/accounts/acc1/workers/scripts/mx-panel" && request.method == "PUT" -> { uploaded = true; ok(JSONObject().put("id", "mx-panel")) }
                     p.endsWith("/schedules") -> ok(JSONObject())
                     p.endsWith("/scripts/mx-panel/subdomain") -> ok(JSONObject().put("enabled", true))
                     p == "/cf/accounts/acc2/storage/kv/namespaces" -> MockResponse().setResponseCode(403)
@@ -67,6 +78,10 @@ class MmCloudflareTest {
     fun stop() = server.shutdown()
 
     private var sums = ""
+    @Volatile private var uploaded = false
+    /** What Cloudflare reports for mx-panel after it is uploaded: the panel's bindings plus some the user added. */
+    private var currentSettings = JSONObject()
+    private var currentCrons = listOf("17 * * * *")
     private fun cf() = MmCloudflare(token, OkHttpClient(), api = server.url("/cf").toString().trimEnd('/'), github = server.url("/gh").toString().trimEnd('/'))
 
     @Test
@@ -127,23 +142,77 @@ class MmCloudflareTest {
         assertTrue(requests.any { it.method == "POST" && it.path!!.endsWith("/scripts/mx-panel/subdomain") })
     }
 
+    private fun binding(type: String, name: String) = JSONObject().put("type", type).put("name", name)
+
+    private fun uploadedMetadata(): JSONObject {
+        val body = requests.last { it.method == "PUT" && it.path == "/cf/accounts/acc1/workers/scripts/mx-panel" }.body.readUtf8()
+        val json = body.substringAfter("name=\"metadata\"").substringAfter("\r\n\r\n").substringBefore("\r\n--")
+        return JSONObject(json)
+    }
+
     @Test
-    fun updateKeepsKvSetupKeyAndTheUsersOwnSecrets() {
+    fun updateKeepsEveryBindingVariableAndSecret() {
         val first = cf().deploy(MmCloudflare.Account("acc1", "Mine"), "mx-panel", MmPanelBuild("V1", worker, ""))
-        val deployBody = requests.first { it.method == "PUT" && it.path == "/cf/accounts/acc1/workers/scripts/mx-panel" }.body.readUtf8()
-        assertTrue("a new deploy sets SETUP_KEY", deployBody.contains(first.setupKey))
-        assertFalse(deployBody.contains("keep_bindings"))
+        currentSettings = JSONObject().put("compatibility_date", "2026-01-15").put("compatibility_flags", JSONArray().put("nodejs_compat"))
+            .put("observability", JSONObject().put("enabled", true))
+            .put("bindings", JSONArray().put(binding("kv_namespace", "KV").put("namespace_id", "kv1")).put(binding("plain_text", "PANEL_PATH"))
+                .put(binding("secret_text", "SETUP_KEY")).put(binding("secret_text", "TG_BOT_TOKEN")).put(binding("plain_text", "UUID"))
+                .put(binding("d1", "DB")))
+        currentCrons = listOf("0 3 * * *")
         requests.clear()
         val next = cf().update(first, MmPanelBuild("V2", worker, ""))
         assertEquals("V2", next.version)
-        assertEquals(first.setupKey, next.setupKey)
-        val body = requests.first { it.method == "PUT" && it.path == "/cf/accounts/acc1/workers/scripts/mx-panel" }.body.readUtf8()
-        assertTrue(body.contains("\"namespace_id\":\"kv1\""))
-        // An upload replaces every binding: the update keeps the Worker's secrets (SETUP_KEY, a BOT_TOKEN set in the
-        // dashboard) instead of re-sending or dropping them.
-        assertTrue(body.contains("\"keep_bindings\":[\"secret_text\",\"secret_key\"]"))
-        assertFalse(body.contains(first.setupKey))
+        val m = uploadedMetadata()
+        val b = m.getJSONArray("bindings")
+        val byName = (0 until b.length()).map { b.getJSONObject(it) }.associateBy { it.getString("name") }
+        // Everything already on the Worker is inherited, never resent or dropped; nothing secret is sent again.
+        assertEquals(setOf("KV", "PANEL_PATH", "SETUP_KEY", "TG_BOT_TOKEN", "UUID", "DB"), byName.keys)
+        assertTrue(byName.values.all { it.getString("type") == "inherit" })
+        assertFalse(m.toString().contains(first.setupKey))
+        assertEquals("2026-01-15", m.getString("compatibility_date"))
+        val flags = m.getJSONArray("compatibility_flags").let { f -> (0 until f.length()).map { f.getString(it) }.toSet() }
+        assertEquals(setOf("global_fetch_strictly_public", "nodejs_compat"), flags)
+        assertTrue(m.getJSONObject("observability").getBoolean("enabled"))
+        // The panel's cron is added to the user's cron, not put in its place.
+        val cron = JSONArray(requests.first { it.method == "PUT" && it.path!!.endsWith("/schedules") }.body.readUtf8())
+        assertEquals(setOf("0 3 * * *", "17 * * * *"), (0 until cron.length()).map { cron.getJSONObject(it).getString("cron") }.toSet())
         assertFalse(requests.any { it.path!!.contains("/storage/kv/namespaces") })
+        assertFalse(requests.any { it.method == "PUT" && it.path!!.endsWith("/workers/subdomain") })
+    }
+
+    @Test
+    fun updateSendsThePanelsOwnBindingsOnlyWhenMissing() {
+        val first = cf().deploy(MmCloudflare.Account("acc1", "Mine"), "mx-panel", MmPanelBuild("V1", worker, ""))
+        currentSettings = JSONObject().put("bindings", JSONArray().put(binding("secret_text", "TG_BOT_TOKEN")))
+        requests.clear()
+        cf().update(first, MmPanelBuild("V2", worker, ""))
+        val b = uploadedMetadata().getJSONArray("bindings")
+        val byName = (0 until b.length()).map { b.getJSONObject(it) }.associateBy { it.getString("name") }
+        assertEquals("inherit", byName.getValue("TG_BOT_TOKEN").getString("type"))
+        assertEquals("kv1", byName.getValue("KV").getString("namespace_id"))
+        assertEquals(first.setupKey, byName.getValue("SETUP_KEY").getString("text"))
+        // The cron is already there: not written again.
+        assertFalse(requests.any { it.method == "PUT" && it.path!!.endsWith("/schedules") })
+    }
+
+    @Test
+    fun neverCreatesOrRenamesTheWorkersDevSubdomain() {
+        val none = assertThrows(MmCloudflareError::class.java) { cf().deploy(MmCloudflare.Account("acc3", "New"), "mx-panel", MmPanelBuild("V1", worker, "")) }
+        assertTrue(none is MmNoWorkersSubdomain)
+        // A token that cannot read the subdomain is an error, not "no subdomain".
+        val forbidden = assertThrows(MmCloudflareError::class.java) { cf().workersSubdomain("acc4") }
+        assertFalse(forbidden is MmNoWorkersSubdomain)
+        assertEquals(403, forbidden.httpCode)
+        assertFalse(requests.any { it.method != "GET" && it.path!!.endsWith("/workers/subdomain") })
+        assertFalse(requests.any { it.path!!.contains("/storage/kv/namespaces") })
+    }
+
+    @Test
+    fun onlyA404MeansTheWorkerIsAbsent() {
+        assertFalse(cf().scriptExists("acc1", "nothing-here"))
+        assertTrue(cf().scriptExists("acc1", "taken"))
+        val e = assertThrows(MmCloudflareError::class.java) { cf().scriptExists("acc1", "forbidden") }
+        assertEquals(403, e.httpCode)
     }
 
     @Test

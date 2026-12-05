@@ -222,7 +222,12 @@
     <string name="mm_cf_version">Версия</string>
     <string name="mm_cf_setup_hint">Откройте панель и завершите первую настройку с SETUP_KEY ниже.</string>
     <string name="mm_cf_forget_body">Забыть %1$s на этом телефоне? Worker и его данные останутся в вашем аккаунте Cloudflare.</string>
-    <string name="mm_cf_note">Приложение скачивает worker.js из последнего релиза Maximus-Panel на GitHub и проверяет SHA-256 перед загрузкой. Обновление сохраняет KV, поэтому пользователи и настройки остаются.</string>
+    <string name="mm_cf_note">Приложение скачивает worker.js из последнего релиза Maximus-Panel на GitHub и проверяет SHA-256 перед загрузкой. Обновление сохраняет KV и все привязки, переменные и секреты, уже заданные у Worker, поэтому пользователи и настройки остаются. Приложение никогда не создаёт и не переименовывает ваш поддомен workers.dev.</string>
+    <string name="mm_cf_tos_title">Условия Cloudflare: прочитайте перед развёртыванием</string>
+    <string name="mm_cf_tos_body">Соглашение Cloudflare о самостоятельной подписке (раздел 2.2.1(j)) запрещает использовать его сервисы для VPN или подобных прокси-сервисов. Прокси-панель на Workers может нарушать этот пункт, и Cloudflare может приостановить или закрыть весь аккаунт вместе с другими вашими сайтами и Workers. Используйте отдельный аккаунт Cloudflare только для этого. Вы отвечаете за то, как используется ваш аккаунт.</string>
+    <string name="mm_cf_tos_read">Открыть условия Cloudflare</string>
+    <string name="mm_cf_tos_accept">Я прочитал(а) это и принимаю риск для этого аккаунта Cloudflare</string>
+    <string name="mm_cf_err_no_subdomain">У этого аккаунта Cloudflare ещё нет поддомена workers.dev. Откройте панель Cloudflare, перейдите в Workers &amp; Pages и выберите поддомен там, затем повторите развёртывание. Приложение никогда не создаёт и не меняет его само.</string>
     <string name="mm_cf_err_no_token">Сначала сохраните API-токен Cloudflare.</string>
     <string name="mm_cf_err_token_format">Это не похоже на API-токен Cloudflare.</string>
     <string name="mm_cf_err_no_accounts">Этот токен не видит ни одного аккаунта Cloudflare. Добавьте право Account Settings Read.</string>

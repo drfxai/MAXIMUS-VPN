@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -53,6 +55,8 @@ internal fun MmCloudflareScreen(vm: MaximusManagerViewModel, state: MmUiState, o
     MmTopBar(stringResource(R.string.mm_cf_title), stringResource(R.string.mm_cf_subtitle), onBack = onBack)
     MmStatusLine(state, vm::dismiss)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Cloudflare's terms come first, before any token or deploy: the account-wide risk is the user's to accept.
+        MmCfTermsCard()
         if (!state.cfTokenSaved) {
             var token by remember { mutableStateOf("") }
             MmCard(title = stringResource(R.string.mm_cf_token)) {
@@ -75,10 +79,26 @@ internal fun MmCloudflareScreen(vm: MaximusManagerViewModel, state: MmUiState, o
     }
 }
 
+/** Cloudflare's Self-Serve Subscription Agreement §2.2.1(j) (no VPN or similar proxy services) and the account-wide risk. */
+@Composable
+private fun MmCfTermsCard() {
+    val context = LocalContext.current
+    MmCard(title = stringResource(R.string.mm_cf_tos_title)) {
+        Text(stringResource(R.string.mm_cf_tos_body), style = MaterialTheme.typography.bodySmall, color = MmColors.Amber)
+        TextButton(onClick = {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CLOUDFLARE_TERMS)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }) { Text(stringResource(R.string.mm_cf_tos_read)) }
+    }
+}
+
+private const val CLOUDFLARE_TERMS = "https://www.cloudflare.com/terms/"
+
 @Composable
 private fun MmCfDeployForm(vm: MaximusManagerViewModel, state: MmUiState) {
     var chosen by remember(state.cfAccounts) { mutableStateOf(state.cfAccounts.firstOrNull()) }
     var name by remember { mutableStateOf("maximus-panel") }
+    // Deploy stays off until the user accepts the Cloudflare terms risk for this account.
+    var acceptedTerms by remember(chosen) { mutableStateOf(false) }
     MmCard(title = stringResource(R.string.mm_cf_new_panel)) {
         state.cfAccounts.forEach { a ->
             Row(Modifier.fillMaxWidth().clickable { chosen = a }, verticalAlignment = Alignment.CenterVertically) {
@@ -88,7 +108,12 @@ private fun MmCfDeployForm(vm: MaximusManagerViewModel, state: MmUiState) {
         }
         OutlinedTextField(name, { name = it.trim().lowercase() }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.mm_cf_worker_name)) }, isError = !MmCloudflare.SCRIPT.matches(name))
-        Button(onClick = { chosen?.let { vm.cfDeploy(it, name) } }, enabled = chosen != null && MmCloudflare.SCRIPT.matches(name) && !state.busy) {
+        Row(Modifier.fillMaxWidth().clickable { acceptedTerms = !acceptedTerms }.testTag("mm_cf_accept_terms"), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(acceptedTerms, { acceptedTerms = it })
+            Text(stringResource(R.string.mm_cf_tos_accept), style = MaterialTheme.typography.bodySmall)
+        }
+        Button(onClick = { chosen?.let { vm.cfDeploy(it, name) } },
+            enabled = chosen != null && acceptedTerms && MmCloudflare.SCRIPT.matches(name) && !state.busy) {
             Text(stringResource(R.string.mm_cf_deploy))
         }
     }
