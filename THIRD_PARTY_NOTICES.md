@@ -27,7 +27,8 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   separate program (`libshirokhorshid.so`) reached over a local SOCKS port, built by
   `scripts/engines/shirokhorshid.sh` from the repository's own `vendor/` directory with one MAXIMUS change to
   ConsoleClient (`scripts/engines/psiphon-link-dns.py`: use the phone's link DNS servers). The complete corresponding
-  source, including that change, is published with every release as `Shirokhorshid-source.tar.gz`. The fork's Android
+  source, including that change, is published with every release as `Shirokhorshid-source.tar.gz` (from the release
+  after V1.0.6 on its companion release `engines-<tag>`; see docs/DOWNLOADABLE_ENGINES.md, "Release layout"). The fork's Android
   app (https://github.com/shirokhorshid/shirokhorshid-android, GPL-3.0, read at `2c719306c2340938cbafcb3dc59c8e03173bcf8c`,
   and its open pull request #73 at `39c3d51f1fb89581628939b618964aba8874b522`) was read for how it configures the core
   (protocol selection, Conduit filtering, CDN fronting); no code, names of its private build values, server entries,

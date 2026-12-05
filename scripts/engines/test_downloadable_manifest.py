@@ -49,9 +49,20 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(gzip.decompress(packed), data)
         self.assertEqual(entry["download_sha256"], hashlib.sha256(packed).hexdigest())
         self.assertEqual(entry["download_size"], len(packed))
-        self.assertTrue(entry["url"].startswith("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.2.3/MaximusEngine-mihomo-arm64-v8a-"))
+        self.assertTrue(entry["url"].startswith("https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.2.3/MaximusEngine-mihomo-arm64-v8a-"))
+        self.assertEqual(manifest["release"], "V1.2.3")
         self.assertEqual(entry["version"], "V1.2.3+7")
         json.dumps(manifest)
+
+    def test_engines_live_on_the_companion_release(self):
+        self.assertEqual(dlm.engines_release("V1.0.7"), "engines-V1.0.7")
+        self.write("arm64-v8a", "soar", fake_elf("arm64-v8a", b"c" * 100))
+        manifest, _ = dlm.build("V1.0.7", 9, "drfxai/MAXIMUS-VPN", self.root, ["soar"], ["arm64-v8a"])
+        for e in manifest["engines"]:
+            self.assertIn("/releases/download/engines-V1.0.7/", e["url"])
+            self.assertNotIn("/releases/download/V1.0.7/", e["url"])
+        with self.assertRaises(AssertionError):
+            dlm.engines_release("engines-V1.0.7")
 
     def test_same_program_gives_the_same_asset(self):
         data = fake_elf("x86_64", b"x" * 5000)

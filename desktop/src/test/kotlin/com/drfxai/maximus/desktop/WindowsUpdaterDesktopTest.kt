@@ -106,6 +106,50 @@ class WindowsUpdaterDesktopTest {
         assertEquals("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/b.zip", EngineDownloads.urlOf(json, "b.zip"))
     }
 
+    @Test fun engineZipsAreFoundOnTheCompanionReleaseFirst() {
+        val name = "MAXIMUS-VPN-Windows-engine-tor-16.0.3-abcdef123456.zip"
+        val json = """[{"tag_name":"V1.0.7","prerelease":false,"assets":[{"name":"MAXIMUS-VPN-V1.0.3-Windows-x64.msi","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.7/MAXIMUS-VPN-V1.0.3-Windows-x64.msi"}]},
+            {"tag_name":"engines-V1.0.7","prerelease":true,"assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/$name"}]},
+            {"tag_name":"V1.0.6","prerelease":false,"assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name"}]}]"""
+        assertEquals("https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/$name", EngineDownloads.urlOf(json, name))
+        // A ZIP only an older (single-release layout) release carries is still found there.
+        val old = """[{"tag_name":"V1.0.6","assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name"}]}]"""
+        assertEquals("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name", EngineDownloads.urlOf(old, name))
+    }
+
+    @Test fun releaseDownloadsComeOnlyFromThisProjectsReleaseUrls() {
+        val name = "MAXIMUS-VPN-Windows-engine-tor-16.0.3-abcdef123456.zip"
+        listOf(
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/$name"
+        ).forEach { assertTrue(it, ProjectDownloads.allowed(it, name)) }
+        assertTrue(ProjectDownloads.allowed("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/windows-update.json.sig", "windows-update.json.sig"))
+        assertTrue(ProjectDownloads.allowed("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/MAXIMUS-VPN-V1.0.2-Windows-x64-Setup.exe", "MAXIMUS-VPN-V1.0.2-Windows-x64-Setup.exe"))
+        listOf(
+            "https://github.com/someone/MAXIMUS-VPN/releases/download/V1.0.6/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN-evil/releases/download/V1.0.6/$name",
+            "https://github.com.evil.example/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name",
+            "https://github.com@evil.example/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name",
+            "https://objects.githubusercontent.com/github-production-release-asset/1/$name",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1/$name",
+            "http://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/x/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/../$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/..%2F..%2Fevil/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/latest/$name",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name?x=1",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name#x",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/other.zip"
+        ).forEach { assertFalse(it, ProjectDownloads.allowed(it, name)) }
+        // urlOf skips a matching name whose address is anything else, and keeps looking.
+        val json = """[{"tag_name":"engines-V1.0.7","assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/../../evil/$name"}]},
+            {"tag_name":"V1.0.6","assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name"}]}]"""
+        assertEquals("https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$name", EngineDownloads.urlOf(json, name))
+        val onlyBad = """[{"assets":[{"name":"$name","browser_download_url":"https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/x/$name"}]}]"""
+        assertNull(EngineDownloads.urlOf(onlyBad, name))
+    }
+
     @Test fun newStringsHaveBothLanguages() {
         listOf(S.UPDATE_CHECK_NOW, S.UPDATE_CHANGELOG, S.TOR, S.MASQUE, S.ENGINE_DOWNLOAD, S.ENGINE_REMOVE, S.ENGINES_DOWNLOADABLE).forEach {
             assertTrue(it.name, it.fa.any { c -> c in '\u0600'..'\u06FF' })

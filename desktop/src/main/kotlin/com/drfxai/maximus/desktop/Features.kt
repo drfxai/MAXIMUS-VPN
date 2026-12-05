@@ -189,6 +189,7 @@ object UpdateService {
         val offer = UpdateCheck.pick(getBytes(UpdateCheck.API).toString(Charsets.UTF_8), BuildInfo.VERSION, preferSetup) ?: return null
         val m = offer.manifest ?: return offer
         val s = offer.signature ?: return offer
+        if (!ProjectDownloads.allowed(m.url, m.name) || !ProjectDownloads.allowed(s.url, s.name)) return offer
         return runCatching {
             val manifest = UpdateManifest.verify(getBytes(m.url, max = 64 * 1024), getBytes(s.url, max = 8 * 1024).toString(Charsets.US_ASCII), BuildInfo.HUB_PUBLIC_KEY)
             offer.copy(notes = manifest.notes.ifBlank { offer.notes })
@@ -202,6 +203,9 @@ object UpdateService {
     fun download(offer: UpdateCheck.Offer, onStatus: (String) -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): Verified {
         val manifestAsset = offer.manifest ?: throw IOException("this release has no signed update manifest; download it from the release page")
         val sigAsset = offer.signature ?: throw IOException("this release's update manifest is not signed; download it from the release page")
+        for (a in listOf(manifestAsset, sigAsset, offer.installer)) {
+            if (!ProjectDownloads.allowed(a.url, a.name)) throw IOException("update rejected: ${a.name} is not a download from the project's releases")
+        }
         val manifestBytes = getBytes(manifestAsset.url, max = 64 * 1024)
         val signature = getBytes(sigAsset.url, max = 8 * 1024).toString(Charsets.US_ASCII).trim()
         val m = UpdateManifest.verify(manifestBytes, signature, BuildInfo.HUB_PUBLIC_KEY)
@@ -210,6 +214,7 @@ object UpdateService {
         val out = File(dir, entry.name)
         val c = open(offer.installer.url, 30_000)
         c.inputStream.use { inp -> out.outputStream().use { o ->
+            if (c.url.protocol != "https") throw IOException("update rejected: insecure redirect")
             val buf = ByteArray(1 shl 16); var total = 0L
             while (true) {
                 val n = inp.read(buf); if (n < 0) break
@@ -232,23 +237,51 @@ object UpdateService {
 }
 
 /**
+ * The only addresses the Windows app downloads release files from (engine ZIPs, installers, the signed update
+ * manifest): https://github.com/drfxai/MAXIMUS-VPN/releases/download/<release>/<asset>, where <release> is an app
+ * release V<x.y.z> or its companion engines-V<x.y.z> and <asset> is exactly the expected file name. GitHub then
+ * redirects to its HTTPS asset hosts (objects.githubusercontent.com / release-assets.githubusercontent.com); Java
+ * does not follow a redirect to plain HTTP, and the pinned size and SHA-256 (or the signed manifest) decide the rest.
+ */
+object ProjectDownloads {
+    const val PREFIX = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/"
+    private val RELEASE = Regex("(engines-)?V[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}")
+    private val ASSET = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,199}")
+
+    fun allowed(url: String, asset: String): Boolean {
+        if (!url.startsWith(PREFIX)) return false
+        if (url.any { it.isWhitespace() || it == '?' || it == '#' || it == '\\' || it == '%' || it == '@' }) return false
+        val parts = url.removePrefix(PREFIX).split('/')
+        if (parts.size != 2) return false
+        return parts[0].matches(RELEASE) && parts[1] == asset && asset.matches(ASSET) && ".." !in asset
+    }
+}
+
+/**
  * Downloads a lower-use engine's ZIP from the project's GitHub releases (the exact asset name the pinned manifest
  * gives), checks its size and SHA-256 against that manifest, and hands it to the helper, which checks it again on its
  * own copy and unpacks it into the administrators-only engine folder.
+ *
+ * Since the release after V1.0.6 the ZIPs are on the companion release engines-<tag> (a prerelease, never Latest);
+ * earlier ones are on the app release itself. The ZIP is found by its exact (hash-named) asset name on any of the
+ * project's releases, companion releases first; trust comes only from the pinned size and SHA-256.
  */
 object EngineDownloads {
-    private const val RELEASES = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=30"
+    /** Companion releases double the release count, so read a full page. */
+    private const val RELEASES = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=100"
+    const val COMPANION_PREFIX = "engines-"
 
     /** The download URL of [asset] on the project's releases, or null. Pure over the releases JSON. */
     fun urlOf(releasesJson: String, asset: String): String? {
         val arr = runCatching { Json.parseToJsonElement(releasesJson) as kotlinx.serialization.json.JsonArray }.getOrNull() ?: return null
-        for (r in arr) {
+        fun tag(r: kotlinx.serialization.json.JsonElement) = ((r as? JsonObject)?.get("tag_name") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        for (r in arr.sortedByDescending { tag(it).startsWith(COMPANION_PREFIX) }) {
             val assets = (r as? JsonObject)?.get("assets") as? kotlinx.serialization.json.JsonArray ?: continue
             for (a in assets) {
                 val o = a as? JsonObject ?: continue
                 val name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 val url = (o["browser_download_url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-                if (name == asset && url != null && url.startsWith("https://github.com/drfxai/MAXIMUS-VPN/releases/download/")) return url
+                if (name == asset && url != null && ProjectDownloads.allowed(url, asset)) return url
             }
         }
         return null
@@ -263,10 +296,12 @@ object EngineDownloads {
         val url = urlOf(json, e.asset) ?: throw IOException("${e.asset} is not on the project's releases yet")
         val dir = File(AppPaths.userDir, "downloads").apply { mkdirs() }
         val out = File(dir, e.asset)
+        if (!ProjectDownloads.allowed(url, e.asset)) throw IOException("${e.asset}: refused download address")
         val d = URI(url).toURL().openConnection() as HttpURLConnection
         d.connectTimeout = 15_000; d.readTimeout = 30_000
         d.setRequestProperty("User-Agent", "MAXIMUS-VPN-desktop/${BuildInfo.VERSION}")
         d.inputStream.use { inp -> out.outputStream().use { o ->
+            if (d.url.protocol != "https") throw IOException("${e.asset}: insecure redirect")
             val buf = ByteArray(1 shl 16); var total = 0L
             while (true) {
                 val n = inp.read(buf); if (n < 0) break

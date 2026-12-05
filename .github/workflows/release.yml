@@ -163,7 +163,8 @@ jobs:
       - name: Pin the downloadable engines
         # The standard APKs leave out the engines in scripts/engines/downloadable.txt. Their sizes and SHA-256 go
         # into assets/engines/downloadable.json inside the APK (so the APK signature covers the pins; the app reads
-        # no remote manifest), and the programs are staged, gzip-compressed, as release assets.
+        # no remote manifest), and the programs are staged, gzip-compressed, as assets of the companion release
+        # engines-<tag> (the pinned URLs point there; see scripts/release/engines-release.sh).
         env:
           MAXIMUS_RELEASE_BUILD: ${{ github.run_number }}
         run: |
@@ -208,18 +209,23 @@ jobs:
           # Only plain-text data files, no code, executables or symlinks: the six resolver lists and the
           # Unlock mode server list (unlock_dns.txt, at most 4 KiB).
           python3 -c 'import zipfile,os; from pathlib import Path; v=os.environ["APP_VERSION"]; assets=Path("app/src/main/assets"); root=assets/"resolvers"; unlock=assets/"unlock/dns.txt"; assert 0 < unlock.stat().st_size <= 4096; out=f"MaximusResolverPack-{v}.zip"; z=zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED); [z.write(root/f"part_{i}.txt",f"part_{i}.txt") for i in range(1,7)]; z.write(unlock,"unlock_dns.txt"); z.close(); names=sorted(zipfile.ZipFile(out).namelist()); assert names == sorted([f"part_{i}.txt" for i in range(1,7)] + ["unlock_dns.txt"]), names; assert Path(out).stat().st_size < 2*1024*1024'
+          # Two checksum files, each listing only the files on its own release: SHA256SUMS for the app release V<x.y.z>
+          # (the three APKs and the resolver pack) and companion/SHA256SUMS, uploaded as SHA256SUMS on engines-V<x.y.z>
+          # (the engine programs, MaximusEngines.json and the corresponding-source archives).
           sha256sum MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MaximusResolverPack-${APP_VERSION}.zip > SHA256SUMS
-          sha256sum MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk MaximusEngines.json >> SHA256SUMS
-          (cd dist/engines && sha256sum MaximusEngine-*) >> SHA256SUMS
-          cp build/transport-offer/MatrixTransport-source.tar.gz MatrixTransport-source.tar.gz
-          sha256sum MatrixTransport-source.tar.gz >> SHA256SUMS
-          cp build/transport-offer/Aether-source.tar.gz Aether-source.tar.gz
-          cp build/transport-offer/Serverless-source.tar.gz Serverless-source.tar.gz
-          cp build/transport-offer/Radiance-source.tar.gz Radiance-source.tar.gz
-          cp build/transport-offer/Shirokhorshid-source.tar.gz Shirokhorshid-source.tar.gz
-          sha256sum Aether-source.tar.gz Radiance-source.tar.gz Serverless-source.tar.gz Shirokhorshid-source.tar.gz >> SHA256SUMS
-          grep -v ' MaximusEngine-' SHA256SUMS | sha256sum --check -
-          (cd dist/engines && grep ' MaximusEngine-' ../../SHA256SUMS | sha256sum --check -)
+          sha256sum MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk >> SHA256SUMS
+          rm -rf companion && mkdir companion
+          cp MaximusEngines.json companion/
+          cp dist/engines/MaximusEngine-* companion/
+          for f in MatrixTransport Aether Serverless Radiance Shirokhorshid; do cp "build/transport-offer/$f-source.tar.gz" companion/; done
+          (cd companion && sha256sum MaximusEngines.json MaximusEngine-* *-source.tar.gz > SHA256SUMS)
+          sha256sum --check SHA256SUMS
+          (cd companion && sha256sum --check SHA256SUMS)
+          # Each file lists exactly its own release's files.
+          test "$(awk '{print $2}' SHA256SUMS | LC_ALL=C sort | paste -sd, -)" = "MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MaximusResolverPack-${APP_VERSION}.zip"
+          test "$(awk '{print $2}' companion/SHA256SUMS | LC_ALL=C sort | paste -sd, -)" = "$(cd companion && ls MaximusEngines.json MaximusEngine-* *-source.tar.gz | LC_ALL=C sort | paste -sd, -)"
+          test "$(grep -c ' MaximusEngine-' companion/SHA256SUMS)" = "$(ls dist/engines | wc -l)"
+          test "$(grep -c -- '-source\.tar\.gz$' companion/SHA256SUMS)" = 5
       - name: Check the permanent signing certificate
         # Users compare this fingerprint (SECURITY.md); a release signed with any other key stops here.
         env:
@@ -275,6 +281,7 @@ jobs:
             MaximusEngines.json
             dist/engines/
             SHA256SUMS
+            companion/SHA256SUMS
             build/transport-offer/MatrixTransport-source.tar.gz
             build/transport-offer/Aether-source.tar.gz
             build/transport-offer/Serverless-source.tar.gz
@@ -307,39 +314,88 @@ jobs:
           if [ -z "$RELEASE_TAG" ]; then RELEASE_TAG=$(cat release-version.txt); fi
           case "$RELEASE_TAG" in [vV][0-9]*.[0-9]*.[0-9]*) ;; *) echo 'Expected semver tag such as V1.0.0'; exit 1 ;; esac
           test "$RELEASE_TAG" = "$(cat release-version.txt)" || { echo 'Tag/version mismatch'; exit 1; }
+          export LC_ALL=C  # one byte order for sort, comm and the expected asset lists below
+          # Assets of the single-release layout (V1.0.6 and earlier): engines, their manifest, source archives and
+          # Windows engine ZIPs on the app release itself.
+          legacy_re='^(MaximusEngine-.*|MaximusEngines\.json|[A-Za-z]+-source\.tar\.gz|MAXIMUS-VPN-Windows-engine-.*\.zip)$'
+          # Fail closed before anything is written: a tag already published in the single-release layout (V1.0.6
+          # and earlier) is never re-published by this flow, so its APKs, checksums and the engine assets its APKs pin
+          # are never replaced. A release counts as that layout when it carries any such asset, or carries APKs but
+          # has no companion release (this flow creates the companion before it uploads any APK).
+          if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > existing-assets.txt 2>/dev/null; then
+            old_layout="$(grep -E "$legacy_re" existing-assets.txt || true)"
+            if [ -z "$old_layout" ] && grep -qE '\.apk$' existing-assets.txt && ! gh release view "engines-$RELEASE_TAG" >/dev/null 2>&1; then
+              old_layout="APKs without a companion release engines-$RELEASE_TAG"
+            fi
+            if [ -n "$old_layout" ]; then
+              echo "::error::$RELEASE_TAG is already published in the single-release layout (V1.0.6 and earlier); this workflow will not re-publish it, so none of its assets are replaced. Release a new version instead. Found:"
+              printf '%s\n' "$old_layout"
+              exit 1
+            fi
+          fi
           # Keep published downloads available while staging replacements.
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Android version $RELEASE_TAG" --draft
           fi
           # The hidden maximus-build line is what the in-app update check reads.
           notes=$(printf 'Build %s\n\n<!-- maximus-build: %s -->' "$MAXIMUS_RELEASE_BUILD" "$MAXIMUS_RELEASE_BUILD")
+          # Engines and source archives go to the companion release engines-<tag> (a published prerelease, never
+          # Latest; scripts/release/engines-release.sh). The app release keeps only the APKs, the Windows installers
+          # and update manifest, the resolver pack and the checksums. The URLs pinned in MaximusEngines.json (inside
+          # the signed APKs) already point at the companion release; check that before anything is uploaded.
+          ENGINES_TAG=$(bash scripts/release/engines-release.sh "$RELEASE_TAG" "$GITHUB_SHA")
+          test "$ENGINES_TAG" = "engines-$RELEASE_TAG"
+          python3 -c 'import json,sys; repo,tag=sys.argv[1:]; m=json.load(open("MaximusEngines.json")); urls=[e["url"] for e in m["engines"]]; assert urls; bad=[u for u in urls if not u.startswith(f"https://github.com/{repo}/releases/download/{tag}/")]; assert not bad, bad' "$GITHUB_REPOSITORY" "$ENGINES_TAG"
           # Engine assets are named by their hash, so APKs from the previous build of this tag keep their downloads:
-          # keep the files the previous MaximusEngines.json pinned, upload the new ones, delete any older.
+          # keep the files the previous MaximusEngines.json on the companion release pinned, upload the new ones,
+          # delete any older.
           rm -f previous-engines.json
-          gh release download "$RELEASE_TAG" -p MaximusEngines.json -O previous-engines.json 2>/dev/null || echo '{"engines":[]}' > previous-engines.json
+          gh release download "$ENGINES_TAG" -p MaximusEngines.json -O previous-engines.json 2>/dev/null || echo '{"engines":[]}' > previous-engines.json
           keep=$(python3 -c 'import json; names=set(); [names.update(e["url"].rsplit("/",1)[1] for e in json.load(open(f)).get("engines",[])) for f in ("MaximusEngines.json","previous-engines.json")]; print("\n".join(sorted(names)))')
-          gh release upload "$RELEASE_TAG" dist/engines/MaximusEngine-* --clobber
-          gh release upload "$RELEASE_TAG" MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk MaximusEngines.json MaximusResolverPack-${APP_VERSION}.zip SHA256SUMS build/transport-offer/MatrixTransport-source.tar.gz build/transport-offer/Aether-source.tar.gz build/transport-offer/Serverless-source.tar.gz build/transport-offer/Radiance-source.tar.gz build/transport-offer/Shirokhorshid-source.tar.gz --clobber
-          for old in $(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))'); do
-            if ! printf '%s\n' "$keep" | grep -qxF "$old"; then gh release delete-asset "$RELEASE_TAG" "$old" -y; fi
+          sources="MatrixTransport-source.tar.gz Aether-source.tar.gz Serverless-source.tar.gz Radiance-source.tar.gz Shirokhorshid-source.tar.gz"
+          gh release upload "$ENGINES_TAG" dist/engines/MaximusEngine-* --clobber
+          gh release upload "$ENGINES_TAG" MaximusEngines.json $(for f in $sources; do echo "build/transport-offer/$f"; done) companion/SHA256SUMS --clobber
+          for old in $(gh release view "$ENGINES_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))'); do
+            if ! printf '%s\n' "$keep" | grep -qxF "$old"; then gh release delete-asset "$ENGINES_TAG" "$old" -y; fi
           done
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" -F force=true
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
-          fi
-          gh release edit "$RELEASE_TAG" --title "Android version $RELEASE_TAG" --notes "$notes" --draft=false --prerelease=false --latest
-          # The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP, SHA256SUMS-windows.txt, the signed
-          # Windows update manifest (windows-update.json + .sig) and the downloadable Windows engine ZIPs to the same release; those
-          # are allowed and left alone here. Every other asset still fails this check.
-          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].name | select(test("^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\\.zip|-Setup\\.exe|\\.msi)|SHA256SUMS-windows\\.txt|windows-update\\.json(\\.sig)?|MAXIMUS-VPN-Windows-engine-[a-z][a-z0-9-]+-[0-9A-Za-z.+-]+-[0-9a-f]{12}\\.zip|MaximusEngine-.*)$") | not)] | sort | join(",")')"
-          test "$actual" = "Aether-source.tar.gz,MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MatrixTransport-source.tar.gz,MaximusEngines.json,MaximusResolverPack-${APP_VERSION}.zip,Radiance-source.tar.gz,SHA256SUMS,Serverless-source.tar.gz,Shirokhorshid-source.tar.gz" || { echo "Unexpected assets: $actual"; exit 1; }
+          # Companion release check: exactly the manifest, the source archives and SHA256SUMS, plus the engine programs,
+          # the Windows engine ZIPs and their sums file SHA256SUMS-windows-engines.txt (windows-desktop.yml attaches those).
+          actual="$(gh release view "$ENGINES_TAG" --json assets --jq '[.assets[].name | select(test("^(MaximusEngine-.*|MAXIMUS-VPN-Windows-engine-[a-z][a-z0-9-]+-[0-9A-Za-z.+-]+-[0-9a-f]{12}\\.zip|SHA256SUMS-windows-engines\\.txt)$") | not)] | sort | join(",")')"
+          test "$actual" = "Aether-source.tar.gz,MatrixTransport-source.tar.gz,MaximusEngines.json,Radiance-source.tar.gz,SHA256SUMS,Serverless-source.tar.gz,Shirokhorshid-source.tar.gz" || { echo "Unexpected assets on $ENGINES_TAG: $actual"; exit 1; }
+          # The companion SHA256SUMS on the release is the one checked above, and lists only companion files.
+          rm -rf companion-check && mkdir companion-check
+          gh release download "$ENGINES_TAG" -p SHA256SUMS -D companion-check
+          cmp companion-check/SHA256SUMS companion/SHA256SUMS
           # Every engine asset is one the new or the previous build pins, and every new pin is published.
-          engines="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))' | sort)"
+          engines="$(gh release view "$ENGINES_TAG" --json assets --jq '.assets[].name | select(startswith("MaximusEngine-"))' | sort)"
           extra="$(comm -23 <(printf '%s\n' "$engines") <(printf '%s\n' "$keep" | sort))"
           missing="$(comm -13 <(printf '%s\n' "$engines") <(ls dist/engines | sort))"
           test -z "$extra" && test -z "$missing" || { echo "Engine assets: extra=[$extra] missing=[$missing]"; exit 1; }
-          echo 'Published APKs, checksums and the native transport corresponding-source archive.'
+          # A pinned URL answers without a token (the companion release is published, not a draft).
+          first_url=$(python3 -c 'import json; print(json.load(open("MaximusEngines.json"))["engines"][0]["url"])')
+          curl --fail --silent --show-error --location --retry 3 --range 0-0 -o /dev/null "$first_url"
+          gh release upload "$RELEASE_TAG" MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk MaximusResolverPack-${APP_VERSION}.zip SHA256SUMS --clobber
+          for t in "$RELEASE_TAG" "$ENGINES_TAG"; do
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$t" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$t" -f sha="$GITHUB_SHA" -F force=true
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$t" -f sha="$GITHUB_SHA"
+            fi
+          done
+          gh release edit "$RELEASE_TAG" --title "Android version $RELEASE_TAG" --notes "$notes" --draft=false --prerelease=false --latest
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          test "$latest" = "$RELEASE_TAG" || { echo "Latest release is $latest, not $RELEASE_TAG"; exit 1; }
+          # App release check. The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP,
+          # SHA256SUMS-windows.txt and the signed Windows update manifest (windows-update.json + .sig) here; those are
+          # allowed and left alone. No engine, manifest or source archive may be on it (they belong on the companion).
+          # Every other asset fails this check.
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | sort > main-assets.txt
+          on_app="$(grep -E "$legacy_re" main-assets.txt || true)"
+          test -z "$on_app" || { echo "Engine or source assets are on $RELEASE_TAG; they belong on $ENGINES_TAG: $on_app"; exit 1; }
+          actual="$(grep -vE "$legacy_re" main-assets.txt | grep -vE '^(MAXIMUS-VPN-V[0-9.]+-Windows-x64(-Portable\.zip|-Setup\.exe|\.msi)|SHA256SUMS-windows\.txt|windows-update\.json(\.sig)?)$' | paste -sd, - || true)"
+          test "$actual" = "MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk,MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk,MAXIMUSVPN-${APP_VERSION}-universal.apk,MaximusResolverPack-${APP_VERSION}.zip,SHA256SUMS" || { echo "Unexpected assets on $RELEASE_TAG: $actual"; exit 1; }
+          echo "Engines and corresponding-source archives: https://github.com/$GITHUB_REPOSITORY/releases/tag/$ENGINES_TAG"
+          echo 'Published APKs and checksums; engines and the native transport corresponding-source archives on the companion release.'
       - name: Publish update information for the in-app update pop-up
         # update.json on the update-info branch is what the app reads through jsDelivr/Statically when
         # api.github.com is blocked. Written only after the release itself is published.

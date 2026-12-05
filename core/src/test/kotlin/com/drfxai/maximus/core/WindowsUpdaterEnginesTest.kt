@@ -110,6 +110,16 @@ class WindowsUpdaterEnginesTest {
         assertFalse(unsigned.signed)
     }
 
+    @Test fun theEnginesCompanionReleaseIsNeverOfferedAsAnUpdate() {
+        // engines-<tag> is a prerelease that carries only engine ZIPs and source archives; even if it ever carried
+        // Windows-looking files it must not be offered.
+        val companion = """{"tag_name":"engines-V1.0.7","html_url":"h","draft":false,"prerelease":true,"body":"",
+            "assets":[{"name":"MAXIMUS-VPN-V1.0.9-Windows-x64.msi","size":5,"browser_download_url":"u-msi"},
+            {"name":"SHA256SUMS-windows.txt","size":1,"browser_download_url":"u-sums"},
+            {"name":"MAXIMUS-VPN-Windows-engine-tor-16.0.3-abcdef123456.zip","size":1,"browser_download_url":"u-zip"}]}"""
+        assertNull(UpdateCheck.pick("[$companion]", "1.0.1", preferSetup = false))
+    }
+
     private fun zip(entries: Map<String, ByteArray>): File {
         val f = Files.createTempFile("eng", ".zip").toFile()
         ZipOutputStream(f.outputStream()).use { z -> entries.forEach { (n, b) -> z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() } }
