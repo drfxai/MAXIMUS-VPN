@@ -1376,6 +1376,12 @@
     <string name="ui_local_socks5_proxy">پروکسی محلی SOCKS5</string>
     <string name="ui_serves_the_selected_server_to">سرور انتخاب‌شده را در اختیار برنامه‌های پیکربندی‌شده برای SOCKS5 قرار می‌دهد. در این حالت، VPN سراسری دستگاه و Kill Switch غیرفعال هستند.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nنام کاربری: %2$s\nرمز عبور: %3$s</string>
+    <string name="ui_local_proxy_port">پورت پروکسی محلی</string>
+    <string name="ui_local_proxy_port_auto">خودکار (مثلاً %1$s)</string>
+    <string name="ui_local_proxy_port_hint">برای یک پورت آزاد در هر بار، خالی بگذارید. از دفعهٔ بعد که حالت پروکسی شروع شود اعمال می‌شود؛ پروکسی روی 127.0.0.1 و با رمز عبور می‌ماند.</string>
+    <string name="ui_local_proxy_port_range">پورتی بین 1024 تا 65535 وارد کنید، یا برای حالت خودکار خالی بگذارید.</string>
+    <string name="ui_local_proxy_port_reserved">پورت %1$s را خود ماکسیموس استفاده می‌کند (اشتراک هات‌اسپات یا موتور). پورت دیگری انتخاب کنید.</string>
+    <string name="ui_local_proxy_port_in_use">پورت %1$s روی این گوشی در حال استفاده است. پورت دیگری انتخاب کنید یا برای حالت خودکار خالی بگذارید.</string>
     <string name="ui_cancel_proxy_startup">لغو راه‌اندازی پروکسی</string>
     <string name="ui_stop_local_proxy">توقف پروکسی محلی</string>
     <string name="ui_start_selected_server_as_local">اجرای سرور انتخاب‌شده به‌عنوان پروکسی محلی</string>

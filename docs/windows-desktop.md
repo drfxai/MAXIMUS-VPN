@@ -51,6 +51,15 @@ Tests: `./gradlew -p core test` and `./gradlew -p desktop test` (any OS).
 6. Kill switch (Settings, off by default): when a sidecar or sing-box exits while connected, the helper replaces the
    tunnel with a sing-box "reject everything except LAN" tunnel until the user disconnects.
 
+## Local proxy port (System Proxy mode)
+
+Settings → Connection → **Windows System Proxy** shows a *Local proxy port* field. Empty (the default) keeps the old
+behaviour: a free loopback port each Connect. A fixed port from 1024 to 65535 (for example `10808`, the port
+v2rayN-style apps use) makes the mixed SOCKS5/HTTP inbound listen on `127.0.0.1:<port>`, so apps you point at it by
+hand keep working across reconnects; Windows' proxy settings follow the same port. The port is checked before any
+engine starts: the LAN Gateway's own port (while the gateway is on) is refused, and a port another program already
+holds fails with "port in use" instead of silently moving. TUN mode is unchanged.
+
 ## Personal configs (nodes)
 
 - Add by pasting into the box (or *Import file…*): share links `vless://`, `vmess://` (v2rayN base64 JSON and URL

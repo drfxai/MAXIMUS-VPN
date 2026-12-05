@@ -1384,6 +1384,12 @@
     <string name="ui_local_socks5_proxy">Local SOCKS5 proxy</string>
     <string name="ui_serves_the_selected_server_to">Serves the selected server to apps configured with SOCKS5. Device-wide VPN and the Kill Switch are inactive in this mode.</string>
     <string name="ui_socks5_127_0_0_1">SOCKS5 127.0.0.1:%1$s\nUsername: %2$s\nPassword: %3$s</string>
+    <string name="ui_local_proxy_port">Local proxy port</string>
+    <string name="ui_local_proxy_port_auto">Automatic (e.g. %1$s)</string>
+    <string name="ui_local_proxy_port_hint">Leave empty for a free port each time. Applies the next time proxy mode starts; the proxy stays on 127.0.0.1 with a password.</string>
+    <string name="ui_local_proxy_port_range">Enter a port from 1024 to 65535, or leave it empty for automatic.</string>
+    <string name="ui_local_proxy_port_reserved">Port %1$s is used by MAXIMUS itself (hotspot sharing or the engine). Choose another port.</string>
+    <string name="ui_local_proxy_port_in_use">Port %1$s is already in use on this phone. Choose another port or leave it empty for automatic.</string>
     <string name="ui_cancel_proxy_startup">Cancel proxy startup</string>
     <string name="ui_stop_local_proxy">Stop local proxy</string>
     <string name="ui_start_selected_server_as_local">Start selected server as local proxy</string>
