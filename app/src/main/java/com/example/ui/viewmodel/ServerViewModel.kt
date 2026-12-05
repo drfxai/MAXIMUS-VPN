@@ -94,6 +94,11 @@ class ServerViewModel(
     /** What the last test of each server found on the current network (working, slow, dead, unresolved). */
     val networkHealth: StateFlow<Map<String, com.example.vpn.health.ServerHealthBook.Entry>> = _networkHealth.asStateFlow()
 
+    /** TCP ping times of this session (never stored), used by the latency sort after real latencies. */
+    private val sessionTcpLock = Any()
+    private val sessionTcp = mutableMapOf<String, Long>()
+    private val _sessionTcpMs = MutableStateFlow<Map<String, Long>>(emptyMap())
+
     private val _groupBySubscription = MutableStateFlow(false)
     val groupBySubscription: StateFlow<Boolean> = _groupBySubscription.asStateFlow()
     fun toggleGroupBySubscription() { _groupBySubscription.value = !_groupBySubscription.value }
@@ -250,8 +255,8 @@ class ServerViewModel(
         _searchQuery,
         _onlyFavorites,
         _sortOption,
-        _networkHealth
-    ) { profiles, query, favoritesOnly, sort, health ->
+        combine(_networkHealth, _sessionTcpMs) { h, t -> h to t }
+    ) { profiles, query, favoritesOnly, sort, (health, tcpMs) ->
         var list = profiles
         if (favoritesOnly) {
             list = list.filter { it.isFavorite }
@@ -267,7 +272,7 @@ class ServerViewModel(
         }
         when (sort) {
             ServerSortOption.SCORE -> list.sortedByDescending { it.overallScore }
-            ServerSortOption.LATENCY -> list.sortedWith(compareBy(nullsLast()) { it.lastLatencyMs })
+            ServerSortOption.LATENCY -> com.example.vpn.health.NodeHealth.byLatency(list, tcpMs)
             ServerSortOption.DOWNLOAD_SPEED -> list.sortedByDescending { it.downloadMbps }
             ServerSortOption.STABILITY -> list.sortedByDescending { it.stability }
             ServerSortOption.NAME -> list.sortedBy { it.name.lowercase() }
@@ -456,18 +461,58 @@ class ServerViewModel(
         return batchResult
     }
 
-    fun testServer(profile: VlessProfile) {
+    /** The long-press "Test connectivity" kept for callers: a real-delay test of [profile]. */
+    fun testServer(profile: VlessProfile) = pingServer(profile, ServerTester.PingMethod.REAL_DELAY)
+
+    /** The long-press "TCP ping" / "Real delay" of one node: [ServerTester.ping], the same call "Ping all" makes. */
+    fun pingServer(profile: VlessProfile, method: ServerTester.PingMethod) {
         viewModelScope.launch {
             _serverTestingStates.value = _serverTestingStates.value + (profile.id to ServerTestStatus.Testing)
-            val result = ServerTester.testServer(profile)
-            _serverTestingStates.value = _serverTestingStates.value + (profile.id to result.status)
-
-            // Only a real request's time is stored; a TCP handshake time or "not measured" (VPN on) keeps the last value,
-            // and a result for a server the user edited meanwhile is not written onto the edited one.
-            val update = com.example.vpn.health.NodeHealth.latencyUpdate(result.status)
-            val current = repository.getProfileById(profile.id)
-            if (update.write && com.example.vpn.health.NodeHealth.sameConfig(profile, current)) repository.updateLatency(profile.id, update.latencyMs)
+            val result = try {
+                ServerTester.ping(profile, method)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _serverTestingStates.value = _serverTestingStates.value - profile.id
+                throw e
+            } catch (e: Exception) {
+                ServerTestResult(profile.id, ServerTestStatus.Unavailable(e.message ?: "Test failed"))
+            }
+            applyPingResult(profile, result, healthNetwork())
+            publishSessionTcp()
         }
+    }
+
+    /**
+     * One node's result, written as its test ends: the row, the per-network health and (a real request only) the
+     * stored latency. A result for a server the user edited meanwhile is for the old config and is dropped.
+     * True when a real latency was stored.
+     */
+    private suspend fun applyPingResult(original: VlessProfile, result: ServerTestResult, network: String): Boolean {
+        val current = runCatching { repository.getProfileById(original.id) }.getOrNull()
+        if (!com.example.vpn.health.NodeHealth.sameConfig(original, current)) {
+            XrayLogManager.i("UI", "Ping: '${original.name}' changed during the test; its result was dropped.")
+            _serverTestingStates.value = _serverTestingStates.value - original.id
+            return false
+        }
+        _serverTestingStates.value = _serverTestingStates.value + (original.id to result.status)
+        val status = result.status
+        val tcpMs = when {
+            status is ServerTestStatus.Available && status.viaTcp -> status.latencyMs
+            status is ServerTestStatus.Slow && status.viaTcp -> status.latencyMs
+            else -> null
+        }
+        synchronized(sessionTcpLock) { if (tcpMs != null) sessionTcp[original.id] = tcpMs else sessionTcp.remove(original.id) }
+        runCatching {
+            com.example.vpn.health.ServerHealthBook.entryOf(status, System.currentTimeMillis())?.let { healthBook.record(network, mapOf(original.id to it)) }
+            _networkHealth.value = healthBook.forNetwork(network)
+        }
+        // Only a real request's time is stored; a TCP handshake or "not measured" keeps the last value.
+        val update = com.example.vpn.health.NodeHealth.latencyUpdate(status)
+        if (update.write) repository.updateLatency(original.id, update.latencyMs)
+        return update.write && update.latencyMs != null
+    }
+
+    private fun publishSessionTcp() {
+        _sessionTcpMs.value = synchronized(sessionTcpLock) { sessionTcp.toMap() }
     }
 
     private var testAllJob: kotlinx.coroutines.Job? = null
@@ -476,86 +521,51 @@ class ServerViewModel(
     private val _testAllProgress = MutableStateFlow(0 to 0)
     val testAllProgress: StateFlow<Pair<Int, Int>> = _testAllProgress.asStateFlow()
 
+    /** Ping all with a real request through each node (kept for callers). */
+    fun testAllServers() = pingAll(ServerTester.PingMethod.REAL_DELAY)
+
     /**
-     * Pings every server in batches of [com.example.vpn.health.NodeHealth.BATCH] real-delay probes (the probe's
-     * own concurrency limit), about five times faster than one at a time while still bounded; each row updates
-     * as its batch finishes. Afterwards the list is shown fastest first. [stopTestAll] ends the run.
+     * "Ping all": [method] ("TCP ping" or "Real delay") on every node of the list shown, through exactly the call the
+     * node's own long-press action makes ([ServerTester.ping]), [com.example.vpn.health.NodePingBatch.PARALLEL] at a
+     * time with a per-node time limit; each row updates as its test ends. Afterwards the list is shown fastest first.
+     * [stopTestAll] ends the run at once; rows already tested keep their result.
      */
-    fun testAllServers() {
+    fun pingAll(method: ServerTester.PingMethod) {
         if (_isTestingAll.value) return
         val currentProfiles = serverList.value
         if (currentProfiles.isEmpty()) return
         _isTestingAll.value = true
         _testAllProgress.value = 0 to currentProfiles.size
         testAllJob = viewModelScope.launch {
-            var done = 0
-            var measured = false
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            val measured = java.util.concurrent.atomic.AtomicBoolean(false)
+            var tcpMeasured = false
             try {
                 val network = healthNetwork()
-                for (batch in com.example.vpn.health.NodeHealth.batches(currentProfiles)) {
-                    _serverTestingStates.value = _serverTestingStates.value + batch.associate { it.id to ServerTestStatus.Testing }
-                    // A name the network's DNS does not answer (or answers with a block page) is looked up over DNS-over-
-                    // HTTPS and tested at that address, SNI and Host unchanged; one that resolves nowhere is "unresolved".
-                    val prepared = withContext(Dispatchers.IO) { batch.map { p -> async { prepareForTest(p) } }.map { it.await() } }
-                    val unresolved = prepared.mapNotNull { it.second?.let { why -> ServerTestResult(it.first.id, ServerTestStatus.Unavailable(why)) } }
-                    val tested = prepared.filter { it.second == null }.map { it.first }
-                    // Real requests only: a config whose real test could not run is failed, never a TCP handshake time.
-                    val measuredResults = if (tested.isEmpty()) emptyList() else ServerTester.testServers(tested, timeoutMs = 3000, realOnly = true)
-                    // The user may have edited a server while its batch ran: its result is for the old config, drop it.
-                    val now = System.currentTimeMillis()
-                    val saved = repository.getAllProfilesOnce().associateBy { it.id }
-                    val originals = batch.associateBy { it.id }
-                    val (results, stale) = (measuredResults + unresolved).partition { r ->
-                        originals[r.serverId]?.let { com.example.vpn.health.NodeHealth.sameConfig(it, saved[r.serverId]) } ?: false
+                XrayLogManager.i("UI", "Ping all (${method.name}): ${currentProfiles.size} node(s), ${com.example.vpn.health.NodePingBatch.PARALLEL} at a time.")
+                com.example.vpn.health.NodePingBatch.run(
+                    items = currentProfiles,
+                    ping = { p -> ServerTester.ping(p, method) },
+                    onError = { p, e -> ServerTestResult(p.id, ServerTestStatus.Unavailable(e.message ?: "Test failed")) },
+                    onStart = { p -> _serverTestingStates.value = _serverTestingStates.value + (p.id to ServerTestStatus.Testing) },
+                    onResult = { p, r ->
+                        if (applyPingResult(p, r, network)) measured.set(true)
+                        val n = done.incrementAndGet()
+                        _testAllProgress.value = n to currentProfiles.size
                     }
-                    if (stale.isNotEmpty()) {
-                        XrayLogManager.i("UI", "Ping all: ${stale.size} server(s) changed during the test; their results were dropped.")
-                        _serverTestingStates.value = _serverTestingStates.value - stale.map { it.serverId }.toSet()
-                    }
-                    runCatching {
-                        healthBook.record(network, results.mapNotNull { r -> com.example.vpn.health.ServerHealthBook.entryOf(r.status, now)?.let { r.serverId to it } }.toMap())
-                    }
-                    _networkHealth.value = runCatching { healthBook.forNetwork(network) }.getOrDefault(_networkHealth.value)
-                    for (result in results) {
-                        _serverTestingStates.value = _serverTestingStates.value + (result.serverId to result.status)
-                        // Only a real request's time is stored; a TCP handshake or "not measured" keeps the last value.
-                        val update = com.example.vpn.health.NodeHealth.latencyUpdate(result.status)
-                        if (update.write) {
-                            measured = true
-                            repository.updateLatency(result.serverId, update.latencyMs)
-                        }
-                    }
-                    done += batch.size
-                    _testAllProgress.value = done to currentProfiles.size
-                }
-                if (measured && _sortOption.value == ServerSortOption.DEFAULT) _sortOption.value = ServerSortOption.BEST_HERE
+                )
+                tcpMeasured = method == ServerTester.PingMethod.TCP
             } finally {
                 // A stopped run leaves no row spinning.
                 _serverTestingStates.value = _serverTestingStates.value.filterValues { it !is ServerTestStatus.Testing }
+                publishSessionTcp()
                 _isTestingAll.value = false
             }
+            if (_sortOption.value == ServerSortOption.DEFAULT) {
+                if (measured.get()) _sortOption.value = ServerSortOption.BEST_HERE
+                else if (tcpMeasured) _sortOption.value = ServerSortOption.LATENCY
+            }
         }
-    }
-
-    /**
-     * The test copy of [p] and, when its name resolved nowhere, why. A domain address is looked up like a connect does
-     * (the network's DNS, then DNS-over-HTTPS by address); an answer only DoH gave pins the address for the test.
-     * Engine programs, raw JSON configs and literal addresses are tested as they are, and nothing is looked up while
-     * the VPN is up (its tests do not run then).
-     */
-    private fun prepareForTest(p: VlessProfile): Pair<VlessProfile, String?> {
-        val host = p.address.trim().removePrefix("[").removeSuffix("]")
-        val literal = com.example.vpn.cleanip.CdnRanges.ipv4(host) != null || host.contains(':')
-        val skip = literal || host.isBlank() || p.profileType == com.example.data.model.ProfileType.XRAY_JSON ||
-            com.example.vpn.sidecar.Sidecars.isEngineProfile(p) ||
-            com.example.vpn.VpnController.connectionState.value.let { it.isTunnelUp || it.isBusy }
-        if (skip) return p to null
-        return runCatching {
-            val r = com.example.vpn.EndpointResolver.resolve(host,
-                system = { java.net.InetAddress.getAllByName(it).toList() },
-                open = { url -> url.openConnection() as java.net.HttpURLConnection })
-            (if (r.viaDoh) com.example.vpn.smart.RouteRecipe.pinEndpoint(p, r.address) else p) to null
-        }.getOrElse { p to "${com.example.vpn.health.ServerHealthBook.UNRESOLVED_PREFIX} (network DNS and DNS-over-HTTPS)" }
     }
 
     /**

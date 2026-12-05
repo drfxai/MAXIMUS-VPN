@@ -1318,6 +1318,8 @@
     <string name="ui_delete_free">Delete Free</string>
     <string name="ui_stop_2">Stop · %1$s/%2$s</string>
     <string name="ui_ping_all">Ping All</string>
+    <string name="ping_method_tcp">TCP ping</string>
+    <string name="ping_method_real">Real delay</string>
     <string name="ui_remove_unreachable">Remove %1$s unreachable</string>
     <string name="ui_remove_unreachable_nodes">Remove %1$s unreachable nodes?</string>
     <string name="ui_removed_unreachable_nodes">Removed %1$s unreachable nodes</string>
