@@ -49,7 +49,14 @@ object EngineDownloads {
     private val NAME = Regex("[a-z0-9_]{1,32}")
     private val HEX64 = Regex("[0-9a-f]{64}")
     private val ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
-    private const val URL_PREFIX = "https://github.com/"
+    /**
+     * The only place a pinned engine may come from: this project's GitHub release downloads. GitHub then redirects to
+     * its HTTPS asset hosts (objects.githubusercontent.com / release-assets.githubusercontent.com); those redirects
+     * are followed as before, HTTPS only, and the pinned size and SHA-256 decide what is installed.
+     */
+    const val URL_PREFIX = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/"
+    /** The release segment: the app release (V1.0.6 layout) or its companion engines-<tag>; dry-run as the build script allows. */
+    private val RELEASE_SEGMENT = Regex("(engines-)?(V[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}|dry-run[A-Za-z0-9._-]{0,64})")
     private val ASSET_FILE = Regex("MaximusEngine-[a-z0-9_]{1,32}-(arm64-v8a|armeabi-v7a|x86_64)-[0-9a-f]{12}\\.so\\.gz")
 
     data class Entry(
@@ -92,15 +99,26 @@ object EngineDownloads {
             require(e.size in 1..MAX_PROGRAM_BYTES && e.downloadSize in 1..MAX_PROGRAM_BYTES) { "Bad engine size" }
             require(e.sha256.matches(HEX64) && e.downloadSha256.matches(HEX64)) { "Bad engine hash" }
             require(e.version.length in 1..64) { "Bad engine version" }
-            require(e.url.startsWith(URL_PREFIX) && e.url.contains("/releases/download/") &&
-                e.url.substringAfterLast('/').matches(ASSET_FILE) &&
-                e.url.substringAfterLast('/').startsWith("MaximusEngine-${e.name}-${e.abi}-${e.sha256.take(12)}") &&
-                e.url.none { it.isWhitespace() || it == '?' || it == '#' || it == '\\' } &&
-                !e.url.contains("/../")) { "Bad engine URL" }
+            require(isAllowedUrl(e.url, e.name, e.abi, e.sha256)) { "Bad engine URL" }
             require(seen.add("${e.name}/${e.abi}")) { "Repeated engine entry" }
             e
         }
         return Manifest(root.optString("release"), root.optInt("build"), entries)
+    }
+
+    /**
+     * True only for https://github.com/drfxai/MAXIMUS-VPN/releases/download/<release>/<asset>, where <release> is an
+     * app release or its engines-<tag> companion and <asset> is exactly the hash-named file for [name]/[abi]/[sha256]:
+     * no other host, owner, repository, extra path, query, fragment, escapes or dot segments.
+     */
+    fun isAllowedUrl(url: String, name: String, abi: String, sha256: String): Boolean {
+        if (!url.startsWith(URL_PREFIX)) return false
+        if (url.any { it.isWhitespace() || it == '?' || it == '#' || it == '\\' || it == '%' || it == '@' }) return false
+        val parts = url.removePrefix(URL_PREFIX).split('/')
+        if (parts.size != 2) return false
+        val (release, asset) = parts
+        return release.matches(RELEASE_SEGMENT) && asset.matches(ASSET_FILE) &&
+            asset == "MaximusEngine-$name-$abi-${sha256.take(12)}.so.gz"
     }
 
     // ---- State -----------------------------------------------------------------------------------------------

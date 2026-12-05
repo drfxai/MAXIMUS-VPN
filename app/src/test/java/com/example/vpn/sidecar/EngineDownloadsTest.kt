@@ -98,6 +98,53 @@ class EngineDownloadsTest {
         assertEquals(1, EngineDownloads.parse(manifestJson(good)).entries.size)
     }
 
+    @Test fun acceptsOnlyThisProjectsReleaseDownloadUrls() {
+        val p = elf("arm64-v8a")
+        val asset = "MaximusEngine-dnstt-arm64-v8a-${sha(p).take(12)}.so.gz"
+        val good = entryJson("dnstt", "arm64-v8a", p)
+        fun withUrl(url: String) = JSONObject(good.toString()).put("url", url)
+        listOf(
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V10.20.30/$asset"
+        ).forEach { url ->
+            assertTrue(url, EngineDownloads.isAllowedUrl(url, "dnstt", "arm64-v8a", sha(p)))
+            assertEquals(url, EngineDownloads.parse(manifestJson(withUrl(url))).entries.single().url)
+        }
+        val refused = listOf(
+            // Another owner, repository or host that merely starts the same way.
+            "https://github.com/someone/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            "https://github.com/drfxai/OTHER/releases/download/V1.0.6/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN-evil/releases/download/V1.0.6/$asset",
+            "https://github.com.evil.example/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            "https://github.com@evil.example/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            "https://evil.example/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            // Asset hosts are reached only through GitHub's own redirect, never pinned directly.
+            "https://objects.githubusercontent.com/github-production-release-asset/1/$asset",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1/$asset",
+            "http://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            "HTTPS://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset",
+            // Anything but <release>/<asset> after the prefix.
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/x/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/../$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/..%2F/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/latest/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-latest/$asset",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset?x=1",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset#x",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/$asset/",
+            // The file must be exactly the pinned program's hash-named asset.
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/MaximusEngine-dnstt-arm64-v8a-000000000000.so.gz",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/MaximusEngine-dnstt-x86_64-${sha(p).take(12)}.so.gz",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.6/${asset}x"
+        )
+        refused.forEach { url ->
+            assertFalse(url, EngineDownloads.isAllowedUrl(url, "dnstt", "arm64-v8a", sha(p)))
+            try { EngineDownloads.parse(manifestJson(withUrl(url))); fail("accepted $url") } catch (_: IllegalArgumentException) {}
+        }
+    }
+
     @Test fun installsOnlyTheExactPinnedProgram() = runBlocking {
         val program = elf("arm64-v8a", 100_000)
         val m = EngineDownloads.parse(manifestJson(entryJson("soar", "arm64-v8a", program)))

@@ -624,6 +624,20 @@ jobs:
             echo "::error::no release for tag $TAG; this workflow never creates releases"; exit 1
           fi
           cat release.json
+          # Fail closed before anything is signed or written: a release published in the single-release layout (V1.0.6
+          # and earlier: engines, their manifest, source archives or Windows engine ZIPs on the app release itself, or
+          # APKs with no companion release engines-<tag>) is never re-published by this flow, so none of its assets
+          # are replaced. Publish to a release made in the companion layout (V1.0.7 and later) instead.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > existing-assets.txt
+          old_layout="$(grep -E '^(MaximusEngine-.*|MaximusEngines\.json|[A-Za-z]+-source\.tar\.gz|MAXIMUS-VPN-Windows-engine-.*\.zip)$' existing-assets.txt || true)"
+          if [ -z "$old_layout" ] && grep -qE '\.apk$' existing-assets.txt && ! gh release view "engines-$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            old_layout="APKs without a companion release engines-$TAG"
+          fi
+          if [ -n "$old_layout" ]; then
+            echo "::error::$TAG is already published in the single-release layout (V1.0.6 and earlier); this workflow will not re-publish it, so none of its assets are replaced. Found:"
+            printf '%s\n' "$old_layout"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
@@ -677,9 +691,8 @@ jobs:
           sha256sum --check SHA256SUMS-windows.txt
           cat SHA256SUMS-windows.txt
           # First the downloadable engines, so new installers never pin engines that are not up yet. They go to the
-          # companion release engines-<tag>, never to the app release (Windows engine ZIPs already on an app release
-          # from the single-release layout, V1.0.6 and earlier, stay where they are). Names carry their SHA-256
-          # prefix, so an existing one is the same file.
+          # companion release engines-<tag>, never to the app release (a single-release-layout tag, V1.0.6 and
+          # earlier, was refused in the first step). Names carry their SHA-256 prefix, so an existing one is the same file.
           engines_tag=$(bash ../src/scripts/release/engines-release.sh "$TAG" "$GITHUB_SHA")
           test "$engines_tag" = "engines-$TAG"
           gh release view "$engines_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > engine-assets.txt
@@ -690,6 +703,13 @@ jobs:
           # Every ZIP the app pins is on the companion release, with the pinned size.
           gh release view "$engines_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"' > engine-after.txt
           python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); have=dict(l.rsplit(" ",1) for l in open(sys.argv[2]).read().split("\n") if l); bad=[e["asset"] for e in m["engines"] if have.get(e["asset"])!=str(e["size"])]; assert not bad, bad' ../engines/windows-engines.json engine-after.txt
+          # The companion's own checksums for the Windows engine ZIPs this build pins (its SHA256SUMS, written by
+          # release.yml, covers the Android engines, MaximusEngines.json and the source archives).
+          pinned=$(python3 -c 'import json,re,sys; n=[e["asset"] for e in json.load(open(sys.argv[1]))["engines"]]; assert n and all(re.fullmatch(r"MAXIMUS-VPN-Windows-engine-[A-Za-z0-9._+-]+\.zip", x) for x in n), n; print("\n".join(sorted(set(n))))' ../engines/windows-engines.json)
+          (cd ../engines && sha256sum $pinned) > SHA256SUMS-windows-engines.txt
+          (cd ../engines && sha256sum --check ../dist/SHA256SUMS-windows-engines.txt)
+          python3 -c 'import json,sys; m={e["asset"]:e["sha256"].lower() for e in json.load(open(sys.argv[1]))["engines"]}; s={l.split()[1]:l.split()[0] for l in open(sys.argv[2]) if l.strip()}; assert s==m, (s,m)' ../engines/windows-engines.json SHA256SUMS-windows-engines.txt
+          gh release upload "$engines_tag" SHA256SUMS-windows-engines.txt --repo "$GITHUB_REPOSITORY" --clobber
           # Earlier Windows files: only names that are Windows builds of this app, or the Windows sums file.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
           cat assets.txt
