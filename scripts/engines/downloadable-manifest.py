@@ -4,6 +4,10 @@
 The app trusts only this manifest (bundled in the APK, so covered by its signature): it downloads an engine from
 the listed GitHub release URL and refuses it unless its size and SHA-256 match. No remote manifest is read.
 
+Since the release after V1.0.6 the engine assets live on a companion release, tag engines-<tag> (a prerelease that is
+never "Latest"), so the app release itself carries only the APKs, the Windows installers and the checksums. The URLs
+pinned here point there. APKs of V1.0.6 and earlier pin URLs on the app release itself; those assets stay untouched.
+
 Usage:
   downloadable-manifest.py --tag V1.0.5 --build 123 --repo drfxai/MAXIMUS-VPN \
       [--jnilibs app/src/main/jniLibs] [--manifest app/build/generated/engine-manifest/engines/downloadable.json] \
@@ -28,6 +32,7 @@ NAME = re.compile(r"^[a-z0-9_]{1,32}$")
 TAG = re.compile(r"^V[0-9]+\.[0-9]+\.[0-9]+$|^dry-run[A-Za-z0-9._-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SCHEMA = 1
+ENGINES_PREFIX = "engines-"
 
 
 def read_list(path: Path) -> list[str]:
@@ -70,6 +75,12 @@ def asset_name(name: str, abi: str, digest: str) -> str:
     return f"MaximusEngine-{name}-{abi}-{digest[:12]}.so.gz"
 
 
+def engines_release(tag: str) -> str:
+    """The companion release that carries the engine assets of app release [tag] (engines-V1.0.7 for V1.0.7)."""
+    assert TAG.match(tag), f"bad tag {tag}"
+    return f"{ENGINES_PREFIX}{tag}"
+
+
 def compress(path: Path) -> bytes:
     """Deterministic gzip (no name, mtime 0), so the same program always gives the same asset."""
     return gzip.compress(path.read_bytes(), compresslevel=9, mtime=0)
@@ -81,6 +92,7 @@ def build(tag: str, build_number: int, repo: str, jnilibs: Path, names: list[str
     assert REPO.match(repo), f"bad repo {repo}"
     assert build_number >= 0
     engines, files = [], {}
+    release = engines_release(tag)
     for name in names:
         for abi in abis:
             path = jnilibs / abi / f"lib{name}.so"
@@ -104,7 +116,7 @@ def build(tag: str, build_number: int, repo: str, jnilibs: Path, names: list[str
                 "sha256": digest,
                 "download_size": len(packed),
                 "download_sha256": hashlib.sha256(packed).hexdigest(),
-                "url": f"https://github.com/{repo}/releases/download/{tag}/{asset}",
+                "url": f"https://github.com/{repo}/releases/download/{release}/{asset}",
             })
     manifest = {"schema": SCHEMA, "release": tag, "build": build_number, "engines": engines}
     return manifest, files

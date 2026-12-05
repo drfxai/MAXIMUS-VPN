@@ -29,8 +29,10 @@ Matrix transport 4.4, dnstt 3.6, Slipstream 2.7, SOAR 2.1.
 
 * The release workflow runs `scripts/engines/downloadable-manifest.py` on the engines it just built. It writes
   `assets/engines/downloadable.json` **into the APK** (so the APK signature covers it) and stages each program,
-  gzip-compressed, as a release asset `MaximusEngine-<name>-<abi>-<sha12>.so.gz`.
-* Each manifest entry pins: name, version (`<tag>+<build>`), ABI, the asset URL (must be `https://github.com/.../releases/download/...`),
+  gzip-compressed, as an asset `MaximusEngine-<name>-<abi>-<sha12>.so.gz` of the companion release `engines-<tag>`
+  (see [Release layout](#release-layout)).
+* Each manifest entry pins: name, version (`<tag>+<build>`), ABI, the asset URL (must be `https://github.com/.../releases/download/...`;
+  from the release after V1.0.6 it is `.../releases/download/engines-<tag>/...`),
   the compressed size and SHA-256, and the unpacked size and SHA-256. The app reads no remote manifest.
 * The app (`EngineDownloads`) downloads over HTTPS only (no redirect to HTTP), stops at the pinned size, checks the
   compressed SHA-256, unpacks with a size bound, checks the program SHA-256 and the ELF CPU type, and only then
@@ -40,10 +42,40 @@ Matrix transport 4.4, dnstt 3.6, Slipstream 2.7, SOAR 2.1.
   deletes it.
 * After an app update, programs pinned by the old APK no longer match and are removed; the user downloads them again.
 * Asset names carry the hash, so re-running the release for the same tag does not break the previous build's APKs:
-  the publish step keeps the previous build's engine assets and removes older ones. `release.yml`'s exact asset
-  check is extended, not loosened: non-engine assets are still an exact list, and every engine asset must be pinned
-  by the new or the previous `MaximusEngines.json`.
+  the publish step keeps the engine assets the previous `MaximusEngines.json` on the companion release pinned and
+  removes older ones. `release.yml` checks both releases against exact lists (below), and every engine asset must be
+  pinned by the new or the previous `MaximusEngines.json`.
 * `UpdateNetworkPolicy` (VPN-only downloads) applies to engine downloads too.
+
+## Release layout
+
+From the release after V1.0.6 on, every app release `V<x.y.z>` has a companion release `engines-V<x.y.z>`
+(`scripts/release/engines-release.sh`, used by `release.yml` and the `publish` job of `windows-desktop.yml`, whichever
+runs first creates it). The companion is a **published prerelease that is never "Latest"**, so
+`releases/latest`, the README badges, the Android update check (`releases/latest`) and the Windows update check (which
+skips prereleases) all keep pointing at the app release, while its assets download without a token.
+
+| App release `V<x.y.z>` | Companion release `engines-V<x.y.z>` |
+| --- | --- |
+| `MAXIMUSVPN-V<x.y.z>-arm64-v8a.apk`, `-universal.apk`, `-arm64-v8a-full.apk` | `MaximusEngine-<name>-<abi>-<sha12>.so.gz` (Android engines) |
+| `MAXIMUS-VPN-V<w>-Windows-x64.msi`, `-Setup.exe`, `-Portable.zip`, `SHA256SUMS-windows.txt` | `MaximusEngines.json` (a copy of the pins inside the APKs) |
+| `windows-update.json` + `windows-update.json.sig` | `MatrixTransport`, `Aether`, `Serverless`, `Radiance`, `Shirokhorshid` `-source.tar.gz` |
+| `MaximusResolverPack-V<x.y.z>.zip`, `SHA256SUMS` (still lists every Android file, companion ones included) | `MAXIMUS-VPN-Windows-engine-<id>-<version>-<sha12>.zip` (Windows engines) |
+
+* The pins do not change shape: `downloadable-manifest.py` writes `https://github.com/<repo>/releases/download/engines-<tag>/<asset>`
+  into the manifest inside the signed APK, with the same compressed and unpacked SHA-256 and sizes. The Windows app
+  pins ZIPs by name, size and SHA-256 (`windows-engines.json`) and looks the name up on the project's releases,
+  companion releases first.
+* `release.yml` publishes the companion first, checks that a pinned URL downloads without a token, and only then
+  makes the app release public and Latest. Its checks: the companion holds exactly `MaximusEngines.json` and the five
+  source archives besides engine programs and Windows engine ZIPs; the app release holds exactly the three APKs, the
+  resolver pack and `SHA256SUMS` besides the Windows files; no engine, manifest or source archive was added to it.
+* The `publish` job of `windows-desktop.yml` uploads the engine ZIPs to the companion before it replaces the
+  installers, checks every pinned ZIP is there with its pinned size, and fails if a Windows engine ZIP lands on the app
+  release.
+* **V1.0.6 and earlier** used one release for everything. Their APKs and Windows builds pin assets on the app release
+  itself; those assets are left exactly where they are (a re-run for such a tag leaves them untouched and adds nothing
+  of that kind to the app release).
 
 ## Starting a downloaded program
 

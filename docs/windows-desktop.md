@@ -4,7 +4,10 @@ The app is named **MAXIMUS VPN** in English and **ماکسیموس VPN** in Pers
 
 Version: `desktop/version.txt` (currently `1.0.2`, shown as **V1.0.2**). Release files:
 `MAXIMUS-VPN-V1.0.2-Windows-x64.msi`, `MAXIMUS-VPN-V1.0.2-Windows-x64-Setup.exe`,
-`MAXIMUS-VPN-V1.0.2-Windows-x64-Portable.zip` and `SHA256SUMS-windows.txt`.
+`MAXIMUS-VPN-V1.0.2-Windows-x64-Portable.zip` and `SHA256SUMS-windows.txt`, plus the signed update manifest
+`windows-update.json` (+ `.sig`). From the release after V1.0.6 the downloadable engine ZIPs
+(`MAXIMUS-VPN-Windows-engine-<id>-<version>-<sha12>.zip`) are on the companion release `engines-<tag>` (a prerelease,
+never Latest), not on the app release; see [Downloadable engines](DOWNLOADABLE_ENGINES.md#release-layout).
 
 Unsigned: there is no code-signing certificate yet, so Windows SmartScreen may warn on the installers and the portable
 app (choose *More info* → *Run anyway*).

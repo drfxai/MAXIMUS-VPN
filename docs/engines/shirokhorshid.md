@@ -62,5 +62,6 @@ Build 174 had only "readiness marker was not observed within 120s" for two failu
 ## Source and license
 
 GPL-3.0. Built by `scripts/engines/shirokhorshid.sh` (git fetch of the pinned commit, checked, built from `vendor/`);
-the corresponding source with the MAXIMUS ConsoleClient change is a release asset, `Shirokhorshid-source.tar.gz`.
+the corresponding source with the MAXIMUS ConsoleClient change is a release asset, `Shirokhorshid-source.tar.gz` (on the companion release `engines-<tag>` from the release after
+V1.0.6; on the app release itself for V1.0.6 and earlier).
 `.github/workflows/shirokhorshid-engine.yml` builds it for all three ABIs and runs a host build with every mode's config.

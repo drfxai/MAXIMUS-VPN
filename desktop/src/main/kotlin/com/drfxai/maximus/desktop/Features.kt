@@ -235,14 +235,21 @@ object UpdateService {
  * Downloads a lower-use engine's ZIP from the project's GitHub releases (the exact asset name the pinned manifest
  * gives), checks its size and SHA-256 against that manifest, and hands it to the helper, which checks it again on its
  * own copy and unpacks it into the administrators-only engine folder.
+ *
+ * Since the release after V1.0.6 the ZIPs are on the companion release engines-<tag> (a prerelease, never Latest);
+ * earlier ones are on the app release itself. The ZIP is found by its exact (hash-named) asset name on any of the
+ * project's releases, companion releases first; trust comes only from the pinned size and SHA-256.
  */
 object EngineDownloads {
-    private const val RELEASES = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=30"
+    /** Companion releases double the release count, so read a full page. */
+    private const val RELEASES = "https://api.github.com/repos/drfxai/MAXIMUS-VPN/releases?per_page=100"
+    const val COMPANION_PREFIX = "engines-"
 
     /** The download URL of [asset] on the project's releases, or null. Pure over the releases JSON. */
     fun urlOf(releasesJson: String, asset: String): String? {
         val arr = runCatching { Json.parseToJsonElement(releasesJson) as kotlinx.serialization.json.JsonArray }.getOrNull() ?: return null
-        for (r in arr) {
+        fun tag(r: kotlinx.serialization.json.JsonElement) = ((r as? JsonObject)?.get("tag_name") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        for (r in arr.sortedByDescending { tag(it).startsWith(COMPANION_PREFIX) }) {
             val assets = (r as? JsonObject)?.get("assets") as? kotlinx.serialization.json.JsonArray ?: continue
             for (a in assets) {
                 val o = a as? JsonObject ?: continue

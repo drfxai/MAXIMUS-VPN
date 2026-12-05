@@ -18,7 +18,7 @@ Please do **not** open a public issue for security problems. Report privately th
 
 ## Verifying downloads
 
-Every release ships `SHA256SUMS`. Run `sha256sum --check SHA256SUMS` before installing, and only install APKs downloaded from this repository's Releases page.
+Every release ships `SHA256SUMS`. From the release after V1.0.6, the engine downloads and the corresponding-source archives are on the companion release `engines-<tag>` (a prerelease; `SHA256SUMS` on the app release lists them too). Run `sha256sum --check SHA256SUMS` before installing, and only install APKs downloaded from this repository's Releases page.
 
 A checksum file published next to the APK only shows that the download was not damaged. To check that an APK really comes from this project:
 

@@ -4,9 +4,11 @@ name: Windows desktop (x64)
 # (bundle MAXIMUS-VPN-V<version>-Windows-x64), with UI previews. It never creates a release or a tag; the Android
 # release workflow (release.yml) is separate and unchanged. Only a manual run with `release_tag` set attaches the
 # MSI, setup.exe, portable ZIP and SHA256SUMS-windows.txt to that EXISTING V*.*.* release (publish job), replacing
-# the release's earlier Windows files and never touching its Android ones. That run also attaches the lower-use engines the
-# app downloads on demand (MAXIMUS-VPN-Windows-engine-*.zip, pinned in the app by windows-engines.json) and the signed
-# Windows update manifest (windows-update.json + windows-update.json.sig) the in-app updater requires.
+# the release's earlier Windows files and never touching its Android ones. That run also attaches the signed Windows
+# update manifest (windows-update.json + windows-update.json.sig) the in-app updater requires, and puts the lower-use
+# engines the app downloads on demand (MAXIMUS-VPN-Windows-engine-*.zip, pinned in the app by windows-engines.json) on
+# the companion release engines-<tag> (a published prerelease, never Latest; scripts/release/engines-release.sh),
+# creating it when the Android release has not yet.
 on:
   push:
     branches: [main]
@@ -674,6 +676,20 @@ jobs:
           for f in "$msi" "$setup" "$zip"; do grep -qE "^[0-9a-f]{64}  $f\$" SHA256SUMS-windows.txt; done
           sha256sum --check SHA256SUMS-windows.txt
           cat SHA256SUMS-windows.txt
+          # First the downloadable engines, so new installers never pin engines that are not up yet. They go to the
+          # companion release engines-<tag>, never to the app release (Windows engine ZIPs already on an app release
+          # from the single-release layout, V1.0.6 and earlier, stay where they are). Names carry their SHA-256
+          # prefix, so an existing one is the same file.
+          engines_tag=$(bash ../src/scripts/release/engines-release.sh "$TAG" "$GITHUB_SHA")
+          test "$engines_tag" = "engines-$TAG"
+          gh release view "$engines_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > engine-assets.txt
+          for e in ../engines/MAXIMUS-VPN-Windows-engine-*.zip; do
+            n=$(basename "$e")
+            if grep -qxF "$n" engine-assets.txt; then echo "$n already on $engines_tag"; else gh release upload "$engines_tag" "$e" --repo "$GITHUB_REPOSITORY"; fi
+          done
+          # Every ZIP the app pins is on the companion release, with the pinned size.
+          gh release view "$engines_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"' > engine-after.txt
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); have=dict(l.rsplit(" ",1) for l in open(sys.argv[2]).read().split("\n") if l); bad=[e["asset"] for e in m["engines"] if have.get(e["asset"])!=str(e["size"])]; assert not bad, bad' ../engines/windows-engines.json engine-after.txt
           # Earlier Windows files: only names that are Windows builds of this app, or the Windows sums file.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > assets.txt
           cat assets.txt
@@ -686,12 +702,11 @@ jobs:
           done < old-windows.txt
           test -s windows-update.json && test -s windows-update.json.sig
           gh release upload "$TAG" "$msi" "$setup" "$zip" SHA256SUMS-windows.txt windows-update.json windows-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber
-          # The downloadable engines: names carry their SHA-256 prefix, so an existing one is the same file.
-          for e in ../engines/MAXIMUS-VPN-Windows-engine-*.zip; do
-            n=$(basename "$e")
-            if grep -qxF "$n" assets.txt; then echo "$n already on the release"; else gh release upload "$TAG" "$e" --repo "$GITHUB_REPOSITORY"; fi
-          done
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"' | tee after.txt
+          # No Windows engine ZIP was added to the app release.
+          grep -oE '^MAXIMUS-VPN-Windows-engine-[^ ]+' after.txt | sort > engines-on-app.txt || true
+          grep -E '^MAXIMUS-VPN-Windows-engine-' assets.txt | sort > engines-on-app-before.txt || true
+          if ! cmp -s engines-on-app.txt engines-on-app-before.txt; then echo "::error::Windows engine ZIPs were added to $TAG; they belong on $engines_tag"; exit 1; fi
           if grep -qi alpha after.txt; then echo "::error::an earlier Windows file is still on the release"; exit 1; fi
           # Android files are still all there.
           grep -vxFf old-windows.txt assets.txt > android.txt || true

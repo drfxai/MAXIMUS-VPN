@@ -65,6 +65,17 @@ class EngineDownloadsTest {
         assertNull(m.pick("soar", listOf("arm64-v8a")))
     }
 
+    @Test fun acceptsCompanionReleaseUrlsAndTheV106Layout() {
+        // From the release after V1.0.6 the pins point at the companion release engines-<tag>; V1.0.6 APKs pin the
+        // app release itself. Both shapes parse; trust comes from the pinned sizes and hashes either way.
+        val p = elf("arm64-v8a")
+        val legacy = entryJson("dnstt", "arm64-v8a", p)
+        val companion = JSONObject(legacy.toString()).put("url",
+            "https://github.com/drfxai/MAXIMUS-VPN/releases/download/engines-V1.0.7/MaximusEngine-dnstt-arm64-v8a-${sha(p).take(12)}.so.gz")
+        assertEquals(legacy.getString("url"), EngineDownloads.parse(manifestJson(legacy)).entries.single().url)
+        assertEquals(companion.getString("url"), EngineDownloads.parse(manifestJson(companion)).entries.single().url)
+    }
+
     @Test fun refusesManifestsThatCouldPointAnywhereElse() {
         val p = elf("arm64-v8a")
         val good = entryJson("dnstt", "arm64-v8a", p)
