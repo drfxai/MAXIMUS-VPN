@@ -936,10 +936,17 @@ internal fun EngineUpdatesSettingsPage(
                 Sidecars.ENGINES.forEach { engine ->
                     managedEngineNames[engine.id]?.let { name ->
                         SettingsDivider()
-                        EngineInventoryRow(name, if (Sidecars.isBundled(engine)) stringResource(R.string.ui_included_in_the_app) else stringResource(R.string.ui_unavailable_on_this_device))
+                        EngineInventoryRow(name, when {
+                            Sidecars.executable(engine)?.let { com.example.vpn.sidecar.EngineDownloads.isDownloaded(it) } == true ->
+                                stringResource(R.string.engine_dl_installed)
+                            Sidecars.isBundled(engine) -> stringResource(R.string.ui_included_in_the_app)
+                            Sidecars.canDownload(engine) -> stringResource(R.string.engine_dl_not_installed)
+                            else -> stringResource(R.string.ui_unavailable_on_this_device)
+                        })
                     }
                 }
             }
+            DownloadableEnginesSection()
             SettingsSectionLabel(stringResource(R.string.ui_engine_setup))
             SettingsGroup {
                 SettingsNavRow(

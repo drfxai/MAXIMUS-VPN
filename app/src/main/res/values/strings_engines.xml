@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_dl_section">Downloadable engines</string>
+    <string name="engine_dl_footnote">These engines are not inside the app, to keep it small. Each download comes from this release on GitHub and is checked against the SHA-256 built into the signed app before it is used. Smart Connect skips engines that are not downloaded.</string>
+    <string name="engine_dl_download">Download (%1$s MB)</string>
+    <string name="engine_dl_downloading">Downloading… %1$d%%</string>
+    <string name="engine_dl_failed">Download failed: %1$s</string>
+    <string name="engine_dl_installed">Downloaded</string>
+    <string name="engine_dl_not_installed">Not downloaded</string>
+    <string name="engine_dl_cancel">Cancel</string>
+    <string name="engine_dl_delete">Delete</string>
+</resources>

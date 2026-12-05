@@ -115,7 +115,26 @@ android {
     }
     defaultConfig.ndk.abiFilters.add(targetAbi)
   }
-  packaging { jniLibs { useLegacyPackaging = true } }
+  // Lower-use engines (scripts/engines/downloadable.txt) are left out of the standard APK and downloaded in the app
+  // on demand, checked against the pins in assets/engines/downloadable.json (written by
+  // scripts/engines/downloadable-manifest.py, so it is covered by the APK signature). -PallEngines=true (or
+  // MAXIMUS_ALL_ENGINES=1) builds the full APK with every engine inside, as before.
+  val downloadableEngines = rootProject.file("scripts/engines/downloadable.txt").readLines()
+    .map { it.substringBefore('#').trim() }
+    .filter { it.isNotEmpty() }
+  require(downloadableEngines.all { it.matches(Regex("[a-z0-9_]{1,32}")) }) { "scripts/engines/downloadable.txt: bad engine name" }
+  val allEngines = (providers.gradleProperty("allEngines").orNull ?: System.getenv("MAXIMUS_ALL_ENGINES").orEmpty())
+    .trim().let { it == "true" || it == "1" }
+  defaultConfig.buildConfigField("boolean", "ALL_ENGINES", "$allEngines")
+  defaultConfig.buildConfigField("String", "DOWNLOADABLE_ENGINES", "\"${downloadableEngines.joinToString(",")}\"")
+  // Same path scripts/engines/downloadable-manifest.py writes to by default; empty (no manifest) in local and CI builds.
+  sourceSets.getByName("main").assets.srcDir(file("build/generated/engine-manifest"))
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+      if (!allEngines) downloadableEngines.forEach { excludes.add("**/lib$it.so") }
+    }
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
