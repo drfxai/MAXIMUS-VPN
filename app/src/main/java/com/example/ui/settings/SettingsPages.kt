@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -611,18 +612,51 @@ internal fun ExternalIcon() {
 /** Client details for hotspot sharing, or null while no hotspot address is known. */
 data class HotspotShareUi(val socks: String, val http: String, val user: String, val password: String)
 
+/** Share MAXIMUS: the installed version, its SHA-256 once read (null while hashing), and whether the copy is being made. */
+data class AppShareUi(val version: String, val sha256: String?, val preparing: Boolean = false)
+
 @Composable
 fun SharingSettingsPage(
     settings: AppSettings,
     actions: SettingsActions,
     share: HotspotShareUi?,
     onCopy: (value: String, label: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /** Share MAXIMUS: the installed APK's state; null hides the section (a split or Play install). */
+    appShare: AppShareUi? = null,
+    onShareApp: () -> Unit = {}
 ) {
     Column {
         SettingsTopBar(stringResource(R.string.ui_sharing), onBack = onBack)
         SettingsPageColumn {
-            SettingsSectionLabel(stringResource(R.string.ui_hotspot), first = true)
+            appShare?.let { app ->
+                SettingsSectionLabel(stringResource(R.string.share_app_section), first = true)
+                SettingsGroup {
+                    SettingsNavRow(
+                        title = stringResource(R.string.share_app_title),
+                        subtitle = if (app.preparing) stringResource(R.string.share_app_preparing)
+                            else stringResource(R.string.share_app_subtitle, app.version),
+                        icon = Icons.Default.Share,
+                        enabled = !app.preparing,
+                        modifier = Modifier.testTag("settings_share_app"),
+                        onClick = onShareApp
+                    )
+                    SettingsDivider(inset = false)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("SHA-256", color = AppTheme.colors.textSecondary, fontSize = 12.sp)
+                        Text(app.sha256?.let { com.example.vpn.share.ApkShareModel.grouped(it) } ?: stringResource(R.string.share_app_hashing),
+                            color = AppTheme.colors.textPrimary, fontSize = 13.sp, lineHeight = 18.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.padding(top = 4.dp).testTag("settings_share_app_sha256"))
+                    }
+                    if (app.sha256 != null) {
+                        SettingsDivider(inset = false)
+                        CopyRow(stringResource(R.string.share_app_copy_hash), app.sha256.take(16) + "…") { onCopy(app.sha256, "SHA-256") }
+                    }
+                }
+                SettingsFootnote(stringResource(R.string.share_app_footnote))
+            }
+            SettingsSectionLabel(stringResource(R.string.ui_hotspot), first = appShare == null)
             SettingsGroup {
                 SettingsSwitchRow(
                     title = stringResource(R.string.ui_share_vpn_over_hotspot),
