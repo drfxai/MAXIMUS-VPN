@@ -352,6 +352,12 @@
     <string name="ui_tap_the_button_to_stop">%1$s · tap the button to stop</string>
     <string name="ui_tap_the_button_to_connect">Tap the button to connect</string>
     <string name="ui_active_connection_path">ACTIVE CONNECTION PATH</string>
+    <string name="connected_via">Connected via: %1$s</string>
+    <string name="exit_truth_match">Exit in %1$s, as the config\'s name says</string>
+    <string name="exit_truth_mismatch">Exit is in %1$s, not %2$s as the config\'s name says</string>
+    <string name="exit_truth_measured">Exit measured in %1$s</string>
+    <string name="exit_truth_tor">Exit: Tor network</string>
+    <string name="exit_truth_unknown">Exit country: unknown (not measured yet)</string>
     <string name="ui_device_direct_dpi_bypass_internet">Device → Direct DPI bypass → Internet · ISP exit IP</string>
     <string name="ui_device_android_vpn_internet">Device → Android VPN → %1$s → Internet</string>
     <string name="ui_connection_analytics">Connection analytics</string>

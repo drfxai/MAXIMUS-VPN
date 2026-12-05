@@ -341,6 +341,10 @@ private fun RouteCard(status: HelperStatus?, lang: String, onVerify: () -> Unit)
                 Text(AndroidStrings.UI_ACTIVE_CONNECTION_PATH.t(lang), color = colors.textSecondary, fontSize = 11.sp)
                 Text(listOfNotNull(status?.currentLabel, status?.exit?.country).joinToString(" → "), color = colors.primary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(S.ROUTE_LINE.t(lang), color = colors.textPrimary, fontSize = 12.sp)
+                // Exit truth: what the connection claims (config name marker, Psiphon region) vs the exit the helper measured
+                // through the tunnel. The public-IP card is not used: it may be stale or measured before connecting.
+                status?.let { ExitTruthLine(it.claimedCountry, it.exit?.country, lang) }
+                status?.via?.let { Text(AndroidStrings.CONNECTED_VIA.t(lang).format(ltr(it)), color = colors.textSecondary, fontSize = 12.sp) }
                 status?.cloudflare?.let { Text("${S.CF_STATE.t(lang)}: ${ltr(it.label)}", color = colors.textSecondary, fontSize = 12.sp) }
                 Row(Modifier.padding(top = 4.dp)) { SecondaryButton(S.VERIFY.t(lang), Filled.CheckCircle, onClick = onVerify) }
             }
@@ -395,5 +399,29 @@ private fun AttemptsCard(status: HelperStatus?, lang: String) {
                 Text("${a.seconds}s", color = colors.textMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
+    }
+}
+
+
+/** The exit-truth line on the route card (the Android ExitTruthRow): a check on a match, a warning on a mismatch. */
+@Composable
+private fun ExitTruthLine(claimed: String?, measured: String?, lang: String) {
+    val colors = AppTheme.colors
+    val r = com.example.vpn.verify.ExitTruth.compare(claimed, measured)
+    fun country(code: String?) = code?.let { Locale("", it).getDisplayCountry(Locale(lang)).ifBlank { it } } ?: ""
+    val text = when (r.verdict) {
+        com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED -> AndroidStrings.EXIT_TRUTH_UNKNOWN.t(lang)
+        com.example.vpn.verify.ExitTruth.Verdict.TOR -> AndroidStrings.EXIT_TRUTH_TOR.t(lang)
+        com.example.vpn.verify.ExitTruth.Verdict.NO_CLAIM -> AndroidStrings.EXIT_TRUTH_MEASURED.t(lang).format(country(r.measured))
+        com.example.vpn.verify.ExitTruth.Verdict.MATCH -> AndroidStrings.EXIT_TRUTH_MATCH.t(lang).format(country(r.measured))
+        com.example.vpn.verify.ExitTruth.Verdict.MISMATCH -> AndroidStrings.EXIT_TRUTH_MISMATCH.t(lang).format(country(r.measured), country(r.claimed))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val unknown = r.verdict == com.example.vpn.verify.ExitTruth.Verdict.NOT_MEASURED
+        Icon(if (r.warn) Filled.Warning else Filled.CheckCircle, null,
+            tint = if (r.warn) colors.statusWarning else if (unknown) colors.textMuted else colors.statusConnected,
+            modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = colors.textPrimary, fontSize = 12.sp)
     }
 }
