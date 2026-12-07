@@ -39,11 +39,46 @@ object TunnelConfigs {
 
     private fun blockPrivate() = JSONObject().put("ip", JSONArray(PRIVATE_NETS)).put("outboundTag", "block")
 
+    // ------------------------------------------------------------------ link tuning (TunnelSpec.tuning)
+
+    /** Mux streams per warm connection of [TunnelTransport.MUX] (Backhaul's `mux_con` default is 8 too). */
+    const val MUX_CONCURRENCY = 8
+    /** UDP sessions (XUDP) per warm connection of [TunnelTransport.MUX]. */
+    const val MUX_XUDP = 16
+    /** Per-connection buffer in KB; Xray's default on 64-bit x86 is 512 KB, too much for a 1 GB server with many users. */
+    const val BUFFER_KB = 64
+    /** TCP keepalive idle and interval in seconds (rathole's defaults are 20 and 8). */
+    const val KEEPALIVE_IDLE = 20
+    const val KEEPALIVE_INTERVAL = 8
+    /** Unacknowledged data older than this ends the connection, so a dead path fails fast (milliseconds). */
+    const val USER_TIMEOUT_MS = 15_000
+
+    /**
+     * Socket options of every link across the border: keepalive so middleboxes keep the flow and a
+     * dead peer is found, a user timeout so a black-holed path fails in seconds, BBR where the kernel
+     * has it (Xray leaves the system default when it does not). Linux only; ignored elsewhere.
+     */
+    fun sockopt(): JSONObject = JSONObject()
+        .put("tcpKeepAliveIdle", KEEPALIVE_IDLE).put("tcpKeepAliveInterval", KEEPALIVE_INTERVAL)
+        .put("tcpUserTimeout", USER_TIMEOUT_MS).put("tcpcongestion", "bbr")
+
+    /** Small buffers for 1 GB servers and per-path traffic counters (read by the status check). */
+    private fun JSONObject.tuned(spec: TunnelSpec): JSONObject {
+        if (!spec.tuning) return this
+        put("policy", JSONObject()
+            .put("levels", JSONObject().put("0", JSONObject().put("bufferSize", BUFFER_KB).put("handshake", 4).put("connIdle", 300)))
+            .put("system", JSONObject().put("statsInboundUplink", true).put("statsInboundDownlink", true)
+                .put("statsOutboundUplink", true).put("statsOutboundDownlink", true)))
+        put("stats", JSONObject())
+        return this
+    }
+
     // ------------------------------------------------------------------ server abroad (exit)
 
     /** Log, the outbounds and the routing of the exit; the inbounds come from the templates. */
-    fun abroadBase(): String = JSONObject()
+    fun abroadBase(spec: TunnelSpec? = null): String = JSONObject()
         .put("log", JSONObject().put("loglevel", "warning"))
+        .let { if (spec != null) it.tuned(spec) else it }
         .put("outbounds", JSONArray()
             .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                 // Resolve through Xray's own DNS, whose cached answer the routing check above already used.
@@ -78,7 +113,8 @@ object TunnelConfigs {
                 .put("reverse", JSONObject().put("tag", REVERSE_IN)))
             .put("streamSettings", JSONObject().put("network", "raw").put("security", "reality").put("realitySettings", JSONObject()
                 .put("serverName", spec.entrySni).put("fingerprint", "chrome")
-                .put("publicKey", spec.entryPublicKey).put("shortId", spec.entryShortId)))
+                .put("publicKey", spec.entryPublicKey).put("shortId", spec.entryShortId))
+                .also { if (spec.tuning) it.put("sockopt", sockopt()) })
         return JSONObject().put("outbounds", JSONArray().put(outbound)).toString(2)
     }
 
@@ -89,8 +125,10 @@ object TunnelConfigs {
         if (t == TunnelTransport.REALITY) client.put("flow", "xtls-rprx-vision")
         val stream = JSONObject().put("security", "reality")
             .put("realitySettings", reality(spec.exitSni, spec.exitShortId))
-        if (t == TunnelTransport.REALITY) stream.put("network", "raw")
-        else stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+        else stream.put("network", "raw")
+        if (spec.tuning) stream.put("sockopt", JSONObject().put("tcpKeepAliveIdle", KEEPALIVE_IDLE).put("tcpKeepAliveInterval", KEEPALIVE_INTERVAL)
+            .put("tcpUserTimeout", USER_TIMEOUT_MS))
         val inbound = JSONObject().put("tag", TAG).put("port", PORT).put("protocol", "vless")
             .put("settings", JSONObject().put("clients", JSONArray().put(client)).put("decryption", "none"))
             .put("streamSettings", stream)
@@ -134,9 +172,24 @@ object TunnelConfigs {
                 .put("protocol", "socks").put("settings", JSONObject().put("auth", "noauth").put("udp", false)))
             rules.put(JSONObject().put("inboundTag", JSONArray().put(REVERSE_PROBE_IN)).put("outboundTag", TunnelTransport.REVERSE.tagPrefix))
         }
-        rules.put(JSONObject().put("inboundTag", JSONArray().put("entry")).put("balancerTag", "abroad"))
+        // The watchdog's loopback door into the balancer: its request takes the same way a phone's does.
+        val viaBalancer = JSONArray().put("entry")
+        if (spec.watchdog && spec.watchPort > 0) {
+            inbounds.put(JSONObject().put("tag", WATCH_IN).put("listen", "127.0.0.1").put("port", spec.watchPort)
+                .put("protocol", "socks").put("settings", JSONObject().put("auth", "noauth").put("udp", false)))
+            viaBalancer.put(WATCH_IN)
+        }
+        // Forwarded ports: whatever arrives crosses the tunnel to one fixed address abroad.
+        spec.forwards.forEach { f ->
+            inbounds.put(JSONObject().put("tag", f.tag).put("port", f.portText).put("protocol", "dokodemo-door")
+                .put("settings", JSONObject().put("address", f.targetHost).put("port", f.targetPort)
+                    .put("network", if (f.network == "both") "tcp,udp" else f.network)))
+            viaBalancer.put(f.tag)
+        }
+        rules.put(JSONObject().put("inboundTag", viaBalancer).put("balancerTag", "abroad"))
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
+            .tuned(spec)
             .put("inbounds", inbounds)
             .put("observatory", JSONObject().put("subjectSelector", JSONArray().put("t-"))
                 .put("probeUrl", PROBE_URL).put("probeInterval", "30s").put("enableConcurrency", true))
@@ -148,6 +201,9 @@ object TunnelConfigs {
                 .put("rules", rules))
             .text()
     }
+
+    /** Inbound tag of the watchdog's loopback port (see [TunnelSpec.watchPort]). */
+    const val WATCH_IN = "watch"
 
     /** File name of [iranDefaultBlock]. Xray puts the outbounds of later files first, so this one sorts last. */
     const val IRAN_BLOCK_FILE = "90-default-block.json"
@@ -173,7 +229,8 @@ object TunnelConfigs {
 
     /** Xray's API on loopback only: rotations add and remove ports through it instead of restarting. */
     fun api(spec: TunnelSpec): String = JSONObject().put("api", JSONObject().put("tag", "api")
-        .put("listen", "127.0.0.1:${spec.apiPort}").put("services", JSONArray().put("HandlerService"))).toString(2)
+        .put("listen", "127.0.0.1:${spec.apiPort}").put("services", JSONArray().put("HandlerService")
+            .also { if (spec.tuning) it.put("StatsService") })).toString(2)
 
     /** One Iran-server outbound to the exit over [t]; port and tag are filled in on the server. */
     fun iranTemplate(spec: TunnelSpec, abroadHost: String, t: TunnelTransport): String {
@@ -183,12 +240,18 @@ object TunnelConfigs {
         val stream = JSONObject().put("security", "reality").put("realitySettings", JSONObject()
             .put("serverName", spec.exitSni).put("fingerprint", "chrome")
             .put("publicKey", spec.exitPublicKey).put("shortId", spec.exitShortId))
-        if (t == TunnelTransport.REALITY) stream.put("network", "raw")
-        else stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+        // XHTTP already pools and reuses its HTTP/2 connections (Xray's xmux defaults).
+        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+        else stream.put("network", "raw")
+        if (spec.tuning) stream.put("sockopt", sockopt())
         val outbound = JSONObject().put("tag", TAG).put("protocol", "vless")
             .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject()
                 .put("address", abroadHost).put("port", PORT).put("users", JSONArray().put(user)))))
             .put("streamSettings", stream)
+        // Xray 26.9 reads the outbound's top-level "mux" (later releases move it into settings.multiplex;
+        // update this together with the pinned Xray).
+        if (t == TunnelTransport.MUX) outbound.put("mux", JSONObject().put("enabled", true).put("concurrency", MUX_CONCURRENCY)
+            .put("xudpConcurrency", MUX_XUDP).put("xudpProxyUDP443", "reject"))
         return JSONObject().put("outbounds", JSONArray().put(outbound)).text()
     }
 

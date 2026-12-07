@@ -12,6 +12,12 @@ import javax.crypto.spec.SecretKeySpec
 enum class TunnelTransport(val id: String, val title: String, val detail: String, val udp: Boolean) {
     REALITY("reality", "REALITY", "TCP · VLESS Vision, looks like a visit to a big website", false),
     XHTTP("xhttp", "XHTTP", "TCP · HTTP requests over REALITY, survives stricter filters", false),
+    /**
+     * REALITY without Vision, with Xray's multiplexer: a few warm connections to the server abroad
+     * carry every request, so a new connection skips the TCP and TLS handshakes across the border
+     * (the connection pool and mux of Backhaul's tcpmux and frp's tcpMux, done with Xray's own mux).
+     */
+    MUX("mux", "REALITY Mux", "TCP · a few warm REALITY links carry every connection, fastest to open pages", false),
     HYSTERIA2("hy2", "Hysteria2", "UDP · QUIC with Salamander, fastest on lossy links", true),
     /** The server abroad connects to the Iran server's phone port and the Iran server sends traffic back through it. */
     REVERSE("rv", "Reverse", "TCP · the server abroad connects to Iran, no open port abroad", false);
@@ -22,9 +28,9 @@ enum class TunnelTransport(val id: String, val title: String, val detail: String
     companion object {
         fun byId(id: String): TunnelTransport? = entries.firstOrNull { it.id == id }
         /** The transports whose port moves with rotation (Hysteria2 keeps one UDP port, Reverse uses the phone's port). */
-        val ROTATING = listOf(REALITY, XHTTP)
+        val ROTATING = listOf(REALITY, XHTTP, MUX)
         /** The transports where the Iran server connects to the server abroad. */
-        val FORWARD = listOf(REALITY, XHTTP, HYSTERIA2)
+        val FORWARD = listOf(REALITY, XHTTP, MUX, HYSTERIA2)
 
         /**
          * The ways to use, from what the check found: every way that can work, so the balancer has
@@ -91,6 +97,23 @@ data class TunnelSpec(
      */
     val apiPort: Int = 0,
     val spoof: SpoofCarrierSpec? = null,
+    /**
+     * Link tuning: TCP keepalive and a short user timeout on every link across the border (a dead
+     * path fails in seconds, not minutes, so the balancer moves on), BBR where the kernel has it,
+     * a small per-connection buffer for 1 GB servers, and per-path traffic counters. On the Iran
+     * server it also turns on BBR + fq for the whole server. false on tunnels set up before it.
+     */
+    val tuning: Boolean = false,
+    /**
+     * A watchdog on both servers: every minute the Iran server sends a real request through the
+     * tunnel (and the server abroad checks its reverse link); three misses in a row restart the
+     * tunnel's own services. false on tunnels set up before it.
+     */
+    val watchdog: Boolean = false,
+    /** Loopback SOCKS port on the Iran server into the balancer, for the watchdog's request. 0 without it. */
+    val watchPort: Int = 0,
+    /** Extra ports on the Iran server that forward through the tunnel to a fixed address abroad. */
+    val forwards: List<PortForward> = emptyList(),
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val fallbackTransport: TunnelTransport get() = TunnelTransport.entries.first { it in transports }
@@ -110,6 +133,9 @@ data class TunnelSpec(
         put("hyPort", hyPort.toString()); put("hyAuth", hyAuth); put("hyObfs", hyObfs); put("hyCertPem", hyCertPem)
         put("hyLocalPort", hyLocalPort.toString()); put("reverseUuid", reverseUuid)
         put("rvProbePort", rvProbePort.toString()); put("apiPort", apiPort.toString())
+        put("tuning", if (tuning) "1" else "0"); put("watchdog", if (watchdog) "1" else "0")
+        put("watchPort", watchPort.toString())
+        put("forwards", PortForward.format(forwards))
         put("createdAt", createdAt.toString())
         spoof?.let { putAll(it.settings()) }
     }
@@ -143,9 +169,58 @@ data class TunnelSpec(
                 rvProbePort = s["rvProbePort"]?.toIntOrNull() ?: 0,
                 apiPort = s["apiPort"]?.toIntOrNull() ?: 0,
                 spoof = SpoofCarrierSpec.fromSettings(s),
+                tuning = s["tuning"] == "1", watchdog = s["watchdog"] == "1",
+                watchPort = s["watchPort"]?.toIntOrNull() ?: 0,
+                forwards = PortForward.parseList(s["forwards"].orEmpty()),
                 createdAt = s["createdAt"]?.toLongOrNull() ?: 0L
             ).takeIf { it.transports.isNotEmpty() }
         }.getOrNull()
+    }
+}
+
+/**
+ * One forwarded port (or port range) on the Iran server: what arrives there crosses the tunnel and
+ * leaves the server abroad for [targetHost]:[targetPort], like Backhaul's `ports = ["443-600:5201"]`
+ * or frp's port range mapping. [network] is tcp, udp or both. The server abroad still refuses
+ * private and loopback targets.
+ */
+data class PortForward(val from: Int, val to: Int, val network: String, val targetHost: String, val targetPort: Int) {
+    val ports: IntRange get() = from..to
+    /** Xray's `port` value: one port or a range. */
+    val portText: String get() = if (from == to) "$from" else "$from-$to"
+    /** Inbound tag, unique per forward. */
+    val tag: String get() = "fw-$network-$from"
+
+    override fun toString(): String = "$network:$portText=" +
+        (if (targetHost.contains(':')) "[$targetHost]" else targetHost) + ":$targetPort"
+
+    companion object {
+        val NETWORKS = listOf("tcp", "udp", "both")
+        /** Largest range one forward may open. */
+        const val MAX_RANGE = 200
+        private val LINE = Regex("^(?:(tcp|udp|both):)?(\\d{1,5})(?:-(\\d{1,5}))?=(\\[[0-9A-Fa-f:.]+]|[A-Za-z0-9.-]{1,253}):(\\d{1,5})$")
+
+        /**
+         * Reads one forward as the user types it: `[tcp|udp|both:]PORT[-PORT]=HOST:PORT`, e.g.
+         * `8443=203.0.113.7:443` or `udp:2000-2010=1.2.3.4:53`; null when it does not read.
+         */
+        fun parse(text: String): PortForward? {
+            val m = LINE.matchEntire(text.trim()) ?: return null
+            val net = m.groupValues[1].ifEmpty { "tcp" }
+            val from = m.groupValues[2].toInt()
+            val to = m.groupValues[3].ifEmpty { m.groupValues[2] }.toInt()
+            val host = m.groupValues[4].removePrefix("[").removeSuffix("]")
+            val port = m.groupValues[5].toInt()
+            if (from !in 1..65535 || to !in from..65535 || to - from >= MAX_RANGE || port !in 1..65535) return null
+            return PortForward(from, to, net, host, port)
+        }
+
+        /** Several forwards separated by commas, semicolons or new lines; throws on the first that does not read. */
+        fun parseUser(text: String): List<PortForward> = text.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+            .map { requireNotNull(parse(it)) { "Cannot read the forward \"$it\" (use 8443=203.0.113.7:443 or udp:2000-2010=1.2.3.4:53)" } }
+
+        fun parseList(text: String): List<PortForward> = text.split(';').mapNotNull { parse(it) }
+        fun format(list: List<PortForward>): String = list.joinToString(";")
     }
 }
 

@@ -117,7 +117,11 @@ data class TunnelStatus(
     val ports: List<Int>,
     val running: Boolean,
     val serverTime: Long,
-    val checkedAt: Long = System.currentTimeMillis()
+    val checkedAt: Long = System.currentTimeMillis(),
+    /** Tag (a path "t-…" or a forwarded port "fw-…") -> bytes sent and received since Xray started; empty without link tuning. */
+    val traffic: Map<String, Traffic> = emptyMap(),
+    /** The watchdog's last check; null when the tunnel has no watchdog. */
+    val watch: WatchState? = null
 ) {
     /** Tag -> latency in ms for paths whose route abroad was verified; null for every other path. */
     val paths: Map<String, Long?> get() = evidence.mapValues { (_, e) -> e.latencyMs.takeIf { e.verified } }
@@ -128,6 +132,25 @@ data class TunnelStatus(
         working == 0 -> TunnelHealth.NO_EXTERNAL_ROUTE_OBSERVED
         working < evidence.size -> TunnelHealth.DEGRADED
         else -> TunnelHealth.ROUTE_VERIFIED
+    }
+
+    /** Bytes through one tag. */
+    data class Traffic(val up: Long, val down: Long) { val total: Long get() = up + down }
+
+    /** The watchdog's last check on the Iran server: [ok] or a run of [fails] misses, and how many restarts it made. */
+    data class WatchState(val ok: Boolean?, val at: Long?, val fails: Int, val restarts: Int) {
+        companion object {
+            /** Reads `ok <time>`, `fail <time> <n>` or `waiting`. */
+            fun parse(last: String?, restarts: String?): WatchState {
+                val p = last.orEmpty().trim().split(' ')
+                return WatchState(
+                    ok = when (p.getOrNull(0)) { "ok" -> true; "fail" -> false; else -> null },
+                    at = p.getOrNull(1)?.toLongOrNull(),
+                    fails = p.getOrNull(2)?.toIntOrNull() ?: 0,
+                    restarts = restarts?.trim()?.toIntOrNull() ?: 0
+                )
+            }
+        }
     }
 
     companion object {
@@ -141,7 +164,14 @@ data class TunnelStatus(
                 // Both units must run; Hysteria2's reports "off" when the tunnel does not use it.
                 running = r["SVC_maximus-tunnel"] == "active" && r["SVC_maximus-tunnel-hy"].let { it == null || it == "active" || it == "off" } &&
                     r["SVC_maximus-spoof"].let { it == null || it == "active" },
-                serverTime = r["TIME"]?.toLongOrNull() ?: 0L
+                serverTime = r["TIME"]?.toLongOrNull() ?: 0L,
+                traffic = r.filterKeys { it.startsWith("TRAFFIC_") }.mapNotNull { (k, v) ->
+                    val (up, down) = v.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+                    val u = up.toLongOrNull() ?: return@mapNotNull null
+                    val d = down.toLongOrNull() ?: return@mapNotNull null
+                    k.removePrefix("TRAFFIC_") to Traffic(u, d)
+                }.toMap(),
+                watch = r["WATCH"]?.let { WatchState.parse(it, r["WATCH_RESTARTS"]) }
             )
         }
     }
@@ -228,13 +258,19 @@ class TunnelManager(
         checks: TunnelChecks,
         transports: Set<TunnelTransport>,
         rotationHours: Int,
-        previous: TunnelSpec? = null
+        previous: TunnelSpec? = null,
+        tuning: Boolean = true,
+        watchdog: Boolean = true,
+        forwards: List<PortForward> = previous?.forwards.orEmpty()
     ): TunnelSpec {
         val irFacts = checks.iran.facts!!
         val abFacts = checks.abroad.facts!!
         val abroadUsed = abFacts.tcpPorts + abFacts.udpPorts
         val iranUsed = irFacts.tcpPorts + irFacts.udpPorts
-        val avoid = previous?.avoidPorts ?: (abroadUsed + iranUsed + setOf(checks.iran.sshPort, checks.abroad.sshPort))
+        // An update also avoids every port another program took since the first setup (a panel on the
+        // server abroad may have added inbounds), but not the tunnel's own, which would move them all.
+        val avoid = previous?.let { it.avoidPorts + (abroadUsed + iranUsed - ownPorts(it)) }
+            ?: (abroadUsed + iranUsed + setOf(checks.iran.sshPort, checks.abroad.sshPort))
         // The status check borrows 39000-40999 on the Iran server for its short-lived test proxies.
         val entryPort = previous?.entryPort ?: ServerRandom.port(iranUsed, exclude = STATUS_PROBE_PORTS)
         val hyPort = previous?.hyPort ?: ServerRandom.port(abroadUsed, exclude = avoid)
@@ -247,6 +283,11 @@ class TunnelManager(
         // Loopback on both servers, so it avoids what either one already uses.
         val api = previous?.apiPort?.takeIf { it > 0 }
             ?: ServerRandom.port(iranUsed + abroadUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe))
+        val forwarded = forwards.flatMap { it.ports }.toSet()
+        val busy = iranUsed - previous?.let { ownPorts(it) }.orEmpty()
+        forwarded.firstOrNull { it in busy }?.let { error("Port $it is already used on the Iran server; pick another port to forward") }
+        val watch = previous?.watchPort?.takeIf { it > 0 }
+            ?: ServerRandom.port(iranUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe, api) + forwarded)
         return TunnelSpec(
             iranId = checks.iran.id, abroadId = checks.abroad.id,
             transports = transports, rotationHours = rotationHours,
@@ -270,6 +311,10 @@ class TunnelManager(
             reverseUuid = previous?.reverseUuid?.takeIf { it.isNotBlank() } ?: TunnelRandom.uuid(),
             rvProbePort = rvProbe,
             apiPort = api,
+            tuning = tuning,
+            watchdog = watchdog,
+            watchPort = if (watchdog) watch else 0,
+            forwards = forwards,
             createdAt = previous?.createdAt ?: System.currentTimeMillis()
         ).also { TunnelScripts.validate(it) }
     }
@@ -510,6 +555,17 @@ class TunnelManager(
 }
 
 private const val REVERSE_SETTLE_MS = 4_000L
+
+/** Every port the tunnel described by [spec] listens on or dials on either server, now and in the previous period. */
+internal fun ownPorts(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): Set<Int> = buildSet {
+    addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort).filter { it > 0 })
+    addAll(spec.fixedPorts.values)
+    spec.forwards.forEach { addAll(it.ports) }
+    if (spec.rotationHours > 0) {
+        val e = TunnelPorts.epoch(spec.rotationHours, nowMs)
+        addAll(TunnelPorts.portsAt(spec, e).values); addAll(TunnelPorts.portsAt(spec, e - 1).values)
+    }
+}
 private const val VERIFY_ATTEMPTS = 2
 private const val VERIFY_RETRY_MS = 8_000L
 

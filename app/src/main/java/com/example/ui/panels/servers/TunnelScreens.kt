@@ -101,7 +101,9 @@ data class TunnelPathUi(
     val tested: Boolean,
     val best: Boolean,
     /** What the last real request over this path found; null when it was not tested. */
-    val state: PathState? = null
+    val state: PathState? = null,
+    /** Bytes carried since the tunnel started ("↑ 1.2 MB · ↓ 30 MB"); null without link tuning. */
+    val traffic: String? = null
 )
 
 data class TunnelTabUi(
@@ -136,6 +138,11 @@ data class TunnelSetupUi(
     val spoofAbroad: String = "",
     val spoofUpload: String = "tcp",
     val spoofDownload: String = "tcp",
+    /** Link tuning and the watchdog (TunnelSpec.tuning / watchdog); on for every new or updated tunnel. */
+    val tuning: Boolean = true,
+    val watchdog: Boolean = true,
+    /** Forwarded ports as typed, one per line: 8443=203.0.113.7:443. */
+    val forwardsText: String = "",
     val steps: List<String> = emptyList(),
     val currentStep: Int = 0,
     val log: List<String> = emptyList(),
@@ -173,7 +180,13 @@ data class TunnelDetailUi(
     val testing: Boolean,
     val testResult: String?,
     val testOk: Boolean?,
-    val logs: List<String>?
+    val logs: List<String>?,
+    /** Forwarded ports, one line each ("tcp:8443=203.0.113.7:443 · ↑ 1 MB · ↓ 9 MB"). */
+    val forwards: List<String> = emptyList(),
+    /** Whether the tunnel has a watchdog, and its last check from the status (null before one). */
+    val watchOn: Boolean = false,
+    val watch: com.example.panels.servers.tunnel.TunnelStatus.WatchState? = null,
+    val tuning: Boolean = false
 )
 
 data class TunnelActions(
@@ -202,6 +215,7 @@ data class TunnelActions(
 internal fun transportShort(t: TunnelTransport) = when (t) {
     TunnelTransport.REALITY -> "REALITY"
     TunnelTransport.XHTTP -> "XHTTP"
+    TunnelTransport.MUX -> "REALITY Mux"
     TunnelTransport.HYSTERIA2 -> "Hysteria2"
     TunnelTransport.REVERSE -> "Reverse"
 }
@@ -515,11 +529,33 @@ private fun OptionsStage(ui: TunnelSetupUi, actions: TunnelActions) {
                 Segmented(TunnelSpec.ROTATION_CHOICES, ui.rotationHours, { if (it == 0) "Off" else "$it h" }) { actions.onChange(ui.copy(rotationHours = it)) }
                 Text(
                     if (ui.rotationHours == 0) stringResource(R.string.ui_ports_stay_the_same_until)
-                    else "Every ${ui.rotationHours} h both servers switch REALITY and XHTTP to new ports on their own. " +
+                    else "Every ${ui.rotationHours} h both servers move their TCP ways (REALITY, XHTTP, REALITY Mux) to new ports on their own. " +
                         "The old ports keep working for one more period, so nothing drops.",
                     color = Sv.Muted, fontSize = 12.sp, lineHeight = 17.sp
                 )
             }
+        }
+    }
+
+    SectionLabel(stringResource(R.string.ui_tunnel_link_section))
+    GroupCard {
+        ListRow(stringResource(R.string.ui_tunnel_tuning), subtitle = stringResource(R.string.ui_tunnel_tuning_sub), trailing = {
+            Switch(ui.tuning, { actions.onChange(ui.copy(tuning = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
+        })
+        RowDivider(14.dp)
+        ListRow(stringResource(R.string.ui_tunnel_watchdog), subtitle = stringResource(R.string.ui_tunnel_watchdog_sub), trailing = {
+            Switch(ui.watchdog, { actions.onChange(ui.copy(watchdog = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
+        })
+    }
+
+    SectionLabel(stringResource(R.string.ui_tunnel_forwards))
+    GroupCard {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedTextField(ui.forwardsText, { actions.onChange(ui.copy(forwardsText = it)) },
+                label = { Text(stringResource(R.string.ui_tunnel_forwards_label)) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.ui_tunnel_forwards_hint), color = Sv.Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
 
@@ -740,7 +776,7 @@ private fun PathsCard(paths: List<TunnelPathUi>) {
                     TunnelTransport.HYSTERIA2 -> "UDP ${p.port ?: "—"}"
                     TunnelTransport.REVERSE -> stringResource(R.string.ui_tcp_from_abroad, p.port ?: "—")
                     else -> "TCP ${p.port ?: "—"}"
-                },
+                } + (p.traffic?.let { "  ·  $it" } ?: ""),
                 subtitleMono = true,
                 titleColor = if (p.previous) Sv.TextSoft else Sv.Text,
                 trailing = {
@@ -846,6 +882,26 @@ internal fun TunnelDetailScreen(ui: TunnelDetailUi, actions: TunnelActions) {
             RowDivider(58.dp)
             ListRow(stringResource(R.string.ui_camouflage), subtitle = "${ui.entrySni}  ·  ${ui.exitSni}", subtitleMono = true,
                 leading = { IconTile(Icons.Rounded.VerifiedUser, 32.dp) })
+        }
+
+        if (ui.forwards.isNotEmpty() || ui.watchOn) {
+            SectionLabel(stringResource(R.string.ui_tunnel_link_section))
+            GroupCard {
+                if (ui.watchOn) {
+                    val w = ui.watch
+                    val text = when (w?.ok) {
+                        true -> stringResource(R.string.ui_tunnel_watch_passing, w!!.restarts)
+                        false -> stringResource(R.string.ui_tunnel_watch_failing, w!!.fails, w.restarts)
+                        null -> stringResource(R.string.ui_tunnel_watch_waiting)
+                    }
+                    ListRow(stringResource(R.string.ui_tunnel_watchdog), subtitle = text, leading = { IconTile(Icons.Rounded.NetworkCheck, 32.dp) })
+                }
+                ui.forwards.forEachIndexed { i, f ->
+                    if (i > 0 || ui.watchOn) RowDivider(58.dp)
+                    ListRow(stringResource(R.string.ui_tunnel_forwards_label), subtitle = f, subtitleMono = true,
+                        leading = { IconTile(Icons.Rounded.SyncAlt, 32.dp) })
+                }
+            }
         }
 
         ConfigCard(ui.profileName, ui.link, ui.testing, ui.testResult, ui.testOk, actions)
