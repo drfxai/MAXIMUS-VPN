@@ -23,6 +23,9 @@ on:
       hold_minutes:
         description: How long to keep the device up
         default: '150'
+      engines:
+        description: "Put the baseline release's x86_64 engine programs (and the downloadable ones from engines-<tag>) into the APK under test"
+        default: 'true'
 
 permissions:
   contents: read
@@ -45,7 +48,9 @@ jobs:
     name: Build APK under test
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,7 +71,31 @@ jobs:
           [ -f .env ] || printf 'GEMINI_API_KEY=DEFAULT_API_KEY\n' > .env
           [ -f .env.example ] || printf 'GEMINI_API_KEY=DEFAULT_API_KEY\n' > .env.example
           bash scripts/fetch-libxray-android.sh
-          bash gradlew --no-daemon :app:assembleDebug
+          bash gradlew --no-daemon -PtargetAbi=x86_64 :app:assembleDebug
+          if [ "${{ inputs.engines || 'true' }}" = "true" ]; then
+            # The engine programs are built by release.yml only. Take them (unchanged) from the pinned baseline release
+            # APK and its companion engines release, so the APK under test runs the same engines with the PR's app code.
+            mkdir -p /tmp/base && cd /tmp/base
+            gh release download "$BASELINE_TAG" -R "$GITHUB_REPOSITORY" -p "MAXIMUSVPN-$BASELINE_TAG-universal.apk"
+            echo "$BASELINE_SHA256  MAXIMUSVPN-$BASELINE_TAG-universal.apk" | sha256sum -c -
+            unzip -qo "MAXIMUSVPN-$BASELINE_TAG-universal.apk" 'lib/x86_64/*' -d base
+            cd "$GITHUB_WORKSPACE"
+            unzip -Z1 app/build/outputs/apk/debug/*.apk 'lib/x86_64/*' | xargs -n1 basename | sort > /tmp/have.txt
+            mkdir -p app/src/main/jniLibs/x86_64
+            for f in /tmp/base/base/lib/x86_64/*.so; do
+              n=$(basename "$f"); grep -qx "$n" /tmp/have.txt || cp "$f" app/src/main/jniLibs/x86_64/
+            done
+            gh release download "engines-$BASELINE_TAG" -R "$GITHUB_REPOSITORY" -p 'MaximusEngine-*-x86_64-*' -D /tmp/dl || true
+            for name in $(sed 's/#.*//' scripts/engines/downloadable.txt); do
+              g=$(ls /tmp/dl/MaximusEngine-$name-x86_64-* 2>/dev/null | head -1)
+              [ -n "$g" ] || { echo "no downloadable $name"; continue; }
+              case "$g" in *.gz) gunzip -c "$g" > "app/src/main/jniLibs/x86_64/lib$name.so";; *) cp "$g" "app/src/main/jniLibs/x86_64/lib$name.so";; esac
+            done
+            ls -la app/src/main/jniLibs/x86_64/
+            bash gradlew --no-daemon -PtargetAbi=x86_64 -PallEngines=true :app:assembleDebug
+            unzip -Z1 app/build/outputs/apk/debug/*.apk 'lib/x86_64/*'
+          fi
+          cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/debug/app-debug.apk 2>/dev/null || true
           git rev-parse HEAD > app/build/outputs/apk/debug/SOURCE_SHA
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
