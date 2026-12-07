@@ -309,6 +309,13 @@ object TunForwarded {
     /** Below this, what came back is SOCKS replies and error pages at most. */
     const val NO_DATA_MAX_DOWN_BYTES = 4L * 1024
 
+    /**
+     * After the first window ended in [verdict]: whether to keep reading the meter for device traffic. Only a window that
+     * saw too little to decide (not VERIFIED, not dead) is watched further, and only while nothing was seen yet. Pure.
+     */
+    fun keepWatching(verdict: State, deviceTrafficSeen: Boolean): Boolean =
+        !deviceTrafficSeen && verdict != State.VERIFIED && !deviceRouteDead(verdict) && verdict != State.UNAVAILABLE
+
     /** The TUN → engine hop is dead for other apps' traffic (FAILED, NO_DATA or TLS_FAILING). */
     fun deviceRouteDead(state: State): Boolean = state == State.FAILED || state == State.NO_DATA || state == State.TLS_FAILING
 
