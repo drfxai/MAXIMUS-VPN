@@ -21,7 +21,14 @@ object AetherSidecar : SidecarEngine {
         ProfileExtras.read(profile).optString("family", "auto") !in families -> "Unsupported IP family"
         else -> AetherSettings.read(ProfileExtras.read(profile)).problem(ProfileExtras.read(profile).optString("carrier"))
     }
-    fun profile(transport: String = "auto", family: String = "auto", fragment: Boolean = true, advanced: AetherSettings = AetherSettings()): VlessProfile {
+    /**
+     * Whether MASQUE HTTP/2 splits its ClientHello into fragments unless the user says otherwise. Off since 2026-12: Iran
+     * drops fragmented ClientHellos on every ISP again (MahsaNet, 2026-11-02, net4people #692), and on the 2026-12-07
+     * Iranian-link test the fragmented H2 gateway scan timed out on every probe while a whole ClientHello from the same
+     * link got a ServerHello in 330-450 ms. The Irancell split variant still fragments on purpose.
+     */
+    const val DEFAULT_FRAGMENT = false
+    fun profile(transport: String = "auto", family: String = "auto", fragment: Boolean = DEFAULT_FRAGMENT, advanced: AetherSettings = AetherSettings()): VlessProfile {
         require(transport in transports && family in families && advanced.problem() == null)
         return VlessProfile(id = "maximus-aether", name = advanced.alias.ifBlank { "Aether / WARP" }, address = ID, port = 0, uuid = "",
             protocolType = ProtocolType.MIXED, extraSettings = advanced.write(JSONObject()).put("engine", ID)

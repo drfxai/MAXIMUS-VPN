@@ -48,6 +48,8 @@ internal fun SmartSniSettingsSection() {
         )
         ManualField(SmartSniSettings.MANUAL_SNI, stringResource(R.string.ui_smart_sni_manual),
             stringResource(R.string.ui_smart_sni_manual_hint), "www.speedtest.net", R.string.ui_invalid_domain)
+        ManualField(SmartSniSettings.MANUAL_MASQUE_SNI, stringResource(R.string.ui_masque_sni_manual),
+            stringResource(R.string.ui_masque_sni_manual_hint), "chatgpt.com", R.string.ui_invalid_domain)
         SettingsDivider(inset = false)
         SettingsSwitchRow(
             title = stringResource(R.string.ui_smart_ech),

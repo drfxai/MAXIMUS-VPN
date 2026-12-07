@@ -171,7 +171,9 @@ data class StageReport(
     val outcome: Outcome = Outcome.PENDING,
     val tested: Int = 0,
     val verified: Int = 0,
-    val note: String? = null
+    val note: String? = null,
+    /** Paths of this stage whose real request is under way now (2026-12-07: "0 tested" for minutes while testing). */
+    val inFlight: Int = 0
 ) {
     enum class Outcome {
         PENDING, RUNNING, VERIFIED, FAILED, SKIPPED, NOT_REACHED,
@@ -188,6 +190,8 @@ data class SearchProgress(val attemptId: String?, val stages: List<StageReport>)
     val tested: Int get() = stages.sumOf { it.tested }
     val verified: Int get() = stages.sumOf { it.verified }
     val failed: Int get() = stages.sumOf { it.failed }
+    /** Paths whose real request is under way now, in any stage. */
+    val inFlight: Int get() = stages.sumOf { it.inFlight }
 
     fun of(stage: SearchStage): StageReport = stages.first { it.stage == stage }
 
@@ -226,6 +230,17 @@ class SearchTracker(
             running = stage
             update(stage) { it.copy(outcome = StageReport.Outcome.RUNNING) }
         }
+    }
+
+    /** [paths] real requests of the running stage start now; [testingDone] ends them. */
+    fun testing(paths: Int) = change {
+        val st = running ?: return@change
+        update(st) { it.copy(inFlight = it.inFlight + paths.coerceAtLeast(0)) }
+    }
+
+    /** [paths] real requests started by [testing] ended (counted or not). */
+    fun testingDone(paths: Int) = change {
+        reports = reports.map { if (it.inFlight > 0) it.copy(inFlight = (it.inFlight - paths).coerceAtLeast(0)) else it }
     }
 
     /** One path of the running stage got a real request; [carried] says whether traffic went through. */

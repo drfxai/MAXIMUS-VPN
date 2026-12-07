@@ -116,11 +116,15 @@ object SmartConnectRows {
         return rows.dropLast(tail.size) + later
     }
 
+    /** "Testing 5 now · 0 tested so far" while requests are under way, else "3 tested so far". Pure. */
+    fun running(r: StageReport): String =
+        if (r.inFlight > 0) "Testing ${r.inFlight} now · ${r.tested} tested so far" else "${r.tested} tested so far"
+
     private fun detail(r: StageReport, limits: Limits, selectedName: String?, found: Boolean): String {
         val counts = if (r.tested == 1) "1 tested" else "${r.tested} tested"
         return when (r.outcome) {
             StageReport.Outcome.PENDING -> selectedName?.takeIf { r.stage == SearchStage.SELECTED } ?: description(r.stage, limits)
-            StageReport.Outcome.RUNNING -> r.note ?: "${r.tested} tested so far"
+            StageReport.Outcome.RUNNING -> r.note ?: running(r)
             StageReport.Outcome.VERIFIED -> "$counts, ${r.verified} verified"
             StageReport.Outcome.SKIPPED -> r.note ?: "Skipped"
             StageReport.Outcome.CHOSEN -> r.note ?: "Chosen; checked once it runs"

@@ -654,6 +654,11 @@ class LabController(
         rememberedOnly: Boolean = false,
         rememberedRadianceOnly: Boolean = false,
         /**
+         * With [rememberedOnly]: when nothing is remembered for this network, still race Lantern (Radiance) itself
+         * ([com.example.vpn.smart.IranFastPath.lanternFirst]: a link that looks like Iran's filter).
+         */
+        lanternFirst: Boolean = false,
+        /**
          * The automatic Aether lead Smart Connect held back because Cloudflare is blocked here (cf=0). On Irancell its
          * single capped WARP attempt (IrancellWarp: MASQUE over HTTP/2, 20 s) runs before the other recovery engines.
          */
@@ -738,7 +743,9 @@ class LabController(
             ) + evidencedChains + fakeSni
             val poolProfiles = if (rememberedOnly) {
                 val eligible = if (rememberedRadianceOnly) builtIn.filter { com.example.vpn.sidecar.RadianceSidecar.handles(it) } else builtIn
-                com.example.vpn.smart.EngineRouteHints.preferred(context, currentIdentity, eligible)
+                com.example.vpn.smart.EngineRouteHints.preferred(context, currentIdentity, eligible).ifEmpty {
+                    if (lanternFirst) builtIn.filter { com.example.vpn.sidecar.RadianceSidecar.handles(it) }.take(1) else emptyList()
+                }
             } else saved + builtIn
             val all = poolProfiles.distinctBy { com.example.vpn.connectivity.PathRef.of(it) }
                 .filter { it.id !in exclude && com.example.vpn.connectivity.PathRef.of(it) !in exclude }
