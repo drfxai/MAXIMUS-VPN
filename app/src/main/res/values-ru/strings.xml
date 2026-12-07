@@ -2148,4 +2148,15 @@
     <string name="home_routing_iran_hint">Иранские сайты и IP (.ir, geosite:category-ir, geoip:ir) идут напрямую; остальное через VPN. Serverless Direct всегда напрямую.</string>
     <string name="home_routing_forced">Этот режим направляет всё через VPN (глобально).</string>
     <string name="home_post_quantum_badge">Защищено постквантовым шифрованием</string>
+    <string name="ui_tunnel_link_section">Канал</string>
+    <string name="ui_tunnel_tuning">Настройка канала</string>
+    <string name="ui_tunnel_tuning_sub">Keepalive и быстрое переключение на каждом канале, BBR, малые буферы для серверов с 1 ГБ, трафик по путям</string>
+    <string name="ui_tunnel_watchdog">Сторож с автовосстановлением</string>
+    <string name="ui_tunnel_watchdog_sub">Проверяет туннель каждую минуту и перезапускает его после 3 неудач подряд</string>
+    <string name="ui_tunnel_forwards">Проброс портов</string>
+    <string name="ui_tunnel_forwards_label">Проброшенные порты</string>
+    <string name="ui_tunnel_forwards_hint">По одному в строке: 8443=203.0.113.7:443 или udp:2000-2010=1.2.3.4:53. Трафик на эти порты иранского сервера выходит с зарубежного сервера на этот адрес.</string>
+    <string name="ui_tunnel_watch_passing">Последняя проверка пройдена · перезапусков: %1$d</string>
+    <string name="ui_tunnel_watch_failing">Неудачных проверок подряд: %1$d · перезапусков: %2$d</string>
+    <string name="ui_tunnel_watch_waiting">Ожидается первая проверка</string>
 </resources>

@@ -6,6 +6,7 @@ import com.example.panels.servers.CheckItem
 import com.example.panels.servers.ManagedServer
 import com.example.panels.servers.ServerLocation
 import com.example.panels.servers.ServerToolCatalog
+import com.example.panels.servers.tunnel.PortForward
 import com.example.panels.servers.tunnel.TunnelChecks
 import com.example.panels.servers.tunnel.TunnelConfigs
 import com.example.panels.servers.tunnel.TunnelManager
@@ -122,7 +123,7 @@ class TunnelController(
             if (t !in TunnelTransport.ROTATING) {
                 val port = if (t == TunnelTransport.HYSTERIA2) spec.hyPort else spec.entryPort
                 listOf(TunnelPathUi(t, port, false, status?.paths?.get(t.tagPrefix), status != null && t.tagPrefix in status.paths, best == t.tagPrefix,
-                    status?.evidence?.get(t.tagPrefix)?.state))
+                    status?.evidence?.get(t.tagPrefix)?.state, status?.traffic?.get(t.tagPrefix)?.let(::trafficText)))
             } else {
                 val ports = TunnelPorts.current(spec, t, now)
                 ports.mapIndexed { i, port ->
@@ -130,7 +131,7 @@ class TunnelController(
                     val tag = TunnelConfigs.pathTag(t, port).takeIf { status == null || it in status.paths || it in status.evidence }
                         ?: "${t.tagPrefix}-${if (i == 0) "now" else "prev"}"
                     TunnelPathUi(t, port, i > 0, status?.paths?.get(tag), status != null && tag in status.paths, best == tag,
-                        status?.evidence?.get(tag)?.state)
+                        status?.evidence?.get(tag)?.state, status?.traffic?.get(tag)?.let(::trafficText))
                 }
             }
         }
@@ -165,7 +166,11 @@ class TunnelController(
             link = runCatching { TunnelConfigs.entryLink(spec, iran, abroad) }.getOrNull(),
             busy = st.busy, error = st.error,
             testing = iranId in st.testing, testResult = test?.second, testOk = test?.first,
-            logs = st.logs
+            logs = st.logs,
+            forwards = spec.forwards.map { f -> f.toString() + (status?.traffic?.get(f.tag)?.let { "  ·  " + trafficText(it) } ?: "") },
+            watchOn = spec.watchdog,
+            watch = status?.watch,
+            tuning = spec.tuning
         )
     }
 
@@ -263,6 +268,10 @@ class TunnelController(
             spoofAbroad = editSpec?.spoof?.abroadSources?.joinToString(",").orEmpty(),
             spoofUpload = editSpec?.spoof?.upload ?: "tcp",
             spoofDownload = editSpec?.spoof?.download ?: "tcp",
+            // Updating a tunnel set up before link tuning and the watchdog turns both on; the user can switch them off.
+            tuning = editSpec?.takeIf { it.watchPort > 0 || it.tuning }?.tuning ?: true,
+            watchdog = editSpec?.takeIf { it.watchPort > 0 || it.tuning }?.watchdog ?: true,
+            forwardsText = editSpec?.forwards?.joinToString("\n").orEmpty(),
             transports = editSpec?.transports ?: TunnelTransport.entries.toSet(),
             rotationHours = editSpec?.rotationHours ?: 24,
             entrySni = editSpec?.entrySni.orEmpty(), exitSni = editSpec?.exitSni.orEmpty(),
@@ -339,11 +348,12 @@ class TunnelController(
         job = scope.launch {
             try {
                 val selected = if (ui.spoofEnabled) setOf(TunnelTransport.HYSTERIA2) else ui.transports
-                val planned = manager.plan(c, selected, ui.rotationHours, previous).let { p ->
+                val forwards = PortForward.parseUser(ui.forwardsText)
+                val planned = manager.plan(c, selected, ui.rotationHours, previous, ui.tuning, ui.watchdog, forwards).let { p ->
                     val carrier = if (ui.spoofEnabled) {
                         val old = previous?.spoof
                         val ports = c.iran.facts!!.tcpPorts + c.iran.facts!!.udpPorts + c.abroad.facts!!.tcpPorts + c.abroad.facts!!.udpPorts +
-                            setOf(p.entryPort, p.hyPort, p.hyLocalPort, p.rvProbePort, p.apiPort)
+                            setOf(p.entryPort, p.hyPort, p.hyLocalPort, p.rvProbePort, p.apiPort, p.watchPort) + p.forwards.flatMap { it.ports }
                         val port = old?.port ?: com.example.panels.servers.ServerRandom.port(ports)
                         val localPort = old?.localPort ?: com.example.panels.servers.ServerRandom.port(ports + port)
                         com.example.panels.servers.tunnel.SpoofCarrierSpec(
@@ -416,4 +426,14 @@ class TunnelController(
         val m = (ms / 60_000).coerceAtLeast(0)
         return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
     }
+}
+
+/** "↑ 1.2 MB · ↓ 30 MB" for the bytes one path or forwarded port carried. */
+internal fun trafficText(t: TunnelStatus.Traffic): String = "↑ ${bytesText(t.up)} · ↓ ${bytesText(t.down)}"
+
+internal fun bytesText(b: Long): String = when {
+    b >= 1L shl 30 -> "%.1f GB".format(java.util.Locale.US, b / 1073741824.0)
+    b >= 1L shl 20 -> "%.1f MB".format(java.util.Locale.US, b / 1048576.0)
+    b >= 1L shl 10 -> "%.0f KB".format(java.util.Locale.US, b / 1024.0)
+    else -> "$b B"
 }

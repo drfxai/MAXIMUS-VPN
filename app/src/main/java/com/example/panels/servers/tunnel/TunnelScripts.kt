@@ -16,6 +16,15 @@ object TunnelScripts {
     const val BIN = "/usr/local/lib/maximus/tunnel"
     const val ROTATE = "/usr/local/lib/maximus/tunnel-rotate"
     const val KEY_PLACEHOLDER = "@PRIVATE_KEY@"
+    const val WATCH = "/usr/local/lib/maximus/tunnel-watch"
+    const val SYSCTL_FILE = "/etc/sysctl.d/90-maximus-tunnel.conf"
+    const val MODULES_FILE = "/etc/modules-load.d/maximus-tunnel.conf"
+    /** The Iran server's congestion control and queue before tuning, put back when the tunnel is removed. */
+    const val SYSCTL_PREV = "/etc/maximus/tunnel-sysctl.prev"
+    /** Failed watchdog checks in a row before the tunnel's services restart (frp's healthCheck.maxFailed default). */
+    const val WATCH_FAILS = 3
+    /** Most forwarded ports or ranges one tunnel opens. */
+    const val MAX_FORWARDS = 16
 
     val UNITS = listOf("maximus-tunnel", "maximus-tunnel-hy")
 
@@ -54,7 +63,23 @@ object TunnelScripts {
         spec.avoidPorts.forEach { ToolScripts.port(it, "avoided") }
         if (TunnelTransport.REVERSE in spec.transports) require(UUID.matches(spec.reverseUuid) && spec.reverseUuid != spec.entryUuid) { "Invalid reverse id" }
         if (spec.rotationHours == 0) require(TunnelTransport.ROTATING.filter { it in spec.transports }.all { it in spec.fixedPorts }) { "Missing a fixed port" }
+        if (spec.watchdog) ToolScripts.port(spec.watchPort, "watchdog")
+        require(spec.forwards.size <= MAX_FORWARDS) { "At most $MAX_FORWARDS forwarded ports" }
+        val own = setOf(spec.entryPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort).filter { it > 0 }
+        val taken = mutableSetOf<Int>()
+        spec.forwards.forEach { f ->
+            require(f.network in PortForward.NETWORKS) { "Invalid forward network ${f.network}" }
+            require(f.from in 1..65535 && f.to in f.from..65535 && f.to - f.from < PortForward.MAX_RANGE) { "Invalid forwarded port range ${f.portText}" }
+            ToolScripts.port(f.targetPort, "forward target")
+            require(ToolScripts.HOST.matches(f.targetHost) && !f.targetHost.startsWith("-")) { "Invalid forward target ${f.targetHost}" }
+            require(f.ports.none { it in own || it == 22 || it in STATUS_TEST_PORTS }) { "Forwarded port ${f.portText} is used by the tunnel itself" }
+            require(f.ports.none { it in taken }) { "Forwarded ports ${f.portText} overlap another forward" }
+            taken += f.ports
+        }
     }
+
+    /** Ports the status check borrows on the Iran server for its short-lived test proxies. */
+    internal val STATUS_TEST_PORTS = 39_000..40_999
 
     // ---------------------------------------------------------------- check (read-only)
 
@@ -258,6 +283,139 @@ object TunnelScripts {
         echo "PORTS=§ports"
     """.trimIndent()
 
+    /**
+     * The watchdog (a root oneshot every minute). On the Iran server it sends a real request through
+     * the balancer's loopback door; on the server abroad it checks that the reverse link to the Iran
+     * server is connected. After [WATCH_FAILS] misses in a row it restarts only this tunnel's own
+     * services, and each restart doubles the misses needed for the next one (up to an hour), so a
+     * border that is simply closed does not cause a restart loop.
+     */
+    private val WATCH_SCRIPT = """
+        #!/bin/sh
+        # Maximus Tunnel watchdog (see TunnelScripts.WATCH_SCRIPT in the app).
+        set -u
+        D=$DIR
+        [ -f "§D/watch.env" ] || exit 0
+        . "§D/watch.env"
+        S=/run/maximus-tunnel-watch
+        mkdir -p "§S"
+        ok=0
+        case "§MODE" in
+          iran)
+            for i in 1 2; do
+              code=§(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -x "socks5h://127.0.0.1:§PORT" "§URL" 2>/dev/null || true)
+              if [ "§code" = 204 ]; then ok=1; break; fi
+              sleep 2
+            done ;;
+          abroad)
+            if ss -Htn state established "( dport = :§RV_PORT )" 2>/dev/null | grep -q .; then ok=1; fi ;;
+        esac
+        now=§(date +%s)
+        need=§(cat "§S/need" 2>/dev/null || echo "§MAX_FAILS")
+        if [ "§ok" = 1 ]; then
+          echo 0 > "§S/fails"; echo "§MAX_FAILS" > "§S/need"; echo "ok §now" > "§S/last"; exit 0
+        fi
+        fails=§((§(cat "§S/fails" 2>/dev/null || echo 0) + 1))
+        echo "§fails" > "§S/fails"; echo "fail §now §fails" > "§S/last"
+        echo "Tunnel check failed (§fails in a row, restart at §need)"
+        if [ "§fails" -ge "§need" ]; then
+          units=maximus-tunnel
+          if systemctl is-enabled --quiet maximus-tunnel-hy 2>/dev/null; then units="§units maximus-tunnel-hy"; fi
+          if systemctl is-enabled --quiet maximus-spoof 2>/dev/null; then units="maximus-spoof §units"; fi
+          echo "Restarting §units after §fails failed checks"
+          systemctl restart §units || true
+          echo 0 > "§S/fails"
+          next=§((need * 2)); [ "§next" -le 60 ] || next=60
+          echo "§next" > "§S/need"
+          echo "§now" >> "§S/restarts"
+          tail -n 20 "§S/restarts" > "§S/restarts.tmp" && mv "§S/restarts.tmp" "§S/restarts"
+        fi
+    """.trimIndent()
+
+    private val WATCH_UNIT = listOf(
+        "[Unit]", "Description=Maximus Tunnel watchdog", "After=network-online.target", "", "[Service]", "Type=oneshot",
+        "ExecStart=$WATCH", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes"
+    ).joinToString("\n")
+
+    private val WATCH_TIMER = listOf(
+        "[Unit]", "Description=Maximus Tunnel watchdog every minute", "", "[Timer]",
+        "OnBootSec=2min", "OnUnitActiveSec=60s", "AccuracySec=5s", "", "[Install]", "WantedBy=timers.target"
+    ).joinToString("\n")
+
+    /** The Iran server's whole-system tuning (Backhaul's and Waterwall's "tcp-tune"): BBR + fq where the kernel has BBR, bigger TCP buffers. */
+    private val SYSCTL_TUNING = listOf(
+        "net.core.rmem_max=16777216", "net.core.wmem_max=16777216",
+        "net.ipv4.tcp_rmem=4096 131072 16777216", "net.ipv4.tcp_wmem=4096 65536 16777216",
+        "net.ipv4.tcp_slow_start_after_idle=0", "net.ipv4.tcp_mtu_probing=1", "net.ipv4.tcp_notsent_lowat=131072"
+    ).joinToString("\n")
+
+    /** Writes or removes the Iran server's system tuning; the values it replaced are kept in [SYSCTL_PREV]. */
+    private fun tuningBlock(on: Boolean) = if (on) """
+        if ! §SUDO test -f $SYSCTL_PREV; then
+          printf 'net.ipv4.tcp_congestion_control=%s\nnet.core.default_qdisc=%s\n' "§(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" "§(sysctl -n net.core.default_qdisc 2>/dev/null)" | §SUDO tee $SYSCTL_PREV >/dev/null
+        fi
+        §SUDO modprobe tcp_bbr 2>/dev/null || true
+        tune=§(mktemp)
+        echo '@@SYSCTL@@' > "§tune"
+        if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+          printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >> "§tune"
+          echo tcp_bbr | §SUDO tee $MODULES_FILE >/dev/null
+        fi
+        §SUDO install -m 0644 "§tune" $SYSCTL_FILE; rm -f "§tune"
+        §SUDO sysctl -q -p $SYSCTL_FILE >/dev/null 2>&1 || true
+    """.trimIndent() else untuneBlock()
+
+    private fun untuneBlock() = """
+        if §SUDO test -f $SYSCTL_FILE; then
+          §SUDO rm -f $SYSCTL_FILE $MODULES_FILE
+          if §SUDO test -f $SYSCTL_PREV; then §SUDO sysctl -q -p $SYSCTL_PREV >/dev/null 2>&1 || true; fi
+        fi
+        §SUDO rm -f $SYSCTL_PREV
+    """.trimIndent()
+
+    /** Turns the watchdog on with [env] (its watch.env), or off. */
+    private fun watchBlock(env: String?) = if (env != null) (listOf("write_file $DIR/watch.env 0600 <<'EOF_WENV'") + env.lines() + listOf(
+        "EOF_WENV",
+        "§SUDO systemctl daemon-reload",
+        "§SUDO systemctl enable maximus-tunnel-watch.timer >/dev/null 2>&1",
+        "§SUDO systemctl restart maximus-tunnel-watch.timer"
+    )).joinToString("\n") else """
+        §SUDO systemctl disable --now maximus-tunnel-watch.timer >/dev/null 2>&1 || true
+        §SUDO rm -f $DIR/watch.env
+    """.trimIndent()
+
+    private fun iranWatchEnv(spec: TunnelSpec) = if (spec.watchdog) listOf(
+        "MODE=iran", "PORT=${spec.watchPort}", "URL=${TunnelConfigs.PROBE_URL}", "MAX_FAILS=$WATCH_FAILS"
+    ).joinToString("\n") else null
+
+    private fun abroadWatchEnv(spec: TunnelSpec) =
+        if (spec.watchdog && TunnelTransport.REVERSE in spec.transports) listOf("MODE=abroad", "RV_PORT=${spec.entryPort}", "MAX_FAILS=$WATCH_FAILS").joinToString("\n") else null
+
+    /** Opens the forwarded ports on the Iran server's firewall and closes the ones a previous setup opened. */
+    private fun forwardFirewall(spec: TunnelSpec): String {
+        val now = spec.forwards.flatMap { f -> (if (f.network == "both") listOf("tcp", "udp") else listOf(f.network)).map { "${f.from}:${f.to}/$it" } }
+        return """
+            fwr() {
+              r=§(echo "§2" | cut -d/ -f1); p=§(echo "§2" | cut -d/ -f2); a=§(echo "§r" | cut -d: -f1); b=§(echo "§r" | cut -d: -f2)
+              if [ "§a" = "§b" ]; then u="§a/§p"; f="§a/§p"; else u="§a:§b/§p"; f="§a-§b/§p"; fi
+              if have ufw && §SUDO ufw status 2>/dev/null | grep -q 'Status: active'; then
+                if [ "§1" = allow ]; then §SUDO ufw allow "§u" >/dev/null; else §SUDO ufw delete allow "§u" >/dev/null 2>&1 || true; fi
+              fi
+              if have firewall-cmd && §SUDO firewall-cmd --state >/dev/null 2>&1; then
+                if [ "§1" = allow ]; then §SUDO firewall-cmd --permanent --add-port="§f" >/dev/null
+                else §SUDO firewall-cmd --permanent --remove-port="§f" >/dev/null 2>&1 || true; fi
+                §SUDO firewall-cmd --reload >/dev/null 2>&1 || true
+              fi
+            }
+            fw_now="${now.joinToString(" ")}"
+            for e in §(§SUDO cat $DIR/forwards.fw 2>/dev/null || true); do
+              case " §fw_now " in *" §e "*) ;; *) fwr close "§e" ;; esac
+            done
+            for e in §fw_now; do fwr allow "§e"; done
+            echo "§fw_now" | §SUDO tee $DIR/forwards.fw >/dev/null
+        """.trimIndent()
+    }
+
     private fun rotateEnv(spec: TunnelSpec, role: String): String {
         val names = TunnelTransport.ROTATING.filter { it in spec.transports }
         return (listOf(
@@ -292,7 +450,8 @@ object TunnelScripts {
 
     private fun timer(hours: Int): String = listOf(
         "[Unit]", "Description=Maximus Tunnel port rotation every $hours hours", "", "[Timer]",
-        "OnCalendar=*-*-* 00/$hours:00:05 UTC", "OnBootSec=30s", "AccuracySec=1s", "Persistent=true",
+        // systemd allows hour repetitions only below 24: "00/24" is rejected and the timer never fires again.
+        "OnCalendar=*-*-* ${if (hours >= 24) "00" else "00/$hours"}:00:05 UTC", "OnBootSec=30s", "AccuracySec=1s", "Persistent=true",
         "", "[Install]", "WantedBy=timers.target"
     ).joinToString("\n")
 
@@ -312,9 +471,11 @@ object TunnelScripts {
         FRESH=1
         if §SUDO test -f /etc/systemd/system/maximus-tunnel.service; then FRESH=0; fi
         rollback() {
-          §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer >/dev/null 2>&1 || true
+          §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer >/dev/null 2>&1 || true
           §SUDO rm -f /etc/systemd/system/maximus-tunnel.service /etc/systemd/system/maximus-tunnel-hy.service \
-            /etc/systemd/system/maximus-tunnel-rotate.service /etc/systemd/system/maximus-tunnel-rotate.timer $ROTATE
+            /etc/systemd/system/maximus-tunnel-rotate.service /etc/systemd/system/maximus-tunnel-rotate.timer $ROTATE \
+            /etc/systemd/system/maximus-tunnel-watch.service /etc/systemd/system/maximus-tunnel-watch.timer $WATCH
+          @@UNTUNE@@
           §SUDO rm -rf "$DIR" "$BIN"
           §SUDO systemctl daemon-reload >/dev/null 2>&1 || true
         }
@@ -330,7 +491,10 @@ object TunnelScripts {
     """.trimIndent()
 
     private const val BACKUP_DIR = "/etc/maximus/tunnel-backup"
-    private val UNIT_FILES = listOf("maximus-tunnel.service", "maximus-tunnel-hy.service", "maximus-tunnel-rotate.service", "maximus-tunnel-rotate.timer")
+    private val UNIT_FILES = listOf("maximus-tunnel.service", "maximus-tunnel-hy.service", "maximus-tunnel-rotate.service", "maximus-tunnel-rotate.timer",
+        "maximus-tunnel-watch.service", "maximus-tunnel-watch.timer")
+    /** System files outside [DIR] a setup may write; an update saves and restores them with the rest. */
+    private val EXTRA_FILES = listOf(WATCH, SYSCTL_FILE, MODULES_FILE)
 
     private val BACKUP_BLOCK = """
         §SUDO rm -rf "$BACKUP_DIR"
@@ -341,6 +505,11 @@ object TunnelScripts {
           if §SUDO test -f "/etc/systemd/system/§u"; then §SUDO cp -a "/etc/systemd/system/§u" "$BACKUP_DIR/units/"; fi
         done
         if §SUDO test -f $ROTATE; then §SUDO cp -a $ROTATE "$BACKUP_DIR/rotate"; fi
+        §SUDO mkdir -p "$BACKUP_DIR/extra"
+        for f in ${EXTRA_FILES.joinToString(" ")}; do
+          if §SUDO test -f "§f"; then §SUDO cp -a "§f" "$BACKUP_DIR/extra/§(echo "§f" | tr / _)"; fi
+        done
+        §SUDO touch "$BACKUP_DIR/extra/.saved"
     """.trimIndent()
 
     /** Puts the copy from [BACKUP_BLOCK] back and restarts what was running. Defines and calls restore_prev. */
@@ -354,12 +523,24 @@ object TunnelScripts {
             else §SUDO systemctl disable --now "§u" >/dev/null 2>&1 || true; §SUDO rm -f "/etc/systemd/system/§u"; fi
           done
           if §SUDO test -f "$BACKUP_DIR/rotate"; then §SUDO cp -a "$BACKUP_DIR/rotate" $ROTATE; fi
+          # Backups made before these files existed have no extra/ folder; leave the files alone then.
+          if §SUDO test -f "$BACKUP_DIR/extra/.saved"; then
+            for f in ${EXTRA_FILES.joinToString(" ")}; do
+              b="$BACKUP_DIR/extra/§(echo "§f" | tr / _)"
+              if §SUDO test -f "§b"; then §SUDO cp -a "§b" "§f"; else §SUDO rm -f "§f"; fi
+            done
+            if §SUDO test -f $SYSCTL_FILE; then §SUDO sysctl -q -p $SYSCTL_FILE >/dev/null 2>&1 || true
+            elif §SUDO test -f $SYSCTL_PREV; then §SUDO sysctl -q -p $SYSCTL_PREV >/dev/null 2>&1 || true; fi
+          fi
           §SUDO systemctl daemon-reload >/dev/null 2>&1 || true
           for u in maximus-tunnel maximus-tunnel-hy; do
             if §SUDO test -f "/etc/systemd/system/§u.service" && systemctl is-enabled --quiet "§u" 2>/dev/null; then
               §SUDO systemctl restart "§u" >/dev/null 2>&1 || true
             fi
           done
+          if §SUDO test -f /etc/systemd/system/maximus-tunnel-watch.timer && §SUDO test -f "$DIR/watch.env"; then
+            §SUDO systemctl enable --now maximus-tunnel-watch.timer >/dev/null 2>&1 || true
+          else §SUDO systemctl disable --now maximus-tunnel-watch.timer >/dev/null 2>&1 || true; fi
         }
         restore_prev
     """.trimIndent()
@@ -372,7 +553,10 @@ object TunnelScripts {
         §SUDO systemctl enable §units >/dev/null 2>&1
         §SUDO systemctl restart §units
         if [ ${spec.rotationHours} -gt 0 ]; then
-          §SUDO systemctl enable --now maximus-tunnel-rotate.timer >/dev/null 2>&1
+          # restart, not just enable --now: a timer that already elapsed (or never parsed its calendar)
+          # keeps no next run until it is restarted with the new unit.
+          §SUDO systemctl enable maximus-tunnel-rotate.timer >/dev/null 2>&1
+          §SUDO systemctl restart maximus-tunnel-rotate.timer
         else
           §SUDO systemctl disable --now maximus-tunnel-rotate.timer >/dev/null 2>&1 || true
         fi
@@ -402,7 +586,11 @@ object TunnelScripts {
         "MAIN_UNIT" to mainUnit(role),
         "HY_UNIT" to hyUnit(role),
         "ROTATE_UNIT" to ROTATE_UNIT,
-        "TIMER" to timer(spec.rotationHours.coerceAtLeast(1))
+        "TIMER" to timer(spec.rotationHours.coerceAtLeast(1)),
+        "WATCH_SCRIPT" to WATCH_SCRIPT,
+        "WATCH_UNIT" to WATCH_UNIT,
+        "WATCH_TIMER" to WATCH_TIMER,
+        "SYSCTL" to SYSCTL_TUNING
     )
 
     private val WRITE_COMMON = """
@@ -424,6 +612,15 @@ object TunnelScripts {
         write_file /etc/systemd/system/maximus-tunnel-rotate.timer 0644 <<'EOF_UNIT'
         @@TIMER@@
         EOF_UNIT
+        write_file $WATCH 0755 <<'EOF_WATCH'
+        @@WATCH_SCRIPT@@
+        EOF_WATCH
+        write_file /etc/systemd/system/maximus-tunnel-watch.service 0644 <<'EOF_UNIT'
+        @@WATCH_UNIT@@
+        EOF_UNIT
+        write_file /etc/systemd/system/maximus-tunnel-watch.timer 0644 <<'EOF_UNIT'
+        @@WATCH_TIMER@@
+        EOF_UNIT
     """.trimIndent()
 
     // ---------------------------------------------------------------- server abroad
@@ -441,7 +638,11 @@ object TunnelScripts {
             "PREPARE" to prepareBlock(spec, arch),
             "WRITE_COMMON" to WRITE_COMMON,
             "KEYS" to keyBlock(keyFile, renew, keyTargets),
-            "START" to startBlock(spec)
+            "START" to startBlock(spec),
+            "UNTUNE" to untuneBlock().replace("\n", "\n  "),
+            "TUNE" to tuningBlock(spec.tuning && role == TunnelSpec.ROLE_IRAN),
+            "WATCHON" to watchBlock(if (role == TunnelSpec.ROLE_IRAN) iranWatchEnv(spec) else abroadWatchEnv(spec)),
+            "FORWARD_FW" to if (role == TunnelSpec.ROLE_IRAN) forwardFirewall(spec) else ":"
         )
         inserts.putAll(files)
         inserts.putAll(commonFiles(spec, role))
@@ -469,7 +670,7 @@ object TunnelScripts {
         val san = if (isIp) "IP:$abroadHost" else "DNS:$abroadHost"
         val files = linkedMapOf("WRITE_TPL" to writeTemplates(rotating))
         rotating.forEach { files["TPL_${it.id}"] = TunnelConfigs.abroadTemplate(spec, it) }
-        files["BASE"] = TunnelConfigs.abroadBase()
+        files["BASE"] = TunnelConfigs.abroadBase(spec)
         files["API"] = TunnelConfigs.api(spec)
         files["HY_SERVER"] = TunnelConfigs.abroadHysteria(spec, "$DIR/hy").trimEnd()
         return assemble(
@@ -525,6 +726,9 @@ object TunnelScripts {
 
             step 6
             @@START@@
+            if [ ${if (abroadWatchEnv(spec) == null) 1 else 0} = 1 ]; then
+              @@WATCHON@@
+            fi
             """,
             ABROAD_STEPS, spec, TunnelSpec.ROLE_ABROAD, a,
             "$DIR/reality.key", rotating.joinToString(" ") { "$DIR/tpl/${it.id}.json" }, renewKeys, files
@@ -612,9 +816,12 @@ object TunnelScripts {
             result PORTS "§(echo "§OUT" | sed -n 's/^PORTS= *//p')"
             fw_allow ${spec.entryPort} tcp
             $closeOld
+            @@FORWARD_FW@@
+            @@TUNE@@
 
             step 6
             @@START@@
+            @@WATCHON@@
             """,
             IRAN_STEPS, spec, TunnelSpec.ROLE_IRAN, a,
             "$DIR/entry.key", "$DIR/conf.d/00-base.json", renewKeys, files
@@ -642,10 +849,11 @@ object TunnelScripts {
             step 2
             §SUDO systemctl restart maximus-tunnel
             wait_active maximus-tunnel
+            @@WATCHON@@
             result REVERSE linked
             """,
             REVERSE_STEPS,
-            mapOf("RV" to TunnelConfigs.abroadReverse(spec, iranHost))
+            mapOf("RV" to TunnelConfigs.abroadReverse(spec, iranHost), "WATCHON" to watchBlock(abroadWatchEnv(spec)))
         )
     }
 
@@ -732,6 +940,21 @@ object TunnelScripts {
           fi
           result "PATH_${TunnelTransport.REVERSE.tagPrefix}" "§v"
         fi
+        # Traffic per path and per forwarded port since the tunnel started (tunnels with link tuning).
+        API=§(§SUDO sed -n 's/^API=//p' $DIR/rotate.env 2>/dev/null)
+        if [ -n "§API" ] && §SUDO grep -q StatsService $DIR/conf.d/${TunnelConfigs.API_FILE} 2>/dev/null; then
+          $BIN/xray api statsquery --server="127.0.0.1:§API" 2>/dev/null | awk -F'"' '
+            /"name"/ { n = §4; v[n] = 0; o[++k] = n }
+            /"value"/ { x = §3; gsub(/[^0-9]/, "", x); v[n] = x }
+            END { for (i = 1; i <= k; i++) { split(o[i], a, ">>>"); t[a[2]] = 1; if (a[4] == "uplink") u[a[2]] = v[o[i]]; else d[a[2]] = v[o[i]] }
+                  for (g in t) if (g ~ /^(t-|fw-)/) printf "%s %d %d\n", g, u[g], d[g] }' | while read -r g up dn; do
+            result "TRAFFIC_§g" "§up:§dn"
+          done
+        fi
+        if §SUDO test -f $DIR/watch.env; then
+          result WATCH "§(cat /run/maximus-tunnel-watch/last 2>/dev/null || echo waiting)"
+          result WATCH_RESTARTS "§(wc -l < /run/maximus-tunnel-watch/restarts 2>/dev/null || echo 0)"
+        fi
         """,
         STATUS_STEPS
     )
@@ -777,16 +1000,22 @@ object TunnelScripts {
         return ToolScripts.script(
             """
             step 1
-            §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer >/dev/null 2>&1 || true
+            §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer >/dev/null 2>&1 || true
             @@CLOSE@@
+            for e in §(§SUDO cat $DIR/forwards.fw 2>/dev/null || true); do
+              r=§(echo "§e" | cut -d/ -f1); p=§(echo "§e" | cut -d/ -f2)
+              if [ "§(echo "§r" | cut -d: -f1)" = "§(echo "§r" | cut -d: -f2)" ]; then fw_close "§(echo "§r" | cut -d: -f1)" "§p"; else fw_close "§r" "§p"; fi
+            done
             §SUDO rm -f /etc/systemd/system/maximus-tunnel.service /etc/systemd/system/maximus-tunnel-hy.service \
-              /etc/systemd/system/maximus-tunnel-rotate.service /etc/systemd/system/maximus-tunnel-rotate.timer $ROTATE
+              /etc/systemd/system/maximus-tunnel-rotate.service /etc/systemd/system/maximus-tunnel-rotate.timer $ROTATE \
+              /etc/systemd/system/maximus-tunnel-watch.service /etc/systemd/system/maximus-tunnel-watch.timer $WATCH
+            @@UNTUNE@@
             §SUDO rm -rf "$DIR" "$BIN"
             §SUDO systemctl daemon-reload
             result REMOVED tunnel
             """,
             listOf("Stop and remove"),
-            mapOf("CLOSE" to close.ifBlank { ":" })
+            mapOf("CLOSE" to close.ifBlank { ":" }, "UNTUNE" to untuneBlock())
         )
     }
 

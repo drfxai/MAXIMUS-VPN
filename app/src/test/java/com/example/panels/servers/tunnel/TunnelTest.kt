@@ -22,7 +22,7 @@ class TunnelTest {
     private fun spec(rotation: Int = 24, transports: Set<TunnelTransport> = TunnelTransport.entries.toSet()) = TunnelSpec(
         iranId = iran.id, abroadId = abroad.id, transports = transports, rotationHours = rotation,
         seed = "00112233445566778899aabbccddeeff", avoidPorts = setOf(22, 443, 25366),
-        fixedPorts = mapOf(TunnelTransport.REALITY to 31001, TunnelTransport.XHTTP to 31002),
+        fixedPorts = mapOf(TunnelTransport.REALITY to 31001, TunnelTransport.XHTTP to 31002, TunnelTransport.MUX to 31003),
         entryPort = 42001, entryUuid = "11111111-2222-4333-8444-555555555555", entrySni = "www.digikala.com",
         entryPublicKey = "Qjpp4Zp0kE1cvofhWqu_QoqZ_f_bhszCleWdklJqU3I", entryShortId = "a1b2c3d4",
         linkUuid = "66666666-7777-4888-9999-000000000000", exitSni = "www.microsoft.com",
@@ -153,7 +153,13 @@ class TunnelTest {
         TunnelScripts.iranInstall(spec(transports = setOf(TunnelTransport.REVERSE)), "amd64", abroad.host, renewKeys = false, oldEntryPort = null),
         TunnelScripts.abroadReverse(spec(), iran.host),
         TunnelScripts.restorePrevious(),
-        TunnelScripts.iranInstall(spec().copy(rvProbePort = 12345), "amd64", abroad.host, renewKeys = false, oldEntryPort = null)
+        TunnelScripts.iranInstall(spec().copy(rvProbePort = 12345), "amd64", abroad.host, renewKeys = false, oldEntryPort = null),
+        // Link tuning, the watchdog and forwarded ports (TunnelUpgradeTest covers them in detail).
+        TunnelScripts.iranInstall(spec().copy(tuning = true, watchdog = true, watchPort = 16001, apiPort = 15000,
+            forwards = listOf(PortForward(8443, 8443, "tcp", "203.0.113.7", 443), PortForward(2000, 2010, "both", "198.51.100.9", 53))),
+            "amd64", abroad.host, renewKeys = false, oldEntryPort = null),
+        TunnelScripts.abroadInstall(spec().copy(tuning = true, watchdog = true, watchPort = 16001), "amd64", abroad.host, renewKeys = false),
+        TunnelScripts.abroadReverse(spec().copy(watchdog = true, watchPort = 16001), iran.host)
     )
 
     @Test fun scriptsAreValidShellWithPinnedPrograms() {
@@ -175,8 +181,11 @@ class TunnelTest {
         assertTrue(abroadText.contains(ServerBinaries.SHA256.getValue("xray-linux-amd64")))
         assertTrue(abroadText.contains(ServerBinaries.SHA256.getValue("hysteria-linux-amd64")))
         assertTrue(abroadText.contains("subjectAltName=IP:203.0.113.7"))
-        assertTrue(abroadText.contains("OnCalendar=*-*-* 00/24:00:05 UTC"))
-        assertTrue(abroadText.lines().count { it == "EOF_TPL" } == 2)
+        assertTrue(abroadText.contains("OnCalendar=*-*-* 00:00:05 UTC"))
+        // systemd refuses "00/24" (hours repeat only below 24); shorter periods keep the repetition.
+        assertFalse(allScripts().any { it.text.contains("00/24:") })
+        assertTrue(allScripts()[4].text.contains("OnCalendar=*-*-* 00/6:00:05 UTC"))
+        assertTrue(abroadText.lines().count { it == "EOF_TPL" } == 3)
         assertTrue(abroadText.lines().any { it == "EOF_ROTATE" })
         // Without Hysteria2 the program is not downloaded.
         assertFalse(allScripts()[2].text.contains("fetch_bin hysteria-linux-arm64 ") && allScripts()[2].text.contains("if [ 1 = 1 ]; then\n  fetch_bin hysteria"))

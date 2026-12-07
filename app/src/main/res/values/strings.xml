@@ -2141,4 +2141,15 @@
     <string name="home_routing_iran_hint">Iranian sites and IPs (.ir, geosite:category-ir, geoip:ir) go direct; everything else goes through the VPN. Serverless Direct is always direct.</string>
     <string name="home_routing_forced">This mode sends everything through the VPN (Global).</string>
     <string name="home_post_quantum_badge">Protected by post-quantum encryption</string>
+    <string name="ui_tunnel_link_section">Link</string>
+    <string name="ui_tunnel_tuning">Link tuning</string>
+    <string name="ui_tunnel_tuning_sub">Keepalive and fast failover on every link, BBR, small buffers for 1 GB servers, traffic per path</string>
+    <string name="ui_tunnel_watchdog">Auto-heal watchdog</string>
+    <string name="ui_tunnel_watchdog_sub">Tests the tunnel every minute and restarts it after 3 misses in a row</string>
+    <string name="ui_tunnel_forwards">Port forwarding</string>
+    <string name="ui_tunnel_forwards_label">Forwarded ports</string>
+    <string name="ui_tunnel_forwards_hint">One per line: 8443=203.0.113.7:443 or udp:2000-2010=1.2.3.4:53. Traffic to these ports of the Iran server leaves the server abroad for that address.</string>
+    <string name="ui_tunnel_watch_passing">Last check passed · %1$d restarts</string>
+    <string name="ui_tunnel_watch_failing">%1$d failed checks in a row · %2$d restarts</string>
+    <string name="ui_tunnel_watch_waiting">First check pending</string>
 </resources>
