@@ -71,9 +71,8 @@ object AetherSniProbe {
     fun candidates(random: String = randomName(), learned: List<String> = emptyList()): List<Candidate> =
         IRAN_WHITE.mapIndexed { i, n -> Candidate(n, if (i % 2 == 0) "162.159.198.1" else "162.159.198.2") } + listOf(
         Candidate(random, "162.159.198.1"),
-        Candidate("www.speedtest.net", "162.159.198.1"),
         Candidate("x.cloudflare.com", "162.159.192.1")
-    ) + learned.filter { it !in com.example.vpn.smartsni.SmartSni.LEARNED && validName(it) }.distinct().take(2)
+    ) + learned.filter { it !in com.example.vpn.smartsni.SmartSni.LEARNED && it !in IRAN_WHITE && validName(it) }.distinct().take(2)
         .mapIndexed { i, n -> Candidate(n, if (i == 0) "162.159.198.2" else "162.159.192.2") } + listOf(
         Candidate(random, "162.159.198.2"),
         Candidate(random, "162.159.197.1", zeroTrust = true),
@@ -98,19 +97,49 @@ object AetherSniProbe {
             ?: usable.firstOrNull { outcome(it) == Outcome.PINNED } ?: usable.firstOrNull { outcome(it)?.reached == true }
     }
 
-    /**
-     * MASQUE TLS names reported allowlisted on Iran's IPv4 (late 2026). Since 2026-12 the filter drops MASQUE HTTP/2 that
-     * sends Aether's default name `www.cloudflare.com` on IPv4 while `chatgpt.com` and other allowlisted names pass
-     * (MASQUE over IPv6 still passes with any name). `hcaptcha.com` was on the allowlist through the 2026 shutdown,
-     * `webiran.ir` is used by shared Iranian MASQUE configs. Cloudflare's MASQUE edge answers any name with its own pinned
-     * certificate, so these names work outside Iran as well. Tried in this order; a name that fails here is skipped for
-     * [MEMORY_MS] ([recordFailure]) and the next one is used.
-     */
     /** The user's MASQUE SNI (Settings → Smart SNI → MASQUE SNI), else their general manual SNI, else null. */
     fun manualName(): String? = com.example.vpn.smartsni.SmartSniSettings.manualMasqueSni.takeIf { it.isNotBlank() }
         ?: com.example.vpn.smartsni.SmartSniSettings.manualSni.takeIf { it.isNotBlank() }
 
-    val IRAN_WHITE = listOf("chatgpt.com", "hcaptcha.com", "webiran.ir")
+    /**
+     * MASQUE TLS names reported allowlisted on Iran's IPv4 (late 2026). Since 2026-12 the filter drops MASQUE HTTP/2 that
+     * sends Aether's default name `www.cloudflare.com` on IPv4 while `chatgpt.com` and other allowlisted names pass
+     * (MASQUE over IPv6 still passes with any name, so IPv6 paths send [IPV6_DEFAULT] first, see [forFamily]).
+     * `hcaptcha.com` was on the allowlist through the 2026 shutdown, `webiran.ir` is used by shared Iranian MASQUE
+     * configs; the rest are names Iranian users report passing (2026-12-07 list: speed tests, academic and developer
+     * sites, Iranian sites). Cloudflare's MASQUE edge answers any name with its own pinned certificate, so these names
+     * work outside Iran as well. Tried in this order (the name that carried traffic here comes first, [remembered]); a
+     * name that fails here is skipped for [MEMORY_MS] ([recordFailure]) and the next one is used.
+     */
+    val IRAN_WHITE = listOf(
+        "chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "scopus.com", "sourceforge.net",
+        "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com", "hcaptcha.com", "webiran.ir"
+    )
+
+    /** Aether's own MASQUE name. Over IPv6 any name passes, so IPv6 paths send it first ([forFamily]). */
+    const val IPV6_DEFAULT = "www.cloudflare.com"
+
+    /**
+     * The MASQUE name for one path of [family] ("ipv6", "ipv4", "auto") when [picked] was chosen for the start: the
+     * user's own name ([manual]) always; on IPv6 Aether's default [IPV6_DEFAULT] unless it failed here ([failed]);
+     * else [picked]. Pure.
+     */
+    fun forFamily(picked: String?, family: String, manual: Boolean, failed: Set<String> = emptySet()): String? = when {
+        picked == null -> null
+        manual -> picked
+        family == "ipv6" && IPV6_DEFAULT !in failed -> IPV6_DEFAULT
+        else -> picked
+    }
+
+    /**
+     * Names whose memory stays MASQUE-only, never moved on Smart SNI's (Cloudflare fronts') rotation: the IPv6 default
+     * (it fails or passes for IPv6 reasons) and the allowlisted names that are not Smart SNI pool names.
+     */
+    private fun masqueOnly(sni: String) = sni == IPV6_DEFAULT || (sni in IRAN_WHITE && sni !in com.example.vpn.smartsni.SmartSni.POOL)
+
+    /** Probes per batch and the longest one probe may wait, so the whole allowlist fits in the pre-check window. */
+    const val PROBE_BATCH = 4
+    const val PROBE_MS = 2_500L
 
     /**
      * The MASQUE name to send when the pre-check did not run or picked nothing: the user's manual name; none with Smart
@@ -126,7 +155,7 @@ object AetherSniProbe {
     }
 
     /** Names kept by name (Smart SNI's pool, Build 181 Phase 5); anything else is a drawn random name. */
-    val FIXED: Set<String> = com.example.vpn.smartsni.SmartSni.POOL.toSet() + IRAN_WHITE
+    val FIXED: Set<String> = com.example.vpn.smartsni.SmartSni.POOL.toSet() + IRAN_WHITE + IPV6_DEFAULT
 
     /** [RANDOM] for a drawn random name, else the name itself. Pure. */
     @Suppress("UNUSED_PARAMETER")
@@ -172,9 +201,10 @@ object AetherSniProbe {
         val all = ownFailed(network, now) + (if (sni in FIXED) sni else RANDOM)
         // Smart SNI rotation: a named pick goes on the 6 h cooldown and the next ranked name is used. The MASQUE-only
         // allowlist names stay out of Smart SNI's pool (Cloudflare fronts of saved configs must never get them).
-        if (sni in com.example.vpn.smartsni.SmartSni.POOL) com.example.vpn.smartsni.SmartSni.rotate(network, sni, now)
+        if (sni in com.example.vpn.smartsni.SmartSni.POOL && !masqueOnly(sni)) com.example.vpn.smartsni.SmartSni.rotate(network, sni, now)
         runCatching {
-            BuiltinMethodMemory.write(key(network), null)
+            // The IPv6 default failing says nothing about the IPv4 name that carried traffic here: keep that one.
+            if (sni != IPV6_DEFAULT || remembered(network, now) == IPV6_DEFAULT) BuiltinMethodMemory.write(key(network), null)
             BuiltinMethodMemory.write(failedKey(network), all.joinToString(",") + "@$now")
         }
     }
@@ -182,9 +212,15 @@ object AetherSniProbe {
     /** Aether carried traffic with [sni]: keep it for this network and clear the failures. */
     fun recordSuccess(network: String?, sni: String, now: Long = System.currentTimeMillis()) {
         if (network.isNullOrBlank()) return
-        remember(network, sni, now)
         sessionSni = network to sni
-        if (sni in com.example.vpn.smartsni.SmartSni.POOL) com.example.vpn.smartsni.SmartSni.recordSuccess(network, sni, now)
+        if (sni == IPV6_DEFAULT) {
+            // Over IPv6 only: never remembered as the name for this network's IPv4 paths (where it is dropped).
+            val rest = ownFailed(network, now) - IPV6_DEFAULT
+            runCatching { BuiltinMethodMemory.write(failedKey(network), rest.takeIf { it.isNotEmpty() }?.let { it.joinToString(",") + "@$now" }) }
+            return
+        }
+        remember(network, sni, now)
+        if (sni in com.example.vpn.smartsni.SmartSni.POOL && !masqueOnly(sni)) com.example.vpn.smartsni.SmartSni.recordSuccess(network, sni, now)
         runCatching { BuiltinMethodMemory.write(failedKey(network), null) }
     }
 
@@ -209,7 +245,7 @@ object AetherSniProbe {
         val saved = runCatching { BuiltinMethodMemory.read(key(network)) }.getOrNull() ?: return null
         val sni = saved.substringBefore('@')
         val at = saved.substringAfter('@', "").toLongOrNull() ?: return null
-        return sni.takeIf { it.isNotBlank() && now - at in 0 until MEMORY_MS && validName(it) }
+        return sni.takeIf { it.isNotBlank() && it != IPV6_DEFAULT && now - at in 0 until MEMORY_MS && validName(it) }
     }
 
     fun remember(network: String?, sni: String?, now: Long = System.currentTimeMillis()) {
@@ -222,9 +258,11 @@ object AetherSniProbe {
         Regex("^(?=.*[a-z])([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$").matches(name)
 
     /**
-     * Probes every candidate at once and waits at most [timeoutMs]. Each result goes to [log]. Returns the chosen
-     * name, or null when the edge answered none. A name is remembered for the network only once Aether carried
-     * traffic with it ([recordSuccess]).
+     * Probes the candidates in small parallel batches ([PROBE_BATCH] at a time, each at most [PROBE_MS]) within
+     * [timeoutMs] in total, in candidate order, leaving out names that failed here in the last [MEMORY_MS]. Stops as
+     * soon as an allowlisted name got an answer from the edge, so a working name early in the list costs one batch.
+     * Each result goes to [log]. Returns the chosen name, or null when the edge answered none. A name is remembered for
+     * the network only once Aether carried traffic with it ([recordSuccess]).
      */
     fun precheck(network: String?, timeoutMs: Long = TIMEOUT_MS, log: (String) -> Unit = {}): String? {
         // Build 181 Phase 5: a manual name wins; Smart SNI off leaves Aether's own default name.
@@ -233,16 +271,25 @@ object AetherSniProbe {
         }
         if (!com.example.vpn.smartsni.SmartSniSettings.smartSni) { log("SNI pre-check: Smart SNI is off; Aether keeps its default name"); return null }
         remembered(network)?.let { log("SNI pre-check: using $it, which carried traffic here before"); return it }
-        val order = candidates(learned = com.example.vpn.smartsni.SmartSni.ranked(network))
-        val started = System.currentTimeMillis()
-        // Smart SNI: 3 probes at a time, all within [timeoutMs].
-        val results = com.example.vpn.smartsni.SmartSni.bounded(order, com.example.vpn.smartsni.SmartSni.PARALLEL, timeoutMs,
-            task = { c, left -> handshake(c, left) },
-            missed = { c, late -> Result(c, Outcome.DROPPED, System.currentTimeMillis() - started,
-                if (late) "no answer in ${timeoutMs / 1000}s" else "not probed: time budget") })
-        results.forEach { log(describe(it)) }
         val skipped = failed(network)
         if (skipped.isNotEmpty()) log("SNI pre-check: skipped (failed or cooling down here): ${skipped.joinToString()}")
+        val all = candidates(learned = com.example.vpn.smartsni.SmartSni.ranked(network))
+        val order = all.filter { it.zeroTrust || labelOf(it.sni, all) !in skipped }
+        val started = System.currentTimeMillis()
+        val deadline = started + timeoutMs
+        val results = mutableListOf<Result>()
+        var stopped = 0
+        for ((i, batch) in order.chunked(PROBE_BATCH).withIndex()) {
+            val left = deadline - System.currentTimeMillis()
+            val budget = minOf(PROBE_MS, left)
+            results += com.example.vpn.smartsni.SmartSni.bounded(batch, PROBE_BATCH, budget.coerceAtLeast(1),
+                task = { c, ms -> handshake(c, ms) },
+                missed = { c, late -> Result(c, Outcome.DROPPED, System.currentTimeMillis() - started,
+                    if (late) "no answer in ${budget / 1000.0}s" else "not probed: time budget") })
+            if (choose(results, order, skipped)?.sni in IRAN_WHITE) { stopped = order.size - (i + 1) * PROBE_BATCH; break }
+        }
+        results.forEach { log(describe(it)) }
+        if (stopped > 0) log("SNI pre-check: an allowlisted name answered; $stopped later candidates not probed")
         val pick = choose(results, order, skipped)
         val fallback = if (pick == null) whiteDefault(network) else null
         log(pick?.let { "SNI pre-check: MASQUE will send ${it.sni} (edge answered; Aether checks the pins)" }

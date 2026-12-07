@@ -39,7 +39,7 @@ class AetherSniProbeTest {
 
     @Test fun pinnedBeatsAnsweredAndZeroTrustIsNeverPicked() {
         val c = AetherSniProbe.candidates("abcdefghijkl.com")
-        val speed = c.first { it.sni == "www.speedtest.net" }
+        val speed = c.first { it.sni == "abcdefghijkl.com" }
         val xcf = c.first { it.sni == "x.cloudflare.com" }
         val zt = c.first { it.zeroTrust }
         val results = c.map { result(it, AetherSniProbe.Outcome.DROPPED) }.toMutableList()
@@ -57,9 +57,9 @@ class AetherSniProbeTest {
         assertEquals("abcdefghijkl.com", AetherSniProbe.choose(all, c)!!.sni)
         AetherSniProbe.recordFailure("cell", "abcdefghijkl.com")
         assertEquals(setOf(AetherSniProbe.RANDOM), AetherSniProbe.failed("cell"))
-        assertEquals("www.speedtest.net", AetherSniProbe.choose(all, c, AetherSniProbe.failed("cell"))!!.sni)
-        AetherSniProbe.recordSuccess("cell", "www.speedtest.net")
-        assertEquals("www.speedtest.net", AetherSniProbe.remembered("cell"))
+        assertEquals("x.cloudflare.com", AetherSniProbe.choose(all, c, AetherSniProbe.failed("cell"))!!.sni)
+        AetherSniProbe.recordSuccess("cell", "x.cloudflare.com")
+        assertEquals("x.cloudflare.com", AetherSniProbe.remembered("cell"))
         assertTrue(AetherSniProbe.failed("cell").isEmpty())
     }
 
@@ -123,18 +123,85 @@ class AetherSniProbeTest {
     @Test fun whiteDefaultRotatesThroughTheAllowlistAndKeepsAName() {
         assertEquals("chatgpt.com", AetherSniProbe.whiteDefault("wifi:x"))
         AetherSniProbe.recordFailure("wifi:x", "chatgpt.com")
-        assertEquals("hcaptcha.com", AetherSniProbe.whiteDefault("wifi:x"))
-        AetherSniProbe.recordFailure("wifi:x", "hcaptcha.com")
-        assertEquals("webiran.ir", AetherSniProbe.whiteDefault("wifi:x"))
-        AetherSniProbe.recordFailure("wifi:x", "webiran.ir")
+        assertEquals("speed.cloudflare.com", AetherSniProbe.whiteDefault("wifi:x"))
+        // Every allowlisted name in the user's order, each skipped once it failed here.
+        for ((i, name) in AetherSniProbe.IRAN_WHITE.withIndex().drop(1)) {
+            assertEquals(name, AetherSniProbe.whiteDefault("wifi:x"))
+            AetherSniProbe.recordFailure("wifi:x", name)
+            if (i + 1 < AetherSniProbe.IRAN_WHITE.size) assertEquals(AetherSniProbe.IRAN_WHITE[i + 1], AetherSniProbe.whiteDefault("wifi:x"))
+        }
         assertNull(AetherSniProbe.whiteDefault("wifi:x"))
+        // Failures are per network.
+        assertEquals("chatgpt.com", AetherSniProbe.whiteDefault("wifi:other"))
         // Success clears failures and is used next time.
         AetherSniProbe.recordSuccess("wifi:x", "hcaptcha.com")
         assertEquals("hcaptcha.com", AetherSniProbe.whiteDefault("wifi:x"))
         // Allowlist names are labelled by name, never as the random draw, and never enter Smart SNI's pool.
         assertEquals("chatgpt.com", AetherSniProbe.labelOf("chatgpt.com"))
-        assertTrue(AetherSniProbe.IRAN_WHITE.none { it in com.example.vpn.smartsni.SmartSni.POOL })
+        // Only these two are also Smart SNI front names (Cloudflare-hosted); the other allowlisted names stay out of its pool.
+        assertEquals(listOf("speed.cloudflare.com", "www.speedtest.net"), AetherSniProbe.IRAN_WHITE.filter { it in com.example.vpn.smartsni.SmartSni.POOL })
         assertTrue(AetherSniProbe.IRAN_WHITE.all { AetherSniProbe.validName(it) })
+        assertEquals(AetherSniProbe.IRAN_WHITE.size, AetherSniProbe.IRAN_WHITE.toSet().size)
+    }
+
+    @Test fun theAllowlistIsTheUsersListInOrder() {
+        assertEquals(listOf("chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "scopus.com",
+            "sourceforge.net", "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com",
+            "hcaptcha.com", "webiran.ir"), AetherSniProbe.IRAN_WHITE)
+        val c = AetherSniProbe.candidates("abcdefghijkl.com")
+        assertEquals(1, c.count { it.sni == "www.speedtest.net" })
+        assertTrue(c.none { it.sni == AetherSniProbe.IPV6_DEFAULT })
+    }
+
+    @Test fun precheckStopsAtTheFirstBatchWithAnAllowlistedAnswerAndSkipsFailedNames() {
+        val probed = java.util.Collections.synchronizedList(mutableListOf<String>())
+        AetherSniProbe.recordFailure("cell:1", "chatgpt.com")
+        AetherSniProbe.handshake = { c, _ ->
+            probed += c.sni
+            result(c, if (c.sni == "speedtest.net") AetherSniProbe.Outcome.PINNED else AetherSniProbe.Outcome.DROPPED)
+        }
+        val lines = mutableListOf<String>()
+        assertEquals("speedtest.net", AetherSniProbe.precheck("cell:1", timeoutMs = 2_000) { lines += it })
+        assertFalse("a name that failed here is not probed again", "chatgpt.com" in probed)
+        // speed.cloudflare.com, www.speedtest.net, speedtest.net, scopus.com: one batch, then stop.
+        assertEquals(AetherSniProbe.PROBE_BATCH, probed.size)
+        assertTrue(lines.any { it.contains("later candidates not probed") })
+    }
+
+    @Test fun precheckProbesInParallelBatchesWithinItsWindow() {
+        // Every probe hangs: the window still holds, every batch is bounded by PROBE_MS.
+        AetherSniProbe.handshake = { c, _ -> Thread.sleep(10_000); result(c, AetherSniProbe.Outcome.DROPPED) }
+        val started = System.currentTimeMillis()
+        assertEquals("chatgpt.com", AetherSniProbe.precheck("cell:2", timeoutMs = 3_000))
+        assertTrue(System.currentTimeMillis() - started < 6_000)
+    }
+
+    @Test fun ipv6PathsSendTheDefaultNameFirst() {
+        assertEquals(AetherSniProbe.IPV6_DEFAULT, AetherSniProbe.forFamily("chatgpt.com", "ipv6", manual = false))
+        assertEquals("chatgpt.com", AetherSniProbe.forFamily("chatgpt.com", "ipv4", manual = false))
+        assertEquals("chatgpt.com", AetherSniProbe.forFamily("chatgpt.com", "auto", manual = false))
+        // The user's MASQUE SNI wins on IPv6 too; a failed default falls back to the allowlisted pick.
+        assertEquals("my.example.com", AetherSniProbe.forFamily("my.example.com", "ipv6", manual = true))
+        assertEquals("chatgpt.com", AetherSniProbe.forFamily("chatgpt.com", "ipv6", manual = false, failed = setOf(AetherSniProbe.IPV6_DEFAULT)))
+        assertNull(AetherSniProbe.forFamily(null, "ipv6", manual = false))
+        val v6 = AetherSidecar.profile(transport = "h2").let { it.copy(extraSettings = JSONObject(it.extraSettings).put("family", "ipv6").toString()) }
+        val v4 = AetherSidecar.profile(transport = "h2")
+        assertEquals(AetherSniProbe.IPV6_DEFAULT, JSONObject(ConnectionEngineRunner.withFamilyMasqueSni(v6, "chatgpt.com", false).extraSettings)
+            .optString(AetherSidecar.MASQUE_SNI))
+        assertEquals("chatgpt.com", JSONObject(ConnectionEngineRunner.withFamilyMasqueSni(v4, "chatgpt.com", false).extraSettings)
+            .optString(AetherSidecar.MASQUE_SNI))
+        assertEquals(v4, ConnectionEngineRunner.withFamilyMasqueSni(v4, null, false))
+    }
+
+    @Test fun theIpv6DefaultNeverReplacesTheIpv4Memory() {
+        AetherSniProbe.recordSuccess("cell:3", "npmjs.com")
+        AetherSniProbe.recordSuccess("cell:3", AetherSniProbe.IPV6_DEFAULT)
+        assertEquals("npmjs.com", AetherSniProbe.remembered("cell:3"))
+        AetherSniProbe.recordFailure("cell:3", AetherSniProbe.IPV6_DEFAULT)
+        assertEquals("npmjs.com", AetherSniProbe.remembered("cell:3"))
+        assertTrue(AetherSniProbe.IPV6_DEFAULT in AetherSniProbe.failed("cell:3"))
+        AetherSniProbe.recordSuccess("cell:3", AetherSniProbe.IPV6_DEFAULT)
+        assertFalse(AetherSniProbe.IPV6_DEFAULT in AetherSniProbe.failed("cell:3"))
     }
 
     @Test fun precheckFallsBackToAnAllowlistedName() {

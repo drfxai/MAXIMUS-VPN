@@ -214,6 +214,16 @@ object ConnectionEngineRunner {
         return candidate.copy(extraSettings = e.put(AetherSidecar.MASQUE_SNI, sni).toString())
     }
 
+    /**
+     * [candidate] with the MASQUE name for its address family ([AetherSniProbe.forFamily]): [picked] on IPv4 and Auto,
+     * Aether's default on IPv6 unless [manual] or it failed here ([failed]). Unchanged when nothing was picked. Pure.
+     */
+    fun withFamilyMasqueSni(candidate: VlessProfile, picked: String?, manual: Boolean, failed: Set<String> = emptySet()): VlessProfile {
+        val family = ProfileExtras.read(candidate).optString("family", "auto")
+        val sni = AetherSniProbe.forFamily(picked, family, manual, failed) ?: return candidate
+        return withMasqueSni(candidate, sni)
+    }
+
     /** [candidate] (an HTTP/2 carrier) as MASQUE HTTP/2 through the Lantern hop: no split hello, no remembered gateway. */
     fun lanternRelayed(candidate: VlessProfile): VlessProfile = candidate.copy(extraSettings =
         org.json.JSONObject(candidate.extraSettings).put("carrier", "h2").put(LanternRelayHop.EXTRA, true)
@@ -918,6 +928,10 @@ object ConnectionEngineRunner {
             // while allowlisted names pass, also where Cloudflare still looks reachable (no pre-check). Send one.
             (if (whiteSniDefault(engine.id, relayOnly, ProfileExtras.read(profile).optString("carrier", "auto")))
                 AetherSniProbe.whiteDefault(networkKey) else null)?.also { record("ladder", "sni-default", "INFO", "MASQUE sends the allowlisted name $it instead of Aether's default") }
+        // 2026-12-07: over IPv6 any MASQUE name passes, so IPv6 paths send Aether's default name first (unless it failed
+        // here); the allowlisted pick is for IPv4. The user's own MASQUE SNI always wins.
+        val masqueManual = AetherSniProbe.manualName() != null
+        val masqueFailed = if (masqueSni != null) AetherSniProbe.failed(networkKey) else emptySet()
         if (warpScan != null) {
             runCatching { warpScan.get(com.example.vpn.cleanip.SmartIpScan.BUDGET_MS + 1_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }
                 .onFailure { warpScan.cancel(true); record("ladder", "clean-ip-scan", "SKIP", "no result within the scan budget") }
@@ -929,7 +943,7 @@ object ConnectionEngineRunner {
                 ?: com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER)
             .let { operatorVariants(it, irancell = onIrancell, mci = onMci, cfV6 = cfV6) }
             .let { list -> if (onIrancell) list.map(::irancellIpv4) else list }
-            .let { list -> if (masqueSni != null) list.map { withMasqueSni(it, masqueSni) } else list }
+            .let { list -> list.map { withFamilyMasqueSni(it, masqueSni, masqueManual, masqueFailed) } }
         val cleanPeers = if (engine.id == AetherSidecar.ID && automatic) CleanH2PeerMemory.peers(networkKey).let { saved ->
             // Smart clean-IP scan results (answered a ClientHello, not yet verified) come after the verified ones.
             if (!com.example.vpn.smartsni.SmartSniSettings.cleanIpScan) saved
@@ -937,7 +951,8 @@ object ConnectionEngineRunner {
                 .take(2).map { CleanH2PeerMemory.Peer(it, at = System.currentTimeMillis()) }
         } else emptyList()
         val cleanChoices = if (engine.id == AetherSidecar.ID && automatic)
-            cleanH2Candidates(carrierChoices, cleanPeers, ipv4Only) + cleanUdpCandidates(carrierChoices, cleanPeers, ipv4Only) else emptyList()
+            (cleanH2Candidates(carrierChoices, cleanPeers, ipv4Only) + cleanUdpCandidates(carrierChoices, cleanPeers, ipv4Only))
+                .map { withFamilyMasqueSni(it, masqueSni, masqueManual, masqueFailed) } else emptyList()
         val baseChoices = cleanChoices + carrierChoices
         // The obfuscated WireGuard retry is not one of the declared carriers, but once it carried HTTPS on
         // this network it is remembered and tried first next time instead of the plain carrier.
