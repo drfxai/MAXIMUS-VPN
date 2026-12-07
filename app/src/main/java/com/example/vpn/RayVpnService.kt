@@ -1796,14 +1796,28 @@ class RayVpnService : VpnService() {
             )
             // Recheck the exact successful engine recipe before scanning unrelated servers or registering WARP.
             // In comparison mode only replay a recently verified Lantern route before testing the selected server.
+            // 2026-12-07 Iranian-link test: Lantern connected in 25 s while Smart Connect spent minutes on saved servers
+            // first. On a link that looks like Iran's filter, Lantern is raced first even with nothing remembered here.
+            val lanternFirst = runCatching {
+                com.example.vpn.smart.IranFastPath.lanternFirst(
+                    smartSearch = raceFirst, lockExit = lockExit, force = force,
+                    lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
+                    firewall = com.example.vpn.connectivity.NetworkFirewalls.detect(routeNetwork),
+                    cloudflareBlocked = cloudflareBlocked, level = _environment.value?.level,
+                    states = plan.reading?.let { it.restrictions + it.primary }.orEmpty())
+            }.getOrDefault(false)
             if (!raced && raceFirst && !lockExit && !force && !aetherLast && !xrayExhausted) {
-                val replayBudget = if (compare) 30_000L else 90_000L
+                val replayBudget = if (lanternFirst) maxOf(com.example.vpn.smart.IranFastPath.LANTERN_FIRST_MS, if (compare) 30_000L else 0L)
+                    else if (compare) 30_000L else 90_000L
+                if (lanternFirst) XrayLogManager.i("SMART", "This network looks like Iran's filter: Lantern is raced first " +
+                    "(up to ${replayBudget / 1000}s), then the saved servers.")
                 val earlyOutcome = withTimeoutOrNull(replayBudget) {
                     com.example.RayApplication.instance.lab.fastRecovery(
                         exclude = exclude, deadlineMs = System.currentTimeMillis() + replayBudget,
                         engineWindow = { test -> engineWindow(test) }, mode = settings.operationalMode,
-                        rememberedOnly = true, rememberedRadianceOnly = compare
-                    ) { showForegroundNotification("Rechecking the engine route that worked here...") }
+                        rememberedOnly = true, rememberedRadianceOnly = compare || lanternFirst, lanternFirst = lanternFirst
+                    ) { showForegroundNotification(if (lanternFirst) "Trying Lantern first on this network..."
+                        else "Rechecking the engine route that worked here...") }
                 }
                 val early = earlyOutcome?.result
                 if (early != null) {
@@ -1992,7 +2006,10 @@ class RayVpnService : VpnService() {
                 val resolvedRequested = profile
                 val siblings = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
                     .filterNot { it.id in exclude }
-                val choice = com.example.vpn.Abandonable.run { finder.choose(
+                // 2026-12-07 Iranian-link test: stage C showed "0 tested" for minutes. A search that may move on gets a cap
+                // (IranFastPath.STAGE_C_CAP_MS); past it the server counts as carrying nothing here and the search goes on.
+                val stageCap = if (raceFirst) com.example.vpn.smart.IranFastPath.STAGE_C_CAP_MS else Long.MAX_VALUE
+                val choice = withTimeoutOrNull(stageCap) { com.example.vpn.Abandonable.run { finder.choose(
                     requested = requestedProfile,
                     resolve = { p ->
                         if (p.id == requestedProfile.id) resolvedRequested
@@ -2001,7 +2018,9 @@ class RayVpnService : VpnService() {
                     },
                     siblings = siblings,
                     firstFailed = firstFailed
-                ) }
+                ) } } ?: com.example.vpn.stealth.StealthPathFinder.Choice(resolvedRequested, requestedProfile, "as saved").also {
+                    XrayLogManager.i("SMART", "Stage C found nothing within ${stageCap / 1000}s; the search goes on.")
+                }
                 if (choice.owner.id != requestedProfile.id) {
                     com.example.vless.VlessValidator.validate(choice.profile)
                     com.example.vpn.engine.RuntimeCapabilities.requireSupported(choice.profile)
@@ -3671,9 +3690,9 @@ class RayVpnService : VpnService() {
             // Same reading for Connect, the Connections page test and the LAB probe (ConnectionEngineRunner.linkHints).
             val hints = com.example.vpn.connections.ConnectionEngineRunner.linkHints(measured)
             // Build 181 (A2): a phone with no global IPv6 address on its link never tries Aether's IPv6 lanes.
-            val ipv4Only = com.example.vpn.connections.ConnectionEngineRunner.noIpv6(hints.ipv4Only,
-                runCatching { com.example.RayApplication.instance.recoveryContext(
-                    com.example.vpn.connections.BuiltinMethodMemory.network()).ipv6 }.getOrNull())
+            val linkGlobalIpv6 = runCatching { com.example.RayApplication.instance.recoveryContext(
+                com.example.vpn.connections.BuiltinMethodMemory.network()).ipv6 }.getOrNull()
+            val ipv4Only = com.example.vpn.connections.ConnectionEngineRunner.noIpv6(hints.ipv4Only, linkGlobalIpv6)
             // Build 167: automatic Aether on a network with no fresh reading. One cheap Cloudflare TLS handshake on the
             // physical link first (≤ ~6 s); a filtered result gets the fixed filtered-link budgets and WireGuard first.
             // Build 171: also for a carrier the user picked (MASQUE HTTP/2) while WARP's data plane is held here, so its
@@ -3750,6 +3769,7 @@ class RayVpnService : VpnService() {
                 }.getOrNull() else null,
                 handOver = aetherFallback != null,
                 networkProfile = measured,
+                linkGlobalIpv6 = linkGlobalIpv6,
                 cancelled = { connectionOwner?.isActive == false }) else null
             var runningProfile = started?.profile ?: profile
             var engineContext = started?.context ?: context

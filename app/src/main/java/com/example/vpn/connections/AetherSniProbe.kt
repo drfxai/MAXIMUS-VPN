@@ -68,7 +68,8 @@ object AetherSniProbe {
      * A random name that is no site (passes a blocklist, gets the edge's own certificate), then the names that got a
      * ServerHello on a filtered mobile network in Build 180, then the Zero Trust range (logged only).
      */
-    fun candidates(random: String = randomName(), learned: List<String> = emptyList()): List<Candidate> = listOf(
+    fun candidates(random: String = randomName(), learned: List<String> = emptyList()): List<Candidate> =
+        IRAN_WHITE.mapIndexed { i, n -> Candidate(n, if (i % 2 == 0) "162.159.198.1" else "162.159.198.2") } + listOf(
         Candidate(random, "162.159.198.1"),
         Candidate("www.speedtest.net", "162.159.198.1"),
         Candidate("x.cloudflare.com", "162.159.192.1")
@@ -90,11 +91,38 @@ object AetherSniProbe {
     fun choose(results: List<Result>, order: List<Candidate>, failed: Set<String> = emptySet()): Candidate? {
         val usable = order.filter { c -> !c.zeroTrust && labelOf(c.sni, order) !in failed }
         fun outcome(c: Candidate) = results.firstOrNull { it.candidate == c }?.outcome
-        return usable.firstOrNull { outcome(it) == Outcome.PINNED } ?: usable.firstOrNull { outcome(it)?.reached == true }
+        // 2026-12 Iran: a ServerHello is not proof. Names off the allowlist reach the edge and are then cut after a few
+        // packets (net4people #626/#692), so an allowlisted name that the edge answered beats any other name.
+        val white = usable.filter { it.sni in IRAN_WHITE }
+        return white.firstOrNull { outcome(it) == Outcome.PINNED } ?: white.firstOrNull { outcome(it)?.reached == true }
+            ?: usable.firstOrNull { outcome(it) == Outcome.PINNED } ?: usable.firstOrNull { outcome(it)?.reached == true }
+    }
+
+    /**
+     * MASQUE TLS names reported allowlisted on Iran's IPv4 (late 2026). Since 2026-12 the filter drops MASQUE HTTP/2 that
+     * sends Aether's default name `www.cloudflare.com` on IPv4 while `chatgpt.com` and other allowlisted names pass
+     * (MASQUE over IPv6 still passes with any name). `hcaptcha.com` was on the allowlist through the 2026 shutdown,
+     * `webiran.ir` is used by shared Iranian MASQUE configs. Cloudflare's MASQUE edge answers any name with its own pinned
+     * certificate, so these names work outside Iran as well. Tried in this order; a name that fails here is skipped for
+     * [MEMORY_MS] ([recordFailure]) and the next one is used.
+     */
+    val IRAN_WHITE = listOf("chatgpt.com", "hcaptcha.com", "webiran.ir")
+
+    /**
+     * The MASQUE name to send when the pre-check did not run or picked nothing: the user's manual name; none with Smart
+     * SNI off (Aether keeps its default); else the name that carried traffic here, else the first [IRAN_WHITE] name that
+     * has not failed on [network]. Null when every allowlisted name failed here recently.
+     */
+    fun whiteDefault(network: String?, now: Long = System.currentTimeMillis()): String? {
+        com.example.vpn.smartsni.SmartSniSettings.manualSni.takeIf { it.isNotBlank() }?.let { return it }
+        if (!com.example.vpn.smartsni.SmartSniSettings.smartSni) return null
+        remembered(network, now)?.let { return it }
+        val failed = failed(network, now)
+        return IRAN_WHITE.firstOrNull { it !in failed }
     }
 
     /** Names kept by name (Smart SNI's pool, Build 181 Phase 5); anything else is a drawn random name. */
-    val FIXED: Set<String> = com.example.vpn.smartsni.SmartSni.POOL.toSet()
+    val FIXED: Set<String> = com.example.vpn.smartsni.SmartSni.POOL.toSet() + IRAN_WHITE
 
     /** [RANDOM] for a drawn random name, else the name itself. Pure. */
     @Suppress("UNUSED_PARAMETER")
@@ -138,8 +166,9 @@ object AetherSniProbe {
     fun recordFailure(network: String?, sni: String, now: Long = System.currentTimeMillis()) {
         if (network.isNullOrBlank()) return
         val all = ownFailed(network, now) + (if (sni in FIXED) sni else RANDOM)
-        // Smart SNI rotation: a named pick goes on the 6 h cooldown and the next ranked name is used.
-        if (sni in FIXED) com.example.vpn.smartsni.SmartSni.rotate(network, sni, now)
+        // Smart SNI rotation: a named pick goes on the 6 h cooldown and the next ranked name is used. The MASQUE-only
+        // allowlist names stay out of Smart SNI's pool (Cloudflare fronts of saved configs must never get them).
+        if (sni in com.example.vpn.smartsni.SmartSni.POOL) com.example.vpn.smartsni.SmartSni.rotate(network, sni, now)
         runCatching {
             BuiltinMethodMemory.write(key(network), null)
             BuiltinMethodMemory.write(failedKey(network), all.joinToString(",") + "@$now")
@@ -151,7 +180,7 @@ object AetherSniProbe {
         if (network.isNullOrBlank()) return
         remember(network, sni, now)
         sessionSni = network to sni
-        if (sni in FIXED) com.example.vpn.smartsni.SmartSni.recordSuccess(network, sni, now)
+        if (sni in com.example.vpn.smartsni.SmartSni.POOL) com.example.vpn.smartsni.SmartSni.recordSuccess(network, sni, now)
         runCatching { BuiltinMethodMemory.write(failedKey(network), null) }
     }
 
@@ -211,9 +240,11 @@ object AetherSniProbe {
         val skipped = failed(network)
         if (skipped.isNotEmpty()) log("SNI pre-check: skipped (failed or cooling down here): ${skipped.joinToString()}")
         val pick = choose(results, order, skipped)
+        val fallback = if (pick == null) whiteDefault(network) else null
         log(pick?.let { "SNI pre-check: MASQUE will send ${it.sni} (edge answered; Aether checks the pins)" }
+            ?: fallback?.let { "SNI pre-check: no name got an answer from the edge; MASQUE sends the allowlisted name $it" }
             ?: "SNI pre-check: no name got an answer from the edge; Aether keeps its default name")
-        return pick?.sni
+        return pick?.sni ?: fallback
     }
 
     /**

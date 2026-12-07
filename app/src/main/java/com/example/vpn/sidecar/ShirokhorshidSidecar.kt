@@ -307,7 +307,11 @@ class ShirokhorshidSidecar(
         ): JSONObject {
             val owned = OWNED_FIELDS.map { it.lowercase() }.toSet()
             config.keys().asSequence().filter { it.lowercase() in owned }.toList().forEach { config.remove(it) }
-            val cdn = options.cdnFronting && options.mode != Mode.CONDUIT
+            // 2026-12-07 Iranian-link test: Shir o Khorshid over Lantern answered its first check, then every request
+            // stalled ("connected, no traffic") while Psiphon over Lantern (no CDN-fronted meek) carried traffic. Iran
+            // throttles Cloudflare's CDN after a little data on every ISP (MahsaNet, net4people #692), and the CDN scan
+            // and edges are measured on the phone's own link: a chain hop runs Psiphon's TCP protocols through Lantern only.
+            val cdn = options.cdnFronting && options.mode != Mode.CONDUIT && !chained
             if (cdn) {
                 config.put("FrontedMeekCDNScanUseBuiltInSpec", true)
                 val edges = (options.edges + remembered).map { it.trim() }.filter { validEdge(it) }.distinct().take(MAX_EDGES)
@@ -347,14 +351,12 @@ class ShirokhorshidSidecar(
                 val current = config.optJSONArray("LimitTunnelProtocols")
                     ?.let { a -> (0 until a.length()).map { a.optString(it) } }
                     ?: (DIRECT_PROTOCOLS + CDN_PROTOCOLS + CONDUIT_PROTOCOLS)
-                val tcp = current.filter { it in PsiphonSidecar.TCP_PROTOCOLS || it in CDN_TCP_PROTOCOLS }
+                val tcp = current.filter { it in PsiphonSidecar.TCP_PROTOCOLS }
                 require(tcp.isNotEmpty()) { "Shir o Khorshid in this mode has no TCP protocol for a chain hop." }
                 config.put("LimitTunnelProtocols", JSONArray(tcp))
             }
             return config
         }
-
-        private val CDN_TCP_PROTOCOLS = setOf("FRONTED-MEEK-CDN-OSSH", "FRONTED-MEEK-CDN-HTTP-OSSH")
 
         /** How long a failed start on a network steers the next one ([nextFronted]). */
         const val FRONTED_MEMORY_MS = 6 * 60 * 60_000L

@@ -125,12 +125,14 @@ class Build179PriorityEnginesTest {
         assertEquals(ShirokhorshidSidecar.ID,
             ProfileExtras.read(EngineChain.hopProfile(chain.hops.first())).optString(PsiphonSidecar.KEY_ENGINE))
         assertEquals(ConfigFreeMethod.SHIROKHORSHID_RADIANCE.id, profile.id)
-        // A chain hop dials through Lantern's SOCKS port: TCP protocols only, the CDN ones kept.
+        // A chain hop dials through Lantern's SOCKS port: Psiphon's TCP protocols only; no CDN-fronted meek
+        // (2026-12-07 Iranian-link test: the CDN form stalled through Lantern, plain Psiphon over Lantern did not).
         val hop = ShirokhorshidSidecar.applyOptions(PsiphonSidecar.buildConfig(JSONObject(settings.toString()), "", 40123,
             File("/tmp/b179-sok-chain"), upstreamSocks = 40124), ShirokhorshidSidecar.Options(), chained = true)
         val protocols = strings(hop.optJSONArray("LimitTunnelProtocols"))
         assertTrue(protocols.isNotEmpty())
-        assertTrue("FRONTED-MEEK-CDN-OSSH" in protocols)
+        assertTrue(protocols.none { it.startsWith("FRONTED-MEEK-CDN") })
+        assertFalse(hop.has("FrontedMeekCDNScanUseBuiltInSpec"))
         assertTrue(protocols.none { it.contains("QUIC") })
         // Its deadline waits out the hop's CDN scan.
         assertEquals(ConnectDeadline.SHIROKHORSHID_CHAIN_MS,

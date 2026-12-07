@@ -139,7 +139,10 @@ class ShirokhorshidSidecarTest {
         val protocols = list(out, "LimitTunnelProtocols")
         assertTrue(protocols.isNotEmpty())
         assertTrue(protocols.none { it.contains("QUIC") || it.startsWith("INPROXY") })
-        assertTrue(protocols.contains("FRONTED-MEEK-CDN-OSSH"))
+        // No CDN-fronted meek through a chain hop (it stalled through Lantern on an Iranian link, 2026-12-07).
+        assertTrue(protocols.none { it.startsWith("FRONTED-MEEK-CDN") })
+        assertTrue(protocols.contains("OSSH"))
+        assertFalse(out.has("FrontedMeekCDNScanUseBuiltInSpec"))
     }
 
     @Test fun prepareWritesTheConfigAndCommandLine() {
