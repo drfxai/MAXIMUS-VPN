@@ -2129,4 +2129,5 @@
     <string name="home_routing_global_hint">همه برنامه‌ها و سایت‌ها از VPN عبور می‌کنند.</string>
     <string name="home_routing_iran_hint">سایت‌ها و آی‌پی‌های ایرانی (‎.ir، geosite:category-ir، geoip:ir) مستقیم می‌روند؛ بقیه از VPN. حالت بدون سرور مستقیم همیشه مستقیم است.</string>
     <string name="home_routing_forced">این حالت همه چیز را از VPN عبور می‌دهد (سراسری).</string>
+    <string name="home_post_quantum_badge">محافظت‌شده با رمزنگاری پساکوانتومی</string>
 </resources>

@@ -532,6 +532,11 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 LatencyPill(latencyMs = connectionState.pingMs ?: activeProfile?.lastLatencyMs)
             }
+            // Only when the running MASQUE handshake negotiated a hybrid post-quantum group (never from settings alone).
+            val pqNegotiated by com.example.vpn.sidecar.PostQuantumStatus.negotiatedHybrid.collectAsStateWithLifecycle()
+            if (com.example.vpn.sidecar.PostQuantumStatus.badgeVisible(connectionState.isConnected,
+                    connectionState.activeProfile?.let(com.example.vpn.sidecar.AetherSidecar::handles) == true, pqNegotiated))
+                PostQuantumBadge()
         } else if (earthMode == EarthMode.OFF && failureReason != null) {
             // B7: the specific reason right under the headline (the full text stays in the error card below).
             Text(
@@ -1791,5 +1796,24 @@ private fun ExitTruthRow(measured: String?, configName: String?) {
             modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
         Text(text, color = AppTheme.colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+/** Gold badge under the status: the active MASQUE tunnel negotiated a hybrid post-quantum key exchange. */
+@Composable
+private fun PostQuantumBadge() {
+    val gold = Color(0xFFD4A843)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .background(gold.copy(alpha = 0.14f), RoundedCornerShape(50))
+            .border(1.dp, gold.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .testTag("home_post_quantum_badge")
+    ) {
+        Icon(Icons.Filled.Lock, null, tint = gold, modifier = Modifier.size(14.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(stringResource(R.string.home_post_quantum_badge), color = gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

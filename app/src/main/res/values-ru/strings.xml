@@ -2147,4 +2147,5 @@
     <string name="home_routing_global_hint">Все приложения и сайты идут через VPN.</string>
     <string name="home_routing_iran_hint">Иранские сайты и IP (.ir, geosite:category-ir, geoip:ir) идут напрямую; остальное через VPN. Serverless Direct всегда напрямую.</string>
     <string name="home_routing_forced">Этот режим направляет всё через VPN (глобально).</string>
+    <string name="home_post_quantum_badge">Защищено постквантовым шифрованием</string>
 </resources>
