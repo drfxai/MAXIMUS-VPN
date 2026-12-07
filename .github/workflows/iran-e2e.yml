@@ -91,16 +91,17 @@ jobs:
           unzip -qo /tmp/pt.zip -d /tmp && /tmp/platform-tools/adb version
       - name: Throwaway WireGuard key, publish public half
         run: |
-          umask 077
-          wg genkey > /tmp/wg.key
-          PUB=$(wg pubkey < /tmp/wg.key)
+          sudo mkdir -p /etc/wireguard
+          sudo sh -c 'umask 077; wg genkey > /etc/wireguard/ci.key'
+          PUB=$(sudo sh -c 'wg pubkey < /etc/wireguard/ci.key')
           echo "WG_PUB=$PUB"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=iran-wg-pubkey \
             -f description="$PUB run=$GITHUB_RUN_ID" >/dev/null
       - name: Tunnel for the emu user only
         run: |
           sudo ip link add wg0 type wireguard
-          sudo wg set wg0 private-key /tmp/wg.key peer "$WG_SERVER_PUB" endpoint "$WG_ENDPOINT" \
+          set -x
+          sudo wg set wg0 private-key /etc/wireguard/ci.key peer "$WG_SERVER_PUB" endpoint "$WG_ENDPOINT" \
             allowed-ips 0.0.0.0/0 persistent-keepalive 15
           sudo ip addr add 10.77.0.2/24 dev wg0
           sudo ip link set wg0 mtu 1380 up
