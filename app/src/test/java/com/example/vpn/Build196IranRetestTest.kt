@@ -148,6 +148,8 @@ class Build196IranRetestTest {
         val small = window(down = 3_000, up = 3 * 300L + 400, flows = 3, dataFlows = 2)
         assertEquals(TunForwarded.State.WAITING, TunForwarded.verdict(small))
         assertTrue(TunForwarded.lateSeen(small))
+        // Lantern, PR build on the Iran link: "down 2 KB / up 0 KB in 6 flow(s) (3 with data)" (GETs under the SOCKS allowance).
+        assertTrue(TunForwarded.lateSeen(window(down = 2_000, up = 6 * 200L, flows = 6, dataFlows = 3)))
         // SOCKS replies only, nothing answered: not seen.
         assertFalse(TunForwarded.lateSeen(window(down = 200, up = 3 * 300L, flows = 3, dataFlows = 0)))
         // Inside the first window only an answered HTTPS flow counts.
