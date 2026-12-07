@@ -1,0 +1,184 @@
+name: Iran E2E (emulator behind an Iranian exit)
+
+# Boots an API 35 emulator whose traffic (and only its traffic) leaves through a
+# WireGuard tunnel to a VPS inside Iran, so the config-free engines are tested
+# against real Iranian filtering. The runner itself keeps talking to GitHub
+# directly: only processes of the dedicated `emu` user are policy-routed into
+# the tunnel (ip rule uidrange).
+#
+# No key is stored anywhere: the runner makes a throwaway WireGuard key each
+# run and publishes only its PUBLIC half as a commit status (context
+# iran-wg-pubkey). An operator adds that public key as a peer on the VPS; the
+# job waits for the handshake. The adb server listens on the tunnel address so
+# the operator can drive the device from the VPS side; the job ends when
+# /data/local/tmp/iran-done exists on the device or after HOLD_MINUTES.
+on:
+  push:
+    branches: [ci/iran-e2e]
+  workflow_dispatch:
+    inputs:
+      pr_ref:
+        description: Branch to build the APK under test from
+        default: feat/iran-mode
+      hold_minutes:
+        description: How long to keep the device up
+        default: '150'
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+
+concurrency:
+  group: iran-e2e
+  cancel-in-progress: true
+
+env:
+  WG_ENDPOINT: 37.202.246.137:51888
+  WG_SERVER_PUB: Ka6eqJo4gmZbNFpOHByJGONk656/4lqLAIVv71U0Jzs=
+  BASELINE_TAG: V1.0.7
+
+jobs:
+  build-pr:
+    name: Build APK under test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pr_ref || 'feat/iran-mode' }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install SDK
+        run: |
+          SDK_ROOT=/usr/local/lib/android/sdk
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          "$SDKMANAGER" 'platforms;android-37.0' 'build-tools;36.0.0' >/dev/null
+      - name: Build
+        run: |
+          [ -f .env ] || printf 'GEMINI_API_KEY=DEFAULT_API_KEY\n' > .env
+          [ -f .env.example ] || printf 'GEMINI_API_KEY=DEFAULT_API_KEY\n' > .env.example
+          bash scripts/fetch-libxray-android.sh
+          bash gradlew --no-daemon :app:assembleDebug
+          git rev-parse HEAD > app/build/outputs/apk/debug/SOURCE_SHA
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-apk
+          path: app/build/outputs/apk/debug/
+          retention-days: 7
+
+  iran-emulator:
+    name: Emulator via Iranian exit
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOLD_MINUTES: ${{ inputs.hold_minutes || '150' }}
+    steps:
+      - name: Enable KVM, tools, emu user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get -qq update && sudo apt-get -qq install -y wireguard-tools >/dev/null
+          sudo useradd -m -s /bin/bash emu
+          echo "EMU_UID=$(id -u emu)" >> "$GITHUB_ENV"
+          curl -sSLo /tmp/pt.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip
+          unzip -qo /tmp/pt.zip -d /tmp && /tmp/platform-tools/adb version
+      - name: Throwaway WireGuard key, publish public half
+        run: |
+          umask 077
+          wg genkey > /tmp/wg.key
+          PUB=$(wg pubkey < /tmp/wg.key)
+          echo "WG_PUB=$PUB"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=iran-wg-pubkey \
+            -f description="$PUB run=$GITHUB_RUN_ID" >/dev/null
+      - name: Tunnel for the emu user only
+        run: |
+          sudo ip link add wg0 type wireguard
+          sudo wg set wg0 private-key /tmp/wg.key peer "$WG_SERVER_PUB" endpoint "$WG_ENDPOINT" \
+            allowed-ips 0.0.0.0/0 persistent-keepalive 15
+          sudo ip addr add 10.77.0.2/24 dev wg0
+          sudo ip link set wg0 mtu 1380 up
+          sudo ip route add default dev wg0 table 200
+          sudo ip rule add uidrange "$EMU_UID-$EMU_UID" lookup 200 pref 100
+          # emu traffic never falls back to the runner's own uplink
+          sudo ip route add unreachable default metric 4000 table 200 || true
+          for i in $(seq 1 120); do
+            if ping -c1 -W2 10.77.0.1 >/dev/null 2>&1; then echo "handshake after ${i} tries"; break; fi
+            sleep 8
+          done
+          ping -c2 -W3 10.77.0.1
+          echo "runner exit:"; curl -s https://cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)='
+          echo "emu exit:"; sudo -u emu curl -s -m 20 https://cloudflare.com/cdn-cgi/trace | grep -E '^(ip|loc)='
+          sudo -u emu curl -s -m 20 https://cloudflare.com/cdn-cgi/trace | grep -q '^loc=IR'
+      - name: System image and AVD
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKM=$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print -quit)
+          AVDM=$(dirname "$SDKM")/avdmanager
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" 'emulator' 'system-images;android-35;google_apis;x86_64' >/dev/null
+          mkdir -p /tmp/avd && export ANDROID_AVD_HOME=/tmp/avd
+          echo no | "$AVDM" create avd -n ir -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 --force
+          printf 'hw.ramSize=4096\ndisk.dataPartition.size=8G\nhw.keyboard=yes\n' >> /tmp/avd/ir.avd/config.ini
+          chmod -R a+rwX /tmp/avd
+      - name: Boot emulator as emu (traffic via Iran), adb on tunnel address
+        run: |
+          ADB=/tmp/platform-tools/adb
+          $ADB kill-server >/dev/null 2>&1 || true
+          nohup $ADB -a -P 5037 nodaemon server >/tmp/adb-server.log 2>&1 &
+          sleep 2
+          sudo -u emu env ANDROID_AVD_HOME=/tmp/avd ANDROID_SDK_ROOT=$ANDROID_HOME ANDROID_HOME=$ANDROID_HOME \
+            nohup $ANDROID_HOME/emulator/emulator -avd ir -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -dns-server 8.8.8.8 -accel on >/tmp/emulator.log 2>&1 &
+          $ADB wait-for-device
+          for i in $(seq 1 90); do [ "$($ADB shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 4; done
+          $ADB shell settings put global window_animation_scale 0
+          $ADB shell settings put global transition_animation_scale 0
+          $ADB shell settings put global animator_duration_scale 0
+          $ADB shell svc power stayon true
+          $ADB shell 'printf "GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\n\r\n" | nc 1.1.1.1 80' | grep -E '^(ip|loc)=' || true
+      - name: Install baseline release APK
+        run: |
+          ADB=/tmp/platform-tools/adb
+          cd /tmp
+          gh release download "$BASELINE_TAG" -R "$GITHUB_REPOSITORY" -p "MAXIMUSVPN-$BASELINE_TAG-universal.apk" -p SHA256SUMS
+          grep universal SHA256SUMS | sha256sum -c -
+          $ADB install -r -g "MAXIMUSVPN-$BASELINE_TAG-universal.apk"
+          $ADB shell pm list packages | grep -i -E 'maximus|example' || true
+      - name: Hold the device for the operator
+        run: |
+          ADB=/tmp/platform-tools/adb
+          end=$(( $(date +%s) + HOLD_MINUTES * 60 ))
+          pushed=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            if [ $pushed = 0 ]; then
+              if gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n pr-apk -D /tmp/pr-apk >/dev/null 2>&1; then
+                $ADB push /tmp/pr-apk/app-debug.apk /data/local/tmp/pr.apk && $ADB push /tmp/pr-apk/SOURCE_SHA /data/local/tmp/pr.sha && pushed=1
+              fi
+            fi
+            $ADB shell ls /data/local/tmp/iran-done >/dev/null 2>&1 && break
+            sleep 20
+          done
+          mkdir -p /tmp/results
+          $ADB pull /sdcard/iran-results /tmp/results/ || true
+          $ADB logcat -d > /tmp/results/logcat.txt 2>/dev/null || true
+          cp /tmp/emulator.log /tmp/adb-server.log /tmp/results/ 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: iran-e2e-results
+          path: /tmp/results/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Retire the key status
+        if: always()
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=iran-wg-pubkey \
+            -f description="run $GITHUB_RUN_ID finished; key discarded" >/dev/null || true
