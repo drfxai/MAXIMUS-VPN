@@ -37,10 +37,13 @@ env:
   WG_ENDPOINT: 37.202.246.137:51888
   WG_SERVER_PUB: Ka6eqJo4gmZbNFpOHByJGONk656/4lqLAIVv71U0Jzs=
   BASELINE_TAG: V1.0.7
+  # build 196 universal APK (re-published V1.0.7 assets, 2026-12-07)
+  BASELINE_SHA256: 855f898aef5c1c994d60e42d8bd27237232e7dd6a9fffb7727ba9eef05890d72
 
 jobs:
   build-pr:
     name: Build APK under test
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -151,6 +154,7 @@ jobs:
           cd /tmp
           gh release download "$BASELINE_TAG" -R "$GITHUB_REPOSITORY" -p "MAXIMUSVPN-$BASELINE_TAG-universal.apk" -p SHA256SUMS
           grep universal SHA256SUMS | sha256sum -c -
+          echo "$BASELINE_SHA256  MAXIMUSVPN-$BASELINE_TAG-universal.apk" | sha256sum -c -
           $ADB install -r -g "MAXIMUSVPN-$BASELINE_TAG-universal.apk"
           $ADB shell pm list packages | grep -i -E 'maximus|example' || true
       - name: Hold the device for the operator
