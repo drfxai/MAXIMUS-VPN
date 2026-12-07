@@ -91,7 +91,8 @@ internal fun SmartConnectEntry(state: ConnectionState, mode: SmartConnectMode, o
     val (title, detail) = when (mode) {
         SmartConnectMode.SEARCHING -> Pair(
             SmartConnectRows.headline(search)?.let { SmartConnectRows.heading(search, it.stage) } ?: "Smart Connect",
-            "${search.tested} tested · ${search.verified} verified · ${search.failed} failed"
+            (if (search.inFlight > 0) "testing ${search.inFlight} now · " else "") +
+                "${search.tested} tested · ${search.verified} verified · ${search.failed} failed"
         )
         SmartConnectMode.CONNECTED -> Pair(
             SmartConnectRows.foundLine(search)?.removeSuffix(".") ?: "Smart Connect",

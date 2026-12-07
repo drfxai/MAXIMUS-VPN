@@ -65,8 +65,12 @@ class AetherSniProbeTest {
 
     @Test fun precheckLogsEveryProbeAndStaysWithinItsWindow() {
         AetherSniProbe.handshake = { c, _ ->
-            if (c.sni == "x.cloudflare.com") result(c, AetherSniProbe.Outcome.ALERT)
-            else { Thread.sleep(5_000); result(c, AetherSniProbe.Outcome.DROPPED) }
+            when (c.sni) {
+                "x.cloudflare.com" -> result(c, AetherSniProbe.Outcome.ALERT)
+                // The allowlisted names go first; here the filter drops them at once.
+                in AetherSniProbe.IRAN_WHITE -> result(c, AetherSniProbe.Outcome.DROPPED)
+                else -> { Thread.sleep(5_000); result(c, AetherSniProbe.Outcome.DROPPED) }
+            }
         }
         val lines = mutableListOf<String>()
         val started = System.currentTimeMillis()
@@ -161,5 +165,29 @@ class AetherSniProbeTest {
             mci = false, relayOnly = false, linkGlobalIpv6 = true))
         assertFalse(ConnectionEngineRunner.cfV6First(a, true, cloudflareBlocked = false, ipv4Only = false, irancell = false,
             mci = true, relayOnly = false, linkGlobalIpv6 = true))
+    }
+
+    @Test fun theMasqueSniSettingWinsOverEverything() {
+        val saved = mutableMapOf<String, String?>()
+        com.example.vpn.smartsni.SmartSniSettings.read = { saved[it] }
+        com.example.vpn.smartsni.SmartSniSettings.write = { k, v -> saved[k] = v }
+        try {
+            assertEquals("not a valid domain name", com.example.vpn.smartsni.SmartSniSettings.setManual(
+                com.example.vpn.smartsni.SmartSniSettings.MANUAL_MASQUE_SNI, "1.2.3.4"))
+            assertNull(com.example.vpn.smartsni.SmartSniSettings.setManual(com.example.vpn.smartsni.SmartSniSettings.MANUAL_SNI, "www.speedtest.net"))
+            assertEquals("www.speedtest.net", AetherSniProbe.whiteDefault("wifi:y"))
+            assertNull(com.example.vpn.smartsni.SmartSniSettings.setManual(com.example.vpn.smartsni.SmartSniSettings.MANUAL_MASQUE_SNI, "WebIran.ir"))
+            assertEquals("webiran.ir", AetherSniProbe.whiteDefault("wifi:y"))
+            assertEquals("webiran.ir", AetherSniProbe.precheck("wifi:y", timeoutMs = 500))
+        } finally {
+            com.example.vpn.smartsni.SmartSniSettings.read = { null }
+            com.example.vpn.smartsni.SmartSniSettings.write = { _, _ -> }
+        }
+    }
+
+    @Test fun masqueHttp2SendsAWholeClientHelloByDefault() {
+        assertFalse(AetherSidecar.DEFAULT_FRAGMENT)
+        assertFalse(JSONObject(AetherSidecar.profile(transport = "h2").extraSettings).getBoolean("fragment"))
+        assertTrue(JSONObject(AetherSidecar.profile(transport = "h2", fragment = true).extraSettings).getBoolean("fragment"))
     }
 }

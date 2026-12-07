@@ -106,6 +106,10 @@ object AetherSniProbe {
      * certificate, so these names work outside Iran as well. Tried in this order; a name that fails here is skipped for
      * [MEMORY_MS] ([recordFailure]) and the next one is used.
      */
+    /** The user's MASQUE SNI (Settings → Smart SNI → MASQUE SNI), else their general manual SNI, else null. */
+    fun manualName(): String? = com.example.vpn.smartsni.SmartSniSettings.manualMasqueSni.takeIf { it.isNotBlank() }
+        ?: com.example.vpn.smartsni.SmartSniSettings.manualSni.takeIf { it.isNotBlank() }
+
     val IRAN_WHITE = listOf("chatgpt.com", "hcaptcha.com", "webiran.ir")
 
     /**
@@ -114,7 +118,7 @@ object AetherSniProbe {
      * has not failed on [network]. Null when every allowlisted name failed here recently.
      */
     fun whiteDefault(network: String?, now: Long = System.currentTimeMillis()): String? {
-        com.example.vpn.smartsni.SmartSniSettings.manualSni.takeIf { it.isNotBlank() }?.let { return it }
+        manualName()?.let { return it }
         if (!com.example.vpn.smartsni.SmartSniSettings.smartSni) return null
         remembered(network, now)?.let { return it }
         val failed = failed(network, now)
@@ -224,7 +228,7 @@ object AetherSniProbe {
      */
     fun precheck(network: String?, timeoutMs: Long = TIMEOUT_MS, log: (String) -> Unit = {}): String? {
         // Build 181 Phase 5: a manual name wins; Smart SNI off leaves Aether's own default name.
-        com.example.vpn.smartsni.SmartSniSettings.manualSni.takeIf { it.isNotBlank() }?.let {
+        manualName()?.let {
             log("SNI pre-check: using the manual name $it (Settings → Smart SNI)"); return it
         }
         if (!com.example.vpn.smartsni.SmartSniSettings.smartSni) { log("SNI pre-check: Smart SNI is off; Aether keeps its default name"); return null }

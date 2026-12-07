@@ -1932,6 +1932,8 @@
     <string name="ui_smart_sni_hint">Finds a server name the filter lets through on each network (Irancell, MCI, each Wi-Fi apart), remembers it and moves to the next one when it gets blocked. Certificates are always checked.</string>
     <string name="ui_smart_sni_manual">Manual SNI (optional)</string>
     <string name="ui_smart_sni_manual_hint">A name you set here is always used instead of the automatic one. Leave empty for automatic.</string>
+    <string name="ui_masque_sni_manual">MASQUE SNI (WARP / Aether, optional)</string>
+    <string name="ui_masque_sni_manual_hint">The TLS name WARP over MASQUE sends. Empty: automatic (an allowlisted name such as chatgpt.com, rotated when one fails here). Over IPv6 any name works.</string>
     <string name="ui_smart_ech">Smart ECH</string>
     <string name="ui_smart_ech_hint">Hides the server name of Cloudflare-fronted configs with Encrypted Client Hello. The key is fetched over encrypted DNS and refreshed when Cloudflare changes it; if ECH does not work on a network, the connection goes on without it.</string>
     <string name="ui_smart_ech_outer">ECH outer name (optional)</string>

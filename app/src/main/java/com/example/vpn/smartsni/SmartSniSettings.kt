@@ -14,6 +14,8 @@ object SmartSniSettings {
 
     const val SMART_SNI = "smartSni"
     const val MANUAL_SNI = "manualSni"
+    /** The user's own MASQUE TLS name (WARP / Aether `--masque-sni`); wins over [MANUAL_SNI] for MASQUE only. */
+    const val MANUAL_MASQUE_SNI = "manualMasqueSni"
     const val CLEAN_IP_SCAN = "cleanIpScan"
     const val SMART_ECH = "smartEch"
     const val MANUAL_ECH_OUTER = "manualEchOuter"
@@ -29,6 +31,8 @@ object SmartSniSettings {
     val smartSni: Boolean get() = flag(SMART_SNI, true)
     /** The user's own TLS name; blank: automatic. */
     val manualSni: String get() = text(MANUAL_SNI).lowercase().takeIf { SmartSni.validName(it) }.orEmpty()
+    /** The user's own MASQUE TLS name; blank: [manualSni], else automatic (allowlisted names). */
+    val manualMasqueSni: String get() = text(MANUAL_MASQUE_SNI).lowercase().takeIf { SmartSni.validName(it) }.orEmpty()
     /** Smart clean-IP scanner (on by default). */
     val cleanIpScan: Boolean get() = flag(CLEAN_IP_SCAN, true)
     /** Smart ECH (on by default). */
@@ -48,7 +52,7 @@ object SmartSniSettings {
         val v = value.trim()
         if (v.isEmpty()) { runCatching { write(key, null) }; return null }
         val error = when (key) {
-            MANUAL_SNI, MANUAL_ECH_OUTER -> if (SmartSni.validName(v.lowercase())) null else "not a valid domain name"
+            MANUAL_SNI, MANUAL_MASQUE_SNI, MANUAL_ECH_OUTER -> if (SmartSni.validName(v.lowercase())) null else "not a valid domain name"
             MANUAL_ECH_CONFIG -> if (SmartEch.validConfigList(v)) null else "not a valid base64 ECHConfigList"
             else -> "unknown setting"
         }

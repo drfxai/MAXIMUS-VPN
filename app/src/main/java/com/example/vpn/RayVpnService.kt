@@ -98,6 +98,8 @@ class RayVpnService : VpnService() {
         internal const val CONFIG_REVIVE_MS = 60_000L
         /** Re-check interval for a connection whose last checks all passed. */
         private const val PING_HEALTHY_MS = 30_000L
+        /** How often the TUN meter is read while the first engine-port check runs (device traffic may prove the path first). */
+        private const val TUN_EARLY_POLL_MS = 1_500L
         /** How long a clean-address scan may take before the connect goes on without one. */
         private const val CLEAN_IP_SCAN_LIMIT_MS = 15_000L
         /** How long stage E waits for the CDN lookup and the SNI-proxy check before scanning without them. */
@@ -1301,7 +1303,11 @@ class RayVpnService : VpnService() {
 
     /** One real request per profile; each result counts towards the search stage that is running. */
     private fun probeAll(profiles: List<VlessProfile>, timeoutSec: Int): List<com.example.xray.RealDelayProbe.Outcome> =
-        com.example.xray.RealDelayProbe.measure(profiles, timeoutSec).also { outcomes ->
+        run {
+            // The stage shows the requests under way, not "0 tested", while a batch runs (2026-12-07 Iranian-link test).
+            search?.testing(profiles.size)
+            try { com.example.xray.RealDelayProbe.measure(profiles, timeoutSec) } finally { search?.testingDone(profiles.size) }
+        }.also { outcomes ->
             val tracker = search ?: return@also
             outcomes.forEach { o ->
                 when (o) {
@@ -1798,7 +1804,33 @@ class RayVpnService : VpnService() {
             // In comparison mode only replay a recently verified Lantern route before testing the selected server.
             // 2026-12-07 Iranian-link test: Lantern connected in 25 s while Smart Connect spent minutes on saved servers
             // first. On a link that looks like Iran's filter, Lantern is raced first even with nothing remembered here.
-            val lanternFirst = runCatching {
+            val iranLike = runCatching {
+                com.example.vpn.smart.IranFastPath.filteredLikeIran(
+                    firewall = com.example.vpn.connectivity.NetworkFirewalls.detect(routeNetwork),
+                    cloudflareBlocked = cloudflareBlocked, level = _environment.value?.level,
+                    states = plan.reading?.let { it.restrictions + it.primary }.orEmpty())
+            }.getOrDefault(false)
+            // Lantern is an in-app download: on such a link, fetch it now so the race below (and stage F) can use it.
+            if (!raced && runCatching { com.example.vpn.smart.IranFastPath.fetchLantern(smartSearch = raceFirst, lockExit = lockExit,
+                    force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
+                    lanternDownloadable = com.example.vpn.sidecar.Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar),
+                    iranLike = iranLike) }.getOrDefault(false)) {
+                val binary = com.example.vpn.sidecar.RadianceSidecar.binary
+                XrayLogManager.i("SMART", "This network looks like Iran's filter and Lantern is not on this phone yet: downloading it first " +
+                    "(up to ${com.example.vpn.smart.IranFastPath.LANTERN_FETCH_MS / 1000}s).")
+                showForegroundNotification("Downloading Lantern for this network...")
+                runCatching { com.example.vpn.sidecar.EngineDownloads.download(this@RayVpnService, binary) }
+                val fetched = withTimeoutOrNull(com.example.vpn.smart.IranFastPath.LANTERN_FETCH_MS) {
+                    while (!com.example.vpn.sidecar.LanternRelayHop.available()) {
+                        if (com.example.vpn.sidecar.EngineDownloads.progress.value[binary] is com.example.vpn.sidecar.EngineDownloads.Progress.Failed) break
+                        delay(500)
+                    }
+                    com.example.vpn.sidecar.LanternRelayHop.available()
+                } ?: false
+                XrayLogManager.i("SMART", if (fetched) "Lantern downloaded; it is raced first." else
+                    "Lantern did not download in time (${com.example.vpn.sidecar.EngineDownloads.progress.value[binary] ?: "still downloading"}); the search goes on.")
+            }
+            val lanternFirst = iranLike && runCatching {
                 com.example.vpn.smart.IranFastPath.lanternFirst(
                     smartSearch = raceFirst, lockExit = lockExit, force = force,
                     lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
@@ -2617,7 +2649,49 @@ class RayVpnService : VpnService() {
             }
             showForegroundNotification("Verifying traffic through ${profile.name}...")
             val verificationGeneration = _vpnState.value.networkGeneration
-            val result = verifyTraffic()
+            // 2026-12-07 Iranian-link test: WebTunnel and Aether over Lantern showed "Finding a path…" for ~10 s while
+            // other apps' traffic already flowed through the TUN. The engine-port check and the TUN meter now race:
+            // traffic both ways through the TUN (TunForwarded VERIFIED, settled) proves the path at once.
+            val meterAtStart = com.example.vpn.verify.TunPathStatus.meter?.takeIf { !it.isClosed }?.snapshot()
+            var provedByDeviceTraffic = false
+            var result = kotlinx.coroutines.coroutineScope {
+                val probe = async { verifyTraffic() }
+                var early: Pair<Long?, com.example.vpn.diagnostics.FailureStage?>? = null
+                while (meterAtStart != null && probe.isActive) {
+                    delay(TUN_EARLY_POLL_MS)
+                    if (!probe.isActive) break
+                    val window = com.example.vpn.verify.TunPathStatus.meter?.takeIf { !it.isClosed }?.snapshot()?.minus(meterAtStart) ?: break
+                    if (com.example.vpn.verify.TunForwarded.verdict(window) == com.example.vpn.verify.TunForwarded.State.VERIFIED &&
+                        com.example.vpn.verify.TunForwarded.verifiedSettled(window)) {
+                        XrayLogManager.i("VPN", "Other apps' traffic already flows both ways through the engine " +
+                            "(${com.example.vpn.verify.TunForwarded.describe(window)}): verified on device traffic before the engine-port check finished.")
+                        early = (System.currentTimeMillis() - startTime) to null
+                        provedByDeviceTraffic = true
+                        probe.cancel()
+                        break
+                    }
+                }
+                early ?: probe.await()
+            }
+            // An engine chain whose small request passed through its port must also carry a short download there
+            // (Shir o Khorshid over Lantern was CONNECTED on one request, then carried nothing: ChainBulkCheck).
+            val endpointNow = engineEndpoint
+            if (endpointNow != null && com.example.vpn.verify.ChainBulkCheck.applies(
+                    chain = com.example.vpn.sidecar.ChainRunner.readChain(requestedProfile) != null, enginePort = true,
+                    passed = result.first != null, provedByDeviceTraffic = provedByDeviceTraffic)) {
+                showForegroundNotification("Checking a download through ${profile.name}...")
+                val reads = withTimeoutOrNull(com.example.vpn.verify.ChainBulkCheck.BUDGET_MS) {
+                    kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                        com.example.vpn.verify.ChainBulkCheck.run(com.example.vpn.verify.RouteDialers.engine(endpointNow))
+                    }
+                } ?: listOf(com.example.vpn.smart.BulkGate.Read.Cut(0, com.example.vpn.verify.ChainBulkCheck.BUDGET_MS, true,
+                    com.example.vpn.verify.ChainBulkCheck.BUDGET_MS))
+                if (!com.example.vpn.verify.ChainBulkCheck.carried(reads)) {
+                    XrayLogManager.w("VPN", "The chain answered one small request but carried no download " +
+                        "(${com.example.vpn.verify.ChainBulkCheck.describe(reads)}): not CONNECTED until traffic moves.")
+                    result = null to com.example.vpn.diagnostics.FailureStage.TIMEOUT
+                }
+            }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (_vpnState.value.attemptId != attemptId) {
                 // Build 175: this return was silent, so a verified session that never became CONNECTED left no trace.

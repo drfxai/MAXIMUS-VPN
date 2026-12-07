@@ -24,6 +24,12 @@ object IranFastPath {
      */
     const val STAGE_C_CAP_MS = 75_000L
 
+    /**
+     * How long Smart Connect waits for Lantern's download (an in-app download since the smaller APK) before it goes
+     * on without it; the download keeps running, so later stages can still use it.
+     */
+    const val LANTERN_FETCH_MS = 60_000L
+
     /** Readings that mean international TLS is filtered or nearly shut down here. */
     private val FILTERED = setOf(
         NetworkState.TLS_PATH_FAILURE, NetworkState.SNI_INTERFERENCE_SUSPECTED, NetworkState.SEVERE_FILTERING,
@@ -56,4 +62,18 @@ object IranFastPath {
         states: Set<NetworkState>
     ): Boolean = smartSearch && !lockExit && !force && lanternInstalled &&
         filteredLikeIran(firewall, cloudflareBlocked, level, states)
+
+    /**
+     * 2026-12-07: the first Smart Connect failed because Lantern was not downloaded yet; the retry after the download
+     * connected through Lantern in ~22 s. On a link that looks like Iran's filter, a Smart search downloads Lantern
+     * first when this phone does not have it and can get it. Pure.
+     */
+    fun fetchLantern(
+        smartSearch: Boolean,
+        lockExit: Boolean,
+        force: Boolean,
+        lanternInstalled: Boolean,
+        lanternDownloadable: Boolean,
+        iranLike: Boolean
+    ): Boolean = smartSearch && !lockExit && !force && !lanternInstalled && lanternDownloadable && iranLike
 }

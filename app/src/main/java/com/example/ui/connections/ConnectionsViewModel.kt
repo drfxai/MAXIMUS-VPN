@@ -20,7 +20,7 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
     private val app = application as RayApplication
     private val prefs = app.getSharedPreferences("galaxy_connections", 0)
     data class Options(val transport: String = "auto", val family: String = "auto",
-        val variant: String = "auto", val fragment: Boolean = true, val vpnFallback: Boolean = false,
+        val variant: String = "auto", val fragment: Boolean = com.example.vpn.sidecar.AetherSidecar.DEFAULT_FRAGMENT, val vpnFallback: Boolean = false,
         val advanced: AetherSettings = AetherSettings(), val resolver: String = "auto")
     data class UiState(val options: Options, val working: Boolean = false, val message: String? = null,
         val result: AccessProbe.Result? = null, val identity: Boolean = false,
@@ -31,7 +31,7 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
         prefs.getString("transport", "auto").orEmpty().takeIf { it in AetherSidecar.transports } ?: "auto",
         prefs.getString(if (direct) "direct_family" else "aether_family", prefs.getString("family", "auto")).orEmpty().takeIf { it in AetherSidecar.families } ?: "auto",
         prefs.getString("variant", "auto").orEmpty().takeIf { it in ServerlessSidecar.variants } ?: "auto",
-        prefs.getBoolean("fragment", true), prefs.getBoolean("vpnFallback", false),
+        prefs.getBoolean("fragment", com.example.vpn.sidecar.AetherSidecar.DEFAULT_FRAGMENT), prefs.getBoolean("vpnFallback", false),
         AetherSettings.read(org.json.JSONObject(prefs.getString(if (direct) "direct_advanced" else "aether_advanced", "{}") ?: "{}")),
         prefs.getString("direct_resolver", "auto").orEmpty().takeIf { it in ServerlessSidecar.resolvers } ?: "auto")
     private val _ui = MutableStateFlow(UiState(readOptions()))

@@ -1921,6 +1921,8 @@
     <string name="ui_smart_sni_hint">برای هر شبکه (ایرانسل، همراه اول و هر وای‌فای جداگانه) نامی را پیدا می‌کند که فیلتر از آن عبور می‌دهد، آن را به خاطر می‌سپارد و اگر مسدود شود سراغ نام بعدی می‌رود. گواهی‌ها همیشه بررسی می‌شوند.</string>
     <string name="ui_smart_sni_manual">SNI دستی (اختیاری)</string>
     <string name="ui_smart_sni_manual_hint">نامی که اینجا وارد کنید همیشه به جای نام خودکار استفاده می‌شود. برای حالت خودکار خالی بگذارید.</string>
+    <string name="ui_masque_sni_manual">SNI ماسک (WARP / Aether، اختیاری)</string>
+    <string name="ui_masque_sni_manual_hint">نامی که WARP روی MASQUE در TLS می‌فرستد. خالی: خودکار (یک نام سفید مثل chatgpt.com که اگر اینجا کار نکند عوض می‌شود). روی IPv6 هر نامی کار می‌کند.</string>
     <string name="ui_smart_ech">ECH هوشمند</string>
     <string name="ui_smart_ech_hint">نام سرور کانفیگ‌های پشت Cloudflare را با Encrypted Client Hello پنهان می‌کند. کلید از طریق DNS رمزگذاری‌شده دریافت و با تغییر آن توسط Cloudflare به‌روز می‌شود؛ اگر ECH در شبکه‌ای کار نکند، اتصال بدون آن ادامه می‌یابد.</string>
     <string name="ui_smart_ech_outer">نام بیرونی ECH (اختیاری)</string>

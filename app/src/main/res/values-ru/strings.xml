@@ -1931,6 +1931,8 @@
     <string name="ui_smart_sni_hint">Для каждой сети (Irancell, MCI, каждая Wi-Fi отдельно) находит имя сервера, которое пропускает фильтр, запоминает его и переходит к следующему, если его заблокируют. Сертификаты всегда проверяются.</string>
     <string name="ui_smart_sni_manual">SNI вручную (необязательно)</string>
     <string name="ui_smart_sni_manual_hint">Указанное здесь имя всегда используется вместо автоматического. Оставьте пустым для автоматического выбора.</string>
+    <string name="ui_masque_sni_manual">SNI для MASQUE (WARP / Aether, необязательно)</string>
+    <string name="ui_masque_sni_manual_hint">Имя TLS, которое отправляет WARP через MASQUE. Пусто: автоматически (разрешённое имя, например chatgpt.com, меняется, если здесь не работает). По IPv6 работает любое имя.</string>
     <string name="ui_smart_ech">Умный ECH</string>
     <string name="ui_smart_ech_hint">Скрывает имя сервера у конфигураций за Cloudflare с помощью Encrypted Client Hello. Ключ загружается через зашифрованный DNS и обновляется, когда Cloudflare его меняет; если ECH не работает в сети, подключение продолжается без него.</string>
     <string name="ui_smart_ech_outer">Внешнее имя ECH (необязательно)</string>
