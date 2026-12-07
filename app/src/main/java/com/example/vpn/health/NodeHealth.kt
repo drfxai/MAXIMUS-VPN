@@ -16,8 +16,13 @@ object NodeHealth {
      * is invalid). Only nodes that came from a subscription or the free list, never a favourite, the selected
      * node, or a config the user added by hand; a node that was not measured (VPN on) is never counted.
      */
-    fun unreachable(profiles: List<VlessProfile>, results: Map<String, ServerTestStatus>, selectedId: String?): List<VlessProfile> =
+    fun unreachable(profiles: List<VlessProfile>, results: Map<String, ServerTestStatus>, selectedId: String?,
+                    testedInLastRun: Set<String>? = null): List<VlessProfile> =
         profiles.filter { p ->
+            // After a "Ping all" (finished or stopped) only the nodes it actually tested can be offered for removal: a
+            // stopped run must not count nodes it never reached through an older result (2026-12-07, V1.0.7 offered
+            // "Remove 40 unreachable" after a Real-delay run stopped at 22/48).
+            if (testedInLastRun != null && p.id !in testedInLastRun) return@filter false
             val status = results[p.id]
             ((status is ServerTestStatus.Unavailable && !notProven(status)) || status is ServerTestStatus.InvalidConfig) &&
                 !p.isFavorite && p.id != selectedId &&
