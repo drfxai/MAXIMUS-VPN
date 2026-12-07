@@ -120,6 +120,24 @@ object AetherSniProbe {
     const val IPV6_DEFAULT = "www.cloudflare.com"
 
     /**
+     * The IPv4 MASQUE gateways that answer a name other than Aether's default with the pinned MASQUE certificate. Build 196
+     * Iran retest: remembered h2 gateways 162.159.192.x and 162.159.195.x failed certificate/hostname verification with
+     * `chatgpt.com` while 162.159.198.x connected with the same name ([CleanH2PeerMemory] then wrongly forgot the name).
+     */
+    const val ANY_NAME_V4_PREFIX = "162.159.198."
+
+    /**
+     * Whether the gateway [peer] ("162.159.198.7:443", "[2606:4700:…]:443") can be dialed with the MASQUE name [sni]:
+     * Aether's default name (or none) works on every gateway; any other name only on [ANY_NAME_V4_PREFIX] over IPv4.
+     * IPv6 gateways are kept (over IPv6 any MASQUE name passes, and IPv6 paths send the default first, [forFamily]). Pure.
+     */
+    fun gatewayAcceptsName(peer: String, sni: String?): Boolean {
+        if (sni.isNullOrBlank() || sni == IPV6_DEFAULT) return true
+        if (peer.startsWith("[") || peer.count { it == ':' } > 1) return true
+        return peer.startsWith(ANY_NAME_V4_PREFIX)
+    }
+
+    /**
      * The MASQUE name for one path of [family] ("ipv6", "ipv4", "auto") when [picked] was chosen for the start: the
      * user's own name ([manual]) always; on IPv6 Aether's default [IPV6_DEFAULT] unless it failed here ([failed]);
      * else [picked]. Pure.

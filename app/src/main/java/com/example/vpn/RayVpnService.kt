@@ -230,8 +230,12 @@ class RayVpnService : VpnService() {
         if (e is CancellationException) return@CoroutineExceptionHandler
         runCatching { XrayLogManager.e("VPN", "Unhandled error in a VPN coroutine: ${e.message}", e) }
         runCatching {
+            val state = _vpnState.value
+            // A Connect that already ended FAILED with its own reason keeps it (PR #381 Iran re-verification: "Aether
+            // gateway scan did not reach a serving tunnel" was replaced by this generic line a few ms later).
+            if (UnfinishedConnect.keepFailure(state.status, state.errorMessage)) return@runCatching
             updateState(
-                _vpnState.value.copy(
+                state.copy(
                     status = ConnectionStatus.FAILED,
                     errorMessage = "Unexpected error while connecting. Please try again."
                 )
@@ -1383,30 +1387,50 @@ class RayVpnService : VpnService() {
         reuseSidecar: VlessProfile? = null,
         pinned: Boolean = false
     ): Unit = withContext(Dispatchers.IO) {
+        ConnectRun(userProfile, smart, exclude, startedByUser, force, reuseSidecar, pinned).execute()
+    }
+
+    /**
+     * One [connectLocked] run. Its steps were one ~1,900-line coroutine (103k dex code units, 767 registers, 1,085 try
+     * blocks); on the Iran rig a deadline cancelling it during Aether startup aborted ART ("String cannot be cast to
+     * Boolean" with a pending JobCancellationException). The same steps now run as separate suspend functions that
+     * share the values one step hands to the next as properties of this run.
+     */
+    private inner class ConnectRun(
+        val userProfile: VlessProfile,
+        val smart: Boolean = false,
+        val exclude: Set<String> = emptySet(),
+        val startedByUser: Boolean = false,
+        val force: Boolean = false,
+        val reuseSidecar: VlessProfile? = null,
+        val pinned: Boolean = false
+    ) {
         // The saved profile the connection belongs to; a same-server switch below can change it.
-        var requestedProfile = if (settingsRepository.getSettings().preferredEngine == EngineType.SING_BOX &&
+        private var requestedProfile = if (settingsRepository.getSettings().preferredEngine == EngineType.SING_BOX &&
             !com.example.vpn.sidecar.Sidecars.isEngineProfile(userProfile) &&
             com.example.vpn.sidecar.SingBoxSidecar.autoSelectProblem(userProfile) == null &&
             com.example.vpn.sidecar.Sidecars.isBundled(com.example.vpn.sidecar.SingBoxSidecar)) {
             com.example.vpn.sidecar.SingBoxSidecar.select(userProfile)
         } else userProfile
         // Engines receive [profile]; a hostname endpoint is replaced by its resolved IP below.
-        var profile = requestedProfile
+        private var profile = requestedProfile
         // Correlation: a session runs from the user's Connect to Disconnect; every attempt (failover,
         // reconnect, mode switch) gets its own id, so a late result of an old attempt is ignored.
-        val previous = _vpnState.value
-        val sessionId = if (startedByUser || previous.sessionId == null || previous.status == ConnectionStatus.DISCONNECTED) newId()
+        private val previous = _vpnState.value
+        private val sessionId = if (startedByUser || previous.sessionId == null || previous.status == ConnectionStatus.DISCONNECTED) newId()
             else previous.sessionId
-        val attemptId = newId()
-        val selectedId = if (startedByUser || previous.selectedProfileId == null) userProfile.id else previous.selectedProfileId
-        // A user's Connect ends a pinned restart that was under way; nothing of it carries over.
-        if (startedByUser) {
-            pinnedRestartNote = null
-            psiphonAvoid = null
-            com.example.vpn.smart.FailoverManager.resetPinnedRecovery()
+        private val attemptId = newId()
+        private val selectedId = if (startedByUser || previous.selectedProfileId == null) userProfile.id else previous.selectedProfileId
+        init {
+            // A user's Connect ends a pinned restart that was under way; nothing of it carries over.
+            if (startedByUser) {
+                pinnedRestartNote = null
+                psiphonAvoid = null
+                com.example.vpn.smart.FailoverManager.resetPinnedRecovery()
+            }
         }
-        val restartNote = pinnedRestartNote
-        fun fresh(status: ConnectionStatus, error: String? = null, stage: com.example.vpn.diagnostics.FailureStage? = null) = ConnectionState(
+        private val restartNote = pinnedRestartNote
+        private fun fresh(status: ConnectionStatus, error: String? = null, stage: com.example.vpn.diagnostics.FailureStage? = null) = ConnectionState(
             status = status, activeProfile = requestedProfile, errorMessage = error, failureStage = stage,
             sessionId = sessionId, attemptId = attemptId, selectedProfileId = selectedId,
             attemptedProfileId = requestedProfile.id, networkGeneration = previous.networkGeneration,
@@ -1414,27 +1438,141 @@ class RayVpnService : VpnService() {
             pinnedRestartOf = restartNote?.name, suggestedProfileId = restartNote?.suggestedId,
             suggestedProfileName = restartNote?.suggestedName
         )
-        // A new connect the user asked for supersedes a background WARP-relay retry from an earlier one, and gets
-        // its own (single) background relay switch.
-        if (startedByUser) {
-            aetherRelayPending = null
-            aetherRelaySwitched = false
-            aetherRelayExit = null
+        init {
+            // A new connect the user asked for supersedes a background WARP-relay retry from an earlier one, and gets
+            // its own (single) background relay switch.
+            if (startedByUser) {
+                aetherRelayPending = null
+                aetherRelaySwitched = false
+                aetherRelayExit = null
+            }
         }
-        val connectStartedAt = System.currentTimeMillis()
-        com.example.vpn.diagnostics.ConnectionMetrics.connectAttempts.incrementAndGet()
-        // Every test in this connect feeds, and reads, the evidence of the current network session.
-        com.example.vpn.connectivity.ConnectivityBrain.refreshSession()
-        val book = com.example.vpn.connectivity.ConnectivityBrain.book
-        val ladder = com.example.vpn.connectivity.RecoveryMachine { s ->
+        private val connectStartedAt = System.currentTimeMillis()
+        init {
+            com.example.vpn.diagnostics.ConnectionMetrics.connectAttempts.incrementAndGet()
+            // Every test in this connect feeds, and reads, the evidence of the current network session.
+            com.example.vpn.connectivity.ConnectivityBrain.refreshSession()
+        }
+        private val book = com.example.vpn.connectivity.ConnectivityBrain.book
+        private val ladder = com.example.vpn.connectivity.RecoveryMachine { s ->
             mutateState { if (it.attemptId == attemptId) it.copy(recoveryStage = s.title) else it }
         }
-        fun recentlyFailed(p: VlessProfile) = !force &&
+        private fun recentlyFailed(p: VlessProfile) = !force &&
             book.eligibility(com.example.vpn.connectivity.PathRef.of(p)) == com.example.vpn.connectivity.PathEligibility.RECENTLY_FAILED
-        psiphonDirectStartFailed = false
-        shirokhorshidStartFailed = false
-        psiphonChainAllowed = false
-        try {
+        init {
+            psiphonDirectStartFailed = false
+            shirokhorshidStartFailed = false
+            psiphonChainAllowed = false
+        }
+
+        // Values one step of the run hands to a later one.
+        private lateinit var check: Pair<Long?, com.example.vpn.diagnostics.FailureStage?>
+        private lateinit var engineId: String
+        private lateinit var failure: com.example.vpn.safety.FailClosedPolicy.Failure
+        private lateinit var finder: com.example.vpn.stealth.StealthPathFinder
+        private lateinit var gate: com.example.vpn.smart.PathGate.Decision
+        private lateinit var interfaceIp: String
+        private lateinit var network: String
+        private lateinit var plan: com.example.vpn.smart.SmartConnectPlan
+        private lateinit var policy: com.example.vpn.safety.OperatingModePolicy
+        private lateinit var routeLabel: String
+        private lateinit var routeNetwork: String
+        private lateinit var settings: com.example.data.model.AppSettings
+        private lateinit var timeouts: com.example.vpn.smart.NetworkMemory.Timeouts
+        private lateinit var tracker: com.example.vpn.smart.SearchTracker
+        private var aetherHeldBack: Boolean = false
+        private var aetherLast: Boolean = false
+        private var amnezia: com.example.vpn.engine.AmneziaNativeEngine? = null
+        private var chosenVariant: String? = null
+        private var cleanIpDeferred: Boolean = false
+        private var cloudflareBlocked: Boolean = false
+        private var compare: Boolean = false
+        private var currentNetwork: Boolean = false
+        private var deferredAether: VlessProfile? = null
+        private var echDecision: com.example.vpn.smartsni.SmartEch.Decision? = null
+        private var engineCarriersFailed: Boolean = false
+        private var engineChain: com.example.vpn.sidecar.EngineChain.Chain? = null
+        private var exact: Boolean = false
+        private var filteredBlocked: Boolean = false
+        private var firstFailed: Boolean = false
+        private var initialResolutionFailed: Boolean = false
+        private var lockExit: Boolean = false
+        private var personalEch: com.example.vpn.smartsni.PersonalEch.Decision? = null
+        private lateinit var pfd: android.os.ParcelFileDescriptor
+        private var provenDead: Boolean = false
+        private var raceFirst: Boolean = false
+        private var raced: Boolean = false
+        private var recoveryExhausted: Boolean = false
+        private var safeMtu: Int = 0
+        private var selectedFrozenLogged: Boolean = false
+        private var sidecarEngine: com.example.vpn.sidecar.SidecarEngine? = null
+        private var startTime: Long = 0L
+        private var xrayExhausted: Boolean = false
+
+        private suspend fun frozenWide(): Set<String> {
+            if (!raceFirst) return emptySet()
+            val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
+                .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
+            return com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(network), saved)
+        }
+
+        private suspend fun frozenHold(p: VlessProfile): Boolean {
+            if (!raceFirst) return false
+            val frozen = frozenWide()
+            if (p.id !in frozen) return false
+            val others = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
+                .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }.map { it.id }
+            val hold = !com.example.vpn.smart.FrozenGuard.stealthAllowed(p.id, frozen, others)
+            // The session's selected server froze here (or sits on a frozen /16): say so once, and let Smart pick.
+            // A pinned config (power button, Trade) never gets here: raceFirst is off for it.
+            if (hold && !selectedFrozenLogged) {
+                selectedFrozenLogged = true
+                val sameRange = p.id !in networkMemory.freezes.frozen(network)
+                XrayLogManager.i("SMART", com.example.vpn.smart.FrozenGuard.selectedFrozenLine(
+                    com.example.core.SecretRedactor.redact(p.name), sameRange))
+                com.example.vpn.diagnostics.events.EventLog.event("smart.selected_frozen", attributes = mapOf(
+                    "profile" to (com.example.vpn.diagnostics.events.DiagEvent.profileRef(p.id) ?: "none"),
+                    "reason" to if (sameRange) "same /16 as a frozen server" else "frozen on this network"))
+            }
+            return hold
+        }
+
+        private fun adopt(win: com.example.vpn.smart.ServerRace.Winner) {
+            com.example.vless.VlessValidator.validate(win.profile)
+            com.example.vpn.engine.RuntimeCapabilities.requireSupported(win.profile)
+            requestedProfile = win.owner
+            activeProfile = win.owner
+            profile = win.profile
+            raced = true
+            chosenVariant = win.variantKey
+            win.variantKey?.let { networkMemory.variants(network)[win.owner.id] = it }
+            com.example.vpn.stealth.StealthPathFinder.rememberFingerprint(networkMemory.variants(network), win.owner, win.profile, win.variantKey)
+            com.example.vpn.stealth.StealthPathFinder.rememberKind(networkMemory.variants(network), win.owner, win.variantKey)
+            networkMemory.recordSuccess(network, com.example.vpn.stealth.ConnectionKind.of(win.profile), win.latencyMs)
+            mutateState { it.copy(activeProfile = win.owner, attemptedProfileId = win.owner.id) }
+        }
+
+        suspend fun execute() {
+            try {
+                if (checkPermissionAndProfile()) return
+                if (planSearch()) return
+                if (searchRememberedAndSelected()) return
+                if (searchStealthAndOthers()) return
+                if (searchRecovery()) return
+                if (buildTunnel()) return
+                if (startEngine()) return
+                if (verifyConnection()) return
+                finishConnected()
+            } catch (e: CancellationException) {
+                disconnectResources()
+                throw e
+            } catch (e: Exception) {
+                onRunFailed(e)
+            }
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun checkPermissionAndProfile(): Boolean {
             supervisor.requestProtection()
             ensureBlockingInterface()
             disconnectResources(preserveSidecar = reuseSidecar != null)
@@ -1448,22 +1586,22 @@ class RayVpnService : VpnService() {
                 updateState(fresh(ConnectionStatus.FAILED, "VPN permission not granted by Android system."))
                 if (!protectionRequested) stopForeground(STOP_FOREGROUND_REMOVE)
                 if (!protectionRequested) stopSelf()
-                return@withContext
+                return true
             }
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 1. VpnService.prepare() check: Permission GRANTED.")
 
             activeProfile = profile
-            val policy = com.example.vpn.safety.OperatingModePolicy.of(settingsRepository.getSettings().operationalMode)
+            policy = com.example.vpn.safety.OperatingModePolicy.of(settingsRepository.getSettings().operationalMode)
             dnsPoisoned = false
             privateServerLookup = policy.privateServerLookup
-            val settings = policy.apply(settingsRepository.getSettings())
+            settings = policy.apply(settingsRepository.getSettings())
             // Trade mode and the power button pin the config: never race, never switch it for anything.
             // A freeze retry ([pinned]) runs its derived config as given; the session itself stays unpinned.
-            val exact = exactSession || reuseSidecar != null || pinned
-            val lockExit = policy.lockExit || exact
-            val raceFirst = !lockExit && (smart || policy.alwaysSmartConnect)
+            exact = exactSession || reuseSidecar != null || pinned
+            lockExit = policy.lockExit || exact
+            raceFirst = !lockExit && (smart || policy.alwaysSmartConnect)
             // Smart Connect pressed by the user compares working paths; failover and reconnects take the first.
-            val compare = raceFirst && smart && startedByUser && !force
+            compare = raceFirst && smart && startedByUser && !force
             if (startedByUser) {
                 smartRunnersUp = emptyList()
                 speedPickRan = false
@@ -1487,13 +1625,13 @@ class RayVpnService : VpnService() {
                     errorMessage = "Failed to start foreground service notification."
                 ))
                 if (!protectionRequested) stopSelf()
-                return@withContext
+                return true
             }
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 2. Foreground service started successfully.")
 
             // Routes are remembered per network, telling Wi-Fi networks apart (NetworkIdentity); a route
             // learned on one network is only ever a candidate on it, never on another.
-            val routeNetwork = runCatching { com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService) }
+            routeNetwork = runCatching { com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService) }
                 .getOrElse { com.example.vpn.smart.NetworkKey.current(this@RayVpnService) }
             activeRoute = null
 
@@ -1520,7 +1658,7 @@ class RayVpnService : VpnService() {
             // picked Aether (power button, Aether page), nor when Aether carried traffic on this network before.
             // Build 179 (N5): a cf=0 reading is fresh for only 10 min; the one measured on this network earlier (or a WARP
             // data-plane hold here) still counts, so Smart Connect does not lead with Aether on a known cf=0 network.
-            val cloudflareBlocked = runCatching {
+            cloudflareBlocked = runCatching {
                 val now = System.currentTimeMillis()
                 val last = com.example.vpn.smart.NetworkCapabilityDetector.last
                 val fresh = com.example.vpn.smart.SmartConnectPlan.freshReading(last, routeNetwork, now) != null
@@ -1544,10 +1682,10 @@ class RayVpnService : VpnService() {
                     cf == false
                 }
             }
-            val aetherLast = AETHER_LAST_MARKER in exclude
-            var deferredAether: VlessProfile? = null
+            aetherLast = AETHER_LAST_MARKER in exclude
+            deferredAether = null
             // No saved server to lead with: Aether is held back like a failed engine, so the recovery engines run first.
-            var aetherHeldBack = false
+            aetherHeldBack = false
             if (com.example.vpn.smart.SmartConnectPlan.deferAether(cloudflareBlocked,
                     aether = com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile), smart = smart, force = force,
                     lockExit = lockExit, verifiedHere = aetherVerifiedOn(routeNetwork, requestedProfile, settings),
@@ -1607,8 +1745,8 @@ class RayVpnService : VpnService() {
                 }
 
             // 3. Diagnostic step 3: Validate VLESS Profile Configuration
-            var failure = com.example.vpn.safety.FailClosedPolicy.Failure.INVALID_PROFILE
-            var initialResolutionFailed = false
+            failure = com.example.vpn.safety.FailClosedPolicy.Failure.INVALID_PROFILE
+            initialResolutionFailed = false
             try {
                 // Engine programs (Mihomo, Psiphon, the DNS tunnel) look up their own servers privately.
                 if (profile.profileType != ProfileType.XRAY_JSON && !com.example.vpn.sidecar.Sidecars.isEngineProfile(profile) &&
@@ -1619,6 +1757,8 @@ class RayVpnService : VpnService() {
                     profile = try {
                         resolveEndpoint(profile)
                     } catch (e: Exception) {
+                        // A Stop or a deadline cancelling the run is not a name that failed to resolve.
+                        if (e is CancellationException) throw e
                         // The name does not resolve here now (DNS blocked or poisoned), but an address it
                         // resolved to carried verified traffic on this network: dial that address. TLS still
                         // checks the server's name; the pre-flight below still has to pass.
@@ -1640,6 +1780,7 @@ class RayVpnService : VpnService() {
                 com.example.vless.VlessValidator.validate(profile)
                 com.example.vpn.engine.RuntimeCapabilities.requireSupported(profile)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 XrayLogManager.e("VPN", "Profile validation error: ${e.message}", e)
                 val release = com.example.vpn.safety.FailClosedPolicy.mayReleaseBlock(
                     failure, startedByUser, settingsRepository.getSettings().operationalMode, settingsRepository.getSettings().killSwitchEnabled)
@@ -1658,16 +1799,21 @@ class RayVpnService : VpnService() {
                 } else {
                     showForegroundNotification("Traffic blocked: server unreachable")
                 }
-                return@withContext
+                return true
             }
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun planSearch(): Boolean {
             val safeName = com.example.core.SecretRedactor.redact(profile.name)
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 3. Profile configuration validated for '$safeName'")
 
             // 3a. Smart Connect and failover: the chosen server first, then a race of the other saved
             // servers. What worked on this carrier or Wi-Fi (NetworkMemory) orders the race and sets the
             // probe time limits. The probe's sockets bypass the traffic-blocking interface.
-            val network = com.example.vpn.smart.NetworkKey.current(this@RayVpnService)
-            val timeouts = networkMemory.timeouts(network)
+            network = com.example.vpn.smart.NetworkKey.current(this@RayVpnService)
+            timeouts = networkMemory.timeouts(network)
             // Uplink Shield: a network where the MSS clamp cleared the 16 KB upload stall gets the ladder step that
             // worked there (1360, 1220 or 1140) on every connect.
             com.example.vpn.stealth.recordslice.UplinkShield.networkMss = networkMemory.shield.activeMss(network)
@@ -1676,33 +1822,7 @@ class RayVpnService : VpnService() {
             // Smart Connect: a server that froze on this network (~16 KB cap) is neither retried as selected nor in a
             // stealth form while another saved server has not frozen here (FrozenGuard).
             // Build 151: the same /16 as a frozen server counts as frozen (FrozenGuard.widen), in every stage A-G.
-            suspend fun frozenWide(): Set<String> {
-                if (!raceFirst) return emptySet()
-                val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
-                    .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
-                return com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(network), saved)
-            }
-            var selectedFrozenLogged = false
-            suspend fun frozenHold(p: VlessProfile): Boolean {
-                if (!raceFirst) return false
-                val frozen = frozenWide()
-                if (p.id !in frozen) return false
-                val others = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
-                    .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }.map { it.id }
-                val hold = !com.example.vpn.smart.FrozenGuard.stealthAllowed(p.id, frozen, others)
-                // The session's selected server froze here (or sits on a frozen /16): say so once, and let Smart pick.
-                // A pinned config (power button, Trade) never gets here: raceFirst is off for it.
-                if (hold && !selectedFrozenLogged) {
-                    selectedFrozenLogged = true
-                    val sameRange = p.id !in networkMemory.freezes.frozen(network)
-                    XrayLogManager.i("SMART", com.example.vpn.smart.FrozenGuard.selectedFrozenLine(
-                        com.example.core.SecretRedactor.redact(p.name), sameRange))
-                    com.example.vpn.diagnostics.events.EventLog.event("smart.selected_frozen", attributes = mapOf(
-                        "profile" to (com.example.vpn.diagnostics.events.DiagEvent.profileRef(p.id) ?: "none"),
-                        "reason" to if (sameRange) "same /16 as a frozen server" else "frozen on this network"))
-                }
-                return hold
-            }
+            selectedFrozenLogged = false
             // Build 177: every manual pick logged "Network: … open" / "Assessment: filtering looks heavy" (flipping
             // between connects) and a "not tried directly" line per engine. The reading is still kept (metered checks
             // use it); only Smart Connect, which acts on it, reports it, and only when it changed (SmartSearchLog).
@@ -1725,7 +1845,7 @@ class RayVpnService : VpnService() {
                     }
                 }
             // Which stages this connect may run, steered by what was measured on this network (not by guesses).
-            val plan = com.example.vpn.smart.SmartConnectPlan.of(com.example.vpn.smart.SmartConnectPlan.Input(
+            plan = com.example.vpn.smart.SmartConnectPlan.of(com.example.vpn.smart.SmartConnectPlan.Input(
                 godMode = policy.mode == com.example.data.model.OperationalMode.GOD_MODE,
                 lockExit = lockExit, exact = exact && !policy.lockExit,
                 enginePick = com.example.vpn.connections.BuiltinConnections.isBuiltin(userProfile.id),
@@ -1734,7 +1854,7 @@ class RayVpnService : VpnService() {
                     com.example.vpn.smart.NetworkCapabilityDetector.last, routeNetwork, System.currentTimeMillis()),
                 cloudflareBlocked = cloudflareBlocked
             ))
-            val tracker = com.example.vpn.smart.SearchTracker(attemptId, plan) { p ->
+            tracker = com.example.vpn.smart.SearchTracker(attemptId, plan) { p ->
                 mutateState { if (it.attemptId == attemptId) it.copy(search = p) else it }
             }
             search = tracker
@@ -1746,16 +1866,16 @@ class RayVpnService : VpnService() {
             }
             if (plan.cloudflareLast) XrayLogManager.i("SMART", "Cloudflare is blocked on this network (cf=0): clean IP for Cloudflare fronts, WARP, MASQUE " +
                 "and Matrix move to the end of the search.")
-            var raced = false
+            raced = false
             // What the pre-flight proved (PathGate): a real request failed on the selected path, or an
             // engine that can only be judged after it starts was chosen.
             // An engine profile (Aether) that just failed its own carrier search in this attempt (see the
             // NoVerifiedPath recovery below) counts as proven dead, so the recovery stages run for it.
-            val engineCarriersFailed = (ENGINE_FAILED_MARKER in exclude || aetherHeldBack) &&
+            engineCarriersFailed = (ENGINE_FAILED_MARKER in exclude || aetherHeldBack) &&
                 com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)
             // A stall or freeze failover used up the saved servers: they all carry small requests here, so testing
             // them again would only pick one that stalls; the search goes straight on to stages E-G.
-            val xrayExhausted = XRAY_EXHAUSTED_MARKER in exclude
+            xrayExhausted = XRAY_EXHAUSTED_MARKER in exclude
             if (xrayExhausted) {
                 listOf(com.example.vpn.smart.SearchStage.REMEMBERED_ROUTE, com.example.vpn.smart.SearchStage.SELECTED,
                     com.example.vpn.smart.SearchStage.SAME_SERVER, com.example.vpn.smart.SearchStage.OTHER_SERVERS).forEach {
@@ -1769,27 +1889,13 @@ class RayVpnService : VpnService() {
                     tracker.skip(it, "Searched before Aether: Cloudflare is blocked on this network")
                 }
             }
-            var provenDead = initialResolutionFailed || engineCarriersFailed || xrayExhausted
+            provenDead = initialResolutionFailed || engineCarriersFailed || xrayExhausted
             // The clean Cloudflare address scan was held back to the end of the search (cf=0).
-            var cleanIpDeferred = false
+            cleanIpDeferred = false
             // Which stealth alternate carried the traffic, for the route recipe recorded once it is verified.
-            var chosenVariant: String? = null
+            chosenVariant = null
             activeRecovery = null
-            fun adopt(win: com.example.vpn.smart.ServerRace.Winner) {
-                com.example.vless.VlessValidator.validate(win.profile)
-                com.example.vpn.engine.RuntimeCapabilities.requireSupported(win.profile)
-                requestedProfile = win.owner
-                activeProfile = win.owner
-                profile = win.profile
-                raced = true
-                chosenVariant = win.variantKey
-                win.variantKey?.let { networkMemory.variants(network)[win.owner.id] = it }
-                com.example.vpn.stealth.StealthPathFinder.rememberFingerprint(networkMemory.variants(network), win.owner, win.profile, win.variantKey)
-                com.example.vpn.stealth.StealthPathFinder.rememberKind(networkMemory.variants(network), win.owner, win.variantKey)
-                networkMemory.recordSuccess(network, com.example.vpn.stealth.ConnectionKind.of(win.profile), win.latencyMs)
-                mutateState { it.copy(activeProfile = win.owner, attemptedProfileId = win.owner.id) }
-            }
-            val finder = com.example.vpn.stealth.StealthPathFinder(
+            finder = com.example.vpn.stealth.StealthPathFinder(
                 // The finder tries the selected path alone first; once that carried nothing, the rest of its
                 // tests (disguises, other kinds on the same server) belong to stage C.
                 probe = { p, t ->
@@ -1869,6 +1975,11 @@ class RayVpnService : VpnService() {
                     XrayLogManager.i("SMART", "Previously working engine route passed fresh traffic checks on this network.")
                 }
             }
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun searchRememberedAndSelected(): Boolean {
 
 
             // Stage A: the exact route that carried verified traffic on this network before. The chosen
@@ -1889,7 +2000,7 @@ class RayVpnService : VpnService() {
                 else tracker.start(com.example.vpn.smart.SearchStage.REMEMBERED_ROUTE)
                 for (recipe in ordered.take(2)) {
                     if (raced) break
-                    coroutineContext.ensureActive()
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     // An error (the name does not resolve right now) skips the route; only a config that changed,
                     // was deleted, or lost its alternate drops it.
                     val rebuilt = runCatching { replayRoute(recipe, network, if (recipe.profileId == requestedProfile.id) profile else null) }
@@ -1928,7 +2039,7 @@ class RayVpnService : VpnService() {
             }
 
 
-            var firstFailed = initialResolutionFailed || engineCarriersFailed || xrayExhausted
+            firstFailed = initialResolutionFailed || engineCarriersFailed || xrayExhausted
             // The engine's carriers were all just tried and none carried traffic: not tested again here.
             if (raceFirst && !raced && !engineCarriersFailed && !xrayExhausted && !aetherLast) {
                 // The chosen server alone first, so a working one costs a single request; only when it
@@ -1994,6 +2105,11 @@ class RayVpnService : VpnService() {
                         note = "The path test could not run")
                 }
             }
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun searchStealthAndOthers(): Boolean {
 
             // 3a. A recovery candidate that carried traffic for this config on this network before (FIX BPB
             // or earlier recovery): a derived copy, the saved config itself is unchanged. One request decides;
@@ -2131,10 +2247,15 @@ class RayVpnService : VpnService() {
                 }
                 tracker.finish(com.example.vpn.smart.SearchStage.SELECTED, verified = raced)
             }
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun searchRecovery(): Boolean {
 
             // A Stop pressed during the earlier probes unwinds here, before the long recovery stages begin,
             // so the connection attempt can always be cancelled rather than running on for minutes.
-            coroutineContext.ensureActive()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
 
             if (!raced && provenDead && !force && !lockExit && (raceFirst || settings.autoFailoverEnabled) &&
                 plan.early(com.example.vpn.smart.EmergencyTransport.WARP)) {
@@ -2145,7 +2266,7 @@ class RayVpnService : VpnService() {
 
             // Escalation before giving up: the LAB's fast recovery (Connect goal) over every other saved family
             // and the built-in recovery engines, stopping at the first path that carries a real request.
-            var recoveryExhausted = false
+            recoveryExhausted = false
             if (!raced && provenDead && !force && !lockExit && (raceFirst || settings.autoFailoverEnabled)) {
                 ladder.advance(com.example.vpn.connectivity.RecoveryStage.RECOVERY_ENGINES)
                 showForegroundNotification("No server answered; trying recovery methods...")
@@ -2196,7 +2317,7 @@ class RayVpnService : VpnService() {
             }
 
             // cf=0: the Cloudflare-based emergency transports held back above run now, after the recovery engines.
-            coroutineContext.ensureActive()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!raced && provenDead && !force && !lockExit && (raceFirst || settings.autoFailoverEnabled) &&
                 (cleanIpDeferred || plan.deferred(com.example.vpn.smart.EmergencyTransport.WARP))) {
                 tracker.start(com.example.vpn.smart.SearchStage.EMERGENCY)
@@ -2210,7 +2331,7 @@ class RayVpnService : VpnService() {
             // dead Cloudflare-fronted configs (ECH, fragment, fingerprint, clean IP) and connect the one
             // that comes back. Bounded in time; never in Trade (its exit is pinned). The winning recipe is
             // saved to the ledger, so even a cut-short run helps the next connect.
-            coroutineContext.ensureActive()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!raced && provenDead && !force && !lockExit && recoveryExhausted &&
                 (raceFirst || settings.autoFailoverEnabled)) {
                 ladder.advance(com.example.vpn.connectivity.RecoveryStage.RECOVERY_ENGINES)
@@ -2218,7 +2339,7 @@ class RayVpnService : VpnService() {
                 tracker.start(com.example.vpn.smart.SearchStage.REVIVAL)
                 mutateState { if (it.attemptId == attemptId) it.copy(reviving = true) else it }
                 val reviveDeadline = System.currentTimeMillis() + CONFIG_REVIVE_MS
-                val attemptJob = coroutineContext[Job]
+                val attemptJob = kotlinx.coroutines.currentCoroutineContext()[Job]
                 val frozenG = frozenWide()
                 val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
                     .filter { com.example.vpn.subscription.SubscriptionPreset.autoSelectable(it) }
@@ -2288,23 +2409,28 @@ class RayVpnService : VpnService() {
             com.example.vpn.diagnostics.events.EventLog.event("connect.search", attributes = tracker.progress().stages.associate { r ->
                 "stage.${r.stage.letter}" to "${r.outcome.name.lowercase()} ${r.tested}/${r.verified}"
             })
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun buildTunnel(): Boolean {
 
             // No blind connections: a server whose real request just failed here, with nothing verified in
             // its place, is not started (PathGate). The user can still choose "Connect anyway".
-            val gate = com.example.vpn.smart.PathGate.decide(verified = raced, provenDead = provenDead,
+            gate = com.example.vpn.smart.PathGate.decide(verified = raced, provenDead = provenDead,
                 engineAdopted = false, forced = force || exact)
             if (!com.example.vpn.smart.PathGate.mayStart(gate)) {
                 // cf=0: nothing else carried traffic, so the Aether lead held back at the start runs now, last.
                 val lastAether = deferredAether
                 if (lastAether != null) {
-                    coroutineContext.ensureActive()
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     XrayLogManager.w("SMART", "No saved server or recovery engine carried traffic; trying Aether (WARP) last, " +
                         "as Cloudflare is blocked on this network.")
                     showForegroundNotification("Trying Aether (WARP) last...")
                     tracker.end()
                     disconnectResources()
                     connectLocked(lastAether, smart = true, exclude = exclude + AETHER_LAST_MARKER)
-                    return@withContext
+                    return true
                 }
                 val name = com.example.core.SecretRedactor.redact(requestedProfile.name)
                 XrayLogManager.w("SMART", "No verified path: '$name' carried no real traffic on this network and no alternative did. " +
@@ -2330,7 +2456,7 @@ class RayVpnService : VpnService() {
                 } else {
                     showForegroundNotification("Traffic blocked: no server carried traffic")
                 }
-                return@withContext
+                return true
             }
             if (gate == com.example.vpn.smart.PathGate.Decision.FORCED) {
                 XrayLogManager.w("SMART", "Connect anyway: starting '${com.example.core.SecretRedactor.redact(requestedProfile.name)}' although it failed its real test.")
@@ -2361,14 +2487,14 @@ class RayVpnService : VpnService() {
                 "instead of ${settings.mtu}" + if (carriesWireGuard) " (WireGuard/MASQUE path)." else ".")
             // A bulk transfer stalled on this network last time while small requests passed: this connect
             // tests the lower MTU (TunMtuTrial); its own bulk check decides whether it stays.
-            val safeMtu = networkMemory.mtu.mtuFor(routeNetwork, configuredMtu)
+            safeMtu = networkMemory.mtu.mtuFor(routeNetwork, configuredMtu)
             if (safeMtu != configuredMtu) XrayLogManager.i("VPN", "Tunnel MTU $safeMtu on this network instead of $configuredMtu: " +
                 "a bulk transfer stalled here before (testing whether MTU is the cause).")
             tunMtu = Triple(routeNetwork, safeMtu, configuredMtu)
-            val amnezia = com.example.vpn.engine.AmneziaNativeEngine.takeIf { it.handles(profile) }
+            amnezia = com.example.vpn.engine.AmneziaNativeEngine.takeIf { it.handles(profile) }
             val nativeConfig = amnezia?.config(profile)
             val primaryDns = nativeConfig?.dns?.first() ?: com.example.vpn.safety.VpnRoutePolicy.DNS_SERVER
-            val interfaceIp = nativeConfig?.addresses?.first()?.ip ?: "172.19.0.1"
+            interfaceIp = nativeConfig?.addresses?.first()?.ip ?: "172.19.0.1"
             val builder = Builder()
                 .setSession("Maximus - ${profile.name}")
                 .setMtu(safeMtu)
@@ -2382,8 +2508,8 @@ class RayVpnService : VpnService() {
             }
             // Capture both families; the native engine only accepts traffic allowed by its peer.
             com.example.vpn.safety.VpnRoutePolicy.ROUTES.forEach { builder.addRoute(it.address, it.prefix) }
-            var sidecarEngine = if (amnezia == null) com.example.vpn.sidecar.Sidecars.forProfile(profile) else null
-            val engineChain = com.example.vpn.sidecar.ChainRunner.readChain(profile)
+            sidecarEngine = if (amnezia == null) com.example.vpn.sidecar.Sidecars.forProfile(profile) else null
+            engineChain = com.example.vpn.sidecar.ChainRunner.readChain(profile)
             // A saved server whose link carries patterniha-fork-only fields runs on the fork (the Serverless program) as a
             // local SOCKS sidecar; without that program it runs on stock Xray with those fields dropped (ForkXraySidecar).
             com.example.vpn.engine.ProfileExtras.read(profile).optString(com.example.vpn.engine.ProfileExtras.PATT_DIAL_MODE)
@@ -2425,16 +2551,17 @@ class RayVpnService : VpnService() {
                 disconnectResources()
                 if (!protectionRequested) stopForeground(STOP_FOREGROUND_REMOVE)
                 if (!protectionRequested) stopSelf()
-                return@withContext
+                return true
             }
+            this.pfd = pfd
 
             val previousInterface = vpnInterface
             vpnInterface = pfd
             previousInterface?.close()
-            if (!coroutineContext.isActive) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
                 // Keep the newly established capture interface during cancelled connects.
                 disconnectResources()
-                return@withContext
+                return true
             }
 
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 5. Builder.establish() returned non-null ParcelFileDescriptor.")
@@ -2461,6 +2588,11 @@ class RayVpnService : VpnService() {
                 downloadSpeedBps = 0
             ))
             showForegroundNotification("Android VPN Active (Establishing Proxy...)")
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun startEngine(): Boolean {
 
             // 7. Diagnostic step 7: Select and start active engine
             // Plain VLESS is unsupported by current native Xray on public endpoints; Kotlin carries it
@@ -2473,7 +2605,7 @@ class RayVpnService : VpnService() {
                     "Preserved engine stopped or network changed during mode switch"
                 }
                 profile = reuseSidecar
-            } else if (engineChain != null) profile = startChain(engineChain, settings)
+            } else if (engineChain != null) profile = startChain(engineChain!!, settings)
             else if (sidecarEngine === com.example.vpn.sidecar.ForkXraySidecar) {
                 profile = try {
                     startSidecar(com.example.vpn.sidecar.ForkXraySidecar, profile, settings)
@@ -2497,10 +2629,10 @@ class RayVpnService : VpnService() {
                         autoFailover = settings.autoFailoverEnabled, exact = exactSession, exitLocked = policy.lockExit,
                         force = force, alreadyEscalated = exclude.isNotEmpty(), fallback = settings.powerButtonFallback))
                     verifiedFallback(routeNetwork, exclude + requestedProfile.id)?.second else null
-                profile = startSidecar(sidecarEngine, profile, settings, aetherFallback)
+                profile = startSidecar(sidecarEngine!!, profile, settings, aetherFallback)
             }
             // A chain is named by all its hops; the entry hop's own label alone read "Psiphon" for Psiphon over Lantern.
-            val routeLabel = engineChain?.let { chain ->
+            routeLabel = engineChain?.let { chain ->
                 com.example.data.model.ConnectionRoute.chainLabel(chain.hops.map { com.example.vpn.sidecar.EngineChain.titleOf(it.engineId) })
             } ?: com.example.data.model.ConnectionRoute.label(profile)
             mutateState { it.copy(activeRoute = routeLabel) }
@@ -2516,17 +2648,17 @@ class RayVpnService : VpnService() {
             // Build 181 Phase 5 (B): Smart ECH for a Cloudflare-fronted config carried by Xray itself (no engine program).
             // Build 181 Phase 6: the user's own server with ECH (Panels → My Servers) wins over Smart ECH for its configs;
             // after an ECH failure on this network it connects with plain TLS (PersonalEch cooldown).
-            val personalEch = if (amnezia == null && sidecarEngine == null && engineChain == null)
+            personalEch = if (amnezia == null && sidecarEngine == null && engineChain == null)
                 runCatching { personalEchFor(profile) }.getOrNull() else null
-            val echDecision = if (personalEch == null && amnezia == null && sidecarEngine == null && engineChain == null)
+            echDecision = if (personalEch == null && amnezia == null && sidecarEngine == null && engineChain == null)
                 runCatching { smartEchFor(profile, smart) }.getOrNull() else null
             val xrayProfile = withTunForwardMeter(when {
-                personalEch != null -> com.example.vpn.smartsni.PersonalEch.applyTo(profile, personalEch)
-                echDecision != null -> com.example.vpn.smartsni.SmartEch.applyTo(profile, echDecision)
+                personalEch != null -> com.example.vpn.smartsni.PersonalEch.applyTo(profile, personalEch!!)
+                echDecision != null -> com.example.vpn.smartsni.SmartEch.applyTo(profile, echDecision!!)
                 else -> profile
             })
             val runtime = EngineSelectionPolicy.select(profile)
-            val engineId = if (amnezia != null) com.example.vpn.engine.AmneziaNativeEngine.ID
+            engineId = if (amnezia != null) com.example.vpn.engine.AmneziaNativeEngine.ID
                 else com.example.vpn.engine.registry.EngineRegistry.descriptorFor(runtime).id
             if (!engineBreaker.allows(engineId)) {
                 // Each profile has one engine today, so this only reports; with a second engine for
@@ -2580,9 +2712,9 @@ class RayVpnService : VpnService() {
             engineBreaker.recordSuccess(engineId)
             mutateState { if (it.attemptId == attemptId) it.copy(status = ConnectionStatus.ENGINE_STARTED) else it }
 
-            if (!coroutineContext.isActive) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
                 disconnectResources()
-                return@withContext
+                return true
             }
 
             // Native Xray owns the TUN fd directly; the Kotlin packet loop must not read it concurrently.
@@ -2635,16 +2767,21 @@ class RayVpnService : VpnService() {
             tunnelManager?.start()
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 8. ${if (activeEngine is NativeTunVpnEngine) "Native TUN loop started" else "TUN packet loop started"}.")
 
-            if (!coroutineContext.isActive) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
                 disconnectResources()
-                return@withContext
+                return true
             }
 
             XrayLogManager.i("VPN", "[DIAGNOSTICS] 9. Upstream socket protection probe passed.")
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun verifyConnection(): Boolean {
 
             // 10. Only real traffic through the tunnel makes the connection CONNECTED. Until a request
             // goes through, the state says the tunnel is up but unverified.
-            val startTime = System.currentTimeMillis()
+            startTime = System.currentTimeMillis()
             mutateState {
                 if (it.attemptId == attemptId) it.copy(status = ConnectionStatus.VERIFYING, vpnIp = interfaceIp, errorMessage = null,
                     revived = activeRecovery != null) else it
@@ -2699,13 +2836,13 @@ class RayVpnService : VpnService() {
                 // Build 175: this return was silent, so a verified session that never became CONNECTED left no trace.
                 XrayLogManager.w("VPN", "[DIAGNOSTICS] 10. Verification result (${if (result.first != null) "passed" else "failed"}) " +
                     "not applied: another attempt owns the connection state now.")
-                return@withContext
+                return true
             }
-            val currentNetwork = _vpnState.value.networkGeneration == verificationGeneration &&
+            currentNetwork = _vpnState.value.networkGeneration == verificationGeneration &&
                 result.second != com.example.vpn.diagnostics.FailureStage.NETWORK_CHANGED
-            val check = if (currentNetwork) result else null to com.example.vpn.diagnostics.FailureStage.NETWORK_CHANGED
+            check = if (currentNetwork) result else null to com.example.vpn.diagnostics.FailureStage.NETWORK_CHANGED
             if (currentNetwork && personalEch != null) runCatching {
-                com.example.vpn.smartsni.PersonalEch.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(), personalEch,
+                com.example.vpn.smartsni.PersonalEch.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(), personalEch!!,
                     verified = check.first != null) { XrayLogManager.i("SMART", it) }
             }
             // Build 181 Phase 7: the user's Cloudflare relay: count the connection (quota estimate) and drop a clean edge
@@ -2716,7 +2853,7 @@ class RayVpnService : VpnService() {
             }
             if (currentNetwork && echDecision != null) runCatching {
                 // A failure with ECH may be a rejected (rotated) key: refreshed and retried once by the next attempt, else plain TLS here.
-                com.example.vpn.smartsni.SmartEch.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(), echDecision,
+                com.example.vpn.smartsni.SmartEch.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(), echDecision!!,
                     verified = check.first != null) { XrayLogManager.i("SMART", it) }
             }
             val measurement = if (engineEndpoint == null) com.example.vpn.connectivity.MeasurementType.TUNNEL_TRAFFIC
@@ -2753,7 +2890,7 @@ class RayVpnService : VpnService() {
                         }
                     } ?: com.example.vpn.smart.BulkGate.Read.NotTested("gate time limit")
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (_vpnState.value.attemptId != attemptId) return@withContext
+                    if (_vpnState.value.attemptId != attemptId) return true
                     val verdict = com.example.vpn.smart.BulkGate.verdict(read)
                     val safe = com.example.core.SecretRedactor.redact(requestedProfile.name)
                     com.example.vpn.diagnostics.events.EventLog.event("smart.bulk_gate", attributes = mapOf(
@@ -2769,14 +2906,14 @@ class RayVpnService : VpnService() {
                         showForegroundNotification("Server froze at 16 KB; trying another...")
                         disconnectResources()
                         connectLocked(userProfile, smart = smart, exclude = exclude + com.example.vpn.smart.BulkGate.marker(gated + 1))
-                        return@withContext
+                        return true
                     }
                 }
             }
             // 2026-11-25: Smart Connect called Serverless Direct working because www.gstatic.com answered, while
             // YouTube and Instagram failed TLS and Telegram timed out for 8 minutes. An automatic pick, and any path that
             // exits at the ISP's own address, must also reach a filtered site before it counts (FilteredSiteProbe).
-            var filteredBlocked = false
+            filteredBlocked = false
             if (check.first != null && currentNetwork && com.example.vpn.verify.FilteredSiteProbe.required(smart = raceFirst,
                     exact = exact, ispExit = com.example.vpn.sidecar.ServerlessSidecar.handles(requestedProfile))) {
                 val stageEngine = com.example.vpn.diagnostics.EngineStages.engineOf(requestedProfile)
@@ -2788,7 +2925,7 @@ class RayVpnService : VpnService() {
                     kotlinx.coroutines.runInterruptible(Dispatchers.IO) { com.example.vpn.verify.FilteredSiteProbe.probe(probeDialer) }
                 }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (_vpnState.value.attemptId != attemptId) return@withContext
+                if (_vpnState.value.attemptId != attemptId) return true
                 runCatching {
                     com.example.vpn.diagnostics.events.EventLog.event("smart.filtered_probe", attributes = mapOf(
                         "result" to (filtered?.verdict?.name?.lowercase() ?: "blocked"),
@@ -2820,7 +2957,7 @@ class RayVpnService : VpnService() {
                             showForegroundNotification("Filtered sites fail through ${profile.name}; trying ${next.name}...")
                             disconnectResources()
                             connectLocked(next, smart = true, exclude = exclude + requestedProfile.id + userProfile.id)
-                            return@withContext
+                            return true
                         }
                         XrayLogManager.w("SMART", "Filtered sites fail through this path and no other path is left to try; keeping it.")
                     }
@@ -2845,6 +2982,11 @@ class RayVpnService : VpnService() {
                 com.example.data.model.ConnectionVerification.afterCheck(it, attemptId, check.first != null, check.first, System.currentTimeMillis(), check.second, path =
                     if (engineEndpoint == null) com.example.vpn.verify.ProbePath.TUN else com.example.vpn.verify.ProbePath.ENGINE_PROXY)
             }
+            return false
+        }
+
+        /** A step of the run; true when the run ends here (it already set the state). */
+        private suspend fun finishConnected(): Boolean {
             if (_vpnState.value.isConnected) {
                 showConnectedNotification()
                 val checkedPath = if (engineEndpoint != null) "engine local proxy" else "Android VPN interface"
@@ -2938,7 +3080,7 @@ class RayVpnService : VpnService() {
                     showForegroundNotification("$pickName carried no traffic; restarting it…")
                     disconnectResources()
                     connectLocked(userProfile, smart = false, exclude = exclude)
-                    return@withContext
+                    return true
                 }
                 if (decision == ManualCheckFailure.Decision.FAIL_NOW) {
                     val seconds = (System.currentTimeMillis() - pickStartedAt) / 1000
@@ -2951,7 +3093,7 @@ class RayVpnService : VpnService() {
                     disconnectResources()
                     updateState(_vpnState.value.copy(status = ConnectionStatus.FAILED, errorMessage = message, failureStage = stage))
                     endFailedSession("Traffic blocked: connection failed")
-                    return@withContext
+                    return true
                 }
             }
 
@@ -3047,12 +3189,13 @@ class RayVpnService : VpnService() {
 
             startDurationAndPingWatchers(profile, startTime)
 
-        } catch (e: CancellationException) {
-            disconnectResources()
-            throw e
-        } catch (e: Exception) {
+            return false
+        }
+
+        /** The run threw: decide what follows (a recovery, a fallback, or the failed state). */
+        private suspend fun onRunFailed(e: Exception) {
             // An engine stopped by Stop/Disconnect fails its start; that is the cancel, not a connection failure.
-            if (!coroutineContext.isActive) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
                 disconnectResources()
                 throw CancellationException("Connect attempt stopped")
             }
@@ -3147,7 +3290,7 @@ class RayVpnService : VpnService() {
                     showForegroundNotification("Aether failed; using the connection verified on this network...")
                     mutateState { it.copy(suggestedProfileId = null, suggestedProfileName = null) }
                     connectLocked(winnerProfile, smart = true, exclude = exclude + requestedProfile.id)
-                    return@withContext
+                    return
                 }
                 val alternate = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
                     .firstOrNull { it.id != requestedProfile.id && it.id !in exclude &&
@@ -3163,7 +3306,7 @@ class RayVpnService : VpnService() {
                     XrayLogManager.w("SMART", "Aether carries no verified traffic; continuing Smart Connect on saved servers.")
                     showForegroundNotification("Aether failed; trying verified saved-server paths...")
                     connectLocked(alternate, smart = true, exclude = exclude + requestedProfile.id)
-                    return@withContext
+                    return
                 }
                 // No saved server to move to (a fresh install, or only WARP configured): run the recovery
                 // engines (MASQUE, Psiphon, Tor bridges, chains) instead of stopping at Aether's failure.
@@ -3173,7 +3316,7 @@ class RayVpnService : VpnService() {
                 showForegroundNotification("Aether failed; trying recovery engines...")
                 connectLocked(requestedProfile, smart = smart,
                     exclude = exclude + requestedProfile.id + ENGINE_FAILED_MARKER)
-                return@withContext
+                return
             }
             // Direct Psiphon never brought a tunnel up here: try Shir o Khorshid (Conduit, CDN fronting), then Psiphon
             // chained over Lantern, before giving up (build 170: direct timed out twice while the chain
@@ -3203,7 +3346,7 @@ class RayVpnService : VpnService() {
                         XrayLogManager.w("SMART", "Direct Psiphon did not start on this network; trying Shir o Khorshid (Conduit, CDN fronting).")
                         showForegroundNotification("Psiphon failed; trying Shir o Khorshid...")
                         connectLocked(requireNotNull(sok), smart = smart, exclude = exclude + requestedProfile.id + PSIPHON_LADDER_MARKER)
-                        return@withContext
+                        return
                     }
                     com.example.vpn.connections.PsiphonFallbackLadder.Step.CHAIN -> {
                         val what = if (failedDirect) "Direct Psiphon" else "Shir o Khorshid"
@@ -3213,15 +3356,16 @@ class RayVpnService : VpnService() {
                         XrayLogManager.w("SMART", "$what did not start on this network; trying Psiphon over Lantern.")
                         showForegroundNotification("Psiphon failed; trying Psiphon over Lantern...")
                         connectLocked(chain, smart = smart, exclude = exclude + requestedProfile.id)
-                        return@withContext
+                        return
                     }
                     null -> Unit
                 }
             }
-            if (fallbackFromDirect(requestedProfile)) return@withContext
+            if (fallbackFromDirect(requestedProfile)) return
             endFailedSession("Traffic blocked: connection failed")
         }
     }
+
 
     /**
      * A Connect ended FAILED with nothing more to try. The user's own Connect in DAILY mode with the Kill Switch off
@@ -4304,9 +4448,10 @@ class RayVpnService : VpnService() {
                 showForegroundNotification("Starting the ${engine.id} engine...")
                 com.example.vpn.diagnostics.EngineStages.record(engine.id, "chain hop starting")
                 val launch = engine.prepare(hopProfile, settings, context)
-                // A manual chain pick waits out each hop's own window (the deadline reads it; build 176 cut the Psiphon hop
-                // of Psiphon over Lantern at 90 s inside its 120 s window).
-                EngineBudgetHint.announce(launch.readyTimeoutMs)
+                // Build 196 Iran retest: a hop no longer stretches the chain's deadline with its own window. Psiphon over
+                // Lantern ran 137 s (Psiphon hop: 120 s from its start, + the traffic-check margin) though the pick says
+                // 90 s. The chain's own budget (ConnectDeadline: 90 s, Shir o Khorshid chains 140 s, Tor 180 s) holds, and
+                // when it runs out the give-up stops every engine (EngineReaper), which ends this hop's wait at once.
                 val process = com.example.vpn.sidecar.EngineReaper.track(engine.startPrepared(hopProfile, settings, launch, context)
                     ?: com.example.vpn.sidecar.SidecarProcess.start(engine.id, launch, context.workDir, context.socksPort))
                 try {
@@ -4989,6 +5134,10 @@ class RayVpnService : VpnService() {
                     if (verdict == com.example.vpn.verify.TunForwarded.State.VERIFIED &&
                         com.example.vpn.verify.TunForwarded.verifiedSettled(window)) break
                     if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict)) break
+                    // Build 196: an HTTPS flow from another app answered through the TUN: Home stops saying "Android VPN
+                    // traffic not seen yet" now, while the window keeps measuring for its verdict.
+                    if (!_vpnState.value.deviceTrafficSeen && com.example.vpn.verify.TunForwarded.httpsSeen(window))
+                        mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
                     if (System.currentTimeMillis() >= deadline) break
                 }
             } catch (e: CancellationException) {
@@ -5038,14 +5187,17 @@ class RayVpnService : VpnService() {
             // same meter: the first time the traffic since the session began makes VERIFIED, the device path is marked seen.
             // It never marks the path dead (that verdict belongs to the first window).
             if (com.example.vpn.verify.TunForwarded.keepWatching(verdict, _vpnState.value.deviceTrafficSeen)) {
+                // Build 196: the first check runs at once (the window may already hold answered flows), then every poll.
+                var firstLate = true
                 while (isActive && _vpnState.value.attemptId == attemptId && !meter.isClosed && !_vpnState.value.deviceTrafficSeen) {
-                    delay(TUN_FORWARD_LATE_POLL_MS)
+                    if (!firstLate) delay(TUN_FORWARD_LATE_POLL_MS)
+                    firstLate = false
                     if (meter.isClosed) break
                     val late = meter.snapshot() - since
-                    if (com.example.vpn.verify.TunForwarded.verdict(late) == com.example.vpn.verify.TunForwarded.State.VERIFIED) {
+                    if (com.example.vpn.verify.TunForwarded.lateSeen(late)) {
                         mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
                         com.example.vpn.verify.TunPathStatus.lastWindow = late
-                        XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic), later: VERIFIED · " +
+                        XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic), later: seen · " +
                             com.example.vpn.verify.TunForwarded.describe(late))
                         break
                     }
@@ -6258,7 +6410,43 @@ class RayVpnService : VpnService() {
         }
     }
 
-    /** Debounce callback bursts, ignore VPN interfaces and rebuild sockets tied to a retired physical link. */
+    /**
+     * The physical network the tunnel rides on now, and its handoff identity ([com.example.vpn.connectivity.NetworkHandoffPolicy.identity]).
+     * Build 196 Iran retest: picking by `activeNetwork` alone moved to another physical network once the app was inside
+     * its own VPN, and a capability-only callback reordered the pick; the previous pick now stays while it is present.
+     */
+    private fun physicalNetworkNow(): Pair<Network?, String?> = physicalNetworksNow().let { it.first to it.second }
+
+    /** [physicalNetworkNow] plus the handoff identities of every physical network present now. */
+    private fun physicalNetworksNow(): Triple<Network?, String?, List<String>> {
+        val cm = connectivityManager ?: return Triple(null, null, emptyList())
+        val all = cm.allNetworks.mapNotNull { network ->
+            cm.getNetworkCapabilities(network)?.takeIf {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }?.let { caps -> network to caps }
+        }
+        val candidates = all.map { (n, caps) ->
+            com.example.vpn.connectivity.NetworkHandoffPolicy.Candidate(n.toString(),
+                validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                addresses = cm.getLinkProperties(n)?.linkAddresses.orEmpty().map { it.toString() })
+        }
+        // activeNetwork is the VPN's own network while the app is inside its tunnel: only a physical default counts.
+        val defaultId = cm.activeNetwork?.toString()?.takeIf { id -> candidates.any { it.id == id } }
+        val previousId = handoffPolicy.current()?.substringBefore(':')
+        val pick = com.example.vpn.connectivity.NetworkHandoffPolicy.select(candidates, defaultId, previousId)
+        return Triple(all.firstOrNull { it.first.toString() == pick?.id }?.first,
+            com.example.vpn.connectivity.NetworkHandoffPolicy.identity(pick),
+            candidates.mapNotNull { com.example.vpn.connectivity.NetworkHandoffPolicy.identity(it) })
+    }
+
+    /**
+     * Debounce callback bursts, ignore VPN interfaces and rebuild sockets tied to a retired physical link. A change must
+     * still hold [com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS] later; the rebuild then stops the engines
+     * of the attempt it replaces first (as the user's Connect does), so a chain hop does not keep waiting on a dead
+     * upstream (build 196: Psiphon over Lantern waited 120 s on the old Lantern hop).
+     */
     @Synchronized private fun scheduleNetworkHandoff() {
         val ticket = lifecycle.current()
         handoffJob?.cancel()
@@ -6267,20 +6455,36 @@ class RayVpnService : VpnService() {
             // A firewall-type result measured on another network no longer applies (no new probe here).
             runCatching { com.example.vpn.connectivity.FirewallProbe.onNetworkChanged(this@RayVpnService) }
             if (!lifecycle.isCurrent(ticket)) return@launch
-            val cm = connectivityManager ?: return@launch
-            val directDefault = cm.activeNetwork
-            val next = cm.allNetworks.mapNotNull { network ->
-                cm.getNetworkCapabilities(network)?.takeIf {
-                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                }?.let { network to it }
-            }.sortedWith(compareByDescending<Pair<Network, NetworkCapabilities>> {
-                it.second.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            }.thenByDescending { it.first == directDefault }
-                .thenByDescending { it.second.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) })
-                .firstOrNull()?.first
-            val signature = next?.let { n -> n.toString() + ":" + cm.getLinkProperties(n)?.linkAddresses.orEmpty().map { it.toString() }.sorted().joinToString(",") }
-            if (!handoffPolicy.observe(signature)) return@launch
+            if (connectivityManager == null) return@launch
+            val (_, first) = physicalNetworkNow()
+            if (!handoffPolicy.differs(first)) {
+                // The first callback after the service starts sets the baseline.
+                handoffPolicy.observe(first)
+                return@launch
+            }
+            delay(com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS)
+            if (!lifecycle.isCurrent(ticket)) return@launch
+            val (next, second, present) = physicalNetworksNow()
+            val committed = handoffPolicy.current()
+            if (!com.example.vpn.connectivity.NetworkHandoffPolicy.confirmed(committed, first, second)) {
+                if (second == committed) XrayLogManager.i("NETWORK", "Network callback ignored: " +
+                    com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, first) + " lasted under " +
+                    "${com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS} ms; the tunnel stays.")
+                return@launch
+            }
+            if (com.example.vpn.connectivity.NetworkHandoffPolicy.committedStillUp(committed, second, present)) {
+                // The default moved between two physical networks that are both still up (Wi-Fi re-validating beside
+                // cellular): the tunnel's sockets on the committed network keep working, so it is not rebuilt. The new
+                // pick is committed quietly, so the loss of the network the system now uses is still a change.
+                handoffPolicy.observe(second)
+                runCatching { setUnderlyingNetworks(next?.let { arrayOf(it) } ?: emptyArray()) }
+                XrayLogManager.i("NETWORK", "No rebuild: " +
+                    com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, second) +
+                    ", while net ${committed?.substringBefore(':')} is still up; the tunnel stays.")
+                return@launch
+            }
+            if (!handoffPolicy.observe(second)) return@launch
+            val what = com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, second)
             if (unlockSession != null) {
                 // Unlock mode: no tunnel to rebuild or re-verify; re-check the servers on the new network instead.
                 mutateState { it.copy(networkGeneration = it.networkGeneration + 1) }
@@ -6296,12 +6500,19 @@ class RayVpnService : VpnService() {
             if (!settingsRepository.getSettings().autoReconnect) return@launch
             updateState(current.copy(status = ConnectionStatus.RECONNECTING))
             // Keep the current capture interface in place while no physical network exists.
-            if (next == null) return@launch
+            if (next == null) {
+                XrayLogManager.i("NETWORK", "Physical network changed ($what); waiting for a network before rebuilding.")
+                return@launch
+            }
             val profile = activeProfile ?: return@launch
             connectJob?.cancel()
+            // Engines of the attempt this rebuild replaces stop now (as on the user's Connect): a chain hop started on the
+            // old network must not hold the new attempt behind its own startup window.
+            com.example.vpn.sidecar.EngineReaper.stopAll()
+            com.example.vpn.sidecar.EngineHandoff.clear()
             connectJob = serviceScope.launch(AttemptTicket(ticket)) {
                 if (lifecycle.isCurrent(ticket)) {
-                    XrayLogManager.i("NETWORK", "Physical network changed; rebuilding the tunnel and rechecking traffic.")
+                    XrayLogManager.i("NETWORK", "Physical network changed ($what); rebuilding the tunnel and rechecking traffic.")
                     connect(profile, ticket = ticket)
                 }
             }

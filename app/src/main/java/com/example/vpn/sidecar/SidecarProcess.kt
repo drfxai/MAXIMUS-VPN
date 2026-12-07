@@ -29,6 +29,12 @@ class SidecarProcess(
         private set
     /** V1.0.5: the first crash line the program printed (a Go panic / fatal error), redacted and bounded. */
     @Volatile private var firstCrash: String? = null
+    /**
+     * Build 196 Iran retest: Aether prints its negotiated group after every MASQUE handshake, scan probes included (33
+     * identical "key exchange P-256" lines in one connect). The log line is written once per engine program and again
+     * only when the group changes ([TlsKeyExchange.logOnce]); the badge still follows every report.
+     */
+    @Volatile private var loggedKeyExchange: String? = null
     /** V1.0.5: the program's last output lines (redacted, bounded), for a failure that names no cause. */
     private val outputTail = ArrayDeque<String>()
 
@@ -76,12 +82,20 @@ class SidecarProcess(
                     // The key exchange the MASQUE handshake negotiated (post-quantum badge on Home).
                     if (name == AetherSidecar.ID) PostQuantumStatus.parse(line)?.let { r ->
                         PostQuantumStatus.report(this, r.group)
-                        XrayLogManager.i("BUILTIN", "aether · ${r.carrier} · key exchange ${PostQuantumStatus.name(r.group)}" +
-                            if (PostQuantumStatus.isHybrid(r.group)) " (post-quantum hybrid)" else "")
+                        val key = "${r.carrier}:${r.group}"
+                        if (TlsKeyExchange.logOnce(loggedKeyExchange, key)) {
+                            loggedKeyExchange = key
+                            XrayLogManager.i("BUILTIN", "aether · ${r.carrier} · key exchange ${PostQuantumStatus.name(r.group)}" +
+                                if (PostQuantumStatus.isHybrid(r.group)) " (post-quantum hybrid)" else "")
+                        }
                     }
                     if (name == MasqueSidecar.ID) TlsKeyExchange.parseUsque(line)?.let { r ->
                         PostQuantumStatus.report(this, r.group)
-                        XrayLogManager.i("BUILTIN", "masque · ${TlsKeyExchange.describe(r)}")
+                        val key = "${r.carrier}:${r.group}"
+                        if (TlsKeyExchange.logOnce(loggedKeyExchange, key)) {
+                            loggedKeyExchange = key
+                            XrayLogManager.i("BUILTIN", "masque · ${TlsKeyExchange.describe(r)}")
+                        }
                     }
                     if (name == AetherSidecar.ID && !ready && startupStage == "scan" &&
                         line.trim() == "MAXIMUS_AETHER_SCAN_EXHAUSTED") {

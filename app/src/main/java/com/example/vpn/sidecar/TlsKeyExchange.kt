@@ -49,6 +49,12 @@ object TlsKeyExchange {
         else -> "0x%04x".format(group)
     }
 
+    /**
+     * Whether a report keyed [next] ("h2:23") is logged, given the key logged last by the same engine program ([last]):
+     * once per program, and again only when the carrier or group changes (build 196: one line per scan probe). Pure.
+     */
+    fun logOnce(last: String?, next: String): Boolean = last != next
+
     /** The log line for one report ("h3 · key exchange X25519MLKEM768 (post-quantum hybrid)"). Pure. */
     fun describe(r: Report): String = "${r.carrier} · key exchange ${name(r.group)}" + if (isHybrid(r.group)) " (post-quantum hybrid)" else ""
 }
