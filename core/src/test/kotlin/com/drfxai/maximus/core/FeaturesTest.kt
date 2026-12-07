@@ -81,7 +81,7 @@ class FeaturesTest {
 
     @Test fun routingRulesKeepOrderAndDefaults() {
         val s = RoutingSettings(rules = listOf(RouteRule("ads.example", RouteAction.BLOCK), RouteRule("8.8.8.8", RouteAction.DIRECT), RouteRule("x.ir", RouteAction.PROXY)),
-            appBypass = listOf("game.exe", "GAME.EXE", "bad"))
+            iranDirect = true, appBypass = listOf("game.exe", "GAME.EXE", "bad"))
         val r = RoutingRules.singBoxRules(s, "proxy", "direct", ruleSetsAvailable = true, tunMode = true)
         val first = r[0].jsonObject
         assertEquals("reject", first["action"]!!.jsonPrimitive.content)
@@ -93,13 +93,17 @@ class FeaturesTest {
         assertEquals("ir", r[5].jsonObject["domain_suffix"]!!.jsonArray[0].jsonPrimitive.content)
         assertEquals(listOf("geosite-category-ir", "geoip-ir"), r[6].jsonObject["rule_set"]!!.jsonArray.map { it.jsonPrimitive.content })
         // System proxy mode: no process or ICMP rules (not seen by a proxy); without rule-set files only .ir.
-        val p = RoutingRules.singBoxRules(RoutingSettings(appBypass = listOf("a.exe")), "proxy", "direct", ruleSetsAvailable = false, tunMode = false)
+        val p = RoutingRules.singBoxRules(RoutingSettings(iranDirect = true, appBypass = listOf("a.exe")), "proxy", "direct", ruleSetsAvailable = false, tunMode = false)
         assertEquals(1, p.size)
         assertTrue(RoutingRules.singBoxRules(RoutingSettings(iranDirect = false, pingDirect = false), "proxy", "direct", true, true).isEmpty())
+        // Global (the default) keeps only the ping rule: no Iranian-direct rules.
+        val g = RoutingRules.singBoxRules(RoutingSettings(), "proxy", "direct", ruleSetsAvailable = true, tunMode = true)
+        assertEquals(1, g.size)
+        assertEquals("icmp", g[0].jsonObject["network"]!!.jsonArray[0].jsonPrimitive.content)
     }
 
     @Test fun tunWithRoutingGatewayStatsAndSystemProxyConfigs() {
-        val routing = RoutingInput(RoutingSettings(rules = listOf(RouteRule("blocked.example", RouteAction.BLOCK)), appBypass = listOf("steam.exe")), rulesDir())
+        val routing = RoutingInput(RoutingSettings(rules = listOf(RouteRule("blocked.example", RouteAction.BLOCK)), iranDirect = true, appBypass = listOf("steam.exe")), rulesDir())
         val tun = SingBoxConfig.tun(Upstream.Socks(41000, "u", "p"), bypassProcesses = listOf("psiphon.exe"), routing = routing,
             gateway = Gateway(10808, username = "lan", password = "secret-pass"), stats = StatsApi(19090, "0123456789abcdef0123"))
         val inbounds = tun["inbounds"]!!.jsonArray.map { it.jsonObject["tag"]!!.jsonPrimitive.content }
