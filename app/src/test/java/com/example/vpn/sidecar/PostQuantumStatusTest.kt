@@ -38,10 +38,10 @@ class PostQuantumStatusTest {
     }
 
     @Test fun badgeNeedsAConnectedAetherTunnelThatNegotiatedHybrid() {
-        assertTrue(PostQuantumStatus.badgeVisible(connected = true, activeEngineIsAether = true, negotiatedHybrid = true))
-        assertFalse(PostQuantumStatus.badgeVisible(connected = false, activeEngineIsAether = true, negotiatedHybrid = true))
-        assertFalse(PostQuantumStatus.badgeVisible(connected = true, activeEngineIsAether = false, negotiatedHybrid = true))
-        assertFalse(PostQuantumStatus.badgeVisible(connected = true, activeEngineIsAether = true, negotiatedHybrid = false))
+        assertTrue(PostQuantumStatus.badgeVisible(connected = true, activeEngineReportsKeyExchange = true, negotiatedHybrid = true))
+        assertFalse(PostQuantumStatus.badgeVisible(connected = false, activeEngineReportsKeyExchange = true, negotiatedHybrid = true))
+        assertFalse(PostQuantumStatus.badgeVisible(connected = true, activeEngineReportsKeyExchange = false, negotiatedHybrid = true))
+        assertFalse(PostQuantumStatus.badgeVisible(connected = true, activeEngineReportsKeyExchange = true, negotiatedHybrid = false))
     }
 
     @Test fun flagFollowsTheRunningHandshakes() {
@@ -60,6 +60,29 @@ class PostQuantumStatusTest {
         // The engine stopped (other engine took over, or disconnect): hidden.
         PostQuantumStatus.clear(a)
         assertFalse(PostQuantumStatus.negotiatedHybrid.value)
+    }
+
+    @Test fun aetherAndUsqueMasqueReportTheirKeyExchangeOtherEnginesDoNot() {
+        assertTrue(PostQuantumStatus.reportsKeyExchange(AetherSidecar.profile()))
+        assertTrue(PostQuantumStatus.reportsKeyExchange(MasqueSidecar.profile()))
+        assertFalse(PostQuantumStatus.reportsKeyExchange(ServerlessSidecar.profile()))
+    }
+
+    @Test fun usqueLinesDriveTheSameFlag() {
+        // usque (MASQUE) negotiated the hybrid group over HTTP/3: badge.
+        PostQuantumStatus.report(a, TlsKeyExchange.parseUsque("MAXIMUS_USQUE_TLS_GROUP:h3:4588")!!.group)
+        assertTrue(PostQuantumStatus.negotiatedHybrid.value)
+        assertTrue(PostQuantumStatus.badgeVisible(true, PostQuantumStatus.reportsKeyExchange(MasqueSidecar.profile()),
+            PostQuantumStatus.negotiatedHybrid.value))
+        // A reconnect over HTTP/2 fell back to X25519: hidden.
+        PostQuantumStatus.report(a, TlsKeyExchange.parseUsque("MAXIMUS_USQUE_TLS_GROUP:h2:29")!!.group)
+        assertFalse(PostQuantumStatus.negotiatedHybrid.value)
+        // The TLS stack reported no group (0): treated as classical.
+        PostQuantumStatus.report(a, TlsKeyExchange.parseUsque("MAXIMUS_USQUE_TLS_GROUP:h3:0")!!.group)
+        assertFalse(PostQuantumStatus.negotiatedHybrid.value)
+        PostQuantumStatus.report(a, TlsKeyExchange.X25519_MLKEM768)
+        PostQuantumStatus.clear(a)
+        assertFalse("disconnect hides it", PostQuantumStatus.negotiatedHybrid.value)
     }
 
     @Test fun everyTlsProfileExceptChrome120OffersTheHybridGroupFirstWithX25519Next() {

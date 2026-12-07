@@ -31,6 +31,8 @@ val sharedAndroidSources = listOf(
   // Phase A: one-tap import links (maximus://, hiddify://, v2rayng://, clash://, sing-box://), read by the Windows
   // `maximus:` URL protocol handler too.
   "com/example/vpn/engine/DeepLinkImport.kt",
+  // The MASQUE engine's negotiated TLS key exchange (usque's report line; post-quantum badge on Home).
+  "com/example/vpn/sidecar/TlsKeyExchange.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",
@@ -40,6 +42,7 @@ val sharedAndroidTests = listOf(
   "com/example/vpn/verify/ExitTruthTest.kt",
   "com/example/vpn/subscription/SubscriptionLinkTest.kt",
   "com/example/vpn/engine/DeepLinkImportTest.kt",
+  "com/example/vpn/sidecar/TlsKeyExchangeTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")
 

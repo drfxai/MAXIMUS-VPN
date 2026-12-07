@@ -11,6 +11,11 @@
 # v4 tags keep the module path github.com/Diniboy1123/usque (no /v4 suffix), so the Go proxy refuses
 # them as module versions. The source is fetched with git at the tag's commit, the commit is checked
 # after checkout, and every dependency is checked against the tree's own go.sum (-mod=readonly).
+#
+# MAXIMUS patch (scripts/engines/usque-pq.py): every MASQUE handshake (HTTP/3 and HTTP/2) offers the post-quantum hybrid
+# key exchange X25519MLKEM768 first with X25519 as the fallback, and prints the group it negotiated
+# (MAXIMUS_USQUE_TLS_GROUP:<h2|h3>:<id>) so the app shows its post-quantum badge only for a real hybrid handshake.
+# USQUE_SELFTEST=1 also runs the patch's tests (real local TLS and QUIC handshakes) on the build host first.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
@@ -23,6 +28,13 @@ git -C "$SRC" init -q
 git -C "$SRC" fetch -q --depth=1 https://github.com/Diniboy1123/usque.git "$REV"
 git -C "$SRC" checkout -q --detach FETCH_HEAD
 test "$(git -C "$SRC" rev-parse HEAD)" = "$REV"
+if [ "${USQUE_SELFTEST:-}" = 1 ]; then
+  python3 "$(dirname "$0")/usque-pq.py" "$SRC" --with-tests
+  (cd "$SRC" && env -u GOOS -u GOARCH -u GOARM -u CC CGO_ENABLED=0 GOFLAGS=-mod=readonly go test -count=1 -run Maximus -v ./api/)
+  rm -f "$SRC/api/maximus_pq_test.go"
+else
+  python3 "$(dirname "$0")/usque-pq.py" "$SRC"
+fi
 mkdir -p "$OUT"
 out="$(cd "$OUT" && pwd)/libusque.so"
 (cd "$SRC" && GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false \

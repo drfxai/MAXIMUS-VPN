@@ -39,7 +39,9 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   resolvers, backup domains) applied. The Install Center's dnstt-server adds `scripts/server-tools/dnstt-server-domains.patch`.
 - usque `v4.2.1` (Diniboy1123, commit `6aa03fc97d12848dce34eedbd187fb1077b5d1ea`), MIT License. A Cloudflare WARP client over MASQUE
   (WireGuard inside HTTP/3). Runs as a separate program (`libusque.so`) reached over a local SOCKS port;
-  source https://github.com/Diniboy1123/usque/tree/v4.2.1, built by `scripts/engines/usque.sh`.
+  source https://github.com/Diniboy1123/usque/tree/v4.2.1, built by `scripts/engines/usque.sh` with one MAXIMUS patch
+  (`scripts/engines/usque-pq.py`: post-quantum hybrid key exchange X25519MLKEM768 first, X25519 fallback, and a report of
+  the negotiated group).
 - Tor, from the Guardian Project's tor-android `0.4.9.6` (AAR sha256 `45dfecd0ef3acd82bbab41ff733db3e3853e5fe417266cb578d2d46e2274a0bc`) (`info.guardianproject:tor-android`, with
   `jtorctl 0.4.5.7`), BSD 3-Clause License; source https://github.com/guardianproject/tor-android and
   https://gitlab.torproject.org/tpo/core/tor.

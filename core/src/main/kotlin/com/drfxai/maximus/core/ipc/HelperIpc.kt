@@ -175,6 +175,12 @@ data class HelperStatus(
      * Psiphon region chosen in settings; null when it claims none. The UI compares it with the measured exit (ExitTruth).
      */
     val claimedCountry: String? = null,
+    /**
+     * The TLS key exchange (IANA group id, e.g. 4588 = X25519MLKEM768) the running MASQUE (usque) handshakes negotiated,
+     * as usque reported it ([PostQuantum.aggregate]); null before any handshake, when not connected, or for other
+     * engines. The Home post-quantum badge reads only this ([PostQuantum.badgeVisible]).
+     */
+    val keyExchangeGroup: Int? = null,
 )
 
 @Serializable

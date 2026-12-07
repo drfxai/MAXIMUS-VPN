@@ -511,3 +511,5 @@ method_hard_to_block
 method_anonymous
 method_own_server
 method_direct
+# Post-quantum badge on Home (usque MASQUE negotiated a hybrid key exchange)
+home_post_quantum_badge
