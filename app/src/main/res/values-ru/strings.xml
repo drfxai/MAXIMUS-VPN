@@ -2139,4 +2139,10 @@
     <string name="xdrive_badge_google">Через Google</string>
     <string name="xdrive_help_title">XDRIVE через Google Диск</string>
     <string name="xdrive_help_body">Этот конфиг передаёт трафик файлами в папке Google Диска, поэтому сеть видит только Google. Он долго запускается (несколько секунд) и даёт задержку около 1,5 с, а умное подключение никогда не выбирает его само. Google может заблокировать аккаунт, используемый так: заведите для этого отдельный аккаунт Google, а не основной.</string>
+    <string name="home_routing_title">Маршрутизация</string>
+    <string name="home_routing_global">Глобально</string>
+    <string name="home_routing_iran">Режим Иран</string>
+    <string name="home_routing_global_hint">Все приложения и сайты идут через VPN.</string>
+    <string name="home_routing_iran_hint">Иранские сайты и IP (.ir, geosite:category-ir, geoip:ir) идут напрямую; остальное через VPN. Serverless Direct всегда напрямую.</string>
+    <string name="home_routing_forced">Этот режим направляет всё через VPN (глобально).</string>
 </resources>

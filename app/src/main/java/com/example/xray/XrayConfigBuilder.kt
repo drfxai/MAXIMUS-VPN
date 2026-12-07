@@ -88,17 +88,18 @@ object XrayConfigBuilder {
      * IPs (geoip:ir) direct, everything else through the proxy. The geo categories come from the bundled
      * GeoFiles (see GeoAssets); XrayEngine points Xray's asset location at them.
      */
-    internal fun addIranDirectRules(rulesArray: JSONArray, blockAds: Boolean) {
+    internal fun addIranDirectRules(rulesArray: JSONArray, blockAds: Boolean, directTag: String = "direct",
+                                    blockTag: String = "block", finalProxyTag: String? = "proxy") {
         if (blockAds) {
             rulesArray.put(JSONObject().apply {
                 put("type", "field")
-                put("outboundTag", "block")
+                put("outboundTag", blockTag)
                 put("domain", JSONArray().put(GeoAssets.GEOSITE_ADS))
             })
         }
         rulesArray.put(JSONObject().apply {
             put("type", "field")
-            put("outboundTag", "direct")
+            put("outboundTag", directTag)
             put("ip", JSONArray().apply {
                 put(GeoAssets.GEOIP_PRIVATE)
                 put("100.64.0.0/10")
@@ -106,7 +107,7 @@ object XrayConfigBuilder {
         })
         rulesArray.put(JSONObject().apply {
             put("type", "field")
-            put("outboundTag", "direct")
+            put("outboundTag", directTag)
             put("domain", JSONArray().apply {
                 put("domain:local")
                 put("full:localhost")
@@ -117,14 +118,53 @@ object XrayConfigBuilder {
         })
         rulesArray.put(JSONObject().apply {
             put("type", "field")
-            put("outboundTag", "direct")
+            put("outboundTag", directTag)
             put("ip", JSONArray().put(GeoAssets.GEOIP_IR))
         })
-        rulesArray.put(JSONObject().apply {
+        if (finalProxyTag != null) rulesArray.put(JSONObject().apply {
             put("type", "field")
-            put("outboundTag", "proxy")
+            put("outboundTag", finalProxyTag)
             put("network", "tcp,udp")
         })
+    }
+
+    /** Tags [applyIranMode] adds to a config that has no direct / blackhole outbound of its own. */
+    const val IRAN_DIRECT_TAG = "iran-direct"
+    const val IRAN_BLOCK_TAG = "iran-ads-block"
+
+    /**
+     * "Iran mode" for a ready-made Xray config: the sidecar engines (Psiphon, Tor, Lantern, Aether/WARP, Shir o
+     * Khorshid, MASQUE, DNS tunnels, ...) reach Xray as a one-outbound XRAY_JSON profile, and imported Xray JSON
+     * configs keep their own rules. Iranian domains and IPs (plus LAN) are sent direct ahead of the config's rules;
+     * everything else still falls through to the config's first outbound (the proxy). No-op unless the user picked
+     * Iran mode and the operating mode honours the user's routing (GOD MODE / GHOST RIDER proxy everything).
+     */
+    fun applyIranMode(root: JSONObject, settings: AppSettings) {
+        if (!settings.routingMode.usesGeoFiles) return
+        if (!com.example.vpn.safety.OperatingModePolicy.of(settings.operationalMode).userRouting) return
+        val outbounds = root.optJSONArray("outbounds") ?: return
+        val list = (0 until outbounds.length()).mapNotNull { outbounds.optJSONObject(it) }
+        // A plain freedom outbound only: one with a redirect or fragment is a transport trick, not "direct".
+        val directTag = list.firstOrNull {
+            it.optString("protocol") == "freedom" && it.optString("tag").isNotBlank() &&
+                it.optJSONObject("settings")?.let { st -> st.has("redirect") || st.has("fragment") } != true
+        }?.optString("tag") ?: IRAN_DIRECT_TAG.also {
+            outbounds.put(JSONObject().put("tag", it).put("protocol", "freedom")
+                .put("settings", JSONObject().put("domainStrategy", "UseIP"))
+                .put("streamSettings", JSONObject().put("sockopt", JSONObject().put("mark", SO_MARK_VPN))))
+        }
+        val blockAds = settings.routingMode == RoutingMode.IRAN_DIRECT_BLOCK_ADS
+        val blockTag = if (!blockAds) IRAN_BLOCK_TAG else list.firstOrNull {
+            it.optString("protocol") == "blackhole" && it.optString("tag").isNotBlank()
+        }?.optString("tag") ?: IRAN_BLOCK_TAG.also {
+            outbounds.put(JSONObject().put("tag", it).put("protocol", "blackhole"))
+        }
+        val routing = root.optJSONObject("routing") ?: JSONObject().also { root.put("routing", it) }
+        val rules = JSONArray()
+        addIranDirectRules(rules, blockAds, directTag = directTag, blockTag = blockTag, finalProxyTag = null)
+        routing.optJSONArray("rules")?.let { old -> (0 until old.length()).forEach { rules.put(old.get(it)) } }
+        routing.put("rules", rules)
+        if (!routing.has("domainStrategy")) routing.put("domainStrategy", "IPIfNonMatch")
     }
 
     private fun addHotspotShareRouting(rulesArray: JSONArray, settings: AppSettings) {

@@ -621,6 +621,13 @@ fun HomeScreen(
                 }
             }
         }
+        // Global / Iran mode (stored as the routing mode; a live tunnel reconnects to apply it).
+        if (!unlockMode) RoutingModeCard(settings) { choice ->
+            HomeRoutingPolicy.modeFor(choice, settings.routingMode)?.let { mode ->
+                settingsViewModel.setRoutingMode(mode)
+                if (connectionState.isConnected) com.example.vpn.VpnController.reconnectVpn(context)
+            }
+        }
         TextButton(onClick = onOpenAnalytics, modifier = Modifier.fillMaxWidth().padding(top = 5.dp)) {
             Icon(Icons.Filled.BarChart, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))

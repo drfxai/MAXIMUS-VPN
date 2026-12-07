@@ -2121,4 +2121,10 @@
     <string name="xdrive_badge_google">پوشش گوگل</string>
     <string name="xdrive_help_title">XDRIVE روی گوگل درایو</string>
     <string name="xdrive_help_body">این کانفیگ ترافیک شما را به‌صورت فایل در یک پوشه‌ی گوگل درایو جابه‌جا می‌کند، پس شبکه فقط گوگل را می‌بیند. شروعش کند است (چند ثانیه) و حدود ۱٫۵ ثانیه تأخیر دارد، و «اتصال هوشمند» هیچ‌وقت خودش آن را انتخاب نمی‌کند. گوگل ممکن است حسابی را که این‌طور استفاده می‌شود مسدود کند: از یک حساب گوگل جداگانه که فقط برای این ساخته‌اید استفاده کنید، نه حساب اصلی‌تان.</string>
+    <string name="home_routing_title">مسیریابی</string>
+    <string name="home_routing_global">سراسری</string>
+    <string name="home_routing_iran">حالت ایران</string>
+    <string name="home_routing_global_hint">همه برنامه‌ها و سایت‌ها از VPN عبور می‌کنند.</string>
+    <string name="home_routing_iran_hint">سایت‌ها و آی‌پی‌های ایرانی (‎.ir، geosite:category-ir، geoip:ir) مستقیم می‌روند؛ بقیه از VPN. حالت بدون سرور مستقیم همیشه مستقیم است.</string>
+    <string name="home_routing_forced">این حالت همه چیز را از VPN عبور می‌دهد (سراسری).</string>
 </resources>
