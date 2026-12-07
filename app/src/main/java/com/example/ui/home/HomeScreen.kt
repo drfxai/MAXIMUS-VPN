@@ -69,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,9 +127,14 @@ fun HomeScreen(
     // Build 181 Phase 7: once, after the first verified connection, users without a server of their own and without a
     // relay are offered their own free Cloudflare relay (bottom sheet; also reachable from Panels → Cloudflare).
     var showRelayPrompt by rememberSaveable { mutableStateOf(false) }
-    val connectedNow = connectionState.status == ConnectionStatus.CONNECTED
-    LaunchedEffect(connectedNow) {
-        if (!connectedNow) return@LaunchedEffect
+    // Build 196 Iran retest: the sheet ("You're connected…") opened while Home still said VERIFYING TRAFFIC (a brief
+    // CONNECTED before a re-check). It now waits until the verified state has held for a moment.
+    val verifiedNow = com.example.ui.panels.RelayPromptGate.verified(connectionState.status, connectionState.verification)
+    val latestState by rememberUpdatedState(connectionState)
+    LaunchedEffect(verifiedNow) {
+        if (!verifiedNow) return@LaunchedEffect
+        kotlinx.coroutines.delay(com.example.ui.panels.RelayPromptGate.SETTLE_MS)
+        if (!com.example.ui.panels.RelayPromptGate.verified(latestState.status, latestState.verification)) return@LaunchedEffect
         val show = withContext(Dispatchers.IO) {
             runCatching {
                 val store = com.example.panels.cloudflare.relay.CloudflareRelayStore(context)

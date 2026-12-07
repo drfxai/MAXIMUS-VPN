@@ -224,6 +224,30 @@ object ConnectionEngineRunner {
         return withMasqueSni(candidate, sni)
     }
 
+    /**
+     * Build 196 Iran retest: remembered gateways that cannot take the MASQUE name this start sends are left out
+     * ([AetherSniProbe.gatewayAcceptsName]); 162.159.192.x / 195.x failed hostname verification with `chatgpt.com` and cost
+     * 2 × 15-18 s before the scan found 162.159.198.x. [skipped] is told each one left out. Pure apart from [skipped].
+     */
+    fun namedGatewaysOnly(choices: List<VlessProfile>, skipped: (VlessProfile, String) -> Unit = { _, _ -> }): List<VlessProfile> =
+        choices.filter { c ->
+            val e = ProfileExtras.read(c)
+            val peer = e.optString(AetherSidecar.CLEAN_H2_PEER).ifBlank { e.optString(AetherSidecar.CLEAN_PEER) }
+            val carrier = e.optString("carrier")
+            val sni = e.optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }
+            // WireGuard sends no MASQUE name.
+            val ok = carrier == "wireguard" || peer.isBlank() || AetherSniProbe.gatewayAcceptsName(peer, sni)
+            if (!ok) skipped(c, "${CleanH2PeerMemory.masked(peer)} does not accept the MASQUE name $sni (only " +
+                "${AetherSniProbe.ANY_NAME_V4_PREFIX}x does); not tried with it")
+            ok
+        }
+
+    /**
+     * Whether a failed start of [method] counts against the MASQUE name it sent. A remembered gateway ([CLEAN_METHODS])
+     * that fails is forgotten as a gateway instead: the same name may work on another gateway (build 196). Pure.
+     */
+    fun blameSniOnFailure(method: String): Boolean = method !in CLEAN_METHODS
+
     /** [candidate] (an HTTP/2 carrier) as MASQUE HTTP/2 through the Lantern hop: no split hello, no remembered gateway. */
     fun lanternRelayed(candidate: VlessProfile): VlessProfile = candidate.copy(extraSettings =
         org.json.JSONObject(candidate.extraSettings).put("carrier", "h2").put(LanternRelayHop.EXTRA, true)
@@ -952,7 +976,8 @@ object ConnectionEngineRunner {
         } else emptyList()
         val cleanChoices = if (engine.id == AetherSidecar.ID && automatic)
             (cleanH2Candidates(carrierChoices, cleanPeers, ipv4Only) + cleanUdpCandidates(carrierChoices, cleanPeers, ipv4Only))
-                .map { withFamilyMasqueSni(it, masqueSni, masqueManual, masqueFailed) } else emptyList()
+                .map { withFamilyMasqueSni(it, masqueSni, masqueManual, masqueFailed) }
+                .let { list -> namedGatewaysOnly(list) { c, why -> record(method(c), "queue", "SKIP", why) } } else emptyList()
         val baseChoices = cleanChoices + carrierChoices
         // The obfuscated WireGuard retry is not one of the declared carriers, but once it carried HTTPS on
         // this network it is remembered and tried first next time instead of the plain carrier.
@@ -1115,7 +1140,9 @@ object ConnectionEngineRunner {
             if (engine.id == AetherSidecar.ID && automatic)
                 AetherRouteScores.record(networkKey, AetherRouteScores.Route(name, routeNoise(candidate)), verified = false)
             // Build 181: a picked MASQUE name that failed (another site's certificate breaks the pin) is skipped next time.
+            // Build 196: a remembered gateway that fails is the gateway's fault (it is forgotten below), not the name's.
             ProfileExtras.read(candidate).optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }?.let {
+                if (!blameSniOnFailure(name)) return@let
                 AetherSniProbe.recordFailure(networkKey, it)
                 record(name, "sni", "FORGET", "MASQUE name $it failed here; the next pre-check skips it")
             }

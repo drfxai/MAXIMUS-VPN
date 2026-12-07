@@ -316,6 +316,22 @@ object TunForwarded {
     fun keepWatching(verdict: State, deviceTrafficSeen: Boolean): Boolean =
         !deviceTrafficSeen && verdict != State.VERIFIED && !deviceRouteDead(verdict) && verdict != State.UNAVAILABLE
 
+    /**
+     * After the first window: other apps' traffic is seen through the VPN once a flow the TUN handed the engine brought
+     * an answer back (an HTTPS flow that answered, or more than the SOCKS replies) and something went up beyond the SOCKS
+     * handshakes. Build 196 Iran retest: SoK over Lantern carried real requests, but they stayed under [MIN_DOWN_BYTES],
+     * so the late watch never said VERIFIED and Home kept "Android VPN traffic not seen yet" while traffic flowed. Pure.
+     */
+    fun lateSeen(window: TunForwardMeter.Snapshot): Boolean = verdict(window) == State.VERIFIED ||
+        ((window.tlsOk > 0 || window.dataFlows > 0) && upPayload(window) > 0)
+
+    /**
+     * Inside the first window: an HTTPS flow answered and something went up beyond the SOCKS handshakes, with no flow the
+     * engine refused. Strong enough to say other apps' traffic is seen before the window's verdict. Pure.
+     */
+    fun httpsSeen(window: TunForwardMeter.Snapshot): Boolean =
+        window.tlsOk > 0 && window.engineUnreachable == 0 && upPayload(window) > 0
+
     /** The TUN → engine hop is dead for other apps' traffic (FAILED, NO_DATA or TLS_FAILING). */
     fun deviceRouteDead(state: State): Boolean = state == State.FAILED || state == State.NO_DATA || state == State.TLS_FAILING
 

@@ -40,11 +40,17 @@ object ConnectDeadline {
     const val SHIROKHORSHID_CHAIN_MS = 140_000L
     const val MAX_FALLBACKS = 3
 
-    /** Statuses in which the attempt has not carried verified traffic yet. */
+    /**
+     * Statuses in which the attempt has not carried verified traffic yet. The deadline watch only runs until the first
+     * verified traffic, so a rebuild in that window (a network handoff sets RECONNECTING, a re-check NETWORK_CHANGED) is
+     * still the same unverified Connect. Build 196 Iran retest: a manual Psiphon over Lantern sat in RECONNECTING after a
+     * spurious handoff and its 90 s deadline only fired at 128 s, when the blocked Psiphon hop gave up on its own.
+     */
     val WAITING: Set<ConnectionStatus> = setOf(
         ConnectionStatus.PREPARING, ConnectionStatus.CONNECTING, ConnectionStatus.VPN_INTERFACE_ESTABLISHED,
         ConnectionStatus.ENGINE_STARTED, ConnectionStatus.PROXY_CONNECTING, ConnectionStatus.VERIFYING,
-        ConnectionStatus.TUNNEL_STARTED_CONNECTIVITY_UNVERIFIED
+        ConnectionStatus.TUNNEL_STARTED_CONNECTIVITY_UNVERIFIED, ConnectionStatus.RECONNECTING,
+        ConnectionStatus.NETWORK_CHANGED
     )
 
     /** Built-ins tried after a deadline, best first (from the engine test: the chain in 11 s, Tor in ~2 min). */

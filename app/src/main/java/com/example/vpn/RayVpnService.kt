@@ -4989,6 +4989,10 @@ class RayVpnService : VpnService() {
                     if (verdict == com.example.vpn.verify.TunForwarded.State.VERIFIED &&
                         com.example.vpn.verify.TunForwarded.verifiedSettled(window)) break
                     if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict)) break
+                    // Build 196: an HTTPS flow from another app answered through the TUN: Home stops saying "Android VPN
+                    // traffic not seen yet" now, while the window keeps measuring for its verdict.
+                    if (!_vpnState.value.deviceTrafficSeen && com.example.vpn.verify.TunForwarded.httpsSeen(window))
+                        mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
                     if (System.currentTimeMillis() >= deadline) break
                 }
             } catch (e: CancellationException) {
@@ -5038,14 +5042,17 @@ class RayVpnService : VpnService() {
             // same meter: the first time the traffic since the session began makes VERIFIED, the device path is marked seen.
             // It never marks the path dead (that verdict belongs to the first window).
             if (com.example.vpn.verify.TunForwarded.keepWatching(verdict, _vpnState.value.deviceTrafficSeen)) {
+                // Build 196: the first check runs at once (the window may already hold answered flows), then every poll.
+                var firstLate = true
                 while (isActive && _vpnState.value.attemptId == attemptId && !meter.isClosed && !_vpnState.value.deviceTrafficSeen) {
-                    delay(TUN_FORWARD_LATE_POLL_MS)
+                    if (!firstLate) delay(TUN_FORWARD_LATE_POLL_MS)
+                    firstLate = false
                     if (meter.isClosed) break
                     val late = meter.snapshot() - since
-                    if (com.example.vpn.verify.TunForwarded.verdict(late) == com.example.vpn.verify.TunForwarded.State.VERIFIED) {
+                    if (com.example.vpn.verify.TunForwarded.lateSeen(late)) {
                         mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
                         com.example.vpn.verify.TunPathStatus.lastWindow = late
-                        XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic), later: VERIFIED · " +
+                        XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic), later: seen · " +
                             com.example.vpn.verify.TunForwarded.describe(late))
                         break
                     }
@@ -6258,7 +6265,39 @@ class RayVpnService : VpnService() {
         }
     }
 
-    /** Debounce callback bursts, ignore VPN interfaces and rebuild sockets tied to a retired physical link. */
+    /**
+     * The physical network the tunnel rides on now, and its handoff identity ([com.example.vpn.connectivity.NetworkHandoffPolicy.identity]).
+     * Build 196 Iran retest: picking by `activeNetwork` alone moved to another physical network once the app was inside
+     * its own VPN, and a capability-only callback reordered the pick; the previous pick now stays while it is present.
+     */
+    private fun physicalNetworkNow(): Pair<Network?, String?> {
+        val cm = connectivityManager ?: return null to null
+        val all = cm.allNetworks.mapNotNull { network ->
+            cm.getNetworkCapabilities(network)?.takeIf {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }?.let { caps -> network to caps }
+        }
+        val candidates = all.map { (n, caps) ->
+            com.example.vpn.connectivity.NetworkHandoffPolicy.Candidate(n.toString(),
+                validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                addresses = cm.getLinkProperties(n)?.linkAddresses.orEmpty().map { it.toString() })
+        }
+        // activeNetwork is the VPN's own network while the app is inside its tunnel: only a physical default counts.
+        val defaultId = cm.activeNetwork?.toString()?.takeIf { id -> candidates.any { it.id == id } }
+        val previousId = handoffPolicy.current()?.substringBefore(':')
+        val pick = com.example.vpn.connectivity.NetworkHandoffPolicy.select(candidates, defaultId, previousId)
+        return all.firstOrNull { it.first.toString() == pick?.id }?.first to
+            com.example.vpn.connectivity.NetworkHandoffPolicy.identity(pick)
+    }
+
+    /**
+     * Debounce callback bursts, ignore VPN interfaces and rebuild sockets tied to a retired physical link. A change must
+     * still hold [com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS] later; the rebuild then stops the engines
+     * of the attempt it replaces first (as the user's Connect does), so a chain hop does not keep waiting on a dead
+     * upstream (build 196: Psiphon over Lantern waited 120 s on the old Lantern hop).
+     */
     @Synchronized private fun scheduleNetworkHandoff() {
         val ticket = lifecycle.current()
         handoffJob?.cancel()
@@ -6267,20 +6306,25 @@ class RayVpnService : VpnService() {
             // A firewall-type result measured on another network no longer applies (no new probe here).
             runCatching { com.example.vpn.connectivity.FirewallProbe.onNetworkChanged(this@RayVpnService) }
             if (!lifecycle.isCurrent(ticket)) return@launch
-            val cm = connectivityManager ?: return@launch
-            val directDefault = cm.activeNetwork
-            val next = cm.allNetworks.mapNotNull { network ->
-                cm.getNetworkCapabilities(network)?.takeIf {
-                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                }?.let { network to it }
-            }.sortedWith(compareByDescending<Pair<Network, NetworkCapabilities>> {
-                it.second.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            }.thenByDescending { it.first == directDefault }
-                .thenByDescending { it.second.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) })
-                .firstOrNull()?.first
-            val signature = next?.let { n -> n.toString() + ":" + cm.getLinkProperties(n)?.linkAddresses.orEmpty().map { it.toString() }.sorted().joinToString(",") }
-            if (!handoffPolicy.observe(signature)) return@launch
+            if (connectivityManager == null) return@launch
+            val (_, first) = physicalNetworkNow()
+            if (!handoffPolicy.differs(first)) {
+                // The first callback after the service starts sets the baseline.
+                handoffPolicy.observe(first)
+                return@launch
+            }
+            delay(com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS)
+            if (!lifecycle.isCurrent(ticket)) return@launch
+            val (next, second) = physicalNetworkNow()
+            val committed = handoffPolicy.current()
+            if (!com.example.vpn.connectivity.NetworkHandoffPolicy.confirmed(committed, first, second)) {
+                if (second == committed) XrayLogManager.i("NETWORK", "Network callback ignored: " +
+                    com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, first) + " lasted under " +
+                    "${com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS} ms; the tunnel stays.")
+                return@launch
+            }
+            if (!handoffPolicy.observe(second)) return@launch
+            val what = com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, second)
             if (unlockSession != null) {
                 // Unlock mode: no tunnel to rebuild or re-verify; re-check the servers on the new network instead.
                 mutateState { it.copy(networkGeneration = it.networkGeneration + 1) }
@@ -6296,12 +6340,19 @@ class RayVpnService : VpnService() {
             if (!settingsRepository.getSettings().autoReconnect) return@launch
             updateState(current.copy(status = ConnectionStatus.RECONNECTING))
             // Keep the current capture interface in place while no physical network exists.
-            if (next == null) return@launch
+            if (next == null) {
+                XrayLogManager.i("NETWORK", "Physical network changed ($what); waiting for a network before rebuilding.")
+                return@launch
+            }
             val profile = activeProfile ?: return@launch
             connectJob?.cancel()
+            // Engines of the attempt this rebuild replaces stop now (as on the user's Connect): a chain hop started on the
+            // old network must not hold the new attempt behind its own startup window.
+            com.example.vpn.sidecar.EngineReaper.stopAll()
+            com.example.vpn.sidecar.EngineHandoff.clear()
             connectJob = serviceScope.launch(AttemptTicket(ticket)) {
                 if (lifecycle.isCurrent(ticket)) {
-                    XrayLogManager.i("NETWORK", "Physical network changed; rebuilding the tunnel and rechecking traffic.")
+                    XrayLogManager.i("NETWORK", "Physical network changed ($what); rebuilding the tunnel and rechecking traffic.")
                     connect(profile, ticket = ticket)
                 }
             }
