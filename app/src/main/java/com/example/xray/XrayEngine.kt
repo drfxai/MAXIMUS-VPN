@@ -172,6 +172,14 @@ class XrayEngineImpl private constructor() : XrayEngine, NativeTunVpnEngine {
                             .put("destOverride", org.json.JSONArray().put("fakedns"))
                             .put("routeOnly", false))
                     }
+                    // Iran mode without FakeDNS: read the site name from TLS / HTTP so domain:ir and
+                    // geosite:category-ir rules match connections apps open by IP. Route only: the dial keeps the IP.
+                    else if (!inbound.has("sniffing") && configJson.contains(GeoAssets.GEOSITE_CATEGORY_IR)) {
+                        inbound.put("sniffing", JSONObject()
+                            .put("enabled", true)
+                            .put("destOverride", org.json.JSONArray().put("http").put("tls"))
+                            .put("routeOnly", true))
+                    }
                 }
             config.remove("metrics")
             config.remove("api")

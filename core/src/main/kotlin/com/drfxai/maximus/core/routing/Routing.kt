@@ -16,13 +16,14 @@ enum class RouteAction { DIRECT, PROXY, BLOCK }
 data class RouteRule(val match: String, val action: RouteAction)
 
 /**
- * What goes where. Defaults follow the Iran-focused clients this app is patterned after: Iranian sites and IPs go
- * direct (they are often unreachable or slow through foreign exits, and banking sites refuse foreign IPs), ping
- * (ICMP) stays direct, LAN stays direct, nothing is blocked.
+ * What goes where. Default is Global: everything goes through the tunnel except LAN and ping (ICMP). Iran mode
+ * ([iranDirect]) sends Iranian sites and IPs direct (they are often unreachable or slow through foreign exits, and
+ * banking sites refuse foreign IPs), as Iran-focused clients do. Nothing is blocked by default.
  */
 @Serializable
 data class RoutingSettings(
-    val iranDirect: Boolean = true,
+    /** Iran mode: Iranian sites and IPs go direct. Off by default (Global: everything through the tunnel). */
+    val iranDirect: Boolean = false,
     val rules: List<RouteRule> = emptyList(),
     /** Executable names (e.g. "steam.exe") whose traffic bypasses the tunnel (TUN mode, sing-box process rules). */
     val appBypass: List<String> = emptyList(),

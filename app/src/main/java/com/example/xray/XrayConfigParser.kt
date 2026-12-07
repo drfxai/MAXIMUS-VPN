@@ -296,6 +296,8 @@ object XrayConfigParser {
                 "The config's first outbound must be a proxy, not '$firstProtocol'"
             }
             if (!com.example.vpn.safety.OperatingModePolicy.of(settings.operationalMode).importedDirectRules) dropDirectRules(root)
+            // Iran mode: Iranian sites and IPs go direct for every engine Xray fronts (and imported configs).
+            XrayConfigBuilder.applyIranMode(root, settings)
             XrayConfigBuilder.applyPrivateDns(root, settings)
 
             // Ensure log exists

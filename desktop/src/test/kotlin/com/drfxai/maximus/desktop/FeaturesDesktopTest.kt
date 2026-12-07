@@ -65,7 +65,7 @@ class FeaturesDesktopTest {
     @Test fun settingsDefaultsAreSafe() {
         val s = DesktopSettings()
         assertFalse(s.gatewayEnabled)
-        assertTrue(s.routing.iranDirect && s.routing.pingDirect)
+        assertTrue(!s.routing.iranDirect && s.routing.pingDirect) // Global by default
         assertTrue(s.preflight)
         assertEquals(com.drfxai.maximus.core.ipc.ConnectionMode.TUN, s.mode)
     }
