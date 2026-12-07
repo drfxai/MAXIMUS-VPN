@@ -92,6 +92,19 @@ class NetworkHandoffPolicy {
         }
 
         /**
+         * Whether a confirmed change from [committed] to [next] needs no rebuild: the pick moved to another physical
+         * network while the committed one is still up with the same identity ([present]: the identities of every
+         * physical network now). The engines' sockets on it keep working, so the caller commits [next] without a
+         * rebuild; a later loss of the network now committed, or a change of its addresses, still rebuilds.
+         * PR #381 Iran re-verification (emulator with Wi-Fi + cellular): the system default moved between the two
+         * while Wi-Fi re-validated, and "Physical network changed (net 101 → net 100)" rebuilt Aether over Lantern
+         * 7 s after Connect though neither network went away. Pure.
+         */
+        fun committedStillUp(committed: String?, next: String?, present: Collection<String>): Boolean =
+            committed != null && next != null && committed.substringBefore(':') != next.substringBefore(':') &&
+                committed in present
+
+        /**
          * A rebuild is due only when the identity seen at the callback ([first]) is still the one seen [CONFIRM_MS]
          * later ([second]) and it differs from the identity committed before ([committed]). Pure.
          */

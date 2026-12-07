@@ -230,8 +230,12 @@ class RayVpnService : VpnService() {
         if (e is CancellationException) return@CoroutineExceptionHandler
         runCatching { XrayLogManager.e("VPN", "Unhandled error in a VPN coroutine: ${e.message}", e) }
         runCatching {
+            val state = _vpnState.value
+            // A Connect that already ended FAILED with its own reason keeps it (PR #381 Iran re-verification: "Aether
+            // gateway scan did not reach a serving tunnel" was replaced by this generic line a few ms later).
+            if (UnfinishedConnect.keepFailure(state.status, state.errorMessage)) return@runCatching
             updateState(
-                _vpnState.value.copy(
+                state.copy(
                     status = ConnectionStatus.FAILED,
                     errorMessage = "Unexpected error while connecting. Please try again."
                 )
@@ -6271,8 +6275,11 @@ class RayVpnService : VpnService() {
      * Build 196 Iran retest: picking by `activeNetwork` alone moved to another physical network once the app was inside
      * its own VPN, and a capability-only callback reordered the pick; the previous pick now stays while it is present.
      */
-    private fun physicalNetworkNow(): Pair<Network?, String?> {
-        val cm = connectivityManager ?: return null to null
+    private fun physicalNetworkNow(): Pair<Network?, String?> = physicalNetworksNow().let { it.first to it.second }
+
+    /** [physicalNetworkNow] plus the handoff identities of every physical network present now. */
+    private fun physicalNetworksNow(): Triple<Network?, String?, List<String>> {
+        val cm = connectivityManager ?: return Triple(null, null, emptyList())
         val all = cm.allNetworks.mapNotNull { network ->
             cm.getNetworkCapabilities(network)?.takeIf {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -6289,8 +6296,9 @@ class RayVpnService : VpnService() {
         val defaultId = cm.activeNetwork?.toString()?.takeIf { id -> candidates.any { it.id == id } }
         val previousId = handoffPolicy.current()?.substringBefore(':')
         val pick = com.example.vpn.connectivity.NetworkHandoffPolicy.select(candidates, defaultId, previousId)
-        return all.firstOrNull { it.first.toString() == pick?.id }?.first to
-            com.example.vpn.connectivity.NetworkHandoffPolicy.identity(pick)
+        return Triple(all.firstOrNull { it.first.toString() == pick?.id }?.first,
+            com.example.vpn.connectivity.NetworkHandoffPolicy.identity(pick),
+            candidates.mapNotNull { com.example.vpn.connectivity.NetworkHandoffPolicy.identity(it) })
     }
 
     /**
@@ -6316,12 +6324,23 @@ class RayVpnService : VpnService() {
             }
             delay(com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS)
             if (!lifecycle.isCurrent(ticket)) return@launch
-            val (next, second) = physicalNetworkNow()
+            val (next, second, present) = physicalNetworksNow()
             val committed = handoffPolicy.current()
             if (!com.example.vpn.connectivity.NetworkHandoffPolicy.confirmed(committed, first, second)) {
                 if (second == committed) XrayLogManager.i("NETWORK", "Network callback ignored: " +
                     com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, first) + " lasted under " +
                     "${com.example.vpn.connectivity.NetworkHandoffPolicy.CONFIRM_MS} ms; the tunnel stays.")
+                return@launch
+            }
+            if (com.example.vpn.connectivity.NetworkHandoffPolicy.committedStillUp(committed, second, present)) {
+                // The default moved between two physical networks that are both still up (Wi-Fi re-validating beside
+                // cellular): the tunnel's sockets on the committed network keep working, so it is not rebuilt. The new
+                // pick is committed quietly, so the loss of the network the system now uses is still a change.
+                handoffPolicy.observe(second)
+                runCatching { setUnderlyingNetworks(next?.let { arrayOf(it) } ?: emptyArray()) }
+                XrayLogManager.i("NETWORK", "No rebuild: " +
+                    com.example.vpn.connectivity.NetworkHandoffPolicy.describe(committed, second) +
+                    ", while net ${committed?.substringBefore(':')} is still up; the tunnel stays.")
                 return@launch
             }
             if (!handoffPolicy.observe(second)) return@launch

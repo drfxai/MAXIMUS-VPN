@@ -244,9 +244,12 @@ object ConnectionEngineRunner {
 
     /**
      * Whether a failed start of [method] counts against the MASQUE name it sent. A remembered gateway ([CLEAN_METHODS])
-     * that fails is forgotten as a gateway instead: the same name may work on another gateway (build 196). Pure.
+     * that fails is forgotten as a gateway instead: the same name may work on another gateway (build 196). WARP through
+     * Lantern ([H2_LANTERN]) that fails is remembered against the Lantern hop ([LanternRelayMemory]), not the name: PR
+     * #381 re-verification, a failed Aether over Lantern dropped chatgpt.com and the next direct Aether fell back to a
+     * name that then failed. Pure.
      */
-    fun blameSniOnFailure(method: String): Boolean = method !in CLEAN_METHODS
+    fun blameSniOnFailure(method: String): Boolean = method !in CLEAN_METHODS && method != H2_LANTERN
 
     /** [candidate] (an HTTP/2 carrier) as MASQUE HTTP/2 through the Lantern hop: no split hello, no remembered gateway. */
     fun lanternRelayed(candidate: VlessProfile): VlessProfile = candidate.copy(extraSettings =

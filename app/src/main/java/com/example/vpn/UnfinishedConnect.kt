@@ -19,6 +19,13 @@ object UnfinishedConnect {
     fun stuck(status: ConnectionStatus, current: Boolean, cancelled: Boolean): Boolean =
         current && !cancelled && status in CONNECTING
 
+    /**
+     * Whether an unexpected error reported after the job ended leaves the state alone: it already says FAILED with a
+     * reason of its own (the generic "Unexpected error" line would hide it). Pure.
+     */
+    fun keepFailure(status: ConnectionStatus, errorMessage: String?): Boolean =
+        status == ConnectionStatus.FAILED && !errorMessage.isNullOrBlank()
+
     /** What the FAILED state says. [error]: what ended the job, when it threw. */
     fun reason(error: Throwable?): String {
         val cause = error?.let { e ->

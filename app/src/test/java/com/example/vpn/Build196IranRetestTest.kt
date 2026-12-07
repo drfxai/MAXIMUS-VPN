@@ -65,6 +65,29 @@ class Build196IranRetestTest {
         assertTrue(NetworkHandoffPolicy.CONFIRM_MS >= 1_500L)
     }
 
+    @Test fun aDefaultMoveBetweenTwoNetworksThatAreBothStillUpIsNoRebuild() {
+        val w = NetworkHandoffPolicy.identity(wifi)!!
+        val c = NetworkHandoffPolicy.identity(cell)!!
+        // PR #381 re-verification: committed cellular, default back to Wi-Fi while cellular stays up: no rebuild.
+        assertTrue(NetworkHandoffPolicy.committedStillUp(committed = c, next = w, present = listOf(w, c)))
+        // The committed network is gone: a real handoff.
+        assertFalse(NetworkHandoffPolicy.committedStillUp(committed = c, next = w, present = listOf(w)))
+        // The committed network is still there but renumbered: a real change.
+        val cellRenumbered = NetworkHandoffPolicy.identity(cell.copy(addresses = listOf("10.0.2.99/24")))!!
+        assertFalse(NetworkHandoffPolicy.committedStillUp(committed = c, next = w, present = listOf(w, cellRenumbered)))
+        // Same network with new addresses, a network appearing or vanishing: not this case.
+        assertFalse(NetworkHandoffPolicy.committedStillUp(committed = c, next = cellRenumbered, present = listOf(cellRenumbered)))
+        assertFalse(NetworkHandoffPolicy.committedStillUp(committed = null, next = w, present = listOf(w)))
+        assertFalse(NetworkHandoffPolicy.committedStillUp(committed = c, next = null, present = listOf(c)))
+    }
+
+    @Test fun aConnectThatFailedWithItsOwnReasonKeepsIt() {
+        assertTrue(UnfinishedConnect.keepFailure(ConnectionStatus.FAILED, "Aether gateway scan did not reach a serving tunnel"))
+        assertFalse(UnfinishedConnect.keepFailure(ConnectionStatus.FAILED, null))
+        assertFalse(UnfinishedConnect.keepFailure(ConnectionStatus.FAILED, " "))
+        assertFalse(UnfinishedConnect.keepFailure(ConnectionStatus.CONNECTING, "anything"))
+    }
+
     @Test fun differsDoesNotCommitAndTheFirstObservationIsTheBaseline() {
         val policy = NetworkHandoffPolicy()
         assertFalse(policy.differs("101:a"))
@@ -141,6 +164,7 @@ class Build196IranRetestTest {
         assertFalse(ConnectionEngineRunner.blameSniOnFailure(ConnectionEngineRunner.CLEAN_H2))
         assertFalse(ConnectionEngineRunner.blameSniOnFailure(ConnectionEngineRunner.CLEAN_H3))
         assertTrue(ConnectionEngineRunner.blameSniOnFailure("h2"))
+        assertFalse(ConnectionEngineRunner.blameSniOnFailure(ConnectionEngineRunner.H2_LANTERN))
     }
 
     // ---- 4. key exchange log ----------------------------------------------------------------------------------------
