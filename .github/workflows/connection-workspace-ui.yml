@@ -61,7 +61,8 @@ jobs:
           disable-animations: true
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
-            python3 scripts/capture-connection-workspaces.py
+            mkdir -p app/build/workspace-captures && (nohup adb logcat -v threadtime > app/build/workspace-captures/logcat.txt 2>&1 &)
+            python3 scripts/capture-connection-workspaces.py || (free -m; sudo dmesg | grep -iE 'oom|killed process|qemu|segfault' | tail -20; tail -80 app/build/workspace-captures/logcat.txt; exit 1)
 
       - name: Save raw screenshots as downloadable run artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

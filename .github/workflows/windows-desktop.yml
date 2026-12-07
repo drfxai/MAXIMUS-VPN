@@ -414,8 +414,10 @@ jobs:
           name: MAXIMUS-VPN-V${{ env.VERSION }}-Windows-x64
           path: build/windows-dist/
           if-no-files-found: error
-      - name: Reinstall test (the published V1.0.1 build is replaced in place by this V1.0.1 build, MSI and Setup.exe)
+      - name: Reinstall test (the published build of this Windows version is replaced in place by this build, MSI and Setup.exe)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $v = (Get-Content desktop/version.txt -Raw).Trim()
@@ -439,7 +441,16 @@ jobs:
           # The build already on the release (same version number, earlier build), while it is there.
           # Backslashes only: msiexec cannot open a path with forward slashes (1619).
           $old = Join-Path $env:RUNNER_TEMP "published-V$v.msi"
-          $url = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-V$v-Windows-x64.msi"
+          # The release that carries this version's MSI (Android and Windows versions differ, so the tag is looked up,
+          # never written here: a hard-coded tag went stale once V1.0.7 shipped Windows V1.0.3).
+          $url = $null
+          try {
+            $h = @{ Accept = 'application/vnd.github+json'; Authorization = "Bearer $env:GH_TOKEN" }
+            $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=50" -Headers $h
+            $url = ($rels | ForEach-Object { $_.assets } | Where-Object { $_.name -eq "MAXIMUS-VPN-V$v-Windows-x64.msi" } | Select-Object -First 1).browser_download_url
+          } catch { Write-Output "::warning::release lookup failed: $($_.Exception.Message)" }
+          "published MSI for V${v}: $(if ($url) { $url } else { 'none' })"
+          if (-not $url) { $url = 'https://invalid.invalid/none.msi' }
           try { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } catch { $old = $null }
           if ($old) {
             # 1) Published MSI, then this MSI: one product left, a new product code, this build's files.
@@ -479,6 +490,8 @@ jobs:
           Start-Sleep 5
       - name: Installed app starts its elevated helper (exactly as Connect does) and the helper answers; Psiphon engine check
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $v = (Get-Content desktop/version.txt -Raw).Trim()
@@ -490,7 +503,16 @@ jobs:
           $fa = -join ([char[]](0x06A9, 0x0627, 0x0631, 0x0628, 0x0631, 0x0020, 0x062A, 0x0633, 0x062A, 0x06CC))
           # --- Root cause on the published build: its helper launch with a Persian control path vs an ASCII one ---
           $old = Join-Path $env:RUNNER_TEMP "published-V$v.msi"
-          $url = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/V1.0.5/MAXIMUS-VPN-V$v-Windows-x64.msi"
+          # The release that carries this version's MSI (Android and Windows versions differ, so the tag is looked up,
+          # never written here: a hard-coded tag went stale once V1.0.7 shipped Windows V1.0.3).
+          $url = $null
+          try {
+            $h = @{ Accept = 'application/vnd.github+json'; Authorization = "Bearer $env:GH_TOKEN" }
+            $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=50" -Headers $h
+            $url = ($rels | ForEach-Object { $_.assets } | Where-Object { $_.name -eq "MAXIMUS-VPN-V$v-Windows-x64.msi" } | Select-Object -First 1).browser_download_url
+          } catch { Write-Output "::warning::release lookup failed: $($_.Exception.Message)" }
+          "published MSI for V${v}: $(if ($url) { $url } else { 'none' })"
+          if (-not $url) { $url = 'https://invalid.invalid/none.msi' }
           try { if (-not (Test-Path $old)) { Invoke-WebRequest -Uri $url -OutFile $old -UseBasicParsing } } catch { $old = $null }
           if ($old) {
             Msi "/i `"$old`" /qn /norestart"

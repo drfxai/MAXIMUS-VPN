@@ -84,7 +84,7 @@ object SingBoxConfig {
         ipv6: Boolean = false,
     ): JsonObject = buildJsonObject {
         putJsonObject("log") { put("level", logLevel); put("timestamp", true) }
-        put("dns", dns(upstream, remoteDns, ipv6))
+        put("dns", dns(upstream, remoteDns, ipv6, routing))
         putJsonArray("inbounds") {
             if (gateway != null && upstream !is Upstream.Block) add(gatewayInbound(gateway))
             add(buildJsonObject {
@@ -143,7 +143,7 @@ object SingBoxConfig {
         require(upstream !is Upstream.Block)
         return buildJsonObject {
             putJsonObject("log") { put("level", logLevel); put("timestamp", true) }
-            put("dns", dns(upstream, remoteDns, ipv6))
+            put("dns", dns(upstream, remoteDns, ipv6, routing))
             putJsonArray("inbounds") {
                 add(buildJsonObject {
                     put("type", "mixed"); put("tag", "system-proxy-in")
@@ -229,13 +229,22 @@ object SingBoxConfig {
         add(buildJsonObject { put("network", "udp"); put("port", 443); put("action", "reject") })
     }
 
-    private fun dns(upstream: Upstream, remoteDns: String, ipv6: Boolean = false): JsonObject = buildJsonObject {
+    private fun dns(upstream: Upstream, remoteDns: String, ipv6: Boolean = false, routing: RoutingInput? = null): JsonObject = buildJsonObject {
         putJsonArray("servers") {
             if (upstream !is Upstream.Block) add(buildJsonObject {
                 put("type", "https"); put("tag", "remote"); put("server", remoteDns); put("detour", PROXY_TAG)
             })
             // Resolves node server names (default_domain_resolver) outside the tunnel; never used for app queries.
             add(buildJsonObject { put("type", "local"); put("tag", "local") })
+        }
+        // Iran mode: Iranian names are looked up with the network's own resolver, like the sites they lead to, so they
+        // get the answers an Iranian user gets (in-country CDNs) and work when the tunnel's resolver is unreachable.
+        if (upstream !is Upstream.Block && routing?.settings?.iranDirect == true) putJsonArray("rules") {
+            add(buildJsonObject { putJsonArray("domain_suffix") { add(JsonPrimitive("ir")) }; put("server", "local") })
+            if (routing.ruleSetDir != null) add(buildJsonObject {
+                putJsonArray("rule_set") { add(JsonPrimitive(com.drfxai.maximus.core.routing.RoutingRules.GEOSITE_IR)) }
+                put("server", "local")
+            })
         }
         put("final", if (upstream is Upstream.Block) "local" else "remote")
         // ipv4_only: AAAA questions get an empty answer, so no app picks an IPv6 address the upstream cannot reach.

@@ -170,6 +170,8 @@ fun HomeScreen(c: AppController, lang: String, onOpenSmartSheet: () -> Unit = {}
                 Spacer(Modifier.height(10.dp)); StatsCard(status, lang)
                 Spacer(Modifier.height(10.dp)); PublicIpCard(publicIp, status, lang) { c.refreshPublicIp() }
             }
+            if (opMode != com.drfxai.maximus.core.modes.OperatingMode.UNLOCK)
+                RoutingModeCard(c, settings.routing.iranDirect, opMode, status?.state == TunnelState.CONNECTED, lang)
             RouteCard(status, lang, onVerify = { c.verify() })
             FailureCard(status, lang, offer = com.drfxai.maximus.core.engine.SmartConnectPlanner.lanternChainOffer(
                 settings.selection, status?.state, c.installedEngines)) { c.connectEngine(it) }

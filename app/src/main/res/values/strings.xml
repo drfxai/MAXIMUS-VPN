@@ -2134,4 +2134,10 @@
     <string name="xdrive_badge_google">Google-fronted</string>
     <string name="xdrive_help_title">XDRIVE over Google Drive</string>
     <string name="xdrive_help_body">This config carries your traffic as files in a Google Drive folder, so the network only sees Google. It is slow to start (a few seconds) and has about 1.5 s of delay, and Smart Connect never picks it by itself. Google can suspend an account used this way: use a separate Google account made only for this, never your main one.</string>
+    <string name="home_routing_title">Routing</string>
+    <string name="home_routing_global">Global</string>
+    <string name="home_routing_iran">Iran mode</string>
+    <string name="home_routing_global_hint">All apps and sites go through the VPN.</string>
+    <string name="home_routing_iran_hint">Iranian sites and IPs (.ir, geosite:category-ir, geoip:ir) go direct; everything else goes through the VPN. Serverless Direct is always direct.</string>
+    <string name="home_routing_forced">This mode sends everything through the VPN (Global).</string>
 </resources>

@@ -112,6 +112,8 @@ class RayVpnService : VpnService() {
         // 120 s (was 90 s): HTTPS failures need a few ended flows to several destinations before TLS_FAILING can show.
         private const val TUN_FORWARD_WINDOW_MS = 120_000L
         private const val TUN_FORWARD_POLL_MS = 3_000L
+        /** After the first window: how often the meter is read again until other apps' traffic is seen. */
+        private const val TUN_FORWARD_LATE_POLL_MS = 10_000L
         private const val SLOW_VERIFY_CONFIG_MS = 90_000L
         /** How often the connect deadline looks at the state ([ConnectDeadline]). */
         private const val DEADLINE_POLL_MS = 1_000L
@@ -5031,6 +5033,24 @@ class RayVpnService : VpnService() {
             XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic): $line")
             com.example.vpn.diagnostics.events.EventLog.event(com.example.vpn.verify.TunForwarded.EVENT,
                 attributes = com.example.vpn.verify.TunForwarded.attributes(window, verdict))
+            // 2026-12-07 (V1.0.7): the window often ends before other apps send enough (32 KB down, 1 KB up), and Home then
+            // kept "Android VPN traffic not seen yet" for the whole session while traffic flowed. Keep a slow watch on the
+            // same meter: the first time the traffic since the session began makes VERIFIED, the device path is marked seen.
+            // It never marks the path dead (that verdict belongs to the first window).
+            if (com.example.vpn.verify.TunForwarded.keepWatching(verdict, _vpnState.value.deviceTrafficSeen)) {
+                while (isActive && _vpnState.value.attemptId == attemptId && !meter.isClosed && !_vpnState.value.deviceTrafficSeen) {
+                    delay(TUN_FORWARD_LATE_POLL_MS)
+                    if (meter.isClosed) break
+                    val late = meter.snapshot() - since
+                    if (com.example.vpn.verify.TunForwarded.verdict(late) == com.example.vpn.verify.TunForwarded.State.VERIFIED) {
+                        mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
+                        com.example.vpn.verify.TunPathStatus.lastWindow = late
+                        XrayLogManager.i("VPN", "Android TUN forwarding (other apps' traffic), later: VERIFIED · " +
+                            com.example.vpn.verify.TunForwarded.describe(late))
+                        break
+                    }
+                }
+            }
         }
     }
 
