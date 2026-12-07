@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drfxai.maximus.core.modes.OperatingMode
 import com.drfxai.maximus.desktop.AppController
+import com.example.ui.theme.AppTheme
 
 /** GOD MODE and Ghost Rider proxy everything (OperatingMode clears iranDirect for them). */
 fun routingForcedGlobal(mode: OperatingMode): Boolean = mode == OperatingMode.GOD || mode == OperatingMode.GHOST
