@@ -73,6 +73,12 @@ class SidecarProcess(
                         XrayLogManager.i("BUILTIN", "aether · $stage · pending; traffic unverified")
                     }
                     if (name == AetherSidecar.ID) aetherScanLine(line)?.let { XrayLogManager.i("BUILTIN", "aether · scan · $it") }
+                    // The key exchange the MASQUE handshake negotiated (post-quantum badge on Home).
+                    if (name == AetherSidecar.ID) PostQuantumStatus.parse(line)?.let { r ->
+                        PostQuantumStatus.report(this, r.group)
+                        XrayLogManager.i("BUILTIN", "aether · ${r.carrier} · key exchange ${PostQuantumStatus.name(r.group)}" +
+                            if (PostQuantumStatus.isHybrid(r.group)) " (post-quantum hybrid)" else "")
+                    }
                     if (name == AetherSidecar.ID && !ready && startupStage == "scan" &&
                         line.trim() == "MAXIMUS_AETHER_SCAN_EXHAUSTED") {
                         startupFailure = AETHER_SCAN_EXHAUSTED
@@ -112,7 +118,9 @@ class SidecarProcess(
             }
         } catch (_: Exception) {
         }
-        // Output ends when the program exits: record whether that was asked for.
+        // Output ends when the program exits: its key-exchange report no longer counts.
+        PostQuantumStatus.clear(this)
+        // Record whether the exit was asked for.
         val code = runCatching { process.waitFor() }.getOrNull()
         com.example.vpn.diagnostics.events.RuntimeHealth.engineTerminated(name, code, expected = stopping, startup = !ready)
     }, "sidecar-$name-log").apply { isDaemon = true; start() }
@@ -183,6 +191,7 @@ class SidecarProcess(
 
     override fun stop() {
         stopping = true
+        PostQuantumStatus.clear(this)
         EngineProcessStop.stop(process)
     }
 

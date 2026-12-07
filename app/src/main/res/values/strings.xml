@@ -2140,4 +2140,5 @@
     <string name="home_routing_global_hint">All apps and sites go through the VPN.</string>
     <string name="home_routing_iran_hint">Iranian sites and IPs (.ir, geosite:category-ir, geoip:ir) go direct; everything else goes through the VPN. Serverless Direct is always direct.</string>
     <string name="home_routing_forced">This mode sends everything through the VPN (Global).</string>
+    <string name="home_post_quantum_badge">Protected by post-quantum encryption</string>
 </resources>

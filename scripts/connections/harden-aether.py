@@ -408,5 +408,18 @@ if len(cdn) != 5:
     raise SystemExit('Pinned Aether source mismatch: psiphon.rs CDN protocol lists')
 block = ''.join(line for line in block.splitlines(keepends=True) if not line.strip().startswith('"FRONTED-MEEK-CDN-'))
 (src / 'psiphon.rs').write_text(text[:start] + block + text[end:])
+# 2026-12-07: post-quantum badge. The TLS profiles (AetherTlsProfiles) offer the hybrid X25519MLKEM768 first with
+# X25519 as the fallback; after each MASQUE handshake, report the group BoringSSL actually negotiated
+# (SSL_get_curve_id, an IANA group id such as 0x11ec) on a fixed line, so the app shows the badge only for a real
+# hybrid key exchange. Only the numeric id is printed: no address, name or key.
+replace('masque_h2.rs', '''            Ok(tls) => {
+                if ech.is_some() {''', '''            Ok(tls) => {
+                eprintln!("MAXIMUS_AETHER_TLS_GROUP:h2:{}", tls.ssl().curve().unwrap_or(0));
+                if ech.is_some() {''')
+replace('quic.rs', '''            established_ever = true;''', '''            established_ever = true;
+            {
+                let ssl: &mut boring::ssl::SslRef = conn.as_mut();
+                eprintln!("MAXIMUS_AETHER_TLS_GROUP:h3:{}", ssl.curve().unwrap_or(0));
+            }''')
 (root / 'MAXIMUS_POLICY').write_text('WARP API: CA + hostname on every lane (direct, OOB, relay); MASQUE: mandatory upstream SPKI pins\n')
 print('Aether authenticated registration and gateway pin policy applied')
