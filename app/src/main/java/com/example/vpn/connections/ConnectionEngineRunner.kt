@@ -583,7 +583,11 @@ object ConnectionEngineRunner {
             if (carrier != "h2" || reverse) return@flatMap listOf(candidate)
             val split = candidate.copy(extraSettings = org.json.JSONObject(e.toString()).put("fragment", true)
                 .put(AetherSidecar.SNI_SPLIT, true).apply { if (irancell && optString("family", "auto") == "auto") put("family", "ipv4") }.toString())
-            val plain = if (mci) candidate.copy(extraSettings = org.json.JSONObject(e.toString()).put("fragment", false).toString()) else candidate
+            // Irancell's plan is F&F (fragmented hello + Go TLS): its H2 stays fragmented whatever the default
+            // (AetherSidecar.DEFAULT_FRAGMENT is off since 2026-12).
+            val plain = if (mci) candidate.copy(extraSettings = org.json.JSONObject(e.toString()).put("fragment", false).toString())
+                else if (irancell) candidate.copy(extraSettings = org.json.JSONObject(e.toString()).put("fragment", true).toString())
+                else candidate
             if (v6) listOf(plain, ipv6First(candidate, fragment = false), split) else listOf(plain, split)
         }
     }
