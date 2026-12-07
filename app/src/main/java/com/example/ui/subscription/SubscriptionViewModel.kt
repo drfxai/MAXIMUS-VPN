@@ -37,6 +37,28 @@ class SubscriptionViewModel(
             initialValue = emptyList()
         )
 
+    /** When the error banner now shown appeared (0 when none). */
+    private var errorShownAt = 0L
+
+    init {
+        // 2026-12-07 (V1.0.7): "Failed to sync subscription: Free configs are off" stayed on screen after the same
+        // subscriptions synced fine (from Settings or the automatic refresh, not from this screen). The banner now goes
+        // once a subscription synced cleanly after it appeared.
+        viewModelScope.launch {
+            _uiState.collect { s ->
+                if (s.errorMessage == null) errorShownAt = 0L else if (errorShownAt == 0L) errorShownAt = System.currentTimeMillis()
+            }
+        }
+        viewModelScope.launch {
+            subscriptionRepository.allSubscriptions.collect { list ->
+                val s = _uiState.value
+                if (s.errorMessage != null && !s.isSyncing && errorResolved(errorShownAt, list)) {
+                    _uiState.value = s.copy(errorMessage = null)
+                }
+            }
+        }
+    }
+
     fun showAddDialog(show: Boolean) {
         _uiState.value = _uiState.value.copy(showAddDialog = show, errorMessage = null)
     }
@@ -240,5 +262,11 @@ class SubscriptionViewModel(
             catch (_: Exception) { _uiState.value = _uiState.value.copy(errorMessage = "Could not apply subscription preset.") }
             finally { _uiState.value = _uiState.value.copy(isSyncing = false) }
         }
+    }
+
+    companion object {
+        /** A sync error shown since [errorShownAt] is out of date once any subscription synced without error after it. Pure. */
+        fun errorResolved(errorShownAt: Long, subscriptions: List<SubscriptionInfo>): Boolean =
+            errorShownAt > 0L && subscriptions.any { it.lastError.isNullOrBlank() && it.lastUpdated > errorShownAt }
     }
 }

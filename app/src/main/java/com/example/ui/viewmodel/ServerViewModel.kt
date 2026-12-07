@@ -24,6 +24,7 @@ import com.example.vpn.engine.UniversalImportEngine
 import com.example.xray.XrayLogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -477,6 +478,7 @@ class ServerViewModel(
                 ServerTestResult(profile.id, ServerTestStatus.Unavailable(e.message ?: "Test failed"))
             }
             applyPingResult(profile, result, healthNetwork())
+            lastRunTested.update { it?.plus(profile.id) }
             publishSessionTcp()
         }
     }
@@ -517,6 +519,12 @@ class ServerViewModel(
 
     private var testAllJob: kotlinx.coroutines.Job? = null
 
+    /**
+     * Nodes whose test ended (a result was written) in the latest "Ping all", or tested one by one since; null before the
+     * first "Ping all" of this session. A stopped run leaves out the nodes it never reached.
+     */
+    private val lastRunTested = MutableStateFlow<Set<String>?>(null)
+
     /** Servers finished and in total in the current "Ping all" run. */
     private val _testAllProgress = MutableStateFlow(0 to 0)
     val testAllProgress: StateFlow<Pair<Int, Int>> = _testAllProgress.asStateFlow()
@@ -535,6 +543,7 @@ class ServerViewModel(
         val currentProfiles = serverList.value
         if (currentProfiles.isEmpty()) return
         _isTestingAll.value = true
+        lastRunTested.value = emptySet()
         _testAllProgress.value = 0 to currentProfiles.size
         testAllJob = viewModelScope.launch {
             val done = java.util.concurrent.atomic.AtomicInteger(0)
@@ -550,6 +559,7 @@ class ServerViewModel(
                     onStart = { p -> _serverTestingStates.value = _serverTestingStates.value + (p.id to ServerTestStatus.Testing) },
                     onResult = { p, r ->
                         if (applyPingResult(p, r, network)) measured.set(true)
+                        lastRunTested.update { (it ?: emptySet()) + p.id }
                         val n = done.incrementAndGet()
                         _testAllProgress.value = n to currentProfiles.size
                     }
@@ -579,7 +589,8 @@ class ServerViewModel(
                 it.status == com.example.vpn.health.ServerHealthBook.Status.DEAD || it.status == com.example.vpn.health.ServerHealthBook.Status.UNRESOLVED
             }?.let { id to (ServerTestStatus.Unavailable(it.detail ?: "dead on this network") as ServerTestStatus) }
         }.toMap()
-        return com.example.vpn.health.NodeHealth.unreachable(serverList.value, remembered + _serverTestingStates.value, selectedProfileId.value)
+        return com.example.vpn.health.NodeHealth.unreachable(serverList.value, remembered + _serverTestingStates.value, selectedProfileId.value,
+            lastRunTested.value)
     }
 
     /** Saved servers that are exact duplicates of another (see ServerDedupe); one of each is kept. */
