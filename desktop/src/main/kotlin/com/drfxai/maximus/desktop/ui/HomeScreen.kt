@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -221,13 +222,17 @@ private fun Headline(state: TunnelState, status: HelperStatus?, lang: String, ac
                 fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
             when (s) {
-                TunnelState.CONNECTED -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    val since = status?.connectedSinceMs
-                    val sec = if (since != null) ((now - since) / 1000).coerceAtLeast(0) else 0
-                    Text("%02d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60), color = colors.textSecondary, fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
-                    Spacer(Modifier.width(10.dp))
-                    LatencyPill(status?.exit?.latencyMs?.takeIf { it > 0 })
+                TunnelState.CONNECTED -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val since = status?.connectedSinceMs
+                        val sec = if (since != null) ((now - since) / 1000).coerceAtLeast(0) else 0
+                        Text("%02d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60), color = colors.textSecondary, fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
+                        Spacer(Modifier.width(10.dp))
+                        LatencyPill(status?.exit?.latencyMs?.takeIf { it > 0 })
+                    }
+                    // Only when the running MASQUE handshake negotiated a hybrid post-quantum group (never from settings alone).
+                    if (com.drfxai.maximus.core.ipc.PostQuantum.badgeVisible(status)) PostQuantumBadge(lang)
                 }
                 TunnelState.CONNECTING -> Text(clickify(AndroidStrings.UI_TAP_THE_BUTTON_TO_STOP.t(lang).replace("%1\$s", status?.currentLabel ?: AndroidStrings.UI_CONNECTING_2.t(lang))),
                     color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
@@ -426,5 +431,23 @@ private fun ExitTruthLine(claimed: String?, measured: String?, lang: String) {
             modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(text, color = colors.textPrimary, fontSize = 12.sp)
+    }
+}
+
+/** Gold badge under the status (the Android PostQuantumBadge): the MASQUE tunnel negotiated a hybrid post-quantum key exchange. */
+@Composable
+private fun PostQuantumBadge(lang: String) {
+    val gold = Color(0xFFD4A843)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .background(gold.copy(alpha = 0.14f), RoundedCornerShape(50))
+            .border(1.dp, gold.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Icon(Filled.Lock, null, tint = gold, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(AndroidStrings.HOME_POST_QUANTUM_BADGE.t(lang), color = gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }

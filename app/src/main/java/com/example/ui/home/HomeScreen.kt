@@ -535,7 +535,7 @@ fun HomeScreen(
             // Only when the running MASQUE handshake negotiated a hybrid post-quantum group (never from settings alone).
             val pqNegotiated by com.example.vpn.sidecar.PostQuantumStatus.negotiatedHybrid.collectAsStateWithLifecycle()
             if (com.example.vpn.sidecar.PostQuantumStatus.badgeVisible(connectionState.isConnected,
-                    connectionState.activeProfile?.let(com.example.vpn.sidecar.AetherSidecar::handles) == true, pqNegotiated))
+                    connectionState.activeProfile?.let(com.example.vpn.sidecar.PostQuantumStatus::reportsKeyExchange) == true, pqNegotiated))
                 PostQuantumBadge()
         } else if (earthMode == EarthMode.OFF && failureReason != null) {
             // B7: the specific reason right under the headline (the full text stays in the error card below).

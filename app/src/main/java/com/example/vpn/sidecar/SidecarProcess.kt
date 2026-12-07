@@ -79,6 +79,10 @@ class SidecarProcess(
                         XrayLogManager.i("BUILTIN", "aether · ${r.carrier} · key exchange ${PostQuantumStatus.name(r.group)}" +
                             if (PostQuantumStatus.isHybrid(r.group)) " (post-quantum hybrid)" else "")
                     }
+                    if (name == MasqueSidecar.ID) TlsKeyExchange.parseUsque(line)?.let { r ->
+                        PostQuantumStatus.report(this, r.group)
+                        XrayLogManager.i("BUILTIN", "masque · ${TlsKeyExchange.describe(r)}")
+                    }
                     if (name == AetherSidecar.ID && !ready && startupStage == "scan" &&
                         line.trim() == "MAXIMUS_AETHER_SCAN_EXHAUSTED") {
                         startupFailure = AETHER_SCAN_EXHAUSTED

@@ -139,7 +139,15 @@ class ConnectionManager(
     private var request: ConnectRequest? = null
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun status(): HelperStatus = status
+    /** The key exchange each running usque (MASQUE) program's latest handshake negotiated (post-quantum badge). */
+    private val keyExchange = java.util.concurrent.ConcurrentHashMap<Sidecar, Int>()
+
+    /** The status, with the key exchange of the MASQUE programs still running (only while connected). */
+    fun status(): HelperStatus = status.let { s ->
+        val group = if (s.state != TunnelState.CONNECTED) null
+            else com.drfxai.maximus.core.ipc.PostQuantum.aggregate(keyExchange.filterKeys { it.alive() }.values)
+        if (group == s.keyExchangeGroup) s else s.copy(keyExchangeGroup = group)
+    }
 
     @Synchronized fun connect(req: ConnectRequest): HelperStatus {
         stopAll()
@@ -693,9 +701,18 @@ class ConnectionManager(
             }
         }
         val port = Ports.free(); val user = secret(12); val pass = secret(24)
-        val s = start(gen, Sidecar("masque", listOf(exe.absolutePath, "--config", config.absolutePath, "socks",
+        // The patched usque prints the key exchange each MASQUE handshake negotiated (X25519MLKEM768 offered first,
+        // X25519 fallback); the latest one per program drives the post-quantum badge.
+        lateinit var program: Sidecar
+        program = Sidecar("masque", listOf(exe.absolutePath, "--config", config.absolutePath, "socks",
             "--bind", "127.0.0.1", "--port", port.toString(), "--username", user, "--password", pass),
-            emptyMap(), data, log, Regex("(?!)"))) ?: return null
+            emptyMap(), data, log, Regex("(?!)"), onLine = { line ->
+                com.example.vpn.sidecar.TlsKeyExchange.parseUsque(line)?.let { r ->
+                    keyExchange[program] = r.group
+                    log.add("helper", "masque: ${com.example.vpn.sidecar.TlsKeyExchange.describe(r)}")
+                }
+            })
+        val s = start(gen, program) ?: return null
         return Masque(s, port, user, pass)
     }
 
@@ -793,6 +810,7 @@ class ConnectionManager(
     }
 
     @Synchronized fun stopAll() {
+        keyExchange.clear()
         unlock?.stop(); unlock = null
         tunnel?.stop(); tunnel = null
         running.asReversed().forEach { it.stop() }
