@@ -377,7 +377,8 @@ object TunnelScripts {
     private fun watchBlock(env: String?) = if (env != null) (listOf("write_file $DIR/watch.env 0600 <<'EOF_WENV'") + env.lines() + listOf(
         "EOF_WENV",
         "§SUDO systemctl daemon-reload",
-        "§SUDO systemctl enable --now maximus-tunnel-watch.timer >/dev/null 2>&1"
+        "§SUDO systemctl enable maximus-tunnel-watch.timer >/dev/null 2>&1",
+        "§SUDO systemctl restart maximus-tunnel-watch.timer"
     )).joinToString("\n") else """
         §SUDO systemctl disable --now maximus-tunnel-watch.timer >/dev/null 2>&1 || true
         §SUDO rm -f $DIR/watch.env
@@ -552,7 +553,10 @@ object TunnelScripts {
         §SUDO systemctl enable §units >/dev/null 2>&1
         §SUDO systemctl restart §units
         if [ ${spec.rotationHours} -gt 0 ]; then
-          §SUDO systemctl enable --now maximus-tunnel-rotate.timer >/dev/null 2>&1
+          # restart, not just enable --now: a timer that already elapsed (or never parsed its calendar)
+          # keeps no next run until it is restarted with the new unit.
+          §SUDO systemctl enable maximus-tunnel-rotate.timer >/dev/null 2>&1
+          §SUDO systemctl restart maximus-tunnel-rotate.timer
         else
           §SUDO systemctl disable --now maximus-tunnel-rotate.timer >/dev/null 2>&1 || true
         fi

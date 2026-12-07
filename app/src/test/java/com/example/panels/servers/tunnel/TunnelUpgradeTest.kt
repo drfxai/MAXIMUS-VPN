@@ -142,7 +142,8 @@ class TunnelUpgradeTest {
         val iran = TunnelScripts.iranInstall(s, "amd64", "203.0.113.7", false, null).text
         assertTrue(iran.contains(TunnelScripts.SYSCTL_FILE) && iran.contains("net.ipv4.tcp_congestion_control=bbr") && iran.contains("modprobe tcp_bbr"))
         assertTrue(iran.contains("MODE=iran\nPORT=15003\n"))
-        assertTrue(iran.contains("enable --now maximus-tunnel-watch.timer"))
+        assertTrue(iran.contains("systemctl restart maximus-tunnel-watch.timer"))
+        assertTrue(iran.contains("systemctl restart maximus-tunnel-rotate.timer"))
         assertTrue(iran.contains("fw_now=\"2000:2010/tcp\""))
         assertTrue(iran.lines().any { it == "EOF_WATCH" })
         val abroad = TunnelScripts.abroadInstall(s, "amd64", "203.0.113.7", false).text
