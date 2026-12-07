@@ -30,6 +30,9 @@ object TunnelConfigs {
         "0.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10"
     )
 
+    /** Reserved ranges freedom's own default policy also blocks; never a real destination abroad. */
+    val RESERVED_NETS = listOf("192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3", "ff00::/8")
+
     private fun JSONObject.text(): String = toString(2).replace("\"$PORT\"", PORT)
 
     /** Server-side REALITY settings; the private key is filled in on the server, which created it. */
@@ -82,7 +85,13 @@ object TunnelConfigs {
         .put("outbounds", JSONArray()
             .put(JSONObject().put("tag", "direct").put("protocol", "freedom")
                 // Resolve through Xray's own DNS, whose cached answer the routing check above already used.
-                .put("settings", JSONObject().put("domainStrategy", "UseIP")))
+                // finalRules: since Xray 26.5 freedom blocks EVERY target of traffic that arrives over a VLESS
+                // reverse link unless a rule allows it ("blocked target ... blackholing connection"), which left
+                // the Reverse way linked but unable to carry a request. Allow the public internet, keep private
+                // and reserved ranges blocked for every way.
+                .put("settings", JSONObject().put("domainStrategy", "UseIP").put("finalRules", JSONArray()
+                    .put(JSONObject().put("action", "block").put("ip", JSONArray(PRIVATE_NETS + RESERVED_NETS)))
+                    .put(JSONObject().put("action", "allow")))))
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
         // IPOnDemand resolves a name as soon as the first IP rule is checked, so a name pointing at 127.0.0.1,
         // a private network or the cloud metadata address is blocked too. (IPIfNonMatch never resolved here:

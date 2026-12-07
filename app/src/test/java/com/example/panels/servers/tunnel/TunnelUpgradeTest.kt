@@ -185,4 +185,16 @@ class TunnelUpgradeTest {
         assertTrue(s.entryPort in own && s.hyPort in own && s.watchPort in own)
         TunnelPorts.portsAt(s, 20_000L).values.forEach { assertTrue(it in own) }
     }
+
+    /** Xray 26.5+ freedom blackholes every target of reverse-link traffic unless finalRules allow it. */
+    @Test fun exitAllowsReverseTrafficToThePublicInternetOnly() {
+        val direct = JSONObject(TunnelConfigs.abroadBase()).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("direct", direct.getString("tag"))
+        val rules = direct.getJSONObject("settings").getJSONArray("finalRules")
+        assertEquals("block", rules.getJSONObject(0).getString("action"))
+        val blocked = rules.getJSONObject(0).getJSONArray("ip").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertTrue("127.0.0.0/8" in blocked && "10.0.0.0/8" in blocked && "fc00::/7" in blocked)
+        assertEquals("allow", rules.getJSONObject(1).getString("action"))
+        assertFalse(rules.getJSONObject(1).has("ip"))
+    }
 }
