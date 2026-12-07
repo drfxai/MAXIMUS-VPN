@@ -95,6 +95,22 @@ class Build196IranRetestTest {
         assertFalse(ConnectDeadline.expired(ConnectionStatus.DISCONNECTED, true, t0, t0 + 600_000, 90_000))
     }
 
+    private fun source(path: String): String =
+        listOf("src/main/java/com/example/$path", "app/src/main/java/com/example/$path").map { java.io.File(it) }
+            .first { it.isFile }.readText()
+
+    @Test fun aChainHopNoLongerStretchesTheManualDeadlineAndTheHandoffStopsTheOldEngines() {
+        val service = source("vpn/RayVpnService.kt")
+        // Psiphon over Lantern ran 137 s on the Iran link: the Psiphon hop announced its own 120 s window.
+        assertFalse(service.contains("EngineBudgetHint.announce(launch.readyTimeoutMs)"))
+        assertTrue(ConnectDeadline.budgetFor(listOf("psiphon", "radiance"), manual = true, directPsiphon = false) <= 90_000L)
+        // The handoff rebuild stops the replaced attempt's engines before it relaunches.
+        val handoff = service.substringAfter("private fun scheduleNetworkHandoff()").substringBefore("private fun createNotificationChannel()")
+        assertTrue(handoff.indexOf("EngineReaper.stopAll()") in 0 until handoff.indexOf("connect(profile, ticket = ticket)"))
+        assertTrue(handoff.contains("EngineHandoff.clear()"))
+        assertTrue(handoff.contains("NetworkHandoffPolicy.CONFIRM_MS"))
+    }
+
     // ---- 3. Aether gateways and the MASQUE name ---------------------------------------------------------------------
 
     @Test fun aNonDefaultMasqueNameOnlyGoesToGatewaysThatAcceptIt() {

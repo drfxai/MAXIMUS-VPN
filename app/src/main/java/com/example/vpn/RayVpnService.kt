@@ -4304,9 +4304,10 @@ class RayVpnService : VpnService() {
                 showForegroundNotification("Starting the ${engine.id} engine...")
                 com.example.vpn.diagnostics.EngineStages.record(engine.id, "chain hop starting")
                 val launch = engine.prepare(hopProfile, settings, context)
-                // A manual chain pick waits out each hop's own window (the deadline reads it; build 176 cut the Psiphon hop
-                // of Psiphon over Lantern at 90 s inside its 120 s window).
-                EngineBudgetHint.announce(launch.readyTimeoutMs)
+                // Build 196 Iran retest: a hop no longer stretches the chain's deadline with its own window. Psiphon over
+                // Lantern ran 137 s (Psiphon hop: 120 s from its start, + the traffic-check margin) though the pick says
+                // 90 s. The chain's own budget (ConnectDeadline: 90 s, Shir o Khorshid chains 140 s, Tor 180 s) holds, and
+                // when it runs out the give-up stops every engine (EngineReaper), which ends this hop's wait at once.
                 val process = com.example.vpn.sidecar.EngineReaper.track(engine.startPrepared(hopProfile, settings, launch, context)
                     ?: com.example.vpn.sidecar.SidecarProcess.start(engine.id, launch, context.workDir, context.socksPort))
                 try {
