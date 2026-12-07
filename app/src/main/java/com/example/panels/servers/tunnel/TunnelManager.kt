@@ -267,9 +267,9 @@ class TunnelManager(
         val abFacts = checks.abroad.facts!!
         val abroadUsed = abFacts.tcpPorts + abFacts.udpPorts
         val iranUsed = irFacts.tcpPorts + irFacts.udpPorts
-        // An update also avoids every port another program took since the first setup (a panel on the
-        // server abroad may have added inbounds), but not the tunnel's own, which would move them all.
-        val avoid = previous?.let { it.avoidPorts + (abroadUsed + iranUsed - ownPorts(it)) }
+        // An update also avoids every TCP port another program on the server abroad (where the rotating
+        // ports listen) took since the first setup, e.g. a panel's new inbound, but not the tunnel's own.
+        val avoid = previous?.let { it.avoidPorts + (abFacts.tcpPorts - ownPorts(it)) }
             ?: (abroadUsed + iranUsed + setOf(checks.iran.sshPort, checks.abroad.sshPort))
         // The status check borrows 39000-40999 on the Iran server for its short-lived test proxies.
         val entryPort = previous?.entryPort ?: ServerRandom.port(iranUsed, exclude = STATUS_PROBE_PORTS)

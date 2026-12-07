@@ -181,7 +181,10 @@ class TunnelTest {
         assertTrue(abroadText.contains(ServerBinaries.SHA256.getValue("xray-linux-amd64")))
         assertTrue(abroadText.contains(ServerBinaries.SHA256.getValue("hysteria-linux-amd64")))
         assertTrue(abroadText.contains("subjectAltName=IP:203.0.113.7"))
-        assertTrue(abroadText.contains("OnCalendar=*-*-* 00/24:00:05 UTC"))
+        assertTrue(abroadText.contains("OnCalendar=*-*-* 00:00:05 UTC"))
+        // systemd refuses "00/24" (hours repeat only below 24); shorter periods keep the repetition.
+        assertFalse(allScripts().any { it.text.contains("00/24:") })
+        assertTrue(allScripts()[4].text.contains("OnCalendar=*-*-* 00/6:00:05 UTC"))
         assertTrue(abroadText.lines().count { it == "EOF_TPL" } == 3)
         assertTrue(abroadText.lines().any { it == "EOF_ROTATE" })
         // Without Hysteria2 the program is not downloaded.

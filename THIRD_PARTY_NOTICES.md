@@ -973,3 +973,22 @@ https://github.com/NDISCOVER/Cinzel) sets the "MAXIMUS VPN" wordmark in the Wind
   AdGuard Home) are downloaded on the user's own server at install time, from their official releases or install
   commands, checked against SHA-256 values pinned in the app where the project publishes fixed files. None of their
   code is copied into this repository. Hiddify's apps and manager were read for ideas only.
+
+## Maximus Tunnel upgrade — ideas from Iran tunnel projects (2026-12-07)
+
+No code was copied. The tunnel still runs only the pinned Xray-core (MPL-2.0, above) and Hysteria
+builds; the following features were reimplemented in this project's own Kotlin and shell after
+reading the projects' public documentation:
+
+- REALITY Mux (pooled, multiplexed link: a few warm connections carry every stream) — the
+  connection pool and `tcpmux`/`mux_con` of [Backhaul](https://github.com/Musixal/Backhaul)
+  (AGPL-3.0) and `transport.tcpMux` / `poolCount` of [frp](https://github.com/fatedier/frp)
+  (Apache-2.0); realised with Xray's own mux.
+- Port forwarding with port ranges (`8443=host:443`, `2000-2010=host:53`) — Backhaul's `ports`
+  list and frp's port range mapping; realised with Xray dokodemo-door inbounds.
+- TCP keepalive defaults (20 s idle, 8 s interval) — [rathole](https://github.com/rapiz1/rathole)
+  (Apache-2.0) `keepalive_secs` / `keepalive_interval`.
+- Watchdog that restarts after 3 failed checks — frp `healthCheck.maxFailed`, with retry backoff as
+  in Backhaul's `retry_interval`.
+- Whole-server TCP tuning on the Iran side (BBR, fq, buffers) — Backhaul's optimisations (`skip_optz`)
+  and [WaterWall](https://github.com/radkesvat/WaterWall) (MPL-2.0) `tcp-tune`.

@@ -449,7 +449,8 @@ object TunnelScripts {
 
     private fun timer(hours: Int): String = listOf(
         "[Unit]", "Description=Maximus Tunnel port rotation every $hours hours", "", "[Timer]",
-        "OnCalendar=*-*-* 00/$hours:00:05 UTC", "OnBootSec=30s", "AccuracySec=1s", "Persistent=true",
+        // systemd allows hour repetitions only below 24: "00/24" is rejected and the timer never fires again.
+        "OnCalendar=*-*-* ${if (hours >= 24) "00" else "00/$hours"}:00:05 UTC", "OnBootSec=30s", "AccuracySec=1s", "Persistent=true",
         "", "[Install]", "WantedBy=timers.target"
     ).joinToString("\n")
 
