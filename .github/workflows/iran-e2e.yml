@@ -14,7 +14,9 @@ name: Iran E2E (emulator behind an Iranian exit)
 # /data/local/tmp/iran-done exists on the device or after HOLD_MINUTES.
 on:
   push:
-    branches: [ci/iran-e2e]
+    # ci/iran-e2e: build the APK under test and hold the emulator. ci/iran-e2e-apk: only build a newer APK under test;
+    # a running emulator job installs it (so a fix is tested on the same device without a new rig run).
+    branches: [ci/iran-e2e, ci/iran-e2e-apk]
   workflow_dispatch:
     inputs:
       pr_ref:
@@ -22,7 +24,7 @@ on:
         default: feat/antisanction-chain
       hold_minutes:
         description: How long to keep the device up
-        default: '150'
+        default: '180'
       engines:
         description: "Put the baseline release's x86_64 engine programs (and the downloadable ones from engines-<tag>) into the APK under test"
         default: 'true'
@@ -33,7 +35,7 @@ permissions:
   statuses: write
 
 concurrency:
-  group: iran-e2e
+  group: iran-e2e-${{ github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -104,11 +106,12 @@ jobs:
 
   iran-emulator:
     name: Emulator via Iranian exit
+    if: github.ref_name != 'ci/iran-e2e-apk'
     runs-on: ubuntu-latest
     timeout-minutes: 200
     env:
       GH_TOKEN: ${{ github.token }}
-      HOLD_MINUTES: ${{ inputs.hold_minutes || '150' }}
+      HOLD_MINUTES: ${{ inputs.hold_minutes || '180' }}
     steps:
       - name: Enable KVM, tools, emu user
         run: |
@@ -187,6 +190,17 @@ jobs:
                 $ADB push /tmp/pr-apk/app-debug.apk /data/local/tmp/pr.apk && $ADB push /tmp/pr-apk/SOURCE_SHA /data/local/tmp/pr.sha && pushed=1
                 # The APK under test is the PR head build (debug, x86_64, baseline release engines), not a release.
                 $ADB install -r -g /tmp/pr-apk/app-debug.apk && echo "installed PR build $(cat /tmp/pr-apk/SOURCE_SHA)"
+              fi
+            fi
+            # A newer APK under test built by a push to ci/iran-e2e-apk after this run started (a fix): install it.
+            newer=$(gh run list -R "$GITHUB_REPOSITORY" -w iran-e2e.yml -b ci/iran-e2e-apk -s success -L1 \
+              --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+            if [ -n "$newer" ] && [ "$newer" -gt "$GITHUB_RUN_ID" ] && [ "$newer" != "${installed_run:-}" ]; then
+              rm -rf /tmp/apk-new && if gh run download "$newer" -R "$GITHUB_REPOSITORY" -n pr-apk -D /tmp/apk-new >/dev/null 2>&1; then
+                # Another runner signs with another debug key: replace the app when an in-place update is refused.
+                $ADB install -r -g /tmp/apk-new/app-debug.apk || { $ADB uninstall com.drfxai.maximusvpn.debug; $ADB install -g /tmp/apk-new/app-debug.apk; } \
+                  && $ADB push /tmp/apk-new/SOURCE_SHA /data/local/tmp/pr.sha && installed_run=$newer \
+                  && echo "installed newer PR build $(cat /tmp/apk-new/SOURCE_SHA) from run $newer"
               fi
             fi
             $ADB shell ls /data/local/tmp/iran-done >/dev/null 2>&1 && break
