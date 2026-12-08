@@ -38,10 +38,10 @@ concurrency:
 
 env:
   WG_ENDPOINT: 37.202.246.137:51888
-  WG_SERVER_PUB: Ka6eqJo4gmZbNFpOHByJGONk656/4lqLAIVv71U0Jzs=
+  WG_SERVER_PUB: uxIMJITny6zS8CP6lljV/D2+GxRYhonDMfdrpHOVi2Q=
   BASELINE_TAG: V1.0.7
-  # build 196 universal APK (re-published V1.0.7 assets, 2026-12-07)
-  BASELINE_SHA256: 855f898aef5c1c994d60e42d8bd27237232e7dd6a9fffb7727ba9eef05890d72
+  # build 197 universal APK (published V1.0.7 signed release, 2026-12-07)
+  BASELINE_SHA256: ea9da5691f79850c7b7e6fb81c2aaeef1c5aed9b2af4a061f1e4672e7434edaf
 
 jobs:
   build-pr:
