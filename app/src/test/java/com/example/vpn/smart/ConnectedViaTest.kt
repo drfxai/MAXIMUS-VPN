@@ -39,7 +39,16 @@ class ConnectedViaTest {
     @Test fun `built-in engines report their own variant from the route`() {
         assertEquals("Fragment A", ConnectedVia.describe(Input(engine = true, engineRoute = "Direct Serverless · Fragment A")))
         assertEquals("MASQUE HTTP/2", ConnectedVia.describe(Input(engine = true, engineRoute = "Aether WARP · MASQUE HTTP/2")))
-        assertEquals(ConnectedVia.AS_SAVED, ConnectedVia.describe(Input(engine = true, engineRoute = "Direct Serverless · method not reported")))
-        assertEquals(ConnectedVia.AS_SAVED, ConnectedVia.describe(Input(engine = true, engineRoute = "Tor")))
+        // Build 197: an engine without a variant is named by the engine, never "As saved".
+        assertEquals("Direct Serverless", ConnectedVia.describe(Input(engine = true, engineRoute = "Direct Serverless · method not reported")))
+        assertEquals("Tor", ConnectedVia.describe(Input(engine = true, engineRoute = "Tor")))
+    }
+
+    @Test fun `smart connect through lantern names lantern`() {
+        assertEquals("Lantern / Radiance",
+            ConnectedVia.describe(Input(engine = true, engineRoute = "radiance", engineTitle = "Lantern / Radiance")))
+        assertEquals("radiance", ConnectedVia.describe(Input(engine = true, engineRoute = "radiance")))
+        // A saved config (no engine program) still ran as saved.
+        assertEquals(ConnectedVia.AS_SAVED, ConnectedVia.describe(Input(engine = false, engineRoute = "VLESS · xhttp")))
     }
 }

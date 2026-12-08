@@ -151,7 +151,10 @@ class ManualEnginePickTest {
 
     @Test fun everyManualEnginePickIsSentAsExact() {
         val home = source("ui/home/HomeScreen.kt")
-        assertTrue(home.contains("BuiltinConnections.resolve(context, method.id) ?: method.profile(), exact = true)"))
+        assertTrue(home.contains("val picked = BuiltinConnections.resolve(context, method.id) ?: method.profile()"))
+        // Build 197: a pick while connected switches (as a Nodes pick does); both ways send it exact.
+        assertTrue(home.contains("vpnViewModel.startOrRequestPermission(context, picked, exact = true)"))
+        assertTrue(home.contains("com.example.vpn.VpnController.startVpn(context, picked, exact = true)"))
         val page = source("ui/lab/BuiltinConnectionScreen.kt")
         assertTrue(page.contains("vpn.startOrRequestPermission(context, model.profile(), exact = true)"))
     }

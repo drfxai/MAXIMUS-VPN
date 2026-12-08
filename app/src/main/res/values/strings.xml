@@ -353,6 +353,7 @@
     <string name="ui_tap_the_button_to_connect">Tap the button to connect</string>
     <string name="ui_active_connection_path">ACTIVE CONNECTION PATH</string>
     <string name="connected_via">Connected via: %1$s</string>
+    <string name="connected_via_as_saved">As saved</string>
     <string name="exit_truth_match">Exit in %1$s, as the config\'s name says</string>
     <string name="exit_truth_mismatch">Exit is in %1$s, not %2$s as the config\'s name says</string>
     <string name="exit_truth_measured">Exit measured in %1$s</string>
@@ -1762,6 +1763,8 @@
     <string name="unlock_options">Options</string>
     <string name="connect_unfinished_message">The connection attempt ended without a result; traffic is unverified. Try again, or pick another connection.</string>
     <string name="connect_unfinished_notification">Connection failed: no result</string>
+    <string name="config_free_advanced_switch_hint">Picking a method switches to it without disconnecting first.</string>
+    <string name="config_free_advanced_wait_hint">Advanced options open once the current connection finishes connecting.</string>
     <string name="config_free_checking">Checking connection and device traffic…</string>
     <string name="config_free_no_traffic">Tunnel up, no traffic yet · stops at the time limit</string>
     <string name="config_free_reconnecting">Reconnecting…</string>
@@ -1886,7 +1889,7 @@
     <string name="connect_failed_block_kill_switch">Kill Switch is on, so traffic stays blocked: apps have no internet until you connect again, pick another connection or disconnect. Turning the Kill Switch off releases the block.</string>
     <string name="connect_deadline_reason_locked">the exit is locked in this mode, so no other connection was tried</string>
     <string name="connect_deadline_reason_manual">you picked this connection yourself, so no other connection was started. Pick another connection or use Smart Connect to let Maximus choose</string>
-    <string name="route_engine_proxy_unconfirmed">Engine proxy verified · Android VPN traffic not seen yet</string>
+    <string name="route_engine_proxy_unconfirmed">Engine proxy verified · checking other apps\' traffic through the Android VPN…</string>
     <string name="route_device_traffic_verified">Engine proxy and Android VPN traffic verified</string>
     <string name="power_no_server_trade">No server is selected. Add a config in Nodes: this mode connects only the selected server.</string>
     <string name="filtered_sites_partial">Some filtered sites are still blocked through this connection</string>

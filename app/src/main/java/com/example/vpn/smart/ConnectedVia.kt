@@ -24,7 +24,9 @@ object ConnectedVia {
         /** The engine's own variant, for built-in engines (ConnectionRoute.label: "Aether WARP · MASQUE HTTP/2"). */
         val engineRoute: String? = null,
         /** The connection is a built-in engine program (Sidecars.isEngineProfile). */
-        val engine: Boolean = false
+        val engine: Boolean = false,
+        /** The engine program's own name (EngineChain.titleOf: "Lantern / Radiance"), when one carried the traffic. */
+        val engineTitle: String? = null
     )
 
     /** English labels for the variant keys, used when the alternate's own label is not at hand. */
@@ -61,9 +63,13 @@ object ConnectedVia {
         if (variant != null) return if (i.recovered) "$variant (revived copy)" else variant
         if (i.recovered) return "Revived copy of the saved config"
         // A built-in engine reports its own variant in its route ("Serverless · Fragment A", "Aether WARP · WireGuard").
+        // Build 197 Iran test: Smart Connect through Lantern said "Connected via: As saved". An engine whose route carries
+        // no variant is named by the engine itself ("Lantern / Radiance", "Tor"); "As saved" is left for saved configs.
         if (i.engine) {
             val detail = i.engineRoute?.substringAfter(" · ", "")?.takeIf { it.isNotBlank() && !it.endsWith("not reported") }
-            return detail ?: AS_SAVED
+            return detail ?: i.engineTitle?.takeIf { it.isNotBlank() }
+                ?: i.engineRoute?.substringBefore(" · ")?.takeIf { it.isNotBlank() && !it.endsWith("not reported") }
+                ?: AS_SAVED
         }
         return AS_SAVED
     }

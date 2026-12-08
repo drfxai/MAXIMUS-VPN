@@ -234,6 +234,41 @@ object EngineDownloads {
             .build()
     }
 
+    /**
+     * Build 197 Iran test: Smart Connect's first Lantern download failed with `Unable to resolve host "github.com"`
+     * about 3 s after the VPN permission was granted (the phone's own NTP lookup failed at the same moment), so the
+     * first Smart Connect fell to the slow saved-server race (124 s instead of about 23 s). A failure before the
+     * first byte that looks like a short network gap (no DNS answer, refused or timed-out connect, no route) is now
+     * retried after these pauses (about 17 s in all, inside Smart Connect's 60 s download budget); retries alternate
+     * between the default route and the phone's physical network, looked up directly. A failure after bytes have
+     * arrived, or a check failure (size, hash, HTTP status), is never retried.
+     */
+    internal val RETRY_DELAYS_MS = longArrayOf(2_000, 3_000, 5_000, 7_000)
+
+    /** True when [e] (or its cause) is a connect-phase network gap worth one more try. */
+    internal fun isTransient(e: Throwable): Boolean {
+        var t: Throwable? = e
+        var depth = 0
+        while (t != null && depth++ < 5) {
+            if (t is java.net.UnknownHostException || t is java.net.ConnectException ||
+                t is java.net.SocketTimeoutException || t is java.net.NoRouteToHostException) return true
+            t = t.cause
+        }
+        return false
+    }
+
+    /** Attempt [attempt] (0-based) goes over the physical network instead of the default route: every odd retry. */
+    internal fun usePhysical(attempt: Int): Boolean = attempt % 2 == 1
+
+    /** [client] bound to the phone's physical network (names looked up there too), or null when there is none. */
+    private fun physicalClient(context: Context): OkHttpClient? = runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+        val net = com.example.vpn.smart.NetworkCapabilityDetector.physical(cm) ?: return null
+        client.newBuilder().socketFactory(net.socketFactory).dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = net.getAllByName(hostname).toList()
+        }).build()
+    }.getOrNull()
+
     /** Starts (or keeps) the download of [binary] in the background. */
     fun download(context: Context, binary: String) {
         init(context)
@@ -244,17 +279,18 @@ object EngineDownloads {
             try {
                 com.example.update.UpdateNetworkPolicy.requireAllowed(context)
                 val dir = directory() ?: error("No app storage")
-                val request = Request.Builder().url(entry.url).build()
-                client.newCall(request).execute().use { reply ->
-                    check(reply.isSuccessful) { "HTTP ${reply.code}" }
-                    check(reply.request.url.isHttps) { "Insecure redirect" }
-                    val body = reply.body ?: error("Empty download")
-                    check(body.contentLength() <= entry.downloadSize) { "Download is larger than pinned" }
-                    body.byteStream().use { input ->
-                        install(dir, entry, input) { percent ->
-                            com.example.update.UpdateNetworkPolicy.requireAllowed(context)
-                            _progress.update { it + (binary to Progress.Downloading(percent)) }
-                        }
+                var attempt = 0
+                while (true) {
+                    var started = false
+                    try {
+                        downloadOnce(context, binary, entry, dir, if (usePhysical(attempt)) physicalClient(context) ?: client else client) { started = true }
+                        break
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (started || attempt >= RETRY_DELAYS_MS.size || !isTransient(e)) throw e
+                        kotlinx.coroutines.delay(RETRY_DELAYS_MS[attempt++])
+                        com.example.update.UpdateNetworkPolicy.requireAllowed(context)
                     }
                 }
                 _progress.update { it - binary }
@@ -266,6 +302,23 @@ object EngineDownloads {
             } finally {
                 jobs.remove(binary)
                 _changes.update { it + 1 }
+            }
+        }
+    }
+
+    private suspend fun downloadOnce(context: Context, binary: String, entry: Entry, dir: File, http: OkHttpClient, onBytes: () -> Unit) {
+        val request = Request.Builder().url(entry.url).build()
+        http.newCall(request).execute().use { reply ->
+            check(reply.isSuccessful) { "HTTP ${reply.code}" }
+            check(reply.request.url.isHttps) { "Insecure redirect" }
+            val body = reply.body ?: error("Empty download")
+            check(body.contentLength() <= entry.downloadSize) { "Download is larger than pinned" }
+            onBytes()
+            body.byteStream().use { input ->
+                install(dir, entry, input) { percent ->
+                    com.example.update.UpdateNetworkPolicy.requireAllowed(context)
+                    _progress.update { it + (binary to Progress.Downloading(percent)) }
+                }
             }
         }
     }
