@@ -333,6 +333,17 @@ object TunForwarded {
     fun httpsSeen(window: TunForwardMeter.Snapshot): Boolean =
         window.tlsOk > 0 && window.engineUnreachable == 0 && upPayload(window) > 0
 
+    /**
+     * Inside the first window: a flow the TUN handed the engine brought a real answer back (more than the SOCKS replies,
+     * [TunForwardMeter.DATA_FLOW_BYTES]), no flow was refused by the engine and no HTTPS flow has failed so far.
+     * Build 197 Iran test: Lantern, Psiphon over Lantern and Aether over Lantern carried traced requests (small plain
+     * HTTP) yet Home said "Android VPN traffic not seen yet" for the whole first window, because only an answered HTTPS
+     * flow counted before the window's verdict. The caller undoes this early mark if the window's verdict then says the
+     * device path is dead, so a failing HTTPS path is still reported. Pure.
+     */
+    fun answeredSeen(window: TunForwardMeter.Snapshot): Boolean =
+        window.engineUnreachable == 0 && window.dataFlows > 0 && window.tlsEnded == window.tlsOk
+
     /** The TUN → engine hop is dead for other apps' traffic (FAILED, NO_DATA or TLS_FAILING). */
     fun deviceRouteDead(state: State): Boolean = state == State.FAILED || state == State.NO_DATA || state == State.TLS_FAILING
 

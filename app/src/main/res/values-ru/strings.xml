@@ -356,6 +356,7 @@
     <string name="ui_tap_the_button_to_connect">Нажмите кнопку, чтобы подключиться</string>
     <string name="ui_active_connection_path">АКТИВНЫЙ ПУТЬ ПОДКЛЮЧЕНИЯ</string>
     <string name="connected_via">Подключено через: %1$s</string>
+    <string name="connected_via_as_saved">Как сохранено</string>
     <string name="exit_truth_match">Выход: %1$s, как указано в названии конфигурации</string>
     <string name="exit_truth_mismatch">Выход: %1$s, а не %2$s, как указано в названии конфигурации</string>
     <string name="exit_truth_measured">Измеренный выход: %1$s</string>
@@ -1761,6 +1762,8 @@
     <string name="unlock_options">Параметры</string>
     <string name="connect_unfinished_message">Попытка подключения завершилась без результата; трафик не проверен. Повторите попытку или выберите другое подключение.</string>
     <string name="connect_unfinished_notification">Подключение не удалось: нет результата</string>
+    <string name="config_free_advanced_switch_hint">Выбор способа переключает на него без отключения.</string>
+    <string name="config_free_advanced_wait_hint">Расширенные параметры откроются, когда текущее подключение завершится.</string>
     <string name="config_free_checking">Проверка подключения и трафика устройства…</string>
     <string name="config_free_no_traffic">Туннель поднят, трафика пока нет · остановка по лимиту времени</string>
     <string name="config_free_reconnecting">Переподключение…</string>
@@ -1885,7 +1888,7 @@
     <string name="connect_failed_block_kill_switch">Kill Switch включён, поэтому трафик заблокирован: у приложений нет интернета, пока вы не подключитесь снова, не выберете другое подключение или не отключитесь. Если выключить Kill Switch, блокировка снимется.</string>
     <string name="connect_deadline_reason_locked">выход закреплён в этом режиме, поэтому другие подключения не пробовались</string>
     <string name="connect_deadline_reason_manual">вы выбрали это подключение сами, поэтому другие подключения не запускались. Выберите другое подключение или нажмите Smart Connect, чтобы Maximus выбрал сам</string>
-    <string name="route_engine_proxy_unconfirmed">Прокси движка проверен · трафик через Android VPN ещё не замечен</string>
+    <string name="route_engine_proxy_unconfirmed">Прокси движка проверен · проверяем трафик других приложений через Android VPN…</string>
     <string name="route_device_traffic_verified">Прокси движка и трафик через Android VPN проверены</string>
     <string name="power_no_server_trade">Сервер не выбран. Добавьте конфигурацию в разделе Nodes: этот режим подключает только выбранный сервер.</string>
     <string name="filtered_sites_partial">Некоторые заблокированные сайты всё ещё недоступны через это подключение</string>

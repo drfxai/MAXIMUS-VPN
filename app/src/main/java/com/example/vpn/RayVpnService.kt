@@ -3025,7 +3025,8 @@ class RayVpnService : VpnService() {
                         variantKey = key,
                         variantLabel = key?.let { k -> runCatching { com.example.vpn.stealth.StealthVariants.find(requestedProfile, k)?.label }.getOrNull() },
                         chainHops = hops, recovered = activeRecovery != null,
-                        engineRoute = routeLabel, engine = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)))
+                        engineRoute = routeLabel, engine = com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile),
+                        engineTitle = sidecarEngine?.let { com.example.vpn.sidecar.EngineChain.titleOf(it.id) }))
                     val kind = when {
                         hops.size > 1 -> "chain"
                         key == null && activeRecovery != null -> "revived"
@@ -5123,6 +5124,7 @@ class RayVpnService : VpnService() {
             val since = meter.snapshot()
             var window = since
             var verdict = com.example.vpn.verify.TunForwarded.State.WAITING
+            var seenByPlainFlow = false
             val deadline = System.currentTimeMillis() + TUN_FORWARD_WINDOW_MS
             try {
                 while (isActive && _vpnState.value.attemptId == attemptId && !meter.isClosed) {
@@ -5136,8 +5138,13 @@ class RayVpnService : VpnService() {
                     if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict)) break
                     // Build 196: an HTTPS flow from another app answered through the TUN: Home stops saying "Android VPN
                     // traffic not seen yet" now, while the window keeps measuring for its verdict.
-                    if (!_vpnState.value.deviceTrafficSeen && com.example.vpn.verify.TunForwarded.httpsSeen(window))
+                    // Build 197: an answered plain flow (no HTTPS failure so far) also counts; undone below if the verdict is dead.
+                    if (!_vpnState.value.deviceTrafficSeen && com.example.vpn.verify.TunForwarded.httpsSeen(window)) {
                         mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
+                    } else if (!_vpnState.value.deviceTrafficSeen && com.example.vpn.verify.TunForwarded.answeredSeen(window)) {
+                        seenByPlainFlow = true
+                        mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = true) else it }
+                    }
                     if (System.currentTimeMillis() >= deadline) break
                 }
             } catch (e: CancellationException) {
@@ -5155,6 +5162,8 @@ class RayVpnService : VpnService() {
                 com.example.vpn.diagnostics.EngineStages.record(com.example.vpn.diagnostics.EngineStages.engineOf(state.activeProfile),
                     "device traffic verified", com.example.vpn.verify.TunForwarded.describe(window))
             }
+            if (seenByPlainFlow && com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict))
+                mutateState { if (it.attemptId == attemptId) it.copy(deviceTrafficSeen = false) else it }
             if (com.example.vpn.verify.TunForwarded.deviceRouteDead(verdict) && !_vpnState.value.deviceTrafficSeen) {
                 val detail = com.example.vpn.verify.TunForwarded.describe(window)
                 mutateState { com.example.data.model.ConnectionVerification.onDevicePathDead(it, attemptId, detail) }

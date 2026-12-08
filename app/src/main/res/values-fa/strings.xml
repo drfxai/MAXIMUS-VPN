@@ -345,6 +345,7 @@
     <string name="ui_tap_the_button_to_connect">برای اتصال، دکمه را لمس کنید</string>
     <string name="ui_active_connection_path">مسیر اتصال فعال</string>
     <string name="connected_via">متصل از طریق: %1$s</string>
+    <string name="connected_via_as_saved">همان‌طور که ذخیره شده</string>
     <string name="exit_truth_match">خروجی در %1$s، همان‌طور که نام کانفیگ می‌گوید</string>
     <string name="exit_truth_mismatch">خروجی در %1$s است، نه %2$s که نام کانفیگ می‌گوید</string>
     <string name="exit_truth_measured">خروجی اندازه‌گیری‌شده: %1$s</string>
@@ -1749,6 +1750,8 @@
     <string name="unlock_sorted_by_latency">مرتب‌شده بر اساس تأخیر</string>
     <string name="unlock_latency_fastest">%1$d ms · سریع‌ترین</string>
     <string name="unlock_options">گزینه‌ها</string>
+    <string name="config_free_advanced_switch_hint">انتخاب یک روش، بدون قطع اتصال به آن جابه‌جا می‌شود.</string>
+    <string name="config_free_advanced_wait_hint">گزینه‌های پیشرفته پس از پایان اتصال فعلی باز می‌شوند.</string>
     <string name="config_free_checking">در حال بررسی اتصال و ترافیک دستگاه…</string>
     <string name="config_free_no_traffic">تونل برقرار است، هنوز ترافیکی نیست · با پایان مهلت متوقف می‌شود</string>
     <string name="config_free_reconnecting">در حال اتصال دوباره…</string>
@@ -1873,7 +1876,7 @@
     <string name="connect_failed_block_kill_switch">Kill Switch روشن است، پس ترافیک مسدود می‌ماند: تا اتصال دوباره، انتخاب اتصال دیگر یا قطع اتصال، برنامه‌ها اینترنت ندارند. با خاموش کردن Kill Switch مسدودسازی برداشته می‌شود.</string>
     <string name="connect_deadline_reason_locked">خروجی در این حالت قفل است، پس اتصال دیگری امتحان نشد</string>
     <string name="connect_deadline_reason_manual">این اتصال را خودتان انتخاب کردید، پس اتصال دیگری اجرا نشد. اتصال دیگری انتخاب کنید یا با «اتصال هوشمند» انتخاب را به Maximus بسپارید</string>
-    <string name="route_engine_proxy_unconfirmed">پراکسی موتور تأیید شد · ترافیک VPN اندروید هنوز دیده نشده</string>
+    <string name="route_engine_proxy_unconfirmed">پراکسی موتور تأیید شد · در حال بررسی ترافیک برنامه‌های دیگر از VPN اندروید…</string>
     <string name="route_device_traffic_verified">پراکسی موتور و ترافیک VPN اندروید تأیید شد</string>
     <string name="power_no_server_trade">هیچ سروری انتخاب نشده است. یک کانفیگ در Nodes اضافه کنید: این حالت فقط سرور انتخاب‌شده را وصل می‌کند.</string>
     <string name="filtered_sites_partial">برخی سایت‌های فیلترشده هنوز از طریق این اتصال باز نمی‌شوند</string>

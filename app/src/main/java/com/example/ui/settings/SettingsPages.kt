@@ -65,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -976,17 +977,29 @@ internal fun EngineUpdatesSettingsPage(
                 onCheckForUpdates = onCheckForUpdates
             )
             SettingsSectionLabel(stringResource(R.string.ui_engine_inventory))
+            // Re-read on every install/removal so this list agrees with "Downloadable engines" below (build 197).
+            val engineChanges by com.example.vpn.sidecar.EngineDownloads.changes.collectAsState()
+            val engineProgress by com.example.vpn.sidecar.EngineDownloads.progress.collectAsState()
             SettingsGroup {
                 EngineInventoryRow(CoreCapabilityRegistry.CORE, stringResource(R.string.ui_included_in_the_app))
                 Sidecars.ENGINES.forEach { engine ->
                     managedEngineNames[engine.id]?.let { name ->
                         SettingsDivider()
-                        EngineInventoryRow(name, when {
-                            Sidecars.executable(engine)?.let { com.example.vpn.sidecar.EngineDownloads.isDownloaded(it) } == true ->
-                                stringResource(R.string.engine_dl_installed)
-                            Sidecars.isBundled(engine) -> stringResource(R.string.ui_included_in_the_app)
-                            Sidecars.canDownload(engine) -> stringResource(R.string.engine_dl_not_installed)
-                            else -> stringResource(R.string.ui_unavailable_on_this_device)
+                        val state = remember(engineChanges, engineProgress, engine.id) {
+                            val program = Sidecars.executable(engine)
+                            engineInventoryState(
+                                downloaded = program?.let { com.example.vpn.sidecar.EngineDownloads.isDownloaded(it) } == true,
+                                onPhone = program != null,
+                                downloadable = runCatching { com.example.vpn.sidecar.EngineDownloads.isDownloadable(engine.binary) }.getOrDefault(false),
+                                downloading = engineProgress[engine.binary] is com.example.vpn.sidecar.EngineDownloads.Progress.Downloading)
+                        }
+                        EngineInventoryRow(name, when (state) {
+                            EngineInventoryState.DOWNLOADED -> stringResource(R.string.engine_dl_installed)
+                            EngineInventoryState.INCLUDED -> stringResource(R.string.ui_included_in_the_app)
+                            EngineInventoryState.DOWNLOADING -> stringResource(R.string.engine_dl_downloading,
+                                (engineProgress[engine.binary] as? com.example.vpn.sidecar.EngineDownloads.Progress.Downloading)?.percent ?: 0)
+                            EngineInventoryState.NOT_DOWNLOADED -> stringResource(R.string.engine_dl_not_installed)
+                            EngineInventoryState.UNAVAILABLE -> stringResource(R.string.ui_unavailable_on_this_device)
                         })
                     }
                 }

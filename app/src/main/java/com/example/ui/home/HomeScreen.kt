@@ -593,7 +593,8 @@ fun HomeScreen(
                     // Only an exit measured through the live tunnel counts; a stale code from an earlier attempt shows as unknown.
                     ExitTruthRow(connectionState.exitCountryCode?.takeIf { connectionState.isTunnelUp }, connectedProfile?.name)
                     connectionState.connectedVia?.let { via ->
-                        Text(stringResource(R.string.connected_via, via), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
+                        val shown = if (via == com.example.vpn.smart.ConnectedVia.AS_SAVED) stringResource(R.string.connected_via_as_saved) else via
+                        Text(stringResource(R.string.connected_via, shown), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
                             modifier = Modifier.testTag("home_connected_via"))
                     }
                     Text(when (connectionState.verification) {
@@ -758,8 +759,19 @@ fun HomeScreen(
                 onConfigureAether = onConfigureAether,
                 onConfigureChain = onConfigureChain,
                 onConnect = { method ->
-                    vpnViewModel.startOrRequestPermission(context, BuiltinConnections.resolve(context, method.id) ?: method.profile(), exact = true) {
-                        onRequestVpnPermission()
+                    val picked = BuiltinConnections.resolve(context, method.id) ?: method.profile()
+                    val now = com.example.vpn.VpnController.connectionState.value
+                    if (ConfigFreeAdvanced.access(now) == ConfigFreeAdvanced.Access.SWITCH) {
+                        // Build 197: a pick while connected switches through the same path as a pick in Nodes
+                        // (ServerViewModel.selectServer): that connection as saved, no disconnect first.
+                        if (now.activeProfile?.id != picked.id) {
+                            com.example.xray.XrayLogManager.i("VPN", "Switching the connection to the method picked in Advanced options: '${picked.name}'.")
+                            com.example.vpn.VpnController.startVpn(context, picked, exact = true)
+                        }
+                    } else {
+                        vpnViewModel.startOrRequestPermission(context, picked, exact = true) {
+                            onRequestVpnPermission()
+                        }
                     }
                 }
             )
@@ -1488,8 +1500,16 @@ private fun ConfigFreeConnectButton(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp))
     }
-    TextButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+    // Build 197: open while connected too (a pick switches the connection); only a connect in progress waits, and says so.
+    val advanced = ConfigFreeAdvanced.access(state)
+    TextButton(onClick = { open = true }, enabled = advanced != ConfigFreeAdvanced.Access.WAIT,
+        modifier = Modifier.fillMaxWidth().testTag("config_free_advanced")) {
         Text(stringResource(R.string.ui_advanced_options))
+    }
+    ConfigFreeAdvanced.hint(advanced)?.let { hint ->
+        Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().testTag("config_free_advanced_hint"))
     }
 
     if (open) {

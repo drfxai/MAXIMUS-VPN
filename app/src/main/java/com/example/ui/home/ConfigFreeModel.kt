@@ -52,6 +52,31 @@ internal object ConfigFreeStatusModel {
 }
 
 /**
+ * Whether Home's "Advanced options" opens. Build 197 Iran test: it was greyed out while connected, so the only way to
+ * switch engines without disconnecting was Nodes. It now opens while a connection is up and settled; a pick then switches
+ * through the same path a pick in Nodes uses (VpnController.startVpn, exact, no disconnect first). While a connect,
+ * reconnect, switch or disconnect is still running it stays closed and says why. Pure.
+ */
+internal object ConfigFreeAdvanced {
+    enum class Access { OPEN, SWITCH, WAIT }
+
+    private val SETTLED = setOf(ConnectionStatus.CONNECTED, ConnectionStatus.DEGRADED,
+        ConnectionStatus.TUNNEL_STARTED_CONNECTIVITY_UNVERIFIED)
+
+    fun access(state: ConnectionState): Access = when {
+        !state.isTunnelUp && !state.isBusy -> Access.OPEN
+        !state.isBusy && state.status in SETTLED -> Access.SWITCH
+        else -> Access.WAIT
+    }
+
+    fun hint(access: Access): Int? = when (access) {
+        Access.OPEN -> null
+        Access.SWITCH -> R.string.config_free_advanced_switch_hint
+        Access.WAIT -> R.string.config_free_advanced_wait_hint
+    }
+}
+
+/**
  * The counts on the picker's two tabs: the connections each tab lists. 2026-11-25 engine test: the "Aether & chains"
  * tab read "1" while it listed 8 connections. The count was 10 (8 rows plus the two setup cards) and the label took
  * the whole tab, so the second digit was cut off. The tab now counts only the connections it lists (setup cards are not
