@@ -69,7 +69,7 @@ class AntiSanctionSession(
     fun start(nodes: List<VlessProfile>): Started {
         val ordered = FreeSocksNodes.order(nodes, lastGood?.nodeId, limit = MAX_NODES)
         log("anti-sanction · ${ordered.size} usable FreeSocks node(s) of ${nodes.size}; " +
-            "last good here: ${lastGood?.path?.name?.lowercase() ?: "none"}")
+            "last good: ${lastGood?.path?.name?.lowercase() ?: "none"} (network ${network ?: "unknown"})")
         if (ordered.isEmpty() && nodes.isNotEmpty()) log("anti-sanction · no node uses TLS/REALITY outside a refused country")
         val outcome = AntiSanctionRace.run(ordered, plan, lanes(), cancelled = { Thread.currentThread().isInterrupted })
         val winner = outcome.winner ?: throw NoCleanPath(
@@ -140,7 +140,11 @@ class AntiSanctionSession(
         val timeoutSec = if (carrier == null) DIRECT_PROBE_SEC else CARRIED_PROBE_SEC
         for (batch in nodes.chunked(PROBE_BATCH)) {
             if (lane.aborted) return null
-            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS) { node -> probeOne(node, carrier, timeoutSec) }
+            val decided = java.util.concurrent.atomic.AtomicBoolean(false)
+            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS) { node ->
+                probeOne(node, carrier, timeoutSec, skip = { decided.get() || lane.aborted })
+            }
+            decided.set(true)
             log("anti-sanction · ${lane.label.lowercase()} probe: " + outcome.reports.joinToString().ifEmpty { "stopped" } +
                 if (lane.aborted && outcome.winner == null) " (ended by ${AntiSanctionChain.abortCause()})" else "")
             if (outcome.winner != null) return outcome.winner
@@ -148,12 +152,32 @@ class AntiSanctionSession(
         return null
     }
 
-    private fun probeOne(node: VlessProfile, carrier: AntiSanctionRace.Carrier?, timeoutSec: Int): Pair<Boolean, String> {
+    /**
+     * One node's request. libXray runs one ping at a time, so the probes queue here, in order ([PING_QUEUE] is fair),
+     * instead of inside the library: a probe still queued when its batch already has a winner (or its lane was
+     * stopped) is skipped and never holds the library while the session's own Xray core starts (Iran rig: a losing
+     * probe kept it 8 s and delayed the core).
+     */
+    private fun probeOne(node: VlessProfile, carrier: AntiSanctionRace.Carrier?, timeoutSec: Int, skip: () -> Boolean): Pair<Boolean, String> {
         val probe = AntiSanctionXray.with(xray(node), AntiSanctionXray.Overlay(carrier = carrier?.socks))
-        return when (val o = RealDelayProbe.measureAt(listOf(probe), timeoutSec, PROBE_URL).firstOrNull()) {
-            is RealDelayProbe.Outcome.Delay -> true to "${o.latencyMs} ms"
-            is RealDelayProbe.Outcome.Failed -> false to "failed"
-            else -> false to "not run"
+        return ProbeQueue.run(PING_QUEUE, skip) {
+            when (val o = RealDelayProbe.measureAt(listOf(probe), timeoutSec, PROBE_URL).firstOrNull()) {
+                is RealDelayProbe.Outcome.Delay -> true to "${o.latencyMs} ms"
+                is RealDelayProbe.Outcome.Failed -> false to "failed"
+                else -> false to "not run"
+            }
+        }
+    }
+
+    /** Runs [body] holding [lock], unless [skip] says, once the lock is held, that it is no longer needed. Pure. */
+    object ProbeQueue {
+        fun run(lock: java.util.concurrent.locks.Lock, skip: () -> Boolean, body: () -> Pair<Boolean, String>): Pair<Boolean, String> {
+            lock.lock()
+            try {
+                return if (skip()) false to "skipped" else body()
+            } finally {
+                lock.unlock()
+            }
         }
     }
 
@@ -286,6 +310,9 @@ class AntiSanctionSession(
         const val PROBE_BATCH = 4
         /** libXray asks one node at a time: start the probes this far apart so they are asked in [FreeSocksNodes.order]. */
         const val PROBE_STAGGER_MS = 300L
+
+        /** Every anti-sanction node probe, in arrival order (libXray pings one at a time anyway). */
+        private val PING_QUEUE = java.util.concurrent.locks.ReentrantLock(true)
         const val DIRECT_PROBE_SEC = 8
         const val CARRIED_PROBE_SEC = 12
         const val PSIPHON_READY_MS = 70_000L

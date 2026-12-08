@@ -383,6 +383,25 @@ class AntiSanctionChainTest {
         assertTrue(System.currentTimeMillis() - started < 1_000)
     }
 
+    @Test fun queuedProbeIsSkippedOnceTheBatchHasAWinner() {
+        val lock = java.util.concurrent.locks.ReentrantLock(true)
+        var decided = false
+        assertEquals(true to "ok", AntiSanctionSession.ProbeQueue.run(lock, { decided }) { true to "ok" })
+        decided = true
+        var ran = false
+        assertEquals(false to "skipped", AntiSanctionSession.ProbeQueue.run(lock, { decided }) { ran = true; true to "late" })
+        assertFalse(ran)
+        assertFalse(lock.isLocked)
+    }
+
+    @Test fun lastGoodFallsBackToTheNewestRecordOfAnyNetwork() {
+        val now = 10_000_000L
+        val old = AntiSanctionStore.LastGood("a", AntiSanctionRace.Path.CHAIN, now - 5_000).encode()
+        val new = AntiSanctionStore.LastGood("b", AntiSanctionRace.Path.DIRECT, now - 1_000).encode()
+        assertEquals("b", AntiSanctionStore.LastGood.newest(listOf(old, null, "junk", new), now)?.nodeId)
+        assertNull(AntiSanctionStore.LastGood.newest(emptyList(), now))
+    }
+
     @Test fun stopLabelNamesTheModeAndTheLanesUnderWay() {
         val connecting = AntiSanctionChain.Status(AntiSanctionChain.Phase.CONNECTING)
         assertEquals("antisanction (Fast anti-sanction, finding a path: FreeSocks direct, MASQUE → FreeSocks under way)",

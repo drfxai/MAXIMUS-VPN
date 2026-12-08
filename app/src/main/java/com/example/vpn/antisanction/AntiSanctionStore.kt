@@ -20,8 +20,14 @@ class AntiSanctionStore(context: Context) {
         get() = prefs.getBoolean(KEY_REST_DIRECT, true)
         set(value) { prefs.edit().putBoolean(KEY_REST_DIRECT, value).apply() }
 
+    /**
+     * The node that passed here last; else the newest one that passed on any network. Iran rig, PR #385: right after
+     * the tunnel comes up the network key can differ from the one the AI check saved under, so a repeat connect found
+     * nothing. It only decides which node is asked first, so another network's record is a fair first guess.
+     */
     fun lastGood(network: String?, now: Long = System.currentTimeMillis()): LastGood? =
         network?.let { LastGood.decode(prefs.getString(KEY_LAST + it, null), now) }
+            ?: LastGood.newest(prefs.all.filterKeys { it.startsWith(KEY_LAST) }.values.map { it as? String }, now)
 
     fun recordGood(network: String?, good: LastGood) {
         if (network.isNullOrBlank()) return
@@ -45,6 +51,9 @@ class AntiSanctionStore(context: Context) {
                 if (parts[0].isBlank() || now - at !in 0 until TTL_MS) return null
                 return LastGood(parts[0], path, at)
             }
+
+            /** The most recent valid record among [texts]. Pure. */
+            fun newest(texts: Collection<String?>, now: Long): LastGood? = texts.mapNotNull { decode(it, now) }.maxByOrNull { it.at }
         }
     }
 
