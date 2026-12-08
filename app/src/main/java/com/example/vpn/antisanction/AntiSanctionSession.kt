@@ -142,7 +142,7 @@ class AntiSanctionSession(
             if (lane.aborted) return null
             val decided = java.util.concurrent.atomic.AtomicBoolean(false)
             val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS) { node ->
-                probeOne(node, carrier, timeoutSec, skip = { decided.get() || lane.aborted })
+                probeOne(node, carrier, timeoutSec, skip = { decided.get() || lane.aborted }, onPass = { decided.set(true) })
             }
             decided.set(true)
             log("anti-sanction · ${lane.label.lowercase()} probe: " + outcome.reports.joinToString().ifEmpty { "stopped" } +
@@ -158,9 +158,10 @@ class AntiSanctionSession(
      * stopped) is skipped and never holds the library while the session's own Xray core starts (Iran rig: a losing
      * probe kept it 8 s and delayed the core).
      */
-    private fun probeOne(node: VlessProfile, carrier: AntiSanctionRace.Carrier?, timeoutSec: Int, skip: () -> Boolean): Pair<Boolean, String> {
+    private fun probeOne(node: VlessProfile, carrier: AntiSanctionRace.Carrier?, timeoutSec: Int, skip: () -> Boolean,
+                         onPass: () -> Unit): Pair<Boolean, String> {
         val probe = AntiSanctionXray.with(xray(node), AntiSanctionXray.Overlay(carrier = carrier?.socks))
-        return ProbeQueue.run(PING_QUEUE, skip) {
+        return ProbeQueue.run(PING_QUEUE, skip, onPass) {
             when (val o = RealDelayProbe.measureAt(listOf(probe), timeoutSec, PROBE_URL).firstOrNull()) {
                 is RealDelayProbe.Outcome.Delay -> true to "${o.latencyMs} ms"
                 is RealDelayProbe.Outcome.Failed -> false to "failed"
@@ -169,12 +170,18 @@ class AntiSanctionSession(
         }
     }
 
-    /** Runs [body] holding [lock], unless [skip] says, once the lock is held, that it is no longer needed. Pure. */
+    /**
+     * Runs [body] holding [lock], unless [skip] says, once the lock is held, that it is no longer needed. A pass calls
+     * [onPass] before the lock is released, so the next queued probe already sees the batch decided (Iran rig: it took
+     * the lock in the moment before the winner was read and ran its full 8 s anyway). Pure.
+     */
     object ProbeQueue {
-        fun run(lock: java.util.concurrent.locks.Lock, skip: () -> Boolean, body: () -> Pair<Boolean, String>): Pair<Boolean, String> {
+        fun run(lock: java.util.concurrent.locks.Lock, skip: () -> Boolean, onPass: () -> Unit = {},
+                body: () -> Pair<Boolean, String>): Pair<Boolean, String> {
             lock.lock()
             try {
-                return if (skip()) false to "skipped" else body()
+                if (skip()) return false to "skipped"
+                return body().also { if (it.first) onPass() }
             } finally {
                 lock.unlock()
             }

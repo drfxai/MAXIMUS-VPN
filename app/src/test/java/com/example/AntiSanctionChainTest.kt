@@ -394,6 +394,23 @@ class AntiSanctionChainTest {
         assertFalse(lock.isLocked)
     }
 
+    @Test fun aPassDecidesTheBatchBeforeTheNextQueuedProbeGetsTheLock() {
+        val lock = java.util.concurrent.locks.ReentrantLock(true)
+        val decided = java.util.concurrent.atomic.AtomicBoolean(false)
+        val ran = AtomicInteger()
+        val queued = Thread {
+            AntiSanctionSession.ProbeQueue.run(lock, { decided.get() }, { decided.set(true) }) { ran.incrementAndGet(); false to "dead" }
+        }
+        AntiSanctionSession.ProbeQueue.run(lock, { decided.get() }, { decided.set(true) }) {
+            queued.start()
+            Thread.sleep(200) // the queued probe now waits on the lock
+            true to "2 s"
+        }
+        queued.join(2_000)
+        assertTrue(decided.get())
+        assertEquals(0, ran.get())
+    }
+
     @Test fun lastGoodFallsBackToTheNewestRecordOfAnyNetwork() {
         val now = 10_000_000L
         val old = AntiSanctionStore.LastGood("a", AntiSanctionRace.Path.CHAIN, now - 5_000).encode()
