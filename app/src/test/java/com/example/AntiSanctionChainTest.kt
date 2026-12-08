@@ -237,6 +237,14 @@ class AntiSanctionChainTest {
         assertTrue(AntiSanctionChain.BUDGET_MS > AntiSanctionRace.Plan().totalMs)
     }
 
+    /** Iran rig, PR #385: the service's profile check rejected the launcher ("Mixed is not supported") on every connect. */
+    @Test fun launcherProfilePassesTheServiceProfileChecks() {
+        val p = AntiSanctionChain.profile()
+        assertNull(com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(p))
+        com.example.vless.VlessValidator.validate(p)
+        assertTrue(com.example.vpn.sidecar.Sidecars.isEngineProfile(p))
+    }
+
     @Test fun masqueTriesIpv6FirstOrTheRememberedFamily() {
         assertEquals(listOf("ipv6", "auto"), AntiSanctionSession.MasquePlan.families(null, linkIpv6 = true))
         assertEquals(listOf("auto"), AntiSanctionSession.MasquePlan.families(null, linkIpv6 = false))
