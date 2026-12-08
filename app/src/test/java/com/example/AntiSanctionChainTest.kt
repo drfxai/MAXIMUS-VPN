@@ -291,7 +291,7 @@ class AntiSanctionChainTest {
         val out = AntiSanctionRace.run(nodes, fast, lanes)
         assertEquals(AntiSanctionRace.Path.DIRECT, out.winner?.path)
         assertNull(out.winner?.carrier)
-        Thread.sleep(400) // the aborted lanes finish and give back anything they started
+        Thread.sleep(600) // the aborted lanes finish and give back anything they started
         assertEquals(lanes.started.get(), lanes.stopped.size)
     }
 
@@ -332,5 +332,53 @@ class AntiSanctionChainTest {
     @Test fun noNodesStillFailsCleanly() {
         val lanes = FakeLanes(mapOf(AntiSanctionRace.Path.CHAIN to null, AntiSanctionRace.Path.PSIPHON to null), setOf("DIRECT"))
         assertNull(AntiSanctionRace.run(emptyList(), fast.copy(psiphon = false), lanes).winner)
+    }
+
+    // ---- Iran rig fixes (PR #385) -------------------------------------------------------------------------------
+
+    @Test fun firstAnswerDoesNotWaitForADeadNode() {
+        val started = System.currentTimeMillis()
+        val outcome = com.example.vpn.antisanction.FirstAnswer.run(listOf("dead", "live")) { item ->
+            if (item == "dead") { Thread.sleep(3_000); false to "failed" } else { Thread.sleep(100); true to "100 ms" }
+        }
+        assertEquals("live", outcome.winner)
+        assertEquals(listOf("100 ms"), outcome.reports)
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+    }
+
+    @Test fun firstAnswerReportsEveryFailureAndStopsOnAbort() {
+        val none = com.example.vpn.antisanction.FirstAnswer.run(listOf(1, 2, 3)) { false to "failed $it" }
+        assertNull(none.winner)
+        assertEquals(3, none.reports.size)
+        val started = System.currentTimeMillis()
+        val aborted = com.example.vpn.antisanction.FirstAnswer.run(listOf(1), aborted = { System.currentTimeMillis() - started > 300 }) {
+            Thread.sleep(3_000); true to "late"
+        }
+        assertNull(aborted.winner)
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+        assertNull(com.example.vpn.antisanction.FirstAnswer.run(emptyList<Int>()) { true to "" }.winner)
+    }
+
+    @Test fun aiCheckAsksBothAtOnceAndRetriesANoAnswer() {
+        val calls = CopyOnWriteArrayList<String>()
+        val started = System.currentTimeMillis()
+        val check = AiTrace.checkConcurrently { host, retry ->
+            calls += "$host:${retry ?: "first"}"
+            Thread.sleep(600)
+            if (host == "chatgpt.com" && retry == null) null else trace("US", ip = "23.191.200.205")
+        }
+        assertTrue(check.passed)
+        assertEquals(AiTrace.Verdict.OK, check.chatgpt)
+        assertEquals(AiTrace.Verdict.OK, check.claude)
+        assertTrue(calls.containsAll(listOf("chatgpt.com:first", "chatgpt.com:${AiTrace.RETRY_TIMEOUT_MS}", "claude.ai:first")))
+        assertEquals(3, calls.size)
+        // Concurrent: two 600 ms rounds for ChatGPT, Claude alongside (sequential would be 1.8 s or more).
+        assertTrue(System.currentTimeMillis() - started < 1_700)
+    }
+
+    @Test fun aiCheckStillRejectsIranAfterTheRetry() {
+        val check = AiTrace.checkConcurrently { _, _ -> trace("IR", ip = "37.202.246.137") }
+        assertFalse(check.passed)
+        assertEquals(AiTrace.Verdict.IRAN, check.reason)
     }
 }

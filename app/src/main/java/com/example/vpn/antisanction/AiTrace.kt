@@ -78,6 +78,32 @@ object AiTrace {
             .firstOrNull { it == chatgpt || it == claude } ?: Verdict.OK
     }
 
+    /**
+     * Both traces at the same time, each asked once more (with twice the time) when its first try got no answer.
+     * Iran rig, PR #385: the two traces ran one after the other and a single slow ChatGPT trace showed "ChatGPT ✗" on
+     * a connect whose exit was clean; the check also added up to 12 s to every connect. [fetch] gets the host and the
+     * step timeout for a retry (null: the default).
+     */
+    fun checkConcurrently(fetch: (host: String, retryTimeoutMs: Int?) -> Trace?): Check {
+        fun withRetry(host: String): Trace? = fetch(host, null)?.takeIf { it.loc != null } ?: fetch(host, RETRY_TIMEOUT_MS)
+        val futures = TARGETS.map { (host, _) -> java.util.concurrent.CompletableFuture.supplyAsync({ withRetry(host) }, POOL) }
+        val (chatgpt, claude) = futures.map { f ->
+            try {
+                f.get(CHECK_LIMIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                futures.forEach { it.cancel(true) }
+                throw e
+            } catch (ignored: Exception) {
+                null
+            }
+        }
+        return check(chatgpt, claude)
+    }
+
+    const val RETRY_TIMEOUT_MS = 12_000
+    private const val CHECK_LIMIT_MS = 30_000L
+    private val POOL = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "asc-ai-check").apply { isDaemon = true } }
+
     /** Combines the two traces; the country and address come from the first that has them. */
     fun check(chatgpt: Trace?, claude: Trace?): Check {
         val first = listOfNotNull(chatgpt, claude).firstOrNull { it.loc != null }

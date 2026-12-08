@@ -126,23 +126,27 @@ class AntiSanctionSession(
 
     /**
      * A real HTTPS request to ChatGPT's trace page through each node (libXray pingBatch: a verified TLS handshake with
-     * chatgpt.com through the node), in batches of four. The first node in rank order that answered wins.
+     * chatgpt.com through the node), up to four nodes at once, one request each. The first node that answers wins at
+     * once ([FirstAnswer]): a dead node no longer holds a live one for the whole timeout.
      */
     private fun probeNodes(nodes: List<VlessProfile>, carrier: AntiSanctionRace.Carrier?, lane: FirstVerifiedRace.Lane): VlessProfile? {
         val timeoutSec = if (carrier == null) DIRECT_PROBE_SEC else CARRIED_PROBE_SEC
         for (batch in nodes.chunked(PROBE_BATCH)) {
             if (lane.aborted) return null
-            val probes = batch.map { AntiSanctionXray.with(xray(it), AntiSanctionXray.Overlay(carrier = carrier?.socks)) }
-            val outcomes = synchronized(PROBE_LOCK) {
-                if (lane.aborted) return null
-                RealDelayProbe.measureAt(probes, timeoutSec, PROBE_URL)
-            }
-            val hit = batch.indices.firstOrNull { outcomes.getOrNull(it) is RealDelayProbe.Outcome.Delay }
-            log("anti-sanction · ${lane.label.lowercase()} probe: " + outcomes.joinToString { o ->
-                when (o) { is RealDelayProbe.Outcome.Delay -> "${o.latencyMs} ms"; is RealDelayProbe.Outcome.Failed -> "failed"; else -> "not run" } })
-            if (hit != null) return batch[hit]
+            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }) { node -> probeOne(node, carrier, timeoutSec) }
+            log("anti-sanction · ${lane.label.lowercase()} probe: " + outcome.reports.joinToString().ifEmpty { "stopped" })
+            if (outcome.winner != null) return outcome.winner
         }
         return null
+    }
+
+    private fun probeOne(node: VlessProfile, carrier: AntiSanctionRace.Carrier?, timeoutSec: Int): Pair<Boolean, String> {
+        val probe = AntiSanctionXray.with(xray(node), AntiSanctionXray.Overlay(carrier = carrier?.socks))
+        return when (val o = RealDelayProbe.measureAt(listOf(probe), timeoutSec, PROBE_URL).firstOrNull()) {
+            is RealDelayProbe.Outcome.Delay -> true to "${o.latencyMs} ms"
+            is RealDelayProbe.Outcome.Failed -> false to "failed"
+            else -> false to "not run"
+        }
     }
 
     /**
@@ -175,7 +179,8 @@ class AntiSanctionSession(
                 log("anti-sanction · MASQUE HTTP/2 entry ready over $family in ${(System.currentTimeMillis() - since) / 1000} s")
                 return carrier
             }
-            log("anti-sanction · MASQUE HTTP/2 over $family not ready within ${window / 1000} s")
+            log(if (lane.aborted) "anti-sanction · MASQUE HTTP/2 entry stopped before it was ready (another path won, or Stop)"
+                else "anti-sanction · MASQUE HTTP/2 over $family not ready within ${window / 1000} s")
         }
         return null
     }
@@ -274,17 +279,15 @@ class AntiSanctionSession(
         const val DIRECT_PROBE_SEC = 8
         const val CARRIED_PROBE_SEC = 12
         const val PSIPHON_READY_MS = 70_000L
-        private val PROBE_LOCK = Any()
 
-        /** The ChatGPT and Claude traces through [endpoint] (the overlay's verify port). Blocking, ≤ ~12 s. */
-        fun aiCheck(endpoint: Socks5.Endpoint, stepTimeoutMs: Int = 6_000): AiTrace.Check {
-            fun trace(host: String): AiTrace.Trace? = runCatching {
-                val (status, body) = com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.engine(endpoint),
-                    stepTimeoutMs = stepTimeoutMs).fetchText(com.example.vpn.verify.TrafficCheck.Target(host, 443, AiTrace.PATH, cloudflare = true), 4_096)
-                if (status == 200) AiTrace.parse(body) else null
-            }.getOrNull()
-            val (chatgpt, claude) = AiTrace.TARGETS.map { trace(it.first) }
-            return AiTrace.check(chatgpt, claude)
-        }
+        /** The ChatGPT and Claude traces through [endpoint] (the overlay's verify port), both at once. Blocking, ≤ ~20 s. */
+        fun aiCheck(endpoint: Socks5.Endpoint, stepTimeoutMs: Int = 6_000): AiTrace.Check =
+            AiTrace.checkConcurrently { host, timeoutMs -> fetchTrace(endpoint, host, timeoutMs ?: stepTimeoutMs) }
+
+        private fun fetchTrace(endpoint: Socks5.Endpoint, host: String, stepTimeoutMs: Int): AiTrace.Trace? = runCatching {
+            val (status, body) = com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.engine(endpoint),
+                stepTimeoutMs = stepTimeoutMs).fetchText(com.example.vpn.verify.TrafficCheck.Target(host, 443, AiTrace.PATH, cloudflare = true), 4_096)
+            if (status == 200) AiTrace.parse(body) else null
+        }.getOrNull()
     }
 }
