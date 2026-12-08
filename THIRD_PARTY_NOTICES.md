@@ -907,7 +907,7 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   from jrsoftware/issrc tag `is-6_7_1`).
 - **Downloadable engines** (not in the installers; downloaded in-app from this project's GitHub releases as
   `MAXIMUS-VPN-Windows-engine-<id>-<version>-<sha12>.zip`, checked against the manifest pinned in the app, built by
-  `scripts/windows/build-downloadable-engines.sh`): the **Tor Expert Bundle 16.0.3** for windows-x86_64 (tor, BSD-3-Clause;
+  `scripts/windows/build-downloadable-engines.sh`): the **Tor Expert Bundle 16.0.4** for windows-x86_64 (tor, BSD-3-Clause;
   lyrebird, BSD-3-Clause with GPL-3.0 parts; licences in its `docs/`), unmodified, SHA-256 pinned in
   `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` by `scripts/engines/usque.sh`);
   **Xray-core v26.11.9** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
