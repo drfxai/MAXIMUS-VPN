@@ -165,8 +165,16 @@ class XrayEngineImpl private constructor() : XrayEngine, NativeTunVpnEngine {
                 .forEach { inbound ->
                     val tunSettings = inbound.optJSONObject("settings") ?: JSONObject().also { inbound.put("settings", it) }
                     tunSettings.put("mtu", mtu)
+                    // "رفع تحریم سریع": AI names must match whether an app used the VPN's DNS (FakeDNS) or its own
+                    // (a browser's secure DNS), so the TLS / HTTP / QUIC name is read too.
+                    if (!inbound.has("sniffing") && configJson.contains(com.example.vpn.antisanction.AntiSanctionXray.AI_RULE_TAG)) {
+                        val sniff = org.json.JSONArray().put("http").put("tls").put("quic")
+                        if (config.has("fakedns")) sniff.put("fakedns")
+                        inbound.put("sniffing", JSONObject().put("enabled", true).put("destOverride", sniff)
+                            .put("routeOnly", !config.has("fakedns")))
+                    }
                     // Restore domains behind FakeDNS placeholder addresses before routing.
-                    if (config.has("fakedns") && !inbound.has("sniffing")) {
+                    else if (config.has("fakedns") && !inbound.has("sniffing")) {
                         inbound.put("sniffing", JSONObject()
                             .put("enabled", true)
                             .put("destOverride", org.json.JSONArray().put("fakedns"))

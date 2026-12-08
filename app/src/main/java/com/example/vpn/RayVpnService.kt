@@ -589,6 +589,8 @@ class RayVpnService : VpnService() {
                 userSession = true
                 // The user's choice for this session: reconnects and mode switches keep it until the next Connect.
                 exactSession = exact
+                // "رفع تحریم سریع": its failed connect keeps the block, so AI apps never reach the services from Iran.
+                antiSanctionSession = profileId == com.example.vpn.antisanction.AntiSanctionChain.PROFILE_ID
                 powerButtonSession = intent?.getBooleanExtra(EXTRA_POWER_BUTTON, false) == true
                 manualSameEngineRetries = 0
                 smartStarted = smart
@@ -1033,6 +1035,8 @@ class RayVpnService : VpnService() {
 
     /** The session was started with the power button: only the selected config, as saved (see [EXTRA_EXACT]). */
     @Volatile private var exactSession = false
+    /** The session is "رفع تحریم سریع" (AntiSanctionChain): an AI kill switch, see [afterFailedConnect]. */
+    @Volatile private var antiSanctionSession = false
     /** Restarts of the same engine after a manual pick's first traffic check failed, in this Connect ([ManualCheckFailure]). */
     @Volatile private var manualSameEngineRetries = 0
     /** The session was started by the power button itself; false for a pick in a list or an engine page (N2). */
@@ -1492,6 +1496,8 @@ class RayVpnService : VpnService() {
         private var echDecision: com.example.vpn.smartsni.SmartEch.Decision? = null
         private var engineCarriersFailed: Boolean = false
         private var engineChain: com.example.vpn.sidecar.EngineChain.Chain? = null
+        private var antiSanctionRun: Boolean = false
+        private var antiSanction: com.example.vpn.antisanction.AntiSanctionSession.Started? = null
         private var exact: Boolean = false
         private var filteredBlocked: Boolean = false
         private var firstFailed: Boolean = false
@@ -2526,7 +2532,9 @@ class RayVpnService : VpnService() {
                     XrayLogManager.w("VPN", "fork-xray · fork program not in this build; stock Xray runs without [$fields].")
                 }
             }
-            appOutsideVpn = sidecarEngine != null || engineChain != null
+            antiSanctionRun = com.example.vpn.antisanction.AntiSanctionChain.handles(requestedProfile)
+            // "رفع تحریم سریع" may start engine programs (MASQUE, Psiphon) and checks its exit from the app itself.
+            appOutsideVpn = sidecarEngine != null || engineChain != null || antiSanctionRun
             // A separate engine program cannot ask Android to keep its own sockets out of the VPN, so the app's
             // own traffic is left out then. The user's per-app routing (Settings › Routing & DNS) is applied too.
             com.example.vpn.routing.SplitTunnelStore.apply(this@RayVpnService, builder, excludeSelf = appOutsideVpn, interfaceName = "tunnel")
@@ -2600,7 +2608,8 @@ class RayVpnService : VpnService() {
             if (settings.preferredEngine == EngineType.MIHOMO) {
                 XrayLogManager.w("VPN", "The Mihomo engine has no native core in this build; using Xray instead.")
             }
-            if (reuseSidecar != null) {
+            if (antiSanctionRun) profile = startAntiSanction(settings).also { antiSanction = it }.profile
+            else if (reuseSidecar != null) {
                 check(sidecar?.isAlive == true && sidecarNetwork == ledgerNetwork()) {
                     "Preserved engine stopped or network changed during mode switch"
                 }
@@ -2632,14 +2641,16 @@ class RayVpnService : VpnService() {
                 profile = startSidecar(sidecarEngine!!, profile, settings, aetherFallback)
             }
             // A chain is named by all its hops; the entry hop's own label alone read "Psiphon" for Psiphon over Lantern.
-            routeLabel = engineChain?.let { chain ->
+            routeLabel = antiSanction?.let { antiSanctionLabel(it) } ?: engineChain?.let { chain ->
                 com.example.data.model.ConnectionRoute.chainLabel(chain.hops.map { com.example.vpn.sidecar.EngineChain.titleOf(it.engineId) })
             } ?: com.example.data.model.ConnectionRoute.label(profile)
             mutateState { it.copy(activeRoute = routeLabel) }
             routeEngines = engineChain?.hops?.map { it.engineId } ?: listOfNotNull(sidecarEngine?.id)
             engineEndpoint = if (sidecarEngine?.id == com.example.vpn.sidecar.ByedpiSidecar.ID)
                 com.example.vpn.sidecar.ByedpiSidecar.healthEndpoint(profile)
-                else if (engineChain != null || sidecarEngine != null) com.example.vpn.verify.Socks5.endpointOf(profile) else null
+                else if (engineChain != null || sidecarEngine != null) com.example.vpn.verify.Socks5.endpointOf(profile)
+                // The overlay's loopback port: the traffic check measures the AI exit itself.
+                else antiSanction?.verify
             sidecarForwardProfile = profile.takeIf { sidecar != null }
             sidecarNetwork = ledgerNetwork().takeIf { sidecar != null }
             sidecarOwnerFingerprint = requestedProfile.effectiveFingerprint.takeIf { sidecar != null }
@@ -2648,9 +2659,9 @@ class RayVpnService : VpnService() {
             // Build 181 Phase 5 (B): Smart ECH for a Cloudflare-fronted config carried by Xray itself (no engine program).
             // Build 181 Phase 6: the user's own server with ECH (Panels → My Servers) wins over Smart ECH for its configs;
             // after an ECH failure on this network it connects with plain TLS (PersonalEch cooldown).
-            personalEch = if (amnezia == null && sidecarEngine == null && engineChain == null)
+            personalEch = if (amnezia == null && sidecarEngine == null && engineChain == null && !antiSanctionRun)
                 runCatching { personalEchFor(profile) }.getOrNull() else null
-            echDecision = if (personalEch == null && amnezia == null && sidecarEngine == null && engineChain == null)
+            echDecision = if (personalEch == null && amnezia == null && sidecarEngine == null && engineChain == null && !antiSanctionRun)
                 runCatching { smartEchFor(profile, smart) }.getOrNull() else null
             val xrayProfile = withTunForwardMeter(when {
                 personalEch != null -> com.example.vpn.smartsni.PersonalEch.applyTo(profile, personalEch!!)
@@ -2812,6 +2823,8 @@ class RayVpnService : VpnService() {
                 }
                 early ?: probe.await()
             }
+            // "رفع تحریم سریع": the exit must also be clean for ChatGPT / Claude (not Iran, not WARP, not a refused country).
+            antiSanction?.let { started -> if (result.first != null) result = antiSanctionCheck(started, result) }
             // An engine chain whose small request passed through its port must also carry a short download there
             // (Shir o Khorshid over Lantern was CONNECTED on one request, then carried nothing: ChainBulkCheck).
             val endpointNow = engineEndpoint
@@ -3012,7 +3025,8 @@ class RayVpnService : VpnService() {
                         com.example.vpn.connections.PsiphonChainMemory.clear(routeNetwork)
                 }
                 // A fallback for automatic Aether on this network when Cloudflare is filtered (VerifiedWinnerBook).
-                if (!com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile) && !filteredBlocked) runCatching {
+                if (!com.example.vpn.sidecar.AetherSidecar.handles(requestedProfile) && !filteredBlocked &&
+                    !com.example.vpn.antisanction.AntiSanctionChain.handles(requestedProfile)) runCatching {
                     networkMemory.winners.recordVerified(routeNetwork, requestedProfile.id,
                         com.example.core.SecretRedactor.redact(requestedProfile.name))
                 }
@@ -3382,7 +3396,8 @@ class RayVpnService : VpnService() {
             ?: return if (protectionRequested) com.example.vpn.safety.FailClosedPolicy.AfterFailure.MODE_OR_AUTOMATIC
                 else com.example.vpn.safety.FailClosedPolicy.AfterFailure.NO_BLOCK
         return com.example.vpn.safety.FailClosedPolicy.afterFailedConnect(protectionRequested = protectionRequested,
-            startedByUser = userSession, mode = settings.operationalMode, killSwitchEnabled = settings.killSwitchEnabled)
+            startedByUser = userSession, mode = settings.operationalMode,
+            killSwitchEnabled = settings.killSwitchEnabled || antiSanctionSession)
     }
 
     /** The sentence about the traffic block that ends a failure message; empty when no block was requested. */
@@ -3435,7 +3450,8 @@ class RayVpnService : VpnService() {
         val settings = runCatching { settingsRepository.getSettings() }.getOrNull()
         noteBlockInFailure(afterFailedConnect())
         if (protectionRequested && settings != null && com.example.vpn.safety.FailClosedPolicy.mayReleaseAfterFailedConnect(
-                startedByUser = userSession, mode = settings.operationalMode, killSwitchEnabled = settings.killSwitchEnabled)) {
+                startedByUser = userSession, mode = settings.operationalMode,
+                killSwitchEnabled = settings.killSwitchEnabled || antiSanctionSession)) {
             supervisor.release(com.example.vpn.safety.MaximusVpnSupervisor.Release.CONNECT_FAILED_BY_USER)
             XrayLogManager.i("VPN", "Connection failed: the traffic block is released (Daily mode, Kill Switch off); " +
                 "apps use the network directly until you connect again.")
@@ -4418,6 +4434,85 @@ class RayVpnService : VpnService() {
                 failoverManager?.reportTunnelError("engine ${engine.id} stopped")
             }
         }
+    }
+
+    /**
+     * "رفع تحریم سریع": races the user's FreeSocks nodes directly, through MASQUE HTTP/2 and (later) through Psiphon over
+     * Lantern ([com.example.vpn.antisanction.AntiSanctionRace]). The winning entry engine becomes this session's sidecar,
+     * so Stop, the engine reaper and network changes treat it like any other engine.
+     */
+    private suspend fun startAntiSanction(settings: AppSettings): com.example.vpn.antisanction.AntiSanctionSession.Started {
+        sidecar?.stop()
+        sidecar = null
+        val store = com.example.vpn.antisanction.AntiSanctionStore(this)
+        val network = com.example.vpn.connections.BuiltinMethodMemory.network()
+        val url = store.subscriptionUrl
+        val nodes = if (url == null) emptyList() else serverRepository.getAllProfilesOnce().filter { it.sourceSubscription == url }
+        val linkIpv6 = runCatching { com.example.RayApplication.instance.recoveryContext(network).ipv6 }.getOrNull() == true
+        com.example.vpn.antisanction.AntiSanctionChain.update {
+            com.example.vpn.antisanction.AntiSanctionChain.Status(com.example.vpn.antisanction.AntiSanctionChain.Phase.CONNECTING,
+                at = System.currentTimeMillis())
+        }
+        val session = com.example.vpn.antisanction.AntiSanctionSession(settings, java.io.File(noBackupFilesDir, "engines/antisanction"),
+            network, linkIpv6, store.restDirect, store.lastGood(network),
+            log = { XrayLogManager.i("VPN", it) }, notify = { showForegroundNotification(it) })
+        val started = try {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) { session.start(nodes) }
+        } catch (e: Exception) {
+            com.example.vpn.antisanction.AntiSanctionChain.update {
+                it.copy(phase = com.example.vpn.antisanction.AntiSanctionChain.Phase.FAILED, reason = e.message?.take(200),
+                    at = System.currentTimeMillis())
+            }
+            throw e
+        }
+        started.carrier?.let { carrier ->
+            sidecar = carrier.engine
+            val watched = carrier.engine
+            serviceScope.launch(Dispatchers.IO) {
+                while (isActive && sidecar === watched && watched.isAlive) delay(1_000)
+                if (sidecar === watched) {
+                    XrayLogManager.w("VPN", "anti-sanction · the ${carrier.label} entry stopped; AI traffic stays blocked until a path works")
+                    failoverManager?.reportTunnelError("the anti-sanction entry stopped")
+                }
+            }
+        }
+        return started
+    }
+
+    /** "رفع تحریم سریع · MASQUE → FreeSocks" etc., for the route line. */
+    private fun antiSanctionLabel(started: com.example.vpn.antisanction.AntiSanctionSession.Started): String =
+        com.example.vpn.antisanction.AntiSanctionChain.NAME + " · " + when (started.path) {
+            com.example.vpn.antisanction.AntiSanctionRace.Path.DIRECT -> "FreeSocks"
+            com.example.vpn.antisanction.AntiSanctionRace.Path.CHAIN -> "MASQUE → FreeSocks"
+            com.example.vpn.antisanction.AntiSanctionRace.Path.PSIPHON -> "Psiphon → FreeSocks"
+            com.example.vpn.antisanction.AntiSanctionRace.Path.PSIPHON_EXIT -> "Psiphon"
+        }
+
+    /**
+     * The AI check after the traffic check passed: ChatGPT's and Claude's trace through the exit. A failed check (Iran,
+     * WARP, a refused country, no answer) fails the connect; the traffic block then stays (the AI kill switch).
+     */
+    private suspend fun antiSanctionCheck(started: com.example.vpn.antisanction.AntiSanctionSession.Started,
+                                          passed: Pair<Long?, com.example.vpn.diagnostics.FailureStage?>):
+        Pair<Long?, com.example.vpn.diagnostics.FailureStage?> {
+        showForegroundNotification("Checking ChatGPT and Claude through the clean exit...")
+        val check = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            com.example.vpn.antisanction.AntiSanctionSession.aiCheck(started.verify)
+        }
+        XrayLogManager.i("VPN", "anti-sanction · AI check: ChatGPT ${check.chatgpt}, Claude ${check.claude}, exit ${check.country ?: "?"}")
+        val network = com.example.vpn.connections.BuiltinMethodMemory.network()
+        val store = com.example.vpn.antisanction.AntiSanctionStore(this)
+        if (check.passed) started.node?.let {
+            store.recordGood(network, com.example.vpn.antisanction.AntiSanctionStore.LastGood(it.id, started.path, System.currentTimeMillis()))
+        } else store.forget(network)
+        com.example.vpn.antisanction.AntiSanctionChain.update {
+            com.example.vpn.antisanction.AntiSanctionChain.Status(
+                phase = if (check.passed) com.example.vpn.antisanction.AntiSanctionChain.Phase.CONNECTED
+                    else com.example.vpn.antisanction.AntiSanctionChain.Phase.FAILED,
+                path = started.path, country = check.country, chatgpt = check.chatgpt, claude = check.claude,
+                nodeName = started.node?.name, reason = if (check.passed) null else check.reason.name, at = System.currentTimeMillis())
+        }
+        return if (check.passed) passed else null to com.example.vpn.diagnostics.FailureStage.HTTP_STATUS_INVALID
     }
 
     /**

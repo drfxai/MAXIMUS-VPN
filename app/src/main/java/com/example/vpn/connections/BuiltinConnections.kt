@@ -154,6 +154,7 @@ object BuiltinConnections {
     fun isBuiltin(id: String?): Boolean = id != null && (id == AETHER || id == DIRECT || ConfigFreeMethod.entries.any { it.id == id })
 
     fun resolve(context: Context, id: String): VlessProfile? {
+        if (id == com.example.vpn.antisanction.AntiSanctionChain.PROFILE_ID) return com.example.vpn.antisanction.AntiSanctionChain.profile()
         ConfigFreeMethod.entries.firstOrNull { it.id == id }?.let { method ->
             return when (method) {
                 ConfigFreeMethod.AETHER_WARP -> resolve(context, AETHER)?.copy(id = id)

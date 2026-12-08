@@ -85,7 +85,8 @@ object Sidecars {
 
     /** True when [profile] runs on a bundled engine: a lone sidecar, or a chain of them. */
     fun isEngineProfile(profile: VlessProfile): Boolean =
-        com.example.vpn.engine.AmneziaNativeEngine.handles(profile) || forProfile(profile) != null || ChainRunner.isChain(profile)
+        com.example.vpn.engine.AmneziaNativeEngine.handles(profile) || forProfile(profile) != null || ChainRunner.isChain(profile) ||
+            com.example.vpn.antisanction.AntiSanctionChain.handles(profile)
 
     fun freeLoopbackPort(): Int = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
