@@ -34,7 +34,9 @@ class AiGatewayBoundaryTest {
     @Test fun providerApisAreOnlyCalledInsideTheGateway() {
         val apiHosts = listOf("generativelanguage.googleapis.com", "api.openai.com", "openrouter.ai", "integrate.api.nvidia.com", "chat/completions", ":generateContent")
         val gateway = dir("com/example/ai/gateway").canonicalPath
-        val hits = sources("com/example").filter { f -> !f.canonicalPath.startsWith(gateway) }.flatMap { f ->
+        // The anti-sanction mode's routing list names these hosts so their traffic takes the clean exit; it calls nothing.
+        val routingList = File(dir("com/example/vpn/antisanction"), "AiServices.kt").canonicalPath
+        val hits = sources("com/example").filter { f -> !f.canonicalPath.startsWith(gateway) && f.canonicalPath != routingList }.flatMap { f ->
             val t = f.readText()
             apiHosts.filter { t.contains(it) }.map { "${f.name}: $it" }
         }
