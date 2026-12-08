@@ -43,6 +43,8 @@ object AntiSanctionRace {
         /** The first of [nodes] that carried a real request through [carrier] (directly when null), or null. */
         fun probe(nodes: List<VlessProfile>, carrier: Carrier?, lane: FirstVerifiedRace.Lane): VlessProfile?
         fun log(message: String) {}
+        /** A lane began ([running]) or ended its real work, for the stop log ([AntiSanctionChain.stopLabel]). */
+        fun laneState(path: Path, running: Boolean) {}
     }
 
     data class Outcome(val winner: Result?, val tried: List<String>)
@@ -75,12 +77,21 @@ object AntiSanctionRace {
 
     private fun direct(nodes: List<VlessProfile>, lanes: Lanes, lane: FirstVerifiedRace.Lane): Result {
         if (nodes.isEmpty()) return Result(Path.DIRECT, null, null, "no usable node")
-        val node = lanes.probe(nodes, null, lane)
+        val node = working(Path.DIRECT, lanes) { lanes.probe(nodes, null, lane) }
         return Result(Path.DIRECT, node, null, if (node == null) "no node answered" else "ok")
+    }
+
+    private fun <T> working(path: Path, lanes: Lanes, body: () -> T): T {
+        runCatching { lanes.laneState(path, true) }
+        try { return body() } finally { runCatching { lanes.laneState(path, false) } }
     }
 
     private fun carried(path: Path, nodes: List<VlessProfile>, lanes: Lanes, lane: FirstVerifiedRace.Lane, budgetMs: Long): Result {
         if (lane.aborted) return Result(path, null, null, "aborted")
+        return working(path, lanes) { carriedWork(path, nodes, lanes, lane, budgetMs) }
+    }
+
+    private fun carriedWork(path: Path, nodes: List<VlessProfile>, lanes: Lanes, lane: FirstVerifiedRace.Lane, budgetMs: Long): Result {
         val carrier = lanes.startCarrier(path, lane, budgetMs) ?: return Result(path, null, null, "entry not ready")
         // Stopped when the lane is aborted while it still owns the entry; once handed back in a result the race owns it.
         val handedBack = java.util.concurrent.atomic.AtomicBoolean(false)

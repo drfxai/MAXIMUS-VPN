@@ -113,8 +113,8 @@ class AntiSanctionSession(
     private fun lanes() = object : AntiSanctionRace.Lanes {
         override fun startCarrier(path: AntiSanctionRace.Path, lane: FirstVerifiedRace.Lane, budgetMs: Long): AntiSanctionRace.Carrier? =
             when (path) {
-                AntiSanctionRace.Path.CHAIN -> runCatching { masque(lane, budgetMs) }.onFailure { log("anti-sanction · MASQUE entry: ${it.javaClass.simpleName}") }.getOrNull()
-                AntiSanctionRace.Path.PSIPHON -> runCatching { psiphon(lane) }.onFailure { log("anti-sanction · Psiphon entry: ${it.javaClass.simpleName}") }.getOrNull()
+                AntiSanctionRace.Path.CHAIN -> runCatching { masque(lane, budgetMs) }.onFailure { entryFailed("MASQUE", lane, it) }.getOrNull()
+                AntiSanctionRace.Path.PSIPHON -> runCatching { psiphon(lane) }.onFailure { entryFailed("Psiphon over Lantern", lane, it) }.getOrNull()
                 else -> null
             }
 
@@ -122,7 +122,14 @@ class AntiSanctionSession(
             probeNodes(nodes, carrier, lane)
 
         override fun log(message: String) = this@AntiSanctionSession.log(message)
+
+        override fun laneState(path: AntiSanctionRace.Path, running: Boolean) = AntiSanctionChain.laneState(path, running)
     }
+
+    /** An entry that failed to start; one ended by Stop or by a winning lane says so (it was not an engine failure). */
+    private fun entryFailed(entry: String, lane: FirstVerifiedRace.Lane, t: Throwable) = log(
+        if (lane.aborted) "anti-sanction · $entry entry stopped before it was ready (${AntiSanctionChain.abortCause()})"
+        else "anti-sanction · $entry entry: ${t.javaClass.simpleName}")
 
     /**
      * A real HTTPS request to ChatGPT's trace page through each node (libXray pingBatch: a verified TLS handshake with
@@ -133,8 +140,9 @@ class AntiSanctionSession(
         val timeoutSec = if (carrier == null) DIRECT_PROBE_SEC else CARRIED_PROBE_SEC
         for (batch in nodes.chunked(PROBE_BATCH)) {
             if (lane.aborted) return null
-            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }) { node -> probeOne(node, carrier, timeoutSec) }
-            log("anti-sanction · ${lane.label.lowercase()} probe: " + outcome.reports.joinToString().ifEmpty { "stopped" })
+            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS) { node -> probeOne(node, carrier, timeoutSec) }
+            log("anti-sanction · ${lane.label.lowercase()} probe: " + outcome.reports.joinToString().ifEmpty { "stopped" } +
+                if (lane.aborted && outcome.winner == null) " (ended by ${AntiSanctionChain.abortCause()})" else "")
             if (outcome.winner != null) return outcome.winner
         }
         return null
@@ -179,7 +187,7 @@ class AntiSanctionSession(
                 log("anti-sanction · MASQUE HTTP/2 entry ready over $family in ${(System.currentTimeMillis() - since) / 1000} s")
                 return carrier
             }
-            log(if (lane.aborted) "anti-sanction · MASQUE HTTP/2 entry stopped before it was ready (another path won, or Stop)"
+            log(if (lane.aborted) "anti-sanction · MASQUE HTTP/2 entry stopped before it was ready (${AntiSanctionChain.abortCause()})"
                 else "anti-sanction · MASQUE HTTP/2 over $family not ready within ${window / 1000} s")
         }
         return null
@@ -276,6 +284,8 @@ class AntiSanctionSession(
         const val PROBE_URL = "https://chatgpt.com/cdn-cgi/trace"
         const val MAX_NODES = 8
         const val PROBE_BATCH = 4
+        /** libXray asks one node at a time: start the probes this far apart so they are asked in [FreeSocksNodes.order]. */
+        const val PROBE_STAGGER_MS = 300L
         const val DIRECT_PROBE_SEC = 8
         const val CARRIED_PROBE_SEC = 12
         const val PSIPHON_READY_MS = 70_000L

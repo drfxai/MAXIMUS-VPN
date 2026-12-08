@@ -4449,6 +4449,7 @@ class RayVpnService : VpnService() {
         val url = store.subscriptionUrl
         val nodes = if (url == null) emptyList() else serverRepository.getAllProfilesOnce().filter { it.sourceSubscription == url }
         val linkIpv6 = runCatching { com.example.RayApplication.instance.recoveryContext(network).ipv6 }.getOrNull() == true
+        com.example.vpn.antisanction.AntiSanctionChain.beginSession()
         com.example.vpn.antisanction.AntiSanctionChain.update {
             com.example.vpn.antisanction.AntiSanctionChain.Status(com.example.vpn.antisanction.AntiSanctionChain.Phase.CONNECTING,
                 at = System.currentTimeMillis())
@@ -6290,7 +6291,9 @@ class RayVpnService : VpnService() {
         val reason = StopGuard.reason(origin, from, since)
         runCatching {
             val engine = com.example.vpn.diagnostics.EngineStages.engineOf(state.activeProfile)
-            XrayLogManager.i("VPN", "$reason; engine $engine.")
+            val antiSanction = engine == com.example.vpn.antisanction.AntiSanctionChain.ENGINE
+            if (antiSanction) com.example.vpn.antisanction.AntiSanctionChain.stopRequested = true
+            XrayLogManager.i("VPN", "$reason; engine ${if (antiSanction) com.example.vpn.antisanction.AntiSanctionChain.stopLabel() else engine}.")
             com.example.vpn.diagnostics.events.EventLog.event("session.stop", attributes = mapOf(
                 "origin" to origin.key, "from" to from, "since.connect.ms" to (since ?: -1L).toString(),
                 "engine" to engine, "reason" to reason))

@@ -54,4 +54,42 @@ object AntiSanctionChain {
     val status: StateFlow<Status> = _status
 
     fun update(transform: (Status) -> Status) { _status.value = transform(_status.value) }
+
+    private val lanes: MutableSet<AntiSanctionRace.Path> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** The user pressed Stop on this session: a lane that ends now was stopped, not beaten by another path. */
+    @Volatile var stopRequested: Boolean = false
+
+    /** A new connect: no lane under way, no Stop yet. */
+    fun beginSession() {
+        lanes.clear()
+        stopRequested = false
+    }
+
+    fun laneState(path: AntiSanctionRace.Path, running: Boolean) { if (running) lanes.add(path) else lanes.remove(path) }
+
+    /** Why a lane ended before it was ready, for its log line. */
+    fun abortCause(): String = if (stopRequested) "Stop" else "another path won"
+
+    /**
+     * What the stop log calls this session (Iran rig, PR #385: it said only "engine antisanction"): the mode, and the
+     * path it was connected through, or the lanes still under way while it was finding one. Pure on its inputs.
+     */
+    fun stopLabel(status: Status = this.status.value, running: Set<AntiSanctionRace.Path> = lanes.toSet()): String {
+        val step = when {
+            status.phase == Phase.CONNECTED && status.path != null -> "connected via ${laneName(status.path)}"
+            status.phase == Phase.CONNECTING && running.isNotEmpty() ->
+                "finding a path: " + running.sortedBy { it.ordinal }.joinToString(", ") { laneName(it) } + " under way"
+            status.phase == Phase.CONNECTING -> "finding a path"
+            else -> status.phase.name.lowercase()
+        }
+        return "$ENGINE (Fast anti-sanction, $step)"
+    }
+
+    fun laneName(path: AntiSanctionRace.Path): String = when (path) {
+        AntiSanctionRace.Path.DIRECT -> "FreeSocks direct"
+        AntiSanctionRace.Path.CHAIN -> "MASQUE → FreeSocks"
+        AntiSanctionRace.Path.PSIPHON -> "Psiphon over Lantern → FreeSocks"
+        AntiSanctionRace.Path.PSIPHON_EXIT -> "Psiphon exit"
+    }
 }

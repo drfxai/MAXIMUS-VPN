@@ -359,6 +359,56 @@ class AntiSanctionChainTest {
         assertNull(com.example.vpn.antisanction.FirstAnswer.run(emptyList<Int>()) { true to "" }.winner)
     }
 
+    @Test fun firstAnswerAsksInListOrderWhenTheLibraryRunsOneAtATime() {
+        // libXray on the Iran rig: one pingBatch at a time. The last-good node is first in the list and must be asked first.
+        val library = Any()
+        val asked = CopyOnWriteArrayList<String>()
+        val started = System.currentTimeMillis()
+        val outcome = com.example.vpn.antisanction.FirstAnswer.run(listOf("last-good", "dead"), staggerMs = 100) { item ->
+            synchronized(library) {
+                asked += item
+                if (item == "dead") { Thread.sleep(2_000); false to "failed" } else { Thread.sleep(100); true to "100 ms" }
+            }
+        }
+        assertEquals("last-good", outcome.winner)
+        assertEquals("last-good", asked.first())
+        assertTrue(System.currentTimeMillis() - started < 1_500)
+    }
+
+    @Test fun staggeredProbesThatAreAbortedReportStopped() {
+        val started = System.currentTimeMillis()
+        val outcome = com.example.vpn.antisanction.FirstAnswer.run(listOf(1, 2), aborted = { System.currentTimeMillis() - started > 100 },
+            staggerMs = 500) { Thread.sleep(1_000); true to "late" }
+        assertNull(outcome.winner)
+        assertTrue(System.currentTimeMillis() - started < 1_000)
+    }
+
+    @Test fun stopLabelNamesTheModeAndTheLanesUnderWay() {
+        val connecting = AntiSanctionChain.Status(AntiSanctionChain.Phase.CONNECTING)
+        assertEquals("antisanction (Fast anti-sanction, finding a path: FreeSocks direct, MASQUE → FreeSocks under way)",
+            AntiSanctionChain.stopLabel(connecting, setOf(AntiSanctionRace.Path.CHAIN, AntiSanctionRace.Path.DIRECT)))
+        assertEquals("antisanction (Fast anti-sanction, finding a path)", AntiSanctionChain.stopLabel(connecting, emptySet()))
+        assertEquals("antisanction (Fast anti-sanction, connected via Psiphon over Lantern → FreeSocks)", AntiSanctionChain.stopLabel(
+            AntiSanctionChain.Status(AntiSanctionChain.Phase.CONNECTED, path = AntiSanctionRace.Path.PSIPHON), emptySet()))
+    }
+
+    @Test fun lanesReportWhenTheyWorkAndStopCauseIsNamed() {
+        val states = CopyOnWriteArrayList<String>()
+        val lanes = object : AntiSanctionRace.Lanes {
+            override fun startCarrier(path: AntiSanctionRace.Path, lane: FirstVerifiedRace.Lane, budgetMs: Long): AntiSanctionRace.Carrier? = null
+            override fun probe(nodes: List<VlessProfile>, carrier: AntiSanctionRace.Carrier?, lane: FirstVerifiedRace.Lane): VlessProfile? = nodes.first()
+            override fun laneState(path: AntiSanctionRace.Path, running: Boolean) { states += "${path.name}:$running" }
+        }
+        val outcome = AntiSanctionRace.run(nodes, fast.copy(psiphon = false), lanes)
+        assertEquals(AntiSanctionRace.Path.DIRECT, outcome.winner?.path)
+        assertTrue(states.containsAll(listOf("DIRECT:true", "DIRECT:false")))
+        AntiSanctionChain.beginSession()
+        assertEquals("another path won", AntiSanctionChain.abortCause())
+        AntiSanctionChain.stopRequested = true
+        assertEquals("Stop", AntiSanctionChain.abortCause())
+        AntiSanctionChain.beginSession()
+    }
+
     @Test fun aiCheckAsksBothAtOnceAndRetriesANoAnswer() {
         val calls = CopyOnWriteArrayList<String>()
         val started = System.currentTimeMillis()
