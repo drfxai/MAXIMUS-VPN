@@ -149,6 +149,15 @@ object RealDelayProbe {
         return results
     }
 
+    /**
+     * One real request per profile to [url] (no fallback target): the anti-sanction mode asks each FreeSocks node for
+     * ChatGPT's trace page, so a pass means the node reaches the AI service itself, not just any site.
+     */
+    fun measureAt(profiles: List<VlessProfile>, timeoutSec: Int, url: String): List<Outcome> {
+        val target = ProbeTargets.Target("anti-sanction", url, "anti-sanction", timeoutSec = timeoutSec)
+        return profiles.chunked(MAX_BATCH).flatMap { measureBatch(it, timeoutSec, target) }
+    }
+
     /** Result of asking one candidate every target in [targets] (full verification). */
     data class MultiTarget(
         val passedTargets: List<String>,

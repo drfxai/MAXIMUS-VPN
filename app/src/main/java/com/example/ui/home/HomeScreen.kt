@@ -640,6 +640,16 @@ fun HomeScreen(
                 if (connectionState.isConnected) com.example.vpn.VpnController.reconnectVpn(context)
             }
         }
+        // "رفع تحریم سریع": only AI apps and sites through the user's own clean FreeSocks exit (AntiSanctionChain).
+        if (!unlockMode) AntiSanctionCard(
+            state = connectionState,
+            onConnect = {
+                vpnViewModel.startOrRequestPermission(context, com.example.vpn.antisanction.AntiSanctionChain.profile(), exact = true) {
+                    onRequestVpnPermission()
+                }
+            },
+            onStop = { com.example.vpn.VpnController.stopVpn(context, com.example.vpn.StopOrigin.CONFIG_FREE_BUTTON) }
+        )
         TextButton(onClick = onOpenAnalytics, modifier = Modifier.fillMaxWidth().padding(top = 5.dp)) {
             Icon(Icons.Filled.BarChart, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))

@@ -24,6 +24,9 @@ object RuntimeCapabilities {
                 unsupportedReason(hopProfile)
             }
         }
+        // "رفع تحریم سریع" is a launcher, not a server: its race checks each FreeSocks node (and the engines it needs) itself.
+        // Iran rig, PR #385: without this its MIXED placeholder failed every connect with "Mixed is not supported".
+        if (com.example.vpn.antisanction.AntiSanctionChain.handles(profile)) return null
         // Profiles a separate engine program carries (Mihomo, Psiphon, Tor, DNS tunnel) are checked by it.
         com.example.vpn.sidecar.Sidecars.forProfile(profile)?.let { engine ->
             return engine.problem(profile) ?: if (com.example.vpn.sidecar.Sidecars.isBundled(engine)) null

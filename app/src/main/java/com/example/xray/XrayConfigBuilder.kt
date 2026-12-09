@@ -191,6 +191,10 @@ object XrayConfigBuilder {
     fun buildJson(profile: VlessProfile, settings: AppSettings): String {
         if (profile.profileType == ProfileType.XRAY_JSON && profile.rawConfig.isNotBlank()) {
             val sanitized = XrayConfigParser.sanitizeForExecution(profile.rawConfig, settings)
+            // "رفع تحریم سریع" with Psiphon's own exit as the last resort: AI routing, other traffic, the verify port.
+            com.example.vpn.antisanction.AntiSanctionXray.overlayOf(profile)?.let { overlay ->
+                return JSONObject(sanitized).also { com.example.vpn.antisanction.AntiSanctionXray.apply(it, overlay) }.toString(2)
+            }
             val endQuic = com.example.vpn.sidecar.EngineUdp.quicEndedLocally(profile)
             val resolverOverTcp = com.example.vpn.sidecar.EngineUdp.resolverOverTcp(profile)
             val fakeDns = com.example.vpn.sidecar.AetherSidecar.handles(profile) ||
@@ -379,6 +383,8 @@ object XrayConfigBuilder {
             })
         })
 
+        // "رفع تحریم سریع": the exit dials through its entry hop (dialerProxy), AI names go to it, other traffic direct.
+        com.example.vpn.antisanction.AntiSanctionXray.overlayOf(profile)?.let { com.example.vpn.antisanction.AntiSanctionXray.apply(root, it) }
         // Uplink Shield (MSS clamp) and TLS record slicing: only the proxy outbound's TCP dial changes.
         applyDialShaping(root, profile)
         applyPrivateDns(root, settings)

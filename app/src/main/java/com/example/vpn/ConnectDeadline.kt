@@ -89,6 +89,8 @@ object ConnectDeadline {
     /** The time an attempt on these engines gets before it counts as failed. */
     fun budgetMs(engines: List<String>): Long = when {
         com.example.vpn.sidecar.TorSidecar.ID in engines -> TOR_MS
+        // "رفع تحریم سریع": its own race (MASQUE HTTP/2 needed 34-110 s on the Iran rig) plus the AI check.
+        engines == listOf(com.example.vpn.antisanction.AntiSanctionChain.ENGINE) -> com.example.vpn.antisanction.AntiSanctionChain.BUDGET_MS
         engines.size > 1 -> CHAIN_MS
         engines == listOf(com.example.vpn.sidecar.ServerlessSidecar.ID) -> SERVERLESS_MS
         else -> ENGINE_MS
