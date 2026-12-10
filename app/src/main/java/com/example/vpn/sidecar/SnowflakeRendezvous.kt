@@ -25,6 +25,13 @@ object SnowflakeRendezvous {
     /** The SQS lines omit stun.mixvoip.com, as Tor's do. */
     private const val ICE_SQS = "stun:stun.antisip.com:3478,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
         "stun:stun.voipgate.com:3478,stun:stun.nextcloud.com:3478,stun:stun.bethesda.net:3478,stun:stun.nextcloud.com:443"
+    /**
+     * Tor's current built-in CDN77 lines (bridges.torproject.org moat `circumvention/builtin`, checked 2026-12-10; the
+     * same lines ship in Tor Browser / Expert Bundle 16.0.4): fronts app.datapacket.com,www.datapacket.com and this STUN list.
+     */
+    private const val ICE_CDN77 = "stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478," +
+        "stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478," +
+        "stun:stun.m-online.net:3478"
     private const val TAIL = "utls-imitate=hellorandomizedalpn"
 
     enum class Method(val key: String, val label: String, private val addressA: String, private val addressB: String,
@@ -38,7 +45,7 @@ object SnowflakeRendezvous {
         NETLIFY("netlify", "Netlify", "192.0.2.3:80", "192.0.2.4:80",
             "url=https://voluble-torrone-fc39bf.netlify.app/ fronts=vuejs.org", ICE),
         CDN77("cdn77", "CDN77", "192.0.2.3:80", "192.0.2.4:80",
-            "url=https://1098762253.rsc.cdn77.org/ fronts=www.cdn77.com,www.phpmyadmin.net", ICE);
+            "url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com", ICE_CDN77);
 
         fun lineA(): String = "snowflake $addressA $FP_A fingerprint=$FP_A $channel ice=$ice $TAIL"
         fun lineB(): String = "snowflake $addressB $FP_B fingerprint=$FP_B $channel ice=$ice $TAIL"
@@ -49,8 +56,12 @@ object SnowflakeRendezvous {
         }
     }
 
-    /** AMP first (Google-fronted, Tor's advice for Iran), then SQS, Netlify, and CDN77 (the only one before Build 181). */
-    val LADDER = listOf(Method.AMP, Method.SQS, Method.NETLIFY, Method.CDN77)
+    /**
+     * AMP first (Google-fronted, Tor's advice for Iran), then SQS, CDN77, and Netlify last. Iran VPS test 2026-12-10:
+     * AMP + SQS bootstrapped in 79 s, CDN77 with Tor's current fronts in 39 s, while the Netlify broker gave "no answer"
+     * every 10 s, so the second pair is CDN77 + Netlify and Netlify never leads.
+     */
+    val LADDER = listOf(Method.AMP, Method.SQS, Method.CDN77, Method.NETLIFY)
 
     /** How long a winner or a failure steers the next start on a network. */
     const val MEMORY_MS = 3 * 24 * 60 * 60_000L

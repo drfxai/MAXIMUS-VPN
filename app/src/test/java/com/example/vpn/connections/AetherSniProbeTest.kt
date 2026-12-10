@@ -124,11 +124,13 @@ class AetherSniProbeTest {
         assertEquals("chatgpt.com", AetherSniProbe.whiteDefault("wifi:x"))
         AetherSniProbe.recordFailure("wifi:x", "chatgpt.com")
         assertEquals("speed.cloudflare.com", AetherSniProbe.whiteDefault("wifi:x"))
-        // Every allowlisted name in the user's order, each skipped once it failed here.
-        for ((i, name) in AetherSniProbe.IRAN_WHITE.withIndex().drop(1)) {
+        // Every other allowlisted name in the user's order, each skipped once it failed here; chatgpt.com (the only
+        // name that carried data from Iran) comes back after each one.
+        for (name in AetherSniProbe.IRAN_WHITE.drop(1)) {
             assertEquals(name, AetherSniProbe.whiteDefault("wifi:x"))
             AetherSniProbe.recordFailure("wifi:x", name)
-            if (i + 1 < AetherSniProbe.IRAN_WHITE.size) assertEquals(AetherSniProbe.IRAN_WHITE[i + 1], AetherSniProbe.whiteDefault("wifi:x"))
+            assertEquals(AetherSniProbe.KEEP_IN_ROTATION, AetherSniProbe.whiteDefault("wifi:x"))
+            AetherSniProbe.recordFailure("wifi:x", AetherSniProbe.KEEP_IN_ROTATION)
         }
         assertNull(AetherSniProbe.whiteDefault("wifi:x"))
         // Failures are per network.
@@ -142,6 +144,30 @@ class AetherSniProbeTest {
         assertEquals(listOf("speed.cloudflare.com", "www.speedtest.net"), AetherSniProbe.IRAN_WHITE.filter { it in com.example.vpn.smartsni.SmartSni.POOL })
         assertTrue(AetherSniProbe.IRAN_WHITE.all { AetherSniProbe.validName(it) })
         assertEquals(AetherSniProbe.IRAN_WHITE.size, AetherSniProbe.IRAN_WHITE.toSet().size)
+    }
+
+    @Test fun chatgptIsSkippedOnlyWhileItIsTheLatestFailure() {
+        assertEquals(AetherSniProbe.KEEP_IN_ROTATION, AetherSniProbe.IRAN_WHITE.first())
+        assertEquals(setOf("chatgpt.com"), AetherSniProbe.skippedNames(listOf("chatgpt.com")))
+        assertEquals(setOf("hcaptcha.com"), AetherSniProbe.skippedNames(listOf("chatgpt.com", "hcaptcha.com")))
+        assertEquals(setOf("hcaptcha.com", "chatgpt.com"), AetherSniProbe.skippedNames(listOf("hcaptcha.com", "chatgpt.com")))
+        assertEquals(listOf("a.com", "chatgpt.com"), AetherSniProbe.withLatestFailure(listOf("chatgpt.com", "a.com"), "chatgpt.com"))
+        // One failure: the next start tries one other name, not a 6 h skip.
+        AetherSniProbe.recordFailure("cell:k", "chatgpt.com")
+        assertTrue("chatgpt.com" in AetherSniProbe.failed("cell:k"))
+        assertEquals("speed.cloudflare.com", AetherSniProbe.whiteDefault("cell:k"))
+        AetherSniProbe.recordFailure("cell:k", "speed.cloudflare.com")
+        assertFalse("chatgpt.com" in AetherSniProbe.failed("cell:k"))
+        assertTrue("speed.cloudflare.com" in AetherSniProbe.failed("cell:k"))
+        assertEquals("chatgpt.com", AetherSniProbe.whiteDefault("cell:k"))
+        // The order survives the store: failing chatgpt.com again moves it last, speed.cloudflare.com stays skipped.
+        AetherSniProbe.recordFailure("cell:k", "chatgpt.com")
+        assertEquals(setOf("speed.cloudflare.com", "chatgpt.com"), AetherSniProbe.failed("cell:k"))
+        assertEquals("www.speedtest.net", AetherSniProbe.whiteDefault("cell:k"))
+        // Other names keep the full 6 h skip.
+        AetherSniProbe.recordFailure("cell:j", "hcaptcha.com")
+        AetherSniProbe.recordFailure("cell:j", "webiran.ir")
+        assertEquals(setOf("hcaptcha.com", "webiran.ir"), AetherSniProbe.failed("cell:j"))
     }
 
     @Test fun theAllowlistIsTheUsersListInOrder() {

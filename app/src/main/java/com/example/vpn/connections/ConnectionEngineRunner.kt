@@ -247,9 +247,11 @@ object ConnectionEngineRunner {
      * that fails is forgotten as a gateway instead: the same name may work on another gateway (build 196). WARP through
      * Lantern ([H2_LANTERN]) that fails is remembered against the Lantern hop ([LanternRelayMemory]), not the name: PR
      * #381 re-verification, a failed Aether over Lantern dropped chatgpt.com and the next direct Aether fell back to a
-     * name that then failed. Pure.
+     * name that then failed. A tunnel that Aether validated and whose edge then stalled ([edgeStalled],
+     * [com.example.vpn.sidecar.AetherEdgeStall]) blames the name on a remembered gateway too (Iran VPS test 2026-12-10). Pure.
      */
-    fun blameSniOnFailure(method: String): Boolean = method !in CLEAN_METHODS && method != H2_LANTERN
+    fun blameSniOnFailure(method: String, edgeStalled: Boolean = false): Boolean =
+        method != H2_LANTERN && (edgeStalled || method !in CLEAN_METHODS)
 
     /** [candidate] (an HTTP/2 carrier) as MASQUE HTTP/2 through the Lantern hop: no split hello, no remembered gateway. */
     fun lanternRelayed(candidate: VlessProfile): VlessProfile = candidate.copy(extraSettings =
@@ -475,22 +477,52 @@ object ConnectionEngineRunner {
     fun verifyWindowMs(leftMs: Long?): Long? = leftMs?.let { maxOf(VERIFY_MIN_MS, it) }
 
     /** [block] within [timeoutMs] (null: no limit); a check still running then counts as a timed-out failure. */
-    fun boundedCheck(timeoutMs: Long?, block: () -> AccessProbe.Result): AccessProbe.Result {
-        if (timeoutMs == null) return block()
+    fun boundedCheck(timeoutMs: Long?, giveUp: (() -> String?)? = null, block: () -> AccessProbe.Result): AccessProbe.Result {
+        if (timeoutMs == null && giveUp == null) return block()
         val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
-        return try {
+        try {
             val future = pool.submit(java.util.concurrent.Callable { block() })
-            try {
-                future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-            } catch (_: java.util.concurrent.TimeoutException) {
-                future.cancel(true)
-                AccessProbe.Result(failure = "HTTPS check did not finish within the ${timeoutMs / 1000}s left of this pick's budget")
-            } catch (e: java.util.concurrent.ExecutionException) {
-                throw e.cause ?: e
+            val deadline = timeoutMs?.let { System.currentTimeMillis() + it }
+            var result: AccessProbe.Result? = null
+            while (result == null) {
+                result = try {
+                    future.get(pollMs(deadline), java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    stopReason(giveUp, deadline, timeoutMs)?.let { future.cancel(true); AccessProbe.Result(failure = it) }
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    throw e.cause ?: e
+                }
             }
+            return result
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    /** Why [boundedCheck] stops waiting now: [giveUp]'s reason, or the window ran out; null to keep waiting. */
+    private fun stopReason(giveUp: (() -> String?)?, deadline: Long?, timeoutMs: Long?): String? =
+        giveUp?.invoke() ?: if (deadline != null && System.currentTimeMillis() >= deadline)
+            "HTTPS check did not finish within the ${(timeoutMs ?: 0L) / 1000}s left of this pick's budget" else null
+
+    /** How long [boundedCheck] waits before polling its give-up check again: [CHECK_POLL_MS], never past [deadline]. */
+    private fun pollMs(deadline: Long?): Long =
+        deadline?.let { (it - System.currentTimeMillis()).coerceIn(1, CHECK_POLL_MS) } ?: CHECK_POLL_MS
+    const val CHECK_POLL_MS = 250L
+
+    /** [AetherEdgeStall.REASON] when [engine] reported a stalled MASQUE edge after a validated tunnel, else null. Pure. */
+    fun edgeStall(engine: com.example.vpn.sidecar.RunningEngine): String? =
+        com.example.vpn.sidecar.AetherEdgeStall.REASON.takeIf { engine.edgeStalled }
+
+    /** [result] with the stall as its failure when the check failed on a stalled edge. Pure. */
+    fun withEdgeStall(result: AccessProbe.Result, engine: com.example.vpn.sidecar.RunningEngine): AccessProbe.Result =
+        if (!result.traffic && engine.edgeStalled) result.copy(failure = com.example.vpn.sidecar.AetherEdgeStall.REASON) else result
+
+    /**
+     * The queued attempts with the MASQUE name [from] moved to [to] (after [from] stalled here); other names, and
+     * carriers that send none, unchanged. Pure.
+     */
+    fun renameMasqueSni(queue: List<VlessProfile>, from: String, to: String): List<VlessProfile> = queue.map {
+        if (ProfileExtras.read(it).optString(AetherSidecar.MASQUE_SNI) == from) withMasqueSni(it, to) else it
     }
 
     /**
@@ -1137,7 +1169,7 @@ object ConnectionEngineRunner {
         var handshakeWithoutData = false
         // A remembered gateway that fails is dropped from this network's clean list instead of marking the method
         // failed, so the next remembered gateway is not pushed to the back.
-        fun failed(name: String, candidate: VlessProfile) {
+        fun failed(name: String, candidate: VlessProfile, stalled: Boolean = false) {
             // A fingerprint picked for Auto failed here: the next attempt on this network moves on to the next one.
             AetherFingerprintBook.record(networkKey, candidate, verified = false)
             if (engine.id == AetherSidecar.ID && automatic)
@@ -1145,7 +1177,7 @@ object ConnectionEngineRunner {
             // Build 181: a picked MASQUE name that failed (another site's certificate breaks the pin) is skipped next time.
             // Build 196: a remembered gateway that fails is the gateway's fault (it is forgotten below), not the name's.
             ProfileExtras.read(candidate).optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }?.let {
-                if (!blameSniOnFailure(name)) return@let
+                if (!blameSniOnFailure(name, stalled)) return@let
                 AetherSniProbe.recordFailure(networkKey, it)
                 record(name, "sni", "FORGET", "MASQUE name $it failed here; the next pre-check skips it")
             }
@@ -1169,6 +1201,16 @@ object ConnectionEngineRunner {
             recheckOnly -> ordered.take(1)
             else -> ordered
         })
+        // The MASQUE name stalled after a validated tunnel (AetherEdgeStall): the queued attempts that would send it
+        // send the next allowlisted name instead, so the next attempt of this start already tries it.
+        fun moveOnFromStalledName(name: String, extras: org.json.JSONObject) {
+            val from = extras.optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() } ?: return
+            if (AetherSniProbe.manualName() != null) return
+            val next = AetherSniProbe.whiteDefault(networkKey)?.takeIf { it != from } ?: return
+            val renamed = renameMasqueSni(queue.toList(), from, next)
+            queue.clear(); queue.addAll(renamed)
+            record(name, "sni", "NEXT", "MASQUE name $from stalled after a validated tunnel; queued attempts send $next")
+        }
         // Irancell: WARP through a saved server is the background relay's job, after a saved server is verified.
         var relayQueued = irancellHttp2 || relayOnly || recheckOnly && relays.isNotEmpty() || leading in setOf(WIREGUARD_RELAY, H2_RELAY)
         if (recheckOnly && !relayOnly) ordered.filter { it !in queue }.forEach {
@@ -1212,19 +1254,9 @@ object ConnectionEngineRunner {
             queue.addLast(lanternChoice)
             return true
         }
-        /** HTTPS through the engine's SOCKS port, rechecked after 6 s for Aether on the same transport generation. */
-        fun verify(name: String, process: RunningEngine, launch: SidecarLaunch, ctx: SidecarContext,
-                   reserveForNextRelay: Boolean = false, check: () -> Unit): AccessProbe.Result {
-            val endpoint = Socks5.Endpoint("127.0.0.1", ctx.socksPort,
-                ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth })
-            val generation = process.transportGeneration
-            // Build 179 device test (N12): Gool Classic passed startup at 47 s and its HTTPS check ran to 74.6 s against a
-            // 60 s limit. The check gets what is left of the run's budget (at least VERIFY_MIN_MS), never more.
-            val left = ladderBudget?.let { it - (System.currentTimeMillis() - ladderStartedAt) }
-            val first = boundedCheck(verifyWindowMs(left)) {
-                AccessProbe.check(endpoint, checkDns, diagnoseAddress = engine.id == AetherSidecar.ID && !reserveForNextRelay)
-            }
-            check()
+        /** Aether: the same transport must still carry traffic 6 s after the first check passed. */
+        fun recheck(name: String, process: RunningEngine, endpoint: Socks5.Endpoint, generation: Long,
+                    first: AccessProbe.Result, check: () -> Unit): AccessProbe.Result {
             return if (engine.id == AetherSidecar.ID && first.traffic) {
                 record(name, "https", "RECHECK", "checking that the same transport keeps carrying traffic")
                 Thread.sleep(6_000)
@@ -1235,6 +1267,22 @@ object ConnectionEngineRunner {
                     else first.copy(traffic = false, latencyMs = null, failure = "Aether transport restarted during traffic verification")
                 } else first.copy(traffic = false, latencyMs = null, failure = "Aether transport stopped or restarted before traffic recheck")
             } else first
+        }
+        /** HTTPS through the engine's SOCKS port, rechecked after 6 s for Aether on the same transport generation. */
+        fun verify(name: String, process: RunningEngine, launch: SidecarLaunch, ctx: SidecarContext,
+                   reserveForNextRelay: Boolean = false, check: () -> Unit): AccessProbe.Result {
+            val endpoint = Socks5.Endpoint("127.0.0.1", ctx.socksPort,
+                ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth })
+            val generation = process.transportGeneration
+            // Build 179 device test (N12): Gool Classic passed startup at 47 s and its HTTPS check ran to 74.6 s against a
+            // 60 s limit. The check gets what is left of the run's budget (at least VERIFY_MIN_MS), never more.
+            val left = ladderBudget?.let { it - (System.currentTimeMillis() - ladderStartedAt) }
+            // A validated tunnel whose edge then stalls ends the check at once (AetherEdgeStall), not after the window.
+            val first = boundedCheck(verifyWindowMs(left), giveUp = { edgeStall(process) }.takeIf { engine.id == AetherSidecar.ID }) {
+                AccessProbe.check(endpoint, checkDns, diagnoseAddress = engine.id == AetherSidecar.ID && !reserveForNextRelay)
+            }
+            check()
+            return withEdgeStall(recheck(name, process, endpoint, generation, first, check), process)
         }
         /** A direct carrier ran and carried no HTTPS: queue its follow-ups (or the WARP-data-blocked fast path). */
         fun onNoData(name: String, candidate: VlessProfile, extras: org.json.JSONObject, carrier: String) {
@@ -1460,7 +1508,9 @@ object ConnectionEngineRunner {
                 if (!queueLantern(LANTERN_QUEUE_REASON)) break
             }
             // A MASQUE fingerprint left at Auto gets this network's pick (AetherFingerprintBook); a user's own is kept.
-            val candidate = queue.removeFirst().let { if (engine.id == AetherSidecar.ID) AetherFingerprintBook.resolve(it, networkKey) else it }
+            // Automatic MASQUE attempts take the first verified gateway (AetherFirstGateway, Iran VPS test 2026-12-10).
+            val candidate = queue.removeFirst().let { if (engine.id == AetherSidecar.ID)
+                AetherFirstGateway.forAttempt(AetherFingerprintBook.resolve(it, networkKey), automatic) else it }
             checkCancellation()
             val extras = ProfileExtras.read(candidate)
             val name = method(candidate)
@@ -1490,7 +1540,8 @@ object ConnectionEngineRunner {
                 !AetherApiBridge.skipAfterBootstrapFailure(it, failedRegistrationKinds)
             }
             try {
-                val scan = if (irancellHttp2 && name !in CLEAN_METHODS) AetherSettings.read(extras).scan else null
+                val scan = if (engine.id == AetherSidecar.ID && name !in CLEAN_METHODS &&
+                    (irancellHttp2 || carrier in AetherFirstGateway.CARRIERS)) AetherSettings.read(extras).scan else null
                 record(name, "prepare", "START", scan?.let { "gateway scan: $it" }.orEmpty())
                 // Iranian mobile networks: Aether races its account calls through the OOB ClientHello lane (WarpApiLane).
                 val launched = if (engine.id == AetherSidecar.ID && automatic &&
@@ -1608,7 +1659,8 @@ object ConnectionEngineRunner {
                 val reason = result.failure ?: "engine stopped during check"
                 record(name, "https", "FAIL", reason)
                 attempts += "$name: $reason"
-                failed(name, candidate)
+                failed(name, candidate, stalled = process.edgeStalled)
+                if (process.edgeStalled) moveOnFromStalledName(name, extras)
                 if (LanternRelayHop.requested(extras)) rememberLanternFailure(networkKey, reason, ::record)
                 if (name == preferred) BuiltinMethodMemory.forget(cacheScope)
                 // A relayed carrier has no direct follow-ups of its own.

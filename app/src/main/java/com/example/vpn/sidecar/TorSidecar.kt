@@ -102,7 +102,7 @@ class TorSidecar(
 
         /**
          * Tor's built-in Snowflake bridges through the CDN77 rendezvous (the only one before Build 181). Since Build 181 a
-         * profile without bridge lines uses [SnowflakeRendezvous]'s ladder (AMP cache, SQS, Netlify, CDN77; two raced).
+         * profile without bridge lines uses [SnowflakeRendezvous]'s ladder (AMP cache, SQS, CDN77, Netlify; two raced).
          */
         val SNOWFLAKE: List<String> = SnowflakeRendezvous.Method.CDN77.lines()
 

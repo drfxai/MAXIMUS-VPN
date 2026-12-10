@@ -26,6 +26,7 @@ object EngineReaper {
         override val transportGeneration get() = engine.transportGeneration
         override val startupStage: String? get() = engine.startupStage
         override val transportStageSinceMs: Long? get() = engine.transportStageSinceMs
+        override val edgeStalled: Boolean get() = engine.edgeStalled
         override fun awaitReady(timeoutMs: Long): Boolean = engine.awaitReady(timeoutMs)
         override fun awaitReadyUnless(timeoutMs: Long, giveUp: () -> Boolean): Boolean = engine.awaitReadyUnless(timeoutMs, giveUp)
         override fun stop() {

@@ -27,6 +27,9 @@ class SidecarProcess(
     private val psiphonStartup = PsiphonSidecar.StartupProgress()
     @Volatile override var startupFailure: String? = null
         private set
+    @Volatile private var sawValidated = false
+    @Volatile override var edgeStalled: Boolean = false
+        private set
     /** V1.0.5: the first crash line the program printed (a Go panic / fatal error), redacted and bounded. */
     @Volatile private var firstCrash: String? = null
     /**
@@ -53,6 +56,12 @@ class SidecarProcess(
     /** Psiphon only: the region of the server its tunnel connected to. */
     fun psiphonConnectedRegion(): String? = psiphonStartup.connectedRegion()
 
+    /** Aether: a stall line after a validated tunnel marks the MASQUE edge as stalled ([AetherEdgeStall]). */
+    private fun observeEdge(line: String) {
+        if (AetherEdgeStall.validated(line)) sawValidated = true
+        else if (sawValidated && AetherEdgeStall.stalled(line)) edgeStalled = true
+    }
+
     private val logThread = Thread({
         try {
             process.inputStream.bufferedReader().useLines { lines ->
@@ -78,6 +87,7 @@ class SidecarProcess(
                             transportStageSinceMs = System.currentTimeMillis()
                         XrayLogManager.i("BUILTIN", "aether · $stage · pending; traffic unverified")
                     }
+                    if (name == AetherSidecar.ID) observeEdge(line)
                     if (name == AetherSidecar.ID) aetherScanLine(line)?.let { XrayLogManager.i("BUILTIN", "aether · scan · $it") }
                     // The key exchange the MASQUE handshake negotiated (post-quantum badge on Home).
                     if (name == AetherSidecar.ID) PostQuantumStatus.parse(line)?.let { r ->

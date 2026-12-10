@@ -31,7 +31,8 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
         prefs.getString("transport", "auto").orEmpty().takeIf { it in AetherSidecar.transports } ?: "auto",
         prefs.getString(if (direct) "direct_family" else "aether_family", prefs.getString("family", "auto")).orEmpty().takeIf { it in AetherSidecar.families } ?: "auto",
         prefs.getString("variant", "auto").orEmpty().takeIf { it in ServerlessSidecar.variants } ?: "auto",
-        prefs.getBoolean("fragment", com.example.vpn.sidecar.AetherSidecar.DEFAULT_FRAGMENT), prefs.getBoolean("vpnFallback", false),
+        AetherSidecar.savedFragment(prefs.getBoolean("fragment", AetherSidecar.DEFAULT_FRAGMENT),
+            prefs.getBoolean(AetherSidecar.FRAGMENT_CHOSEN, false)), prefs.getBoolean("vpnFallback", false),
         AetherSettings.read(org.json.JSONObject(prefs.getString(if (direct) "direct_advanced" else "aether_advanced", "{}") ?: "{}")),
         prefs.getString("direct_resolver", "auto").orEmpty().takeIf { it in ServerlessSidecar.resolvers } ?: "auto")
     private val _ui = MutableStateFlow(UiState(readOptions()))
@@ -78,7 +79,8 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
     }
     fun options(change: (Options) -> Options) {
         if (_ui.value.working || VpnController.connectionState.value.status != ConnectionStatus.DISCONNECTED) return
-        val o = change(_ui.value.options)
+        val before = _ui.value.options
+        val o = change(before)
         require(o.transport in AetherSidecar.transports && o.family in AetherSidecar.families && o.variant in ServerlessSidecar.variants && o.resolver in ServerlessSidecar.resolvers)
         prefs.edit().apply {
             if (direct) {
@@ -91,6 +93,7 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
                 putString("aether_family", o.family)
                 putString("transport", o.transport)
                 putBoolean("fragment", o.fragment)
+                if (o.fragment != before.fragment) putBoolean(AetherSidecar.FRAGMENT_CHOSEN, true)
                 // Incomplete text belongs to this editor, never to a service or fallback launch.
                 if (o.advanced.problem() == null) {
                     putString("aether_advanced", o.advanced.write(org.json.JSONObject()).toString())

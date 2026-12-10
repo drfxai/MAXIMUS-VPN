@@ -109,7 +109,8 @@ object AetherSniProbe {
      * configs; the rest are names Iranian users report passing (2026-12-07 list: speed tests, academic and developer
      * sites, Iranian sites). Cloudflare's MASQUE edge answers any name with its own pinned certificate, so these names
      * work outside Iran as well. Tried in this order (the name that carried traffic here comes first, [remembered]); a
-     * name that fails here is skipped for [MEMORY_MS] ([recordFailure]) and the next one is used.
+     * name that fails here is skipped for [MEMORY_MS] ([recordFailure]) and the next one is used, except
+     * [KEEP_IN_ROTATION], which comes back after one other name was tried ([skippedNames]).
      */
     val IRAN_WHITE = listOf(
         "chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "scopus.com", "sourceforge.net",
@@ -206,17 +207,42 @@ object AetherSniProbe {
         return ownFailed(network, now) + com.example.vpn.smartsni.SmartSni.cooling(network, now).filter { it in FIXED }
     }
 
-    private fun ownFailed(network: String, now: Long): Set<String> {
-        val saved = runCatching { BuiltinMethodMemory.read(failedKey(network)) }.getOrNull() ?: return emptySet()
-        val at = saved.substringAfter('@', "").toLongOrNull() ?: return emptySet()
-        if (now - at !in 0 until MEMORY_MS) return emptySet()
-        return saved.substringBefore('@').split(',').filter { it.isNotBlank() }.toSet()
+    /**
+     * The one name that carried data from Iran (VPS test 2026-12-10: every other allowlisted name passed Aether's
+     * validation and then stalled). A failure never parks it for [MEMORY_MS]: see [skippedNames].
+     */
+    const val KEEP_IN_ROTATION = "chatgpt.com"
+
+    /**
+     * The names to skip, from the failures here in the order they happened: all of them, except that [KEEP_IN_ROTATION]
+     * is skipped only while it is the latest failure, so the next start tries one other name and the start after that
+     * comes back to it. Pure.
+     */
+    fun skippedNames(failedInOrder: List<String>): Set<String> {
+        val all = failedInOrder.toSet()
+        return if (KEEP_IN_ROTATION in all && failedInOrder.lastOrNull() != KEEP_IN_ROTATION) all - KEEP_IN_ROTATION else all
     }
 
-    /** Aether failed with [sni] picked here: forget the pick, and skip the name next time. A random name counts as [RANDOM]. */
+    /** [failedInOrder] with [label] moved to the end (the latest failure). Pure. */
+    fun withLatestFailure(failedInOrder: List<String>, label: String): List<String> = failedInOrder.filter { it != label } + label
+
+    private fun ownFailed(network: String, now: Long): Set<String> = skippedNames(ownFailedInOrder(network, now))
+
+    /** Every name that failed here within [MEMORY_MS], oldest failure first. */
+    private fun ownFailedInOrder(network: String, now: Long): List<String> {
+        val saved = runCatching { BuiltinMethodMemory.read(failedKey(network)) }.getOrNull() ?: return emptyList()
+        val at = saved.substringAfter('@', "").toLongOrNull() ?: return emptyList()
+        if (now - at !in 0 until MEMORY_MS) return emptyList()
+        return saved.substringBefore('@').split(',').filter { it.isNotBlank() }.distinct()
+    }
+
+    /**
+     * Aether failed with [sni] picked here: forget the pick, and skip the name next time ([KEEP_IN_ROTATION] only for the
+     * next start, [skippedNames]). A random name counts as [RANDOM].
+     */
     fun recordFailure(network: String?, sni: String, now: Long = System.currentTimeMillis()) {
         if (network.isNullOrBlank()) return
-        val all = ownFailed(network, now) + (if (sni in FIXED) sni else RANDOM)
+        val all = withLatestFailure(ownFailedInOrder(network, now), if (sni in FIXED) sni else RANDOM)
         // Smart SNI rotation: a named pick goes on the 6 h cooldown and the next ranked name is used. The MASQUE-only
         // allowlist names stay out of Smart SNI's pool (Cloudflare fronts of saved configs must never get them).
         if (sni in com.example.vpn.smartsni.SmartSni.POOL && !masqueOnly(sni)) com.example.vpn.smartsni.SmartSni.rotate(network, sni, now)
@@ -233,7 +259,7 @@ object AetherSniProbe {
         sessionSni = network to sni
         if (sni == IPV6_DEFAULT) {
             // Over IPv6 only: never remembered as the name for this network's IPv4 paths (where it is dropped).
-            val rest = ownFailed(network, now) - IPV6_DEFAULT
+            val rest = ownFailedInOrder(network, now) - IPV6_DEFAULT
             runCatching { BuiltinMethodMemory.write(failedKey(network), rest.takeIf { it.isNotEmpty() }?.let { it.joinToString(",") + "@$now" }) }
             return
         }
