@@ -54,6 +54,8 @@ interface RunningEngine {
     val startupStage: String? get() = null
     /** Aether: when (wall clock, ms) the "transport" stage was first reported without readiness; null if not yet. */
     val transportStageSinceMs: Long? get() = null
+    /** Aether: the MASQUE edge stopped answering after a validated tunnel ([AetherEdgeStall]); false for other engines. */
+    val edgeStalled: Boolean get() = false
     fun stop()
 }
 

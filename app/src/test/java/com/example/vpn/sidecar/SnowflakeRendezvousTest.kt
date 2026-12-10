@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** Build 181 3.1: AMP -> SQS -> Netlify -> CDN77 ladder, two raced, winner remembered per network. */
+/** Build 181 3.1 (order since build 199): AMP -> SQS -> CDN77 -> Netlify ladder, two raced, winner remembered per network. */
 class SnowflakeRendezvousTest {
     private val store = mutableMapOf<String, String>()
 
@@ -31,7 +31,7 @@ class SnowflakeRendezvousTest {
     @Test fun ladderStartsWithAmpAndRacesTwo() {
         val p = SnowflakeRendezvous.pair(null, 0)
         assertEquals(SnowflakeRendezvous.Method.AMP to SnowflakeRendezvous.Method.SQS, p)
-        assertEquals(SnowflakeRendezvous.Method.NETLIFY to SnowflakeRendezvous.Method.CDN77, SnowflakeRendezvous.pair(null, 1))
+        assertEquals(SnowflakeRendezvous.Method.CDN77 to SnowflakeRendezvous.Method.NETLIFY, SnowflakeRendezvous.pair(null, 1))
         assertEquals(p, SnowflakeRendezvous.pair(null, 2))
         val lines = SnowflakeRendezvous.lines(p)
         assertEquals(2, lines.size)
@@ -61,6 +61,22 @@ class SnowflakeRendezvousTest {
         assertTrue(TorSidecar.SNOWFLAKE[0].contains("url=https://1098762253.rsc.cdn77.org/"))
     }
 
+    /** Tor's current built-in CDN77 lines (bridges.torproject.org moat circumvention/builtin, 2026-12-10), verbatim. */
+    private val cdn77Current = listOf(
+        "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+        "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn"
+    )
+
+    @Test fun cdn77LinesAreTorsCurrentOnes() {
+        assertEquals(cdn77Current, SnowflakeRendezvous.Method.CDN77.lines())
+        assertTrue(SnowflakeRendezvous.Method.CDN77.lines().none { it.contains("phpmyadmin") })
+    }
+
+    @Test fun netlifyIsLastAndNeverLeadsAPair() {
+        assertEquals(SnowflakeRendezvous.Method.NETLIFY, SnowflakeRendezvous.LADDER.last())
+        (0..3).forEach { assertTrue(SnowflakeRendezvous.pair(null, it).first != SnowflakeRendezvous.Method.NETLIFY) }
+    }
+
     @Test fun winnerIsReadFromTheBridgeDescriptorNoticeAndRemembered() {
         val pair = SnowflakeRendezvous.current()
         SnowflakeRendezvous.active = pair
@@ -68,7 +84,7 @@ class SnowflakeRendezvousTest {
         assertNull(SnowflakeRendezvous.winner("cell:432-35"))
         SnowflakeRendezvous.observe("[notice] new bridge descriptor 'flakey' (fresh): \$${SnowflakeRendezvous.FP_B}~flakey at 192.0.2.6")
         assertEquals(SnowflakeRendezvous.Method.SQS, SnowflakeRendezvous.winner("cell:432-35"))
-        assertEquals(SnowflakeRendezvous.Method.SQS to SnowflakeRendezvous.Method.NETLIFY, SnowflakeRendezvous.current())
+        assertEquals(SnowflakeRendezvous.Method.SQS to SnowflakeRendezvous.Method.CDN77, SnowflakeRendezvous.current())
         // another network keeps its own ladder
         assertNull(SnowflakeRendezvous.winner("wifi:other"))
     }
@@ -79,7 +95,7 @@ class SnowflakeRendezvousTest {
         SnowflakeRendezvous.finished(false)
         assertNull(SnowflakeRendezvous.winner("cell:432-35"))
         assertEquals(1, SnowflakeRendezvous.failedPairs("cell:432-35"))
-        assertEquals(SnowflakeRendezvous.Method.NETLIFY to SnowflakeRendezvous.Method.CDN77, SnowflakeRendezvous.current())
+        assertEquals(SnowflakeRendezvous.Method.CDN77 to SnowflakeRendezvous.Method.NETLIFY, SnowflakeRendezvous.current())
     }
 
     @Test fun memoryExpires() {
