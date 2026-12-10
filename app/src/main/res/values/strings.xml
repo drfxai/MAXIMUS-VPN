@@ -2143,6 +2143,10 @@
     <string name="home_routing_global_hint">All apps and sites go through the VPN.</string>
     <string name="home_routing_iran_hint">Iranian sites and IPs (.ir, geosite:category-ir, geoip:ir) go direct; everything else goes through the VPN. Serverless Direct is always direct.</string>
     <string name="home_routing_forced">This mode sends everything through the VPN (Global).</string>
+    <string name="home_routing_vpn">VPN</string>
+    <string name="home_routing_direct">Direct</string>
+    <string name="home_routing_traffic_all">100% of traffic</string>
+    <string name="home_routing_iran_split">Iranian sites direct · rest via VPN</string>
     <string name="home_post_quantum_badge">Protected by post-quantum encryption</string>
     <string name="ui_tunnel_link_section">Link</string>
     <string name="ui_tunnel_tuning">Link tuning</string>
@@ -2197,4 +2201,14 @@
     <string name="asc_connect_test">Connect and test</string>
     <string name="asc_later">Later</string>
     <string name="asc_cancel">Cancel</string>
+    <string name="asc_panel_desc">ChatGPT, Claude &amp; Gemini through a clean exit. Other apps untouched.</string>
+    <string name="asc_chip_setup">SETUP</string>
+    <string name="asc_chip_ready">READY</string>
+    <string name="asc_chip_connecting">CONNECTING</string>
+    <string name="asc_chip_on">ON</string>
+    <string name="asc_step_label">Step %1$d</string>
+    <string name="asc_step_key">Get free key</string>
+    <string name="asc_step_paste">Paste link</string>
+    <string name="asc_step_connect">Connect</string>
+    <string name="asc_start_setup">Start setup</string>
 </resources>

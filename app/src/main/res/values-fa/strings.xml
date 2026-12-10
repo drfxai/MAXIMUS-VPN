@@ -2132,6 +2132,10 @@
     <string name="home_routing_global_hint">همه برنامه‌ها و سایت‌ها از VPN عبور می‌کنند.</string>
     <string name="home_routing_iran_hint">سایت‌ها و آی‌پی‌های ایرانی (‎.ir، geosite:category-ir، geoip:ir) مستقیم می‌روند؛ بقیه از VPN. حالت بدون سرور مستقیم همیشه مستقیم است.</string>
     <string name="home_routing_forced">این حالت همه چیز را از VPN عبور می‌دهد (سراسری).</string>
+    <string name="home_routing_vpn">VPN</string>
+    <string name="home_routing_direct">مستقیم</string>
+    <string name="home_routing_traffic_all">۱۰۰٪ ترافیک</string>
+    <string name="home_routing_iran_split">سایت‌های ایرانی مستقیم · بقیه از VPN</string>
     <string name="home_post_quantum_badge">محافظت‌شده با رمزنگاری پساکوانتومی</string>
     <string name="ui_tunnel_link_section">لینک</string>
     <string name="ui_tunnel_tuning">بهینه‌سازی لینک</string>
@@ -2186,4 +2190,14 @@
     <string name="asc_connect_test">اتصال و تست</string>
     <string name="asc_later">بعداً</string>
     <string name="asc_cancel">لغو</string>
+    <string name="asc_panel_desc">ChatGPT، Claude و Gemini از یک خروجی تمیز. بقیه اپ‌ها دست‌نخورده می‌مانند.</string>
+    <string name="asc_chip_setup">راه‌اندازی</string>
+    <string name="asc_chip_ready">آماده</string>
+    <string name="asc_chip_connecting">در حال اتصال</string>
+    <string name="asc_chip_on">روشن</string>
+    <string name="asc_step_label">مرحله %1$d</string>
+    <string name="asc_step_key">کلید رایگان</string>
+    <string name="asc_step_paste">چسباندن لینک</string>
+    <string name="asc_step_connect">اتصال</string>
+    <string name="asc_start_setup">شروع راه‌اندازی</string>
 </resources>

@@ -633,16 +633,17 @@ fun HomeScreen(
                 }
             }
         }
-        // Global / Iran mode (stored as the routing mode; a live tunnel reconnects to apply it).
-        if (!unlockMode) RoutingModeCard(settings) { choice ->
-            HomeRoutingPolicy.modeFor(choice, settings.routingMode)?.let { mode ->
-                settingsViewModel.setRoutingMode(mode)
-                if (connectionState.isConnected) com.example.vpn.VpnController.reconnectVpn(context)
-            }
-        }
+        // One panel: Global / Iran mode (stored as the routing mode; a live tunnel reconnects to apply it) and
         // "رفع تحریم سریع": only AI apps and sites through the user's own clean FreeSocks exit (AntiSanctionChain).
-        if (!unlockMode) AntiSanctionCard(
+        if (!unlockMode) HomeControlPanel(
+            settings = settings,
             state = connectionState,
+            onChooseRouting = { choice ->
+                HomeRoutingPolicy.modeFor(choice, settings.routingMode)?.let { mode ->
+                    settingsViewModel.setRoutingMode(mode)
+                    if (connectionState.isConnected) com.example.vpn.VpnController.reconnectVpn(context)
+                }
+            },
             onConnect = {
                 vpnViewModel.startOrRequestPermission(context, com.example.vpn.antisanction.AntiSanctionChain.profile(), exact = true) {
                     onRequestVpnPermission()

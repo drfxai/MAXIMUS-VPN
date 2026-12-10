@@ -2144,12 +2144,16 @@
     <string name="xdrive_badge_google">Через Google</string>
     <string name="xdrive_help_title">XDRIVE через Google Диск</string>
     <string name="xdrive_help_body">Этот конфиг передаёт трафик файлами в папке Google Диска, поэтому сеть видит только Google. Он долго запускается (несколько секунд) и даёт задержку около 1,5 с, а умное подключение никогда не выбирает его само. Google может заблокировать аккаунт, используемый так: заведите для этого отдельный аккаунт Google, а не основной.</string>
-    <string name="home_routing_title">Маршрутизация</string>
+    <string name="home_routing_title">Маршрут</string>
     <string name="home_routing_global">Глобально</string>
     <string name="home_routing_iran">Режим Иран</string>
     <string name="home_routing_global_hint">Все приложения и сайты идут через VPN.</string>
     <string name="home_routing_iran_hint">Иранские сайты и IP (.ir, geosite:category-ir, geoip:ir) идут напрямую; остальное через VPN. Serverless Direct всегда напрямую.</string>
     <string name="home_routing_forced">Этот режим направляет всё через VPN (глобально).</string>
+    <string name="home_routing_vpn">VPN</string>
+    <string name="home_routing_direct">Напрямую</string>
+    <string name="home_routing_traffic_all">100% трафика</string>
+    <string name="home_routing_iran_split">Иранские сайты напрямую · остальное через VPN</string>
     <string name="home_post_quantum_badge">Защищено постквантовым шифрованием</string>
     <string name="ui_tunnel_link_section">Канал</string>
     <string name="ui_tunnel_tuning">Настройка канала</string>
@@ -2204,4 +2208,14 @@
     <string name="asc_connect_test">Подключить и проверить</string>
     <string name="asc_later">Позже</string>
     <string name="asc_cancel">Отмена</string>
+    <string name="asc_panel_desc">ChatGPT, Claude и Gemini через чистый выход. Остальные приложения не затронуты.</string>
+    <string name="asc_chip_setup">НАСТРОЙКА</string>
+    <string name="asc_chip_ready">ГОТОВО</string>
+    <string name="asc_chip_connecting">ПОДКЛЮЧЕНИЕ</string>
+    <string name="asc_chip_on">ВКЛ</string>
+    <string name="asc_step_label">Шаг %1$d</string>
+    <string name="asc_step_key">Бесплатный ключ</string>
+    <string name="asc_step_paste">Вставить ссылку</string>
+    <string name="asc_step_connect">Подключить</string>
+    <string name="asc_start_setup">Начать настройку</string>
 </resources>
