@@ -182,7 +182,8 @@ object BuiltinConnections {
             fun advanced(key: String) = AetherSettings.read(org.json.JSONObject(p.getString(key, "{}") ?: "{}"))
             if (id == AETHER) AetherSidecar.profile(
                 p.getString("transport", "auto").takeIf { it in AetherSidecar.transports } ?: "auto",
-                family, p.getBoolean("fragment", AetherSidecar.DEFAULT_FRAGMENT), advanced("aether_advanced")
+                family, AetherSidecar.savedFragment(p.getBoolean("fragment", AetherSidecar.DEFAULT_FRAGMENT),
+                    p.getBoolean(AetherSidecar.FRAGMENT_CHOSEN, false)), advanced("aether_advanced")
             ) else ServerlessSidecar.profile(
                 p.getString("variant", "auto").takeIf { it in ServerlessSidecar.variants } ?: "auto",
                 family, p.getBoolean("vpnFallback", false),

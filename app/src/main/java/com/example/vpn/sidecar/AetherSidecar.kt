@@ -28,6 +28,17 @@ object AetherSidecar : SidecarEngine {
      * link got a ServerHello in 330-450 ms. The Irancell split variant still fragments on purpose.
      */
     const val DEFAULT_FRAGMENT = false
+
+    /** Connections settings key, written only when the user flips the HTTP/2 fragment switch themselves. */
+    const val FRAGMENT_CHOSEN = "fragmentChosen"
+
+    /**
+     * The saved fragment switch. Every change in the Connections editor saves the whole option set, so builds whose default
+     * was on stored `fragment=true` for users who never touched the switch, and config-free Aether kept fragmenting on
+     * every start. Iran VPS test 2026-12-10: with `--fragment` the MASQUE HTTP/2 scan found no gateway in 45 s (twice),
+     * without it the first gateway served in 3–8 s. So a stored value counts only when the user chose it. Pure.
+     */
+    fun savedFragment(stored: Boolean, chosen: Boolean): Boolean = if (chosen) stored else DEFAULT_FRAGMENT
     fun profile(transport: String = "auto", family: String = "auto", fragment: Boolean = DEFAULT_FRAGMENT, advanced: AetherSettings = AetherSettings()): VlessProfile {
         require(transport in transports && family in families && advanced.problem() == null)
         return VlessProfile(id = "maximus-aether", name = advanced.alias.ifBlank { "Aether / WARP" }, address = ID, port = 0, uuid = "",

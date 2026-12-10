@@ -1460,7 +1460,9 @@ object ConnectionEngineRunner {
                 if (!queueLantern(LANTERN_QUEUE_REASON)) break
             }
             // A MASQUE fingerprint left at Auto gets this network's pick (AetherFingerprintBook); a user's own is kept.
-            val candidate = queue.removeFirst().let { if (engine.id == AetherSidecar.ID) AetherFingerprintBook.resolve(it, networkKey) else it }
+            // Automatic MASQUE attempts take the first verified gateway (AetherFirstGateway, Iran VPS test 2026-12-10).
+            val candidate = queue.removeFirst().let { if (engine.id == AetherSidecar.ID)
+                AetherFirstGateway.forAttempt(AetherFingerprintBook.resolve(it, networkKey), automatic) else it }
             checkCancellation()
             val extras = ProfileExtras.read(candidate)
             val name = method(candidate)
@@ -1490,7 +1492,8 @@ object ConnectionEngineRunner {
                 !AetherApiBridge.skipAfterBootstrapFailure(it, failedRegistrationKinds)
             }
             try {
-                val scan = if (irancellHttp2 && name !in CLEAN_METHODS) AetherSettings.read(extras).scan else null
+                val scan = if (engine.id == AetherSidecar.ID && name !in CLEAN_METHODS &&
+                    (irancellHttp2 || carrier in AetherFirstGateway.CARRIERS)) AetherSettings.read(extras).scan else null
                 record(name, "prepare", "START", scan?.let { "gateway scan: $it" }.orEmpty())
                 // Iranian mobile networks: Aether races its account calls through the OOB ClientHello lane (WarpApiLane).
                 val launched = if (engine.id == AetherSidecar.ID && automatic &&
