@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -285,17 +287,24 @@ private fun AntiSanctionSwitch(stage: AscStage, actions: HomePanelActions) {
         checked = stage == AscStage.ON || stage == AscStage.CONNECTING,
         onCheckedChange = { actions.setAntiSanction(it) },
         enabled = stage != AscStage.SETUP,
-        colors = SwitchDefaults.colors(checkedTrackColor = c.statusWarning, checkedThumbColor = c.background),
+        colors = SwitchDefaults.colors(
+            checkedTrackColor = c.statusWarning, checkedThumbColor = c.background,
+            uncheckedTrackColor = c.surfacePill, uncheckedThumbColor = c.textSecondary, uncheckedBorderColor = c.borderMedium,
+            disabledUncheckedTrackColor = c.surfaceCardHighlight, disabledUncheckedThumbColor = c.textFaint,
+            disabledUncheckedBorderColor = c.borderSubtle
+        ),
         modifier = Modifier.semantics { contentDescription = title }.testTag("home_anti_sanction_switch")
     )
 }
 
 @Composable
 private fun SetupSteps() {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        SetupStep(1, R.string.asc_step_key, current = true, modifier = Modifier.weight(1f))
-        SetupStep(2, R.string.asc_step_paste, current = false, modifier = Modifier.weight(1f))
-        SetupStep(3, R.string.asc_step_connect, current = false, modifier = Modifier.weight(1f))
+    // Same height for all three, so a title that wraps (Russian) does not leave the others short.
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 14.dp)) {
+        SetupStep(1, R.string.asc_step_key, current = true, modifier = Modifier.weight(1f).fillMaxHeight())
+        SetupStep(2, R.string.asc_step_paste, current = false, modifier = Modifier.weight(1f).fillMaxHeight())
+        SetupStep(3, R.string.asc_step_connect, current = false, modifier = Modifier.weight(1f).fillMaxHeight())
     }
 }
 
