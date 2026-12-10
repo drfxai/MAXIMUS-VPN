@@ -10,16 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,12 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ConnectionState
-import com.example.data.model.ConnectionStatus
 import com.example.ui.theme.AppTheme
 import com.example.vpn.antisanction.AiTrace
 import com.example.vpn.antisanction.AntiSanctionChain
@@ -47,52 +41,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Home card of "رفع تحریم سریع" (AntiSanctionChain): one tap so only AI apps and sites use a clean, non-Iran, non-WARP
- * exit (the user's own FreeSocks key). The first tap opens a short wizard; afterwards the card connects at once and
- * shows the path in use, the exit country and the ChatGPT / Claude check.
+ * "رفع تحریم سریع" (AntiSanctionChain): one tap so only AI apps and sites use a clean, non-Iran, non-WARP exit (the
+ * user's own FreeSocks key). Its Home controls live in [HomeControlPanel]; this file holds the status line and the
+ * short setup wizard.
  */
-@Composable
-fun AntiSanctionCard(state: ConnectionState, onConnect: () -> Unit, onStop: () -> Unit) {
-    val context = LocalContext.current
-    val store = remember { AntiSanctionStore(context) }
-    var configured by remember { mutableStateOf(store.subscriptionUrl != null) }
-    var wizard by remember { mutableStateOf(false) }
-    val status by AntiSanctionChain.status.collectAsState()
-    val active = state.activeProfile?.id == AntiSanctionChain.PROFILE_ID && state.status != ConnectionStatus.DISCONNECTED
-    val c = AppTheme.colors
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("home_anti_sanction"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = c.surfaceElevated)
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text("⚡ " + stringResource(R.string.asc_title), color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.asc_subtitle), color = c.textSecondary, fontSize = 12.sp)
-            Text(statusLine(context, configured, active, state, status), color = when {
-                active && state.isConnected -> c.statusConnected
-                status.phase == AntiSanctionChain.Phase.FAILED && !active -> c.statusError
-                else -> c.textSecondary
-            }, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("home_anti_sanction_status"))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp)) {
-                if (active) TextButton(onClick = onStop, modifier = Modifier.testTag("home_anti_sanction_stop")) {
-                    Text(stringResource(R.string.asc_stop))
-                } else TextButton(onClick = { if (configured) onConnect() else wizard = true },
-                    modifier = Modifier.testTag("home_anti_sanction_connect")) {
-                    Text(stringResource(if (configured) R.string.asc_connect else R.string.asc_setup))
-                }
-                if (configured && !active) TextButton(onClick = { wizard = true }) { Text(stringResource(R.string.asc_change)) }
-            }
-        }
-    }
-    if (wizard) AntiSanctionWizard(store, onDismiss = { wizard = false }, onReady = { connectNow ->
-        configured = store.subscriptionUrl != null
-        wizard = false
-        if (connectNow && configured) onConnect()
-    })
-}
-
-private fun statusLine(context: Context, configured: Boolean, active: Boolean, state: ConnectionState, s: AntiSanctionChain.Status): String {
+internal fun antiSanctionStatusLine(context: Context, configured: Boolean, active: Boolean, state: ConnectionState, s: AntiSanctionChain.Status): String {
     if (!configured) return context.getString(R.string.asc_status_setup)
     if (active && !state.isConnected) return context.getString(R.string.asc_status_connecting)
     if (active || s.phase == AntiSanctionChain.Phase.CONNECTED) {
@@ -122,7 +75,7 @@ private fun reasonText(context: Context, reason: String): String = when (reason)
 }
 
 @Composable
-private fun AntiSanctionWizard(store: AntiSanctionStore, onDismiss: () -> Unit, onReady: (connectNow: Boolean) -> Unit) {
+internal fun AntiSanctionWizard(store: AntiSanctionStore, onDismiss: () -> Unit, onReady: (connectNow: Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(if (store.subscriptionUrl == null) 0 else 1) }
