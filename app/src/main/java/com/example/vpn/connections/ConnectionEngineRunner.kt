@@ -483,23 +483,26 @@ object ConnectionEngineRunner {
         try {
             val future = pool.submit(java.util.concurrent.Callable { block() })
             val deadline = timeoutMs?.let { System.currentTimeMillis() + it }
-            while (true) {
-                try {
-                    return future.get(pollMs(deadline), java.util.concurrent.TimeUnit.MILLISECONDS)
+            var result: AccessProbe.Result? = null
+            while (result == null) {
+                result = try {
+                    future.get(pollMs(deadline), java.util.concurrent.TimeUnit.MILLISECONDS)
                 } catch (_: java.util.concurrent.TimeoutException) {
-                    giveUp?.invoke()?.let { future.cancel(true); return AccessProbe.Result(failure = it) }
-                    if (deadline != null && System.currentTimeMillis() >= deadline) {
-                        future.cancel(true)
-                        return AccessProbe.Result(failure = "HTTPS check did not finish within the ${timeoutMs / 1000}s left of this pick's budget")
-                    }
+                    stopReason(giveUp, deadline, timeoutMs)?.let { future.cancel(true); AccessProbe.Result(failure = it) }
                 } catch (e: java.util.concurrent.ExecutionException) {
                     throw e.cause ?: e
                 }
             }
+            return result
         } finally {
             pool.shutdownNow()
         }
     }
+
+    /** Why [boundedCheck] stops waiting now: [giveUp]'s reason, or the window ran out; null to keep waiting. */
+    private fun stopReason(giveUp: (() -> String?)?, deadline: Long?, timeoutMs: Long?): String? =
+        giveUp?.invoke() ?: if (deadline != null && System.currentTimeMillis() >= deadline)
+            "HTTPS check did not finish within the ${(timeoutMs ?: 0L) / 1000}s left of this pick's budget" else null
 
     /** How long [boundedCheck] waits before polling its give-up check again: [CHECK_POLL_MS], never past [deadline]. */
     private fun pollMs(deadline: Long?): Long =
@@ -1251,6 +1254,20 @@ object ConnectionEngineRunner {
             queue.addLast(lanternChoice)
             return true
         }
+        /** Aether: the same transport must still carry traffic 6 s after the first check passed. */
+        fun recheck(name: String, process: RunningEngine, endpoint: Socks5.Endpoint, generation: Long,
+                    first: AccessProbe.Result, check: () -> Unit): AccessProbe.Result {
+            return if (engine.id == AetherSidecar.ID && first.traffic) {
+                record(name, "https", "RECHECK", "checking that the same transport keeps carrying traffic")
+                Thread.sleep(6_000)
+                check()
+                if (process.isAlive && process.transportGeneration == generation) {
+                    val second = AccessProbe.check(endpoint, checkDns = false)
+                    if (process.transportGeneration == generation) second.copy(dns = first.dns)
+                    else first.copy(traffic = false, latencyMs = null, failure = "Aether transport restarted during traffic verification")
+                } else first.copy(traffic = false, latencyMs = null, failure = "Aether transport stopped or restarted before traffic recheck")
+            } else first
+        }
         /** HTTPS through the engine's SOCKS port, rechecked after 6 s for Aether on the same transport generation. */
         fun verify(name: String, process: RunningEngine, launch: SidecarLaunch, ctx: SidecarContext,
                    reserveForNextRelay: Boolean = false, check: () -> Unit): AccessProbe.Result {
@@ -1266,20 +1283,6 @@ object ConnectionEngineRunner {
             }
             check()
             return withEdgeStall(recheck(name, process, endpoint, generation, first, check), process)
-        }
-        /** Aether: the same transport must still carry traffic 6 s after the first check passed. */
-        fun recheck(name: String, process: RunningEngine, endpoint: Socks5.Endpoint, generation: Long,
-                    first: AccessProbe.Result, check: () -> Unit): AccessProbe.Result {
-            return if (engine.id == AetherSidecar.ID && first.traffic) {
-                record(name, "https", "RECHECK", "checking that the same transport keeps carrying traffic")
-                Thread.sleep(6_000)
-                check()
-                if (process.isAlive && process.transportGeneration == generation) {
-                    val second = AccessProbe.check(endpoint, checkDns = false)
-                    if (process.transportGeneration == generation) second.copy(dns = first.dns)
-                    else first.copy(traffic = false, latencyMs = null, failure = "Aether transport restarted during traffic verification")
-                } else first.copy(traffic = false, latencyMs = null, failure = "Aether transport stopped or restarted before traffic recheck")
-            } else first
         }
         /** A direct carrier ran and carried no HTTPS: queue its follow-ups (or the WARP-data-blocked fast path). */
         fun onNoData(name: String, candidate: VlessProfile, extras: org.json.JSONObject, carrier: String) {
