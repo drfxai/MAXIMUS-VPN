@@ -13,6 +13,8 @@ package com.example.vpn.dnsfirst
  *  4. tcp: CottenDNS over TCP/53 through the resolvers that answered TCP;
  *  5. doh: dnstt through a DoH endpoint that recursed for the tunnel domain (domestic ones included);
  *  6. as-configured: the saved profile untouched.
+ * Slipstream is deprecated ([DEPRECATED]): its tunnels come after every other tunnel unless one carried a real
+ * request on this network before.
  * Pure: the caller turns a rung into a profile ([DnsTunnelSpecs]) and tests it with a real request.
  */
 object DnsTunnelLadder {
@@ -20,6 +22,11 @@ object DnsTunnelLadder {
     const val MAX_RUNGS = 10
     /** A variant that failed this often on a network is skipped there until [DnsLadderMemory.FAIL_TTL_MS] passes. */
     const val SKIP_AFTER_FAILURES = 2
+    /**
+     * Engines tried last. Slipstream: the slipstream-rust server most operators ran is archived and MoaV 2.5 stopped
+     * routing it (moav.sh/docs/protocols, Dec 2026); MasterDNS and dnstt cover the same networks.
+     */
+    val DEPRECATED = setOf(EngineKind.SLIPSTREAM)
 
     enum class Via { UDP, TCP, DOH, AS_CONFIGURED }
 
@@ -59,6 +66,7 @@ object DnsTunnelLadder {
             .filter { it.second.isNotEmpty() }
             // Tunnels with a remembered winner first, then by their best measured resolver.
             .sortedWith(compareByDescending<Pair<Spec, List<Rung>>> { memory.winner(network, it.first.profileId, it.first.settingsHash) != null }
+                .thenBy { it.first.kind in DEPRECATED }
                 .thenByDescending { (s, _) -> caps[s.domain].orEmpty().filter { it.suits(s.kind) }.maxOfOrNull { it.score } ?: 0 })
         val out = mutableListOf<Rung>()
         var round = 0

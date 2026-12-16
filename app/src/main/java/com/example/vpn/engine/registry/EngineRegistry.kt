@@ -56,7 +56,7 @@ object EngineRegistry {
         com.example.vpn.sidecar.CottenDnsSidecar.REVISION, "MIT (CottenDNS), Apache-2.0 (Soar)", bundled = true, runtime = null)
     val SOAR = EngineDescriptor("soar", "SOAR (separate program)", com.example.vpn.sidecar.SoarSidecar.REVISION,
         "Apache-2.0", bundled = true, runtime = null)
-    val SLIPSTREAM = EngineDescriptor("slipstream", "Slipstream QUIC DNS tunnel (separate program)",
+    val SLIPSTREAM = EngineDescriptor("slipstream", "Slipstream QUIC DNS tunnel (deprecated; separate program)",
         "main 397850b1 (2026-04-11)", "Apache-2.0 (slipstream), MIT (picoquic/picotls), Apache-2.0 (OpenSSL)",
         bundled = true, runtime = null)
     val MASQUE = EngineDescriptor("masque", "Cloudflare WARP over MASQUE (usque, separate program)", "v4.2.1", "MIT",

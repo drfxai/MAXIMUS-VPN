@@ -64,6 +64,9 @@ DNSTT_SRC="$(copy_checked "$DNSTT_MODULE" "$DNSTT_VERSION" "$DNSTT_SUM")"
 # Lets dnstt-server answer several tunnel domains (DOMAIN may be a comma-separated list), so clients
 # can move to a backup domain without losing their session.
 patch -d "$DNSTT_SRC" -p1 --forward --batch --silent < "$ROOT/scripts/server-tools/dnstt-server-domains.patch"
+# Also answers clients that write query names in a custom alphabet instead of base32 (-alphabet/-alphabet-file;
+# a marker character tells the two apart), which Iran does not cut the way it cuts base32-looking names.
+patch -d "$DNSTT_SRC" -p1 --forward --batch --silent < "$ROOT/scripts/server-tools/dnstt-server-alphabet.patch"
 XRAY_SRC="$(GOTOOLCHAIN=$XRAY_TOOLCHAIN copy_checked "$XRAY_MODULE" "$XRAY_VERSION" "$XRAY_SUM")"
 # Hysteria's app module points at its sibling modules with relative replaces; rebuild that layout.
 mkdir -p "$work/hy"

@@ -146,7 +146,7 @@ object CapabilityMatrix {
             Y, Y, Y, U, U, U, Y, N, N, U, U),
         row("soar", "SOAR (manual resolvers)", "Independent pinned Lantern client; local encrypted stream test and Android ABI build in CI; no device or field verification",
             Y, Y, Y, U, U, U, Y, N, N, U, U),
-        row("slipstream", "Slipstream (QUIC DNS tunnel)", "SlipstreamSidecar; scripts/engines/slipstream.sh (source pin); needs the user's own slipstream server",
+        row("slipstream", "Slipstream (QUIC DNS tunnel)", "Deprecated (Dec 2026): tried after MasterDNS/dnstt; SlipstreamSidecar; scripts/engines/slipstream.sh (source pin); needs the user's own slipstream server",
             Y, Y, Y, Y, U, U, Y, P, N, U, U),
         row("ech", "ECH", "VlessParser (ech), echConfigList/echSockopt, XrayConfigBuilder; no ECH handshake measured by the LAB",
             Y, Y, Y, Y, U, U, Y, N, N, U, U),

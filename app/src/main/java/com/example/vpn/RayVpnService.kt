@@ -2864,6 +2864,7 @@ class RayVpnService : VpnService() {
                 com.example.vpn.connections.CloudflareRelayRuntime.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(),
                     profile, verified = check.first != null) { XrayLogManager.i("SMART", it) }
             }
+            if (currentNetwork && check.first == null) runCatching { onDnsTunnelFailed(profile) }
             if (currentNetwork && echDecision != null) runCatching {
                 // A failure with ECH may be a rejected (rotated) key: refreshed and retried once by the next attempt, else plain TLS here.
                 com.example.vpn.smartsni.SmartEch.onResult(com.example.vpn.connections.BuiltinMethodMemory.network(), echDecision!!,
@@ -4390,14 +4391,7 @@ class RayVpnService : VpnService() {
         if (applied.changed) XrayLogManager.i("DNS", "Resolvers verified on this network go first" +
             if (applied.configFree) " (added to the default resolver)" else " (config order otherwise kept)")
         if (pool.needsScan(network) && resolverScanRunning.compareAndSet(false, true)) {
-            val configured = runCatching {
-                when (engine.id) {
-                    com.example.vpn.sidecar.CottenDnsSidecar.ID -> com.example.vpn.sidecar.CottenDnsSidecar.settings(profile).resolvers
-                    com.example.vpn.sidecar.SlipstreamSidecar.ID -> com.example.vpn.sidecar.SlipstreamSidecar.settings(profile).resolvers
-                    else -> com.example.vpn.sidecar.DnsttSidecar.settings(profile).resolvers
-                        .filter { it.kind != com.example.vpn.sidecar.DnsttSidecar.ResolverKind.DOH }.map { it.address }
-                }.map({ com.example.vpn.dns.VerifiedResolverPool.hostOf(it) })
-            }.getOrDefault(emptyList())
+            val configured = dnsTunnelResolverHosts(engine.id, profile)
             serviceScope.launch(Dispatchers.IO) {
                 try {
                     val bundled = (0 until 4).flatMap { day ->
@@ -4419,6 +4413,29 @@ class RayVpnService : VpnService() {
             }
         }
         return applied.profile
+    }
+
+    /** The plain-DNS resolver IPs a DNS tunnel profile sends its queries to (DoH endpoints left out). */
+    private fun dnsTunnelResolverHosts(engineId: String, profile: VlessProfile): List<String> = runCatching {
+        when (engineId) {
+            com.example.vpn.sidecar.CottenDnsSidecar.ID -> com.example.vpn.sidecar.CottenDnsSidecar.settings(profile).resolvers
+            com.example.vpn.sidecar.SlipstreamSidecar.ID -> com.example.vpn.sidecar.SlipstreamSidecar.settings(profile).resolvers
+            else -> com.example.vpn.sidecar.DnsttSidecar.settings(profile).resolvers
+                .filter { it.kind != com.example.vpn.sidecar.DnsttSidecar.ResolverKind.DOH }.map { it.address }
+        }.map({ com.example.vpn.dns.VerifiedResolverPool.hostOf(it) })
+    }.getOrDefault(emptyList())
+
+    /**
+     * A DNS tunnel that did not carry traffic: its resolvers leave this network's verified pool and the pool asks for
+     * a rescan now ([com.example.vpn.dns.VerifiedResolverPool.reportFailure]), so the next connect, the ladder and
+     * failover use resolvers that answer at this hour instead of the morning's list.
+     */
+    private fun onDnsTunnelFailed(profile: VlessProfile) {
+        val engineId = com.example.vpn.sidecar.Sidecars.forProfile(profile)?.id ?: return
+        if (engineId !in com.example.vpn.dns.DnsTunnelResolverOrder.ENGINES) return
+        val hosts = dnsTunnelResolverHosts(engineId, profile)
+        com.example.RayApplication.instance.resolverPool.reportFailure(ledgerNetwork(), hosts)
+        XrayLogManager.i("DNS", "DNS tunnel carried no traffic: ${hosts.size} resolver(s) set aside here; resolvers are rescanned on the next connect")
     }
 
     /** The network key the engine ledger files evidence under (the same one route memory uses). */

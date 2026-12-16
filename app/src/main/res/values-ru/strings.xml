@@ -1277,6 +1277,10 @@
     <string name="ui_one_per_line_up_to">По одному на строку, до %1$s</string>
     <string name="ui_resolvers">Резолверы</string>
     <string name="ui_query_rate">Частота запросов</string>
+    <string name="ui_slipstream_deprecated">Slipstream устарел: сервер, который запускает большинство, больше не поддерживается. Он продолжает работать, но MAXIMUS теперь сначала пробует MasterDNS и dnstt. Переходите на один из них, когда сможете.</string>
+    <string name="ui_query_names">Имена запросов</string>
+    <string name="ui_query_alphabet">Алфавит (пусто = base32)</string>
+    <string name="ui_query_alphabet_hint">Некоторые сети обрывают DNS-туннели, чьи имена похожи на base32. Укажите алфавит, который сообщает ваш сервер, или «default» для встроенного. Старый сервер, который его не знает, через несколько секунд снова получит base32.</string>
     <string name="ui_dns_queries_per_second">DNS-запросов в секунду</string>
     <string name="ui_count_the_limit_per_resolver">Считать лимит для каждого резолвера</string>
     <string name="ui_faster_with_several_resolvers_but">Быстрее с несколькими резолверами, но запросов в сумме больше</string>

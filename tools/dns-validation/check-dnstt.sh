@@ -16,10 +16,11 @@ shutil.copytree(m['Dir'],work/'src')
 for p in [work/'src', *(work/'src').rglob('*')]:
     p.chmod(p.stat().st_mode | 0o200)
 PY
-for patch_name in dnstt-query-rate dnstt-multipath dnstt-timing-jitter; do
+for patch_name in dnstt-query-rate dnstt-multipath dnstt-timing-jitter dnstt-alphabet; do
     patch -d "$work/src" -p1 --batch < "$root/scripts/engines/$patch_name.patch"
 done
 patch -d "$work/src" -p1 --batch < "$root/scripts/server-tools/dnstt-server-domains.patch"
+patch -d "$work/src" -p1 --batch < "$root/scripts/server-tools/dnstt-server-alphabet.patch"
 cp "$root/tools/dns-validation/querypace_test.go" "$work/src/dnstt-client/jitter_test.go"
 cd "$work/src"
 go test -race -count=1 ./...

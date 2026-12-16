@@ -409,6 +409,7 @@ private fun DnsTunnelEditor(
     }
     var qps by remember(profile.id) { mutableStateOf(initial?.qps ?: DnsttSidecar.DEFAULT_QPS) }
     var perResolver by remember(profile.id) { mutableStateOf(initial?.perResolver ?: false) }
+    var alphabet by remember(profile.id) { mutableStateOf(initial?.alphabet.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -418,7 +419,7 @@ private fun DnsTunnelEditor(
     val built: Result<VlessProfile> = runCatching {
         val s = DnsttSidecar.validate(
             pubkey, domain, DnsttSidecar.parseResolverLines(resolvers), initial?.utls.orEmpty(), qps.toString(),
-            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver
+            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver, alphabet
         )
         DnsttSidecar.withSettings(profile.copy(name = name.trim().ifEmpty { "DNS tunnel ${s.domain}" }), s)
     }
@@ -480,6 +481,11 @@ private fun DnsTunnelEditor(
                 }
                 Hint("https:// is DoH, tls:// is DoT, and a plain address is UDP. Queries are shared between them. " +
                     "A resolver that stops answering is rested for a while; fake \"name does not exist\" answers never count against it.")
+            }
+
+            EditSection(stringResource(R.string.ui_query_names)) {
+                EditField(stringResource(R.string.ui_query_alphabet), alphabet, monospace = true, placeholder = "default", keyboardType = KeyboardType.Ascii) { alphabet = it }
+                Hint(stringResource(R.string.ui_query_alphabet_hint))
             }
 
             EditSection(stringResource(R.string.ui_query_rate)) {
@@ -849,6 +855,11 @@ private fun SlipstreamEditor(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             error?.let { ErrorBanner(it) }
+            Text(
+                stringResource(R.string.ui_slipstream_deprecated),
+                color = AppTheme.colors.statusWarning, fontSize = 12.sp, lineHeight = 16.sp,
+                modifier = Modifier.testTag("slipstream_deprecated")
+            )
 
             EditSection(stringResource(R.string.ui_tunnel)) {
                 EditField(stringResource(R.string.ui_remarks), name) { name = it }

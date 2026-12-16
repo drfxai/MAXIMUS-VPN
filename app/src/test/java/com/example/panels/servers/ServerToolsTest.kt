@@ -169,7 +169,11 @@ class ServerToolsTest {
         val dnstt = ToolScripts.dnsttInstall("t.example.com", "amd64", 34567, 45678, newKey = false).text
         assertTrue(dnstt.contains(ServerBinaries.SHA256.getValue("dnstt-server-linux-amd64")))
         assertTrue(dnstt.contains(ServerBinaries.SHA256.getValue("maximus-socks-linux-amd64")))
-        assertTrue(dnstt.contains("ExecStart=/usr/local/bin/maximus-dnstt-server -udp :34567 -privkey-file /etc/maximus/dnstt/server.key t.example.com 127.0.0.1:45678"))
+        assertTrue(dnstt.contains("ExecStart=/usr/local/bin/maximus-dnstt-server -udp :34567 -privkey-file /etc/maximus/dnstt/server.key " +
+            "-alphabet-file /etc/maximus/dnstt/alphabet t.example.com 127.0.0.1:45678"))
+        // Each server gets its own query name alphabet, kept with the key and reported to the app.
+        assertTrue(dnstt.contains("write_file \"\$DIR/alphabet\" 0640"))
+        assertTrue(dnstt.contains("result ALPHABET"))
         // Heredoc terminators must start their lines or the unit files would swallow the script.
         assertTrue(dnstt.lines().count { it == "UNIT" } == 2)
         assertTrue(dnstt.lines().any { it == "HELPER" })
@@ -387,7 +391,7 @@ class ServerToolsTest {
     @Test fun dnsTunnelBackupDomainsReachTheServerTheRecordsAndTheProfile() {
         val dnstt = ToolScripts.dnsttInstall("t.example.com", "amd64", 34567, 45678, newKey = false,
             backups = listOf("t.example.net", "T.Example.org")).text
-        assertTrue(dnstt.contains("server.key t.example.com,t.example.net,t.example.org 127.0.0.1:45678"))
+        assertTrue(dnstt.contains("server.key -alphabet-file /etc/maximus/dnstt/alphabet t.example.com,t.example.net,t.example.org 127.0.0.1:45678"))
         assertEquals(listOf("example.net", "example.org"), DnsDelegation.parseBackups(" Example.net,\nexample.org example.net"))
         assertNull(DnsDelegation.backupProblem("example.com", listOf("example.net")))
         assertNotNull(DnsDelegation.backupProblem("example.com", listOf("example.com")))
@@ -407,6 +411,14 @@ class ServerToolsTest {
         assertEquals(listOf("t.example.net"),
             com.example.vpn.sidecar.DnsttSidecar.settings(com.example.vpn.sidecar.DnsttSidecar.parse(link)).backupDomains)
         assertEquals(listOf("example.net"), ToolProfiles.backupBases(tool))
+        assertEquals("a server without a reported alphabet keeps base32 names", "",
+            com.example.vpn.sidecar.DnsttSidecar.settings(profile).alphabet)
+
+        val alphabet = "v9u8t0s1rqponmlkjihgfedcba765432"
+        val withAlphabet = tool.copy(settings = tool.settings + (ToolProfiles.DNSTT_ALPHABET to alphabet))
+        assertEquals(alphabet, com.example.vpn.sidecar.DnsttSidecar.settings(ToolProfiles.dnsttProfile(server, withAlphabet)).alphabet)
+        assertEquals(alphabet, com.example.vpn.sidecar.DnsttSidecar.settings(
+            com.example.vpn.sidecar.DnsttSidecar.parse(ToolProfiles.dnsttLink(server, withAlphabet))).alphabet)
     }
 
     @Test fun reinstallingADnsTunnelKeepsThePhonesResolversAndRate() {

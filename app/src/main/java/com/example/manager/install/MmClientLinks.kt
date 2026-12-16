@@ -83,8 +83,8 @@ object MmClientLinks {
             "security" to "tls", "sni" to sni, "type" to "tcp", "fp" to "chrome", "pcs" to pin
         ) + "#" + enc(name)
 
-    fun dnstt(pubkey: String, domain: String, name: String, doh: String = "https://1.1.1.1/dns-query"): String =
-        "dnstt://$pubkey@$domain?doh=${enc(doh)}#${enc(name)}"
+    fun dnstt(pubkey: String, domain: String, name: String, doh: String = "https://1.1.1.1/dns-query", alphabet: String = ""): String =
+        "dnstt://$pubkey@$domain?doh=${enc(doh)}" + (if (alphabet.isNotEmpty()) "&alphabet=${enc(alphabet)}" else "") + "#${enc(name)}"
 
     /** A plain subscription (base64 of the links, one per line), as most clients read it. */
     fun subscription(links: List<String>): String = Base64.getEncoder().encodeToString(links.joinToString("\n").toByteArray())

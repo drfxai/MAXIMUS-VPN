@@ -99,6 +99,8 @@ object ToolProfiles {
     const val DNSTT_OWN_NS = "ownNameServer"
     const val DNSTT_PUBKEY = "pubkey"
     const val DNSTT_PORT = "dnsPort"
+    /** The server's query name alphabet (32 of a-z0-9), when its dnstt-server reports one. */
+    const val DNSTT_ALPHABET = "alphabet"
     /** Backup base domains as typed, and the backup tunnel names under them, comma-separated. */
     const val DNSTT_BACKUP_BASES = "backupBases"
     const val DNSTT_BACKUPS = "backupDomains"
@@ -118,12 +120,14 @@ object ToolProfiles {
             pubkey = tool.settings[DNSTT_PUBKEY].orEmpty(),
             domain = tool.settings[DNSTT_DOMAIN].orEmpty(),
             name = "DNS tunnel · ${server.displayName}",
-            backupDomains = backupDomains(tool)
+            backupDomains = backupDomains(tool),
+            alphabet = tool.settings[DNSTT_ALPHABET].orEmpty()
         )
 
     fun dnsttLink(server: ManagedServer, tool: InstalledTool): String =
         "dnstt://${tool.settings[DNSTT_PUBKEY]}@${tool.settings[DNSTT_DOMAIN]}?doh=${enc(DnsttSidecar.DEFAULT_DOH)}" +
             backupDomains(tool).takeIf { it.isNotEmpty() }?.let { "&domains=${enc(it.joinToString(","))}" }.orEmpty() +
+            tool.settings[DNSTT_ALPHABET].orEmpty().takeIf { it.isNotEmpty() }?.let { "&alphabet=$it" }.orEmpty() +
             "#${enc("DNS tunnel · ${server.displayName}")}"
 
     fun hysteriaLink(server: ManagedServer, tool: InstalledTool): String {

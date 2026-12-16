@@ -113,6 +113,26 @@ class ResolverScannerTest {
         assertTrue(pool().verified("cell:43235").isEmpty())
     }
 
+    @Test fun aTunnelFailureDropsItsResolversAndAsksForARescan() {
+        var stored: String? = null
+        var now = 1_000_000L
+        fun pool() = VerifiedResolverPool({ stored }, { stored = it }, { now })
+        pool().record("cell:43235", ResolverScanner.rank(listOf(r("8.8.8.8", ms = 90), r("1.1.1.1", ms = 30), r("9.9.9.9", ms = 50))))
+        // Right after the scan: the failed resolver goes, but no second scan yet.
+        now += 60_000
+        pool().reportFailure("cell:43235", listOf("1.1.1.1"))
+        assertEquals(listOf("9.9.9.9", "8.8.8.8"), pool().verified("cell:43235").map { it.ip })
+        assertFalse(pool().needsScan("cell:43235"))
+        // Later (peak-hour throttling): another failure asks for a rescan now and keeps the rest usable meanwhile.
+        now += VerifiedResolverPool.RESCAN_MIN_MS
+        pool().reportFailure("cell:43235", listOf("9.9.9.9"))
+        assertTrue(pool().needsScan("cell:43235"))
+        assertEquals(listOf("8.8.8.8"), pool().verified("cell:43235").map { it.ip })
+        // A network without a scan is left alone.
+        pool().reportFailure("wifi", listOf("8.8.8.8"))
+        assertTrue(pool().verified("wifi").isEmpty())
+    }
+
     @Test fun configBasedPathOnlyReorders() {
         val ordered = VerifiedResolverPool.preferVerified(
             listOf("9.9.9.9:53", "185.51.200.2:53", "8.8.8.8:53"), listOf("8.8.8.8", "185.51.200.2", "1.1.1.1"),
