@@ -121,7 +121,11 @@ data class TunnelStatus(
     /** Tag (a path "t-…" or a forwarded port "fw-…") -> bytes sent and received since Xray started; empty without link tuning. */
     val traffic: Map<String, Traffic> = emptyMap(),
     /** The watchdog's last check; null when the tunnel has no watchdog. */
-    val watch: WatchState? = null
+    val watch: WatchState? = null,
+    /** Xray version on the Iran server ("26.11.9"); null when the status script did not report it. */
+    val xrayVersion: String? = null,
+    /** The path the balancer picks for new connections now (hardened link); null when unknown. */
+    val balancerPick: String? = null
 ) {
     /** Tag -> latency in ms for paths whose route abroad was verified; null for every other path. */
     val paths: Map<String, Long?> get() = evidence.mapValues { (_, e) -> e.latencyMs.takeIf { e.verified } }
@@ -171,7 +175,9 @@ data class TunnelStatus(
                     val d = down.toLongOrNull() ?: return@mapNotNull null
                     k.removePrefix("TRAFFIC_") to Traffic(u, d)
                 }.toMap(),
-                watch = r["WATCH"]?.let { WatchState.parse(it, r["WATCH_RESTARTS"]) }
+                watch = r["WATCH"]?.let { WatchState.parse(it, r["WATCH_RESTARTS"]) },
+                xrayVersion = r["XRAY"]?.trim()?.takeIf { it.matches(Regex("[0-9][0-9.]{0,15}")) },
+                balancerPick = r["BALANCER"]?.trim()?.takeIf { it.matches(Regex("t-[a-z0-9-]{1,40}")) }
             )
         }
     }
@@ -261,7 +267,8 @@ class TunnelManager(
         previous: TunnelSpec? = null,
         tuning: Boolean = true,
         watchdog: Boolean = true,
-        forwards: List<PortForward> = previous?.forwards.orEmpty()
+        forwards: List<PortForward> = previous?.forwards.orEmpty(),
+        hardened: Boolean = tuning
     ): TunnelSpec {
         val irFacts = checks.iran.facts!!
         val abFacts = checks.abroad.facts!!
@@ -288,6 +295,13 @@ class TunnelManager(
         forwarded.firstOrNull { it in busy }?.let { error("Port $it is already used on the Iran server; pick another port to forward") }
         val watch = previous?.watchPort?.takeIf { it > 0 }
             ?: ServerRandom.port(iranUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe, api) + forwarded)
+        val exitSni = previous?.exitSni ?: checks.abroadSites.firstOrNull() ?: TunnelScripts.ABROAD_SNI.first()
+        // The sites the rotating ways take turns with: the tunnel's own and every other site the server abroad
+        // just reached with TLS 1.3 + HTTP/2 (a site that stopped answering drops out on update), leaving out
+        // the targets Xray warns about while at least two others answer.
+        val candidates = (listOf(exitSni) + checks.abroadSites).distinct()
+        val preferred = candidates.filterNot { TunnelScripts.discouragedTarget(it) }.takeIf { it.size >= 2 } ?: candidates
+        val exitSnis = if (!hardened) emptyList() else preferred.take(EXIT_SNI_COUNT).takeIf { it.size >= 2 } ?: previous?.exitSnis.orEmpty()
         return TunnelSpec(
             iranId = checks.iran.id, abroadId = checks.abroad.id,
             transports = transports, rotationHours = rotationHours,
@@ -299,7 +313,7 @@ class TunnelManager(
             entryPublicKey = previous?.entryPublicKey.orEmpty(),
             entryShortId = previous?.entryShortId ?: TunnelRandom.hex(4),
             linkUuid = previous?.linkUuid ?: TunnelRandom.uuid(),
-            exitSni = previous?.exitSni ?: checks.abroadSites.firstOrNull() ?: TunnelScripts.ABROAD_SNI.first(),
+            exitSni = exitSni,
             exitPublicKey = previous?.exitPublicKey.orEmpty(),
             exitShortId = previous?.exitShortId ?: TunnelRandom.hex(4),
             xhttpPath = previous?.xhttpPath ?: TunnelRandom.path(),
@@ -315,6 +329,8 @@ class TunnelManager(
             watchdog = watchdog,
             watchPort = if (watchdog) watch else 0,
             forwards = forwards,
+            exitSnis = exitSnis,
+            hardened = hardened,
             createdAt = previous?.createdAt ?: System.currentTimeMillis()
         ).also { TunnelScripts.validate(it) }
     }
@@ -555,6 +571,8 @@ class TunnelManager(
 }
 
 private const val REVERSE_SETTLE_MS = 4_000L
+/** Camouflage sites a hardened tunnel's rotating ways take turns with (one per way is enough for three ways and a spare). */
+private const val EXIT_SNI_COUNT = 4
 
 /** Every port the tunnel described by [spec] listens on or dials on either server, now and in the previous period. */
 internal fun ownPorts(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): Set<Int> = buildSet {

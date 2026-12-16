@@ -3,7 +3,7 @@
 #   dnstt-server  (DNS tunnel, public domain)          www.bamsoftware.com/git/dnstt.git
 #   hysteria      (Hysteria2 server, MIT)              github.com/apernet/hysteria/app/v2
 #   maximus-socks (loopback SOCKS5 behind dnstt-server) tools/server-tools/socks (this repo)
-#   xray          (Xray-core, MPL-2.0, Maximus Tunnel)   github.com/xtls/xray-core (tag v26.9.9)
+#   xray          (Xray-core, MPL-2.0, Maximus Tunnel)   github.com/xtls/xray-core (tag v26.11.9)
 # for linux/amd64 and linux/arm64, into $OUT (default build/server-tools).
 #
 # Every module is fetched through the Go proxy, checked against the Go checksum database and
@@ -28,11 +28,12 @@ DNSTT_SUM="h1:8i4tQWwBCrhsn6+c8fpjSIyaa+u0MOvdOa1FIxNOz6M="
 
 HY_VERSION=v2.13.0
 
-# Xray-core's go.mod keeps the v1 module path, so its v26.9.9 tag is fetched by commit
-# (52a412d9e2f5, the same release as the app's libXray). It needs a newer Go than the rest.
+# Xray-core's go.mod keeps the v1 module path, so its v26.11.9 tag is fetched by commit
+# (676eaf66f8f0, the same release as the app's libXray v26.11.9, so the phone, the Iran server and
+# the server abroad all speak one Xray version). It needs a newer Go than the rest.
 XRAY_MODULE=github.com/xtls/xray-core
-XRAY_VERSION=v1.260327.1-0.20260908222543-52a412d9e2f5
-XRAY_SUM="h1:BsUC2sCXcdVCb09SUh1iWku0ci779t4bUIlKUor1ZRI="
+XRAY_VERSION=v1.260327.1-0.20261109052709-676eaf66f8f0
+XRAY_SUM="h1:p2uoadP+ulClbJ9dn+QioF2SfBqRly6VoKJosHqwcRo="
 XRAY_TOOLCHAIN=go1.27.2
 
 download() { # MODULE VERSION -> "DIR SUM"

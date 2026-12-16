@@ -114,9 +114,36 @@ data class TunnelSpec(
     val watchPort: Int = 0,
     /** Extra ports on the Iran server that forward through the tunnel to a fixed address abroad. */
     val forwards: List<PortForward> = emptyList(),
+    /**
+     * Camouflage sites the links to the server abroad take turns with (all answered TLS 1.3 + HTTP/2
+     * from the server abroad, [exitSni] first). With two or more, each rotating way uses a different
+     * one and they move with every rotation period (see [TunnelSni]); empty keeps [exitSni] on every way.
+     */
+    val exitSnis: List<String> = emptyList(),
+    /**
+     * Hardened link (2026-12): every path is probed every 10 s (not 30 s) and the balancer drops one at
+     * its first failed probe (fast failover against "connected but no data"), Hysteria2 becomes the
+     * fallback instead of a racer, XHTTP recycles its connections and sends HTTP/2 keepalives, and
+     * [exitSnis] rotate.
+     * false on tunnels set up before it.
+     */
+    val hardened: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 ) {
+    /** Whether the rotating ways take turns with several camouflage sites. */
+    val rotatesSni: Boolean get() = hardened && exitSnis.size >= 2
+
     val fallbackTransport: TunnelTransport get() = TunnelTransport.entries.first { it in transports }
+
+    /**
+     * The path the balancer uses when none of its paths passes a probe: [fallbackTransport], or on a
+     * hardened link with other ways, Hysteria2 (it is kept out of the balancer's race, see
+     * [TunnelConfigs.balancerSelector]).
+     */
+    val balancerFallback: TunnelTransport get() = if (hysteriaIsFallback) TunnelTransport.HYSTERIA2 else fallbackTransport
+
+    /** A hardened link with Hysteria2 and at least one other way: Hysteria2 only takes over when the others fail. */
+    val hysteriaIsFallback: Boolean get() = hardened && TunnelTransport.HYSTERIA2 in transports && transports.size > 1
 
     fun toSettings(role: String): Map<String, String> = buildMap {
         put(K_ROLE, role)
@@ -136,6 +163,8 @@ data class TunnelSpec(
         put("tuning", if (tuning) "1" else "0"); put("watchdog", if (watchdog) "1" else "0")
         put("watchPort", watchPort.toString())
         put("forwards", PortForward.format(forwards))
+        put("exitSnis", exitSnis.joinToString(","))
+        put("hardened", if (hardened) "1" else "0")
         put("createdAt", createdAt.toString())
         spoof?.let { putAll(it.settings()) }
     }
@@ -172,6 +201,8 @@ data class TunnelSpec(
                 tuning = s["tuning"] == "1", watchdog = s["watchdog"] == "1",
                 watchPort = s["watchPort"]?.toIntOrNull() ?: 0,
                 forwards = PortForward.parseList(s["forwards"].orEmpty()),
+                exitSnis = s["exitSnis"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                hardened = s["hardened"] == "1",
                 createdAt = s["createdAt"]?.toLongOrNull() ?: 0L
             ).takeIf { it.transports.isNotEmpty() }
         }.getOrNull()
@@ -221,6 +252,29 @@ data class PortForward(val from: Int, val to: Int, val network: String, val targ
 
         fun parseList(text: String): List<PortForward> = text.split(';').mapNotNull { parse(it) }
         fun format(list: List<PortForward>): String = list.joinToString(";")
+    }
+}
+
+/**
+ * Which camouflage site each rotating way uses in one period, when [TunnelSpec.rotatesSni]: the ways
+ * take consecutive entries of [TunnelSpec.exitSnis] from an offset that moves every period,
+ * `offset = HMAC-SHA256(seed, "sni:epoch") mod n` (first 4 bytes), so two ways never share a site
+ * while there are enough sites, and a blocked name only costs the ways that use it for one period.
+ * Both servers compute it on their own in the rotate script, exactly as here; a port that stays open
+ * across a rotation keeps the site it opened with, so its file and connections stay untouched.
+ */
+object TunnelSni {
+    fun offset(seed: String, epoch: Long): Long {
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(seed.toByteArray(), "HmacSHA256")) }.doFinal("sni:$epoch".toByteArray())
+        return ((mac[0].toLong() and 0xff) shl 24) or ((mac[1].toLong() and 0xff) shl 16) or
+            ((mac[2].toLong() and 0xff) shl 8) or (mac[3].toLong() and 0xff)
+    }
+
+    /** The site [t] uses in [epoch]; [TunnelSpec.exitSni] when the sites do not rotate. */
+    fun at(spec: TunnelSpec, t: TunnelTransport, epoch: Long): String {
+        if (!spec.rotatesSni || t !in TunnelTransport.ROTATING) return spec.exitSni
+        val k = TunnelTransport.ROTATING.filter { it in spec.transports }.indexOf(t).coerceAtLeast(0)
+        return spec.exitSnis[((offset(spec.seed, epoch) + k) % spec.exitSnis.size).toInt()]
     }
 }
 
