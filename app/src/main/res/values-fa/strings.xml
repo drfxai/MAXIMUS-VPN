@@ -2206,4 +2206,8 @@
     <string name="asc_step_paste">چسباندن لینک</string>
     <string name="asc_step_connect">اتصال</string>
     <string name="asc_start_setup">شروع راه‌اندازی</string>
+    <string name="bc_aether_opener">بازکنندهٔ HTTP/3</string>
+    <string name="bc_aether_handshake_via">دست‌دهی HTTP/3 از راه سایفون</string>
+    <string name="bc_aether_nat64">خروجی WireGuard روی MASQUE (NAT64)</string>
+    <string name="bc_aether_25_note">بازکننده: آنچه پیش از هر دست‌دهی HTTP/3 فرستاده می‌شود (STUN و QUIC v2 از فیلترهایی که جریان‌های ناشناختهٔ UDP را قطع می‌کنند می‌گذرند). دست‌دهی از راه سایفون: حالت خودکار یک بار پس از حامل‌های مستقیم امتحانش می‌کند؛ با انتخاب یک منطقه، هر تلاش HTTP/3 از راه سایفون در آن منطقه شروع می‌شود و سپس به خط خود شما منتقل می‌شود (خروجی در همان منطقه). NAT64: گام WireGuard در WireGuard روی MASQUE از یک NAT64 عمومی در خارج خارج می‌شود.</string>
 </resources>

@@ -105,7 +105,22 @@ object AetherSidecar : SidecarEngine {
         environment += com.example.vpn.connections.WarpApiLane.environment(e, advanced)
         if (sniSplit(e, carrier)) environment[com.example.vpn.connectivity.IranHelloSplit.AETHER_SNI_SPLIT_ENV] = "1"
         // Build 181: the MASQUE TLS name the SNI pre-check picked (Aether --masque-sni); its MASQUE pins still apply.
-        masqueSni(e, carrier)?.let { environment[MASQUE_SNI_ENV] = it }
+        // Aether 2.5 takes a list: the picked name first, then a few other allowlisted names it tries on about one gateway
+        // in four, moving to the one that answered ([com.example.vpn.connections.AetherSniProbe.masqueSniList]).
+        masqueSni(e, carrier)?.let { environment[MASQUE_SNI_ENV] = com.example.vpn.connections.AetherSniProbe.masqueSniList(it,
+            e.optString("family", "auto"), manual = com.example.vpn.connections.AetherSniProbe.manualName() == it).joinToString(",") }
+        val via = advanced.viaRegion(carrier)
+        if (via != null) {
+            // --handshake-via: Aether starts Psiphon in [via] for the HTTP/3 handshake, then moves the connection to this line.
+            val binary = Sidecars.ENGINES.first { it.id == PsiphonSidecar.ID }.let(Sidecars::executable)
+                ?: error("The Psiphon runtime is missing")
+            command += listOf("--psiphon-bin", binary.absolutePath)
+            Sidecars.psiphonNetworkSettings()?.let { config ->
+                PsiphonSidecar.validateNetworkSettings(config)?.let { error(it) }
+                val file = File(context.workDir, "psiphon-base.json").apply { writeText(config) }
+                environment["AETHER_PSIPHON_CONFIG"] = file.absolutePath
+            }
+        }
         if (advanced.psiphon != "off") {
             val binary = Sidecars.ENGINES.first { it.id == PsiphonSidecar.ID }.let(Sidecars::executable)
                 ?: error("The Psiphon runtime is missing")
@@ -119,7 +134,7 @@ object AetherSidecar : SidecarEngine {
                 environment["AETHER_PSIPHON_CONFIG"] = file.absolutePath
             }
         }
-        return SidecarLaunch(command, readyTimeoutMs = if (advanced.tor != "off" || advanced.psiphon != "off") 240_000L else 180_000L,
+        return SidecarLaunch(command, readyTimeoutMs = if (advanced.tor != "off" || advanced.psiphon != "off" || via != null) 240_000L else 180_000L,
             readyLine = readyLine(context.socksPort),
             socksAuth = advanced.psiphon !in listOf("chain", "only"), environment = environment, logOutput = false)
     }

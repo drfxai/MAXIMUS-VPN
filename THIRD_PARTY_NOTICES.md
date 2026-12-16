@@ -564,7 +564,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ## Matrix Transport (Aether-derived, separate executable)
 
 - Upstream source: https://github.com/Floxu1/UAC-SNI-Spoofer-Android/tree/b784ebd149336f4463906509738d354dd9850e23/core/aether
-- Upstream Aether crate version: 1.6.0, AGPL-3.0-only. This is the separate Matrix Transport executable; the WARP engine (Aether 2.4.0) is listed under Galaxy Connections runtimes below. Cloudflare quiche components retain their upstream licenses.
+- Upstream Aether crate version: 1.6.0, AGPL-3.0-only. This is the separate Matrix Transport executable; the WARP engine (Aether 2.5.2) is listed under Galaxy Connections runtimes below. Cloudflare quiche components retain their upstream licenses.
 - Changes: mandatory MASQUE SPKI authentication, authenticated direct account registration, separate product name and native policy self-test.
 - Reproduction and complete corresponding source: `scripts/engines/matrix-transport.sh`, `scripts/transport/harden-source.py`, and `MatrixTransport-source.tar.gz` accompanying releases that contain this executable.
 - Upstream copyright, license and trademark notices are preserved in the source archive. No affiliation or endorsement is implied. No upstream logo or branding is used.
@@ -612,7 +612,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   a user-owned Worker relay, `AETHER_API_RELAY`, raced on Cloudflare IPv4/IPv6 edges, DoH-by-IP answers filtered to
   Cloudflare ranges) at commit `200de3b`, AGPL-3.0-only. Ported and adapted into
   `scripts/connections/aether/maximus_api_lane.rs`, which `scripts/connections/harden-aether.py` adds to the
-  separately built Aether 2.4.0 executable only (never to the Kotlin app). The race in which only the first finished
+  separately built Aether executable (2.5.2 since 2026-12-16) only (never to the Kotlin app). The race in which only the first finished
   TLS handshake sends the account request follows the "OOB API lane" idea of WhiteDNS/WhiteAestherMobile v1.16.0
   (PR #102, AGPL-3.0); no code from it is included. UAC's built-in third-party relay URL is not used: the relay lane
   runs only with the user's own Worker.
@@ -623,7 +623,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   follows the public Xray-core protocol description; no code from BPB-Worker-Panel, edgetunnel or other Worker
   projects is included. The app uploads it unchanged (SHA-256 pinned in `CloudflareRelay.WORKER_SHA256`) to the
   user's own Cloudflare account with a per-user id and path as secret bindings.
-- Not ported (they do not apply to Aether 2.4.0's own gateway prober without rewriting it): the IPv6 MASQUE
+- Not ported (they do not apply to Aether's own gateway prober without rewriting it): the IPv6 MASQUE
   2606:4700:103::/48 seed, the measured IPv4 MASQUE gateway list, the strict v4/v6 fallback, the ECH fallback blob
   and the MASQUE-H2 fingerprint profile option.
 
@@ -633,7 +633,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   datagrams when it is full) and its `AETHER_MASQUE_H2_SOCKET_TUNING` (1 MB SO_SNDBUF/SO_RCVBUF on the outer HTTP/2
   TCP socket), https://github.com/Floxu1/UAC-SNI-Spoofer-Android, AGPL-3.0-only, reused with the authorization of the
   MAXIMUS VPN repository owner. Rewritten as a source patch in `scripts/connections/harden-aether.py` against
-  Aether 2.4.0's `masque_h2.rs` (separately built AGPL-3.0 executable; its complete corresponding source ships as
+  Aether's `masque_h2.rs` (2.4.0, rebased onto 2.5.2 on 2026-12-16) (separately built AGPL-3.0 executable; its complete corresponding source ships as
   `Aether-source.tar.gz`). No UAC branding, servers or credentials are used.
 
 ## Alan-RIP-Dpi — TLS record slicing and Uplink Shield (2026-11-15)
@@ -770,7 +770,7 @@ The application's license does not restrict recipients' rights in this separate 
 
 ## Galaxy Connections runtimes
 
-* Aether 2.4.0, patterniha/Aether (the PattNG fork) revision `d58f9d568083129ce2c767c85054021eb3ee6a38`, which is the commit tagged `v2.4.0` in the upstream CluvexStudio/Aether (https://github.com/CluvexStudio/Aether/releases/tag/v2.4.0), AGPL-3.0-only. Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs.
+* Aether 2.5.2, patterniha/Aether (the PattNG fork) revision `3834cfa5d74a01fee14f8bbd1c301f1663073e30`, the commit tagged `v2.5.2` (https://github.com/patterniha/Aether/releases/tag/v2.5.2; release 2026-12-14; bumped from 2.4.0 `d58f9d56` on 2026-12-16, no new Rust crates in its Cargo.lock), AGPL-3.0-only. Used features added in 2.5: HTTP/3 openers (`--opener`), several MASQUE server names (`--masque-sni a,b,c`), the HTTP/3 handshake through Psiphon (`--handshake-via`, Psiphon is the separately listed psiphon-tunnel-core, GPL-3.0) and the NAT64 exit for WireGuard over MASQUE (`--nat64`). Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs.
 * Direct Serverless uses the separate patterniha/Xray-core executable, revision `be084ade21cd469ae036342107325a631ba23996` (v26.12.15), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream). Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
 
 * SOAR DNS tunnel client: getlantern/soar revision `2a113bf20907a305c6bfb4b0f49141a88a10b5ce` (v0.2.6), Apache-2.0 (assets/licenses/soar-Apache-2.0.txt), built unmodified with the original MAXIMUS SOCKS adapter in tools/soar-client by scripts/engines/soar.sh. The optional personal-server installer (panels/servers/DnsServerScripts) installs `soar-server` v0.2.6 from the Go module proxy.
