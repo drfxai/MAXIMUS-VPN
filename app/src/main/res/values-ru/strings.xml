@@ -2224,4 +2224,8 @@
     <string name="asc_step_paste">Вставить ссылку</string>
     <string name="asc_step_connect">Подключить</string>
     <string name="asc_start_setup">Начать настройку</string>
+    <string name="bc_aether_opener">Открывающий пакет HTTP/3</string>
+    <string name="bc_aether_handshake_via">Рукопожатие HTTP/3 через Psiphon</string>
+    <string name="bc_aether_nat64">Выход WireGuard поверх MASQUE (NAT64)</string>
+    <string name="bc_aether_25_note">Открывающий пакет: то, что отправляется перед каждым рукопожатием HTTP/3 (STUN и QUIC v2 проходят фильтры, обрывающие незнакомые потоки UDP). Рукопожатие через Psiphon: «Авто» пробует его один раз после прямых каналов; с выбранным регионом каждая попытка HTTP/3 начинается через Psiphon в этом регионе и затем переходит на вашу линию (выход в этом регионе). NAT64: звено WireGuard в WireGuard поверх MASQUE выходит через публичный NAT64 за рубежом.</string>
 </resources>

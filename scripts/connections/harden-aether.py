@@ -7,36 +7,47 @@ def replace(name, old, new):
     path = src / name
     text = path.read_text()
     if old not in text:
-        raise SystemExit(f'Pinned Aether source mismatch: {name}')
+        raise SystemExit(f'Pinned Aether source mismatch: {name}: {old[:90]!r}')
     path.write_text(text.replace(old, new))
 # Fingerprint customization must never turn verification off for HTTPS account calls.
 replace('tls.rs', 'builder.set_verify(SslVerifyMode::NONE);',
 '''builder.set_verify(SslVerifyMode::PEER);''')
 text = (src / 'tls.rs').read_text()
-start = text.index('fn verify_enabled() -> bool {')
-end = text.index('\nfn team_run()', start)
-text = text[:start] + 'fn verify_enabled() -> bool { true }\n' + text[end:]
+start = text.index('pub(crate) fn verify_enabled() -> bool {')
+end = text.index('\npub(crate) fn insecure() -> bool {', start)
+text = text[:start] + 'pub(crate) fn verify_enabled() -> bool { true }\n' + text[end:]
+# 2.5: AETHER_INSECURE would turn web (bridge/zerotrust) certificate checks off; never in this build.
+old = '''pub(crate) fn insecure() -> bool {
+    crate::settings::flag("AETHER_INSECURE")
+}'''
+assert old in text
+text = text.replace(old, 'pub(crate) fn insecure() -> bool { false }')
 # Reject missing pins instead of silently accepting a certificate without authentication.
 old = '''        builder.set_verify(SslVerifyMode::PEER);
-        announce_once(
-            "tls verification: none (--tls-verify set but no pins configured)".to_string(),
-        );'''
+        announce_once("tls verification: none, this connection has no pins to check".to_string());'''
 assert old in text
 text = text.replace(old, '''        return Err(AetherError::Tls("Missing gateway SPKI pins".into()));''')
 (src / 'tls.rs').write_text(text)
 # Chrome's requested root IDs are not proof that Android trusts those roots. Let the
-# authenticated API server supply its ordinary chain, checked against Android's CA bundle.
+# authenticated API server supply its ordinary chain, checked against Android's CA bundle
+# (MAXIMUS_CA_BUNDLE; a desktop build without it uses the system roots that Aether 2.5 loads).
 # Keep the transport fingerprint (including MASQUE's separate SPKI policy) unchanged.
-replace('https.rs', '    fingerprint.apply(&mut builder, ALPN_H2_HTTP1)?;', '''    let mut api_fingerprint = fingerprint.clone();
+# Aether 2.5 checks web certificates itself unless --insecure; this build checks every request's host.
+replace('https.rs', '        let mut config = configuration(fingerprint, verify.then_some(request.host))?;',
+        '        let _ = verify;\n        let mut config = configuration(fingerprint, Some(request.host))?;')
+replace('https.rs', '''    fingerprint.apply(&mut builder, ALPN_H2_HTTP1)?;
+    if verify_host.is_some() {
+        if crate::tls::load_os_roots(&mut builder) == 0 {''', '''    let mut api_fingerprint = fingerprint.clone();
     api_fingerprint.trust_anchors = None;
     api_fingerprint.apply(&mut builder, ALPN_H2_HTTP1)?;
-    let bundle = std::env::var("MAXIMUS_CA_BUNDLE")
-        .map_err(|_| AetherError::Tls("Missing trusted certificate bundle".into()))?;
-    builder.set_ca_file(bundle).map_err(|e| AetherError::Tls(e.to_string()))?;''')
-replace('https.rs', '    fingerprint.prepare(&mut config, ALPN_H2_HTTP1)?;', '''    api_fingerprint.prepare(&mut config, ALPN_H2_HTTP1)?;
-    config.set_verify_hostname(true);''')
-replace('https.rs', '    // TLS server-certificate verification disabled (unconditional), as the fingerprint has it:\n    // the server name may be neither the HTTP host nor the address.',
-    '    // Account HTTPS authenticates its host using the Android CA bundle below.')
+    if verify_host.is_some() {
+        if let Ok(bundle) = std::env::var("MAXIMUS_CA_BUNDLE") {
+            builder.set_ca_file(bundle).map_err(|e| AetherError::Tls(e.to_string()))?;
+        } else if cfg!(target_os = "android") {
+            return Err(AetherError::Tls("Missing trusted certificate bundle".into()));
+        } else if crate::tls::load_os_roots(&mut builder) == 0 {''')
+replace('https.rs', '    fingerprint.prepare(&mut config, ALPN_H2_HTTP1)?;\n    Ok(config)',
+        '    api_fingerprint.prepare(&mut config, ALPN_H2_HTTP1)?;\n    Ok(config)')
 # Consumer registration always uses its authenticated API host for both HTTP and TLS.
 replace('https.rs', '    let (address, port) = request.address.unwrap_or((request.host, request.port));', '''    if request.sni.is_some_and(|sni| sni != request.host) {
         return Err(AetherError::Tls("Account SNI must match authenticated host".into()));
@@ -49,11 +60,14 @@ replace('https.rs', '    match crate::upstream::configured() {', '''    let api 
 # A Direct OOB helper already changes the wire pattern. Fragmenting its input a
 # second time differs from the Android TLS reachability probe and can break it.
 # Retry only a failed TLS handshake, before HTTP bytes (and registration) were sent.
-replace('https.rs', '    tokio::time::timeout(timeout, exchange(request, fingerprint, ech, fragment))', r'''    let bridged = std::env::var_os("MAXIMUS_API_UPSTREAM").is_some();
+replace('https.rs', '''    tokio::time::timeout(
+        timeout,
+        exchange(request, fingerprint, ech, fragment, verify),
+    )''', r'''    let bridged = std::env::var_os("MAXIMUS_API_UPSTREAM").is_some();
     let fragment = if bridged { FragmentConfig::disabled() } else { fragment };
     tokio::time::timeout(timeout, async {
         let mut ech = ech;
-        let first = exchange(request, fingerprint, ech.as_deref_mut(), fragment).await;
+        let first = exchange(request, fingerprint, ech.as_deref_mut(), fragment, verify).await;
         match first {
             Err(ref error) if maximus_api_tls_retry(error) => {
                 eprintln!("MAXIMUS_AETHER_API_TLS:compatible-retry");
@@ -65,7 +79,7 @@ replace('https.rs', '    tokio::time::timeout(timeout, exchange(request, fingerp
                 };
                 // Same CA/hostname authentication and explicit ECH key. No HTTP
                 // request existed on the failed TLS connection, so no signup is replayed.
-                exchange(request, &compatible, ech, fragment).await
+                exchange(request, &compatible, ech, fragment, verify).await
             }
             other => other,
         }
@@ -163,22 +177,24 @@ replace('lib.rs', '    upstream::check_setting()?;', '''    upstream::check_sett
 # still refreshes its account before gateway selection; neither event proves traffic.
 replace('lib.rs', '    upstream::check_setting()?;', '''    upstream::check_setting()?;
     eprintln!("MAXIMUS_AETHER_STAGE:account");''')
-for function in ('run_masque', 'run_wireguard'):
-    path = src / 'lib.rs'
+# Aether 2.5 moved the transports from lib.rs into modes/.
+for function, name in (('run_masque', 'modes/masque.rs'), ('run_wireguard', 'modes/wireguard.rs')):
+    path = src / name
     text = path.read_text()
     start = text.index(f'async fn {function}(')
     body = text.index(') -> Result<()> {', start) + len(') -> Result<()> {')
     text = text[:body] + '\n    eprintln!("MAXIMUS_AETHER_STAGE:identity");' + text[body:]
     path.write_text(text)
-replace('lib.rs', '    let mode = prober::ScanMode::parse(mode_str);', '''    eprintln!("MAXIMUS_AETHER_STAGE:scan");
+replace('modes/masque.rs', '    let mode = prober::ScanMode::parse(mode_str);', '''    eprintln!("MAXIMUS_AETHER_STAGE:scan");
     let mode = prober::ScanMode::parse(mode_str);''')
-replace('lib.rs', '    let mode = wg_prober::WgScanMode::parse(mode_str);', '''    eprintln!("MAXIMUS_AETHER_STAGE:scan");
+replace('modes/wireguard.rs', '    let mode = wg_prober::WgScanMode::parse(mode_str);', '''    eprintln!("MAXIMUS_AETHER_STAGE:scan");
     let mode = wg_prober::WgScanMode::parse(mode_str);''')
-replace('lib.rs', '        log::info!("[+] using cloudflare edge {peer}");', '''        eprintln!("MAXIMUS_AETHER_STAGE:transport");
+for name in ('modes/masque.rs', 'modes/wireguard.rs'):
+    replace(name, '        log::info!("[+] using cloudflare edge {peer}");', '''        eprintln!("MAXIMUS_AETHER_STAGE:transport");
         log::info!("[+] using cloudflare edge {peer}");''')
 # WhiteAestherMobile reports authenticated discovery separately from tunnel startup.
 # Keep the bundled CluvexStudio scanner and expose its exhausted-scan result without endpoint data.
-replace('lib.rs', '    let best = prober::hunt_best_gateway_avoiding(&probe, mode, avoid).await?;', '''    let best = prober::hunt_best_gateway_avoiding(&probe, mode, avoid)
+replace('modes/masque.rs', '    let best = prober::hunt_best_gateway_avoiding(&probe, mode, avoid).await?;', '''    let best = prober::hunt_best_gateway_avoiding(&probe, mode, avoid)
         .await
         .inspect_err(|error| {
             if matches!(error, AetherError::NoCleanEndpoint) {
@@ -190,9 +206,10 @@ replace('socks.rs', '    let listen = listener.borrow().local_addr()?;', '''    
     eprintln!("MAXIMUS_AETHER_SOCKS_READY:{}", listen.port());''')
 replace('socks.rs', '    log::info!("[+] {kind} listening on {listen}");', '''    log::info!("[+] {kind} listening on {listen}");
     eprintln!("MAXIMUS_AETHER_SOCKS_READY:{}", listen.port());''')
-replace('psiphon.rs', '    let socks_relay = crate::socks::forward(socks_listener, "psiphon socks5", running.socks);',
+replace('psiphon.rs', '    let socks_relay = async move {\n        if routed {',
 '''    eprintln!("MAXIMUS_AETHER_SOCKS_READY:{}", listen.port());
-    let socks_relay = crate::socks::forward(socks_listener, "psiphon socks5", running.socks);''')
+    let socks_relay = async move {
+        if routed {''')
 # The bundled relay clients authenticate to the tunnel listener as external app clients do.
 with (src / 'upstream.rs').open('a') as output:
     output.write(r'''
@@ -203,20 +220,25 @@ pub fn maximus_loopback_proxy(address: std::net::SocketAddr) -> String {
     format!("socks5://{}:{}@{}", percent_encode(&user), percent_encode(&pass), address)
 }
 ''')
-replace('tor.rs', 'let parsed: ProxyProtocol = format!("socks5://{proxy}")', '''let setting = if through.is_some() { crate::upstream::maximus_loopback_proxy(proxy) }
-                else { format!("socks5://{proxy}") };
-            let parsed: ProxyProtocol = setting''')
+replace('tor.rs', '                    format!("socks5://{tunnel}")\n                        .parse()',
+        '                    crate::upstream::maximus_loopback_proxy(tunnel)\n                        .parse()')
 replace('psiphon.rs', 'Some(format!("socks5://{through}"))', 'Some(crate::upstream::maximus_loopback_proxy(through))')
-replace('lib.rs', 'let tunnel = upstream::Upstream::parse(&format!("socks5h://{through}"))?;',
+# Aether 2.5's own clients of its authenticated listeners: the --handshake-via carrier psiphon dials, and the
+# bridge and exit-country lookups (reqwest, socks5h) through the tunnel's listener.
+replace('handoff.rs', '        url: format!("socks5://{outer_addr}"),', '        url: crate::upstream::maximus_loopback_proxy(outer_addr),')
+replace('bridges.rs', 'reqwest::Proxy::all(format!("socks5h://{proxy}"))', 'reqwest::Proxy::all(crate::upstream::maximus_loopback_proxy(proxy).replacen("socks5://", "socks5h://", 1))')
+replace('exitloc.rs', 'reqwest::Proxy::all(format!("socks5h://{proxy}"))', 'reqwest::Proxy::all(crate::upstream::maximus_loopback_proxy(proxy).replacen("socks5://", "socks5h://", 1))')
+replace('modes/gool.rs', 'let tunnel = upstream::Upstream::parse(&format!("socks5h://{through}"))?;',
         'let tunnel = upstream::Upstream::parse(&upstream::maximus_loopback_proxy(through))?;')
 # carrier_upstream also connects to the authenticated Tor listener. Psiphon uses its own proxy.
-replace('lib.rs', '    let setting = format!("socks5://{socks}");', '''    let setting = if name == "tor" {
+replace('carrier.rs', '    let setting = format!("socks5://{socks}");', '''    let setting = if name == "tor" {
         upstream::maximus_loopback_proxy(socks)
     } else { format!("socks5://{socks}") };''')
 # WireGuard data-plane MTU chosen by the app for links whose WireGuard handshake passes but whose
 # full-size packets are dropped (common on Iranian mobile carriers). AETHER_WG_MTU accepts 1180-1420;
 # unset or out of range keeps upstream's 1280. The inner WARP-in-WARP hop always fits inside the outer.
-replace('lib.rs', 'const H2_TUNNEL_MTU: usize = 1500;', '''const H2_TUNNEL_MTU: usize = 1500;
+# Aether 2.5 keeps these in modes/mod.rs; its submodules reach them through super::.
+replace('modes/mod.rs', 'const H2_TUNNEL_MTU: usize = 1500;', '''const H2_TUNNEL_MTU: usize = 1500;
 
 fn maximus_wg_mtu() -> usize {
     std::env::var("AETHER_WG_MTU")
@@ -229,18 +251,20 @@ fn maximus_wg_mtu() -> usize {
 fn maximus_wg_inner_mtu() -> usize {
     INNER_MTU.min(maximus_wg_mtu().saturating_sub(80))
 }''')
-replace('lib.rs', '''        TUNNEL_MTU,
+replace('modes/wireguard.rs', '''        TUNNEL_MTU,
         inbound_rx,
         outbound_tx,
-    )?;''', '''        maximus_wg_mtu(),
+    )?;''', '''        super::maximus_wg_mtu(),
         inbound_rx,
         outbound_tx,
     )?;
-    eprintln!("MAXIMUS_AETHER_WG_MTU:{}", maximus_wg_mtu());''')
-replace('lib.rs', 'establish_wg(&primary, peer, TUNNEL_MTU, true, 5, "outer")',
-        'establish_wg(&primary, peer, maximus_wg_mtu(), true, 5, "outer")')
-replace('lib.rs', 'establish_wg(&secondary, forwarder, INNER_MTU, false, 20, "inner")',
-        'establish_wg(&secondary, forwarder, maximus_wg_inner_mtu(), false, 20, "inner")')
+    eprintln!("MAXIMUS_AETHER_WG_MTU:{}", super::maximus_wg_mtu());''')
+replace('modes/gool.rs', 'establish_wg(&primary, peer, TUNNEL_MTU, true, 5, "outer")',
+        'establish_wg(&primary, peer, super::maximus_wg_mtu(), true, 5, "outer")')
+replace('modes/gool.rs', 'establish_wg(&secondary, forwarder, INNER_MTU, false, 20, "inner")',
+        'establish_wg(&secondary, forwarder, super::maximus_wg_inner_mtu(), false, 20, "inner")')
+replace('modes/gool.rs', 'establish_wg(identity, forwarder, INNER_MTU, false, 25, "inner")',
+        'establish_wg(identity, forwarder, super::maximus_wg_inner_mtu(), false, 25, "inner")')
 # WARP account API lanes for Iranian mobile networks (UAC SNI Spoofer 200de3b oob.rs/relay.rs,
 # AGPL-3.0-only, adapted): an OOB/urgent-byte ClientHello desync to api.cloudflareclient.com and an
 # optional user-owned Worker relay race Aether's own call; only the first finished handshake sends
@@ -294,11 +318,11 @@ replace('masque_h2.rs', '''                match inbound_tx.try_send(pkt) {
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => return delivered,
                 }''')
-replace('masque_h2.rs', '''        None => crate::egress::tcp_connect(peer)
+replace('masque_h2.rs', '''        _ => crate::egress::tcp_connect(peer)
             .await
             .map_err(AetherError::Io),
     }
-}''', '''        None => maximus_h2_tcp_connect(peer).await.map_err(AetherError::Io),
+}''', '''        _ => maximus_h2_tcp_connect(peer).await.map_err(AetherError::Io),
     }
 }
 
@@ -322,17 +346,25 @@ async fn maximus_h2_tcp_connect(peer: SocketAddr) -> std::io::Result<TcpStream> 
 # scan tries and the stage each failed probe stopped at (TCP connect, TLS/pin, HTTP/2 CONNECT, timeout), and name the
 # SNI and address family, as fixed MAXIMUS_AETHER_SCAN lines. Counts and stage words only: no endpoint address or key.
 replace('prober.rs', '    let ironclad = mode == ScanMode::Ironclad;\n', r"""    maximus_scan_reset();
-    eprintln!("MAXIMUS_AETHER_SCAN:start candidates={} family={} sni={}", candidates.len(), effective_ip.label(),
-        maximus_sni_label(&probe.sni));
+    eprintln!("MAXIMUS_AETHER_SCAN:start candidates={} family={} sni={} names={}", candidates.len(), effective_ip.label(),
+        maximus_sni_label(probe.guises.first().map(|g| g.sni.as_str()).unwrap_or("")), probe.guises.len());
     let ironclad = mode == ScanMode::Ironclad;
 """)
-replace('prober.rs', '        None => Err(AetherError::NoCleanEndpoint),\n', r"""        None => {
+replace('prober.rs', '''            Ok(pr)
+        }
+        None => Err(AetherError::NoCleanEndpoint),
+''', r"""            maximus_scan_report("found");
+            // Aether 2.5 picks the server name (and opener) among several; tell the app which one answered.
+            if let Some(guise) = probe.guises.get(pr.guise) {
+                eprintln!("MAXIMUS_AETHER_SNI:{} opener={}", maximus_sni_label(&guise.sni), guise.opener);
+            }
+            Ok(pr)
+        }
+        None => {
             maximus_scan_report("none");
             Err(AetherError::NoCleanEndpoint)
         }
 """)
-replace('prober.rs', '            log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);\n',
-        '            log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);\n            maximus_scan_report("found");\n')
 replace('prober.rs', 'log::trace!("h2 probe {ip}:{port} -> {e}");', 'maximus_note_fail(&e);\n                log::trace!("h2 probe {ip}:{port} -> {e}");')
 replace('prober.rs', 'log::trace!("probe {ip}:{port} -> {e}");', 'maximus_note_fail(&e);\n            log::trace!("probe {ip}:{port} -> {e}");')
 replace('prober.rs', 'log::trace!("[-] ironclad {ip}:{port} failed real http check: {e}");',

@@ -89,6 +89,11 @@ class SidecarProcess(
                     }
                     if (name == AetherSidecar.ID) observeEdge(line)
                     if (name == AetherSidecar.ID) aetherScanLine(line)?.let { XrayLogManager.i("BUILTIN", "aether · scan · $it") }
+                    // Aether 2.5 tried several MASQUE names: which one (and which HTTP/3 opener) the chosen gateway answered.
+                    if (name == AetherSidecar.ID) com.example.vpn.connections.AetherSniProbe.parseServed(line)?.let { (sni, opener) ->
+                        com.example.vpn.connections.AetherSniProbe.noteServed(line)
+                        XrayLogManager.i("BUILTIN", "aether · scan · gateway answered with SNI $sni" + if (opener != "none") ", opener $opener" else "")
+                    }
                     // The key exchange the MASQUE handshake negotiated (post-quantum badge on Home).
                     if (name == AetherSidecar.ID) PostQuantumStatus.parse(line)?.let { r ->
                         PostQuantumStatus.report(this, r.group)
@@ -304,7 +309,7 @@ class SidecarProcess(
             .takeIf { line.trim().startsWith("MAXIMUS_AETHER_STAGE:") &&
                 it in setOf("account", "identity", "scan", "transport") }
 
-        private val SCAN_FIELD = Regex("^(candidates|family|sni|result|failed_tcp|failed_tls|failed_h2|failed_timeout|failed_other)=([A-Za-z0-9.\\-]{1,253})$")
+        private val SCAN_FIELD = Regex("^(candidates|family|sni|names|result|failed_tcp|failed_tls|failed_h2|failed_timeout|failed_other)=([A-Za-z0-9.\\-]{1,253})$")
 
         /**
          * Build 180 (A7): Aether's fixed `MAXIMUS_AETHER_SCAN:` lines (harden-aether.py) as a log line: how many gateways a
@@ -317,7 +322,8 @@ class SidecarProcess(
             val fields = words.drop(if (start) 1 else 0).mapNotNull { w -> SCAN_FIELD.matchEntire(w)?.let { it.groupValues[1] to it.groupValues[2] } }
             if (fields.isEmpty()) return null
             val map = fields.toMap()
-            return if (start) "trying ${map["candidates"] ?: "?"} gateway(s) over ${map["family"] ?: "?"}, SNI ${map["sni"] ?: "?"}"
+            return if (start) "trying ${map["candidates"] ?: "?"} gateway(s) over ${map["family"] ?: "?"}, SNI ${map["sni"] ?: "?"}" +
+                (map["names"]?.toIntOrNull()?.takeIf { it > 1 }?.let { " (+${it - 1} more name/opener choices)" }.orEmpty())
             else "result ${map["result"] ?: "?"}; failed probes: TCP ${map["failed_tcp"] ?: 0}, TLS/pin ${map["failed_tls"] ?: 0}, " +
                 "HTTP/2 ${map["failed_h2"] ?: 0}, timeout ${map["failed_timeout"] ?: 0}, other ${map["failed_other"] ?: 0}"
         }

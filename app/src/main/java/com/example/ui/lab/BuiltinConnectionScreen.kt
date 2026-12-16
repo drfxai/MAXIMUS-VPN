@@ -282,6 +282,20 @@ internal fun BuiltinConnectionScreen(
                             configurable && options.transport in listOf("auto", "h3", "wireguard", "wiw")) { value ->
                             model.options { it.copy(advanced = it.advanced.copy(noize = value)) }
                         }
+                        // Aether 2.5: HTTP/3 openers, the HTTP/3 handshake through Psiphon abroad, and gool's NAT64 exit.
+                        OptionRow(stringResource(R.string.bc_aether_opener), options.advanced.opener, AetherSettings.openers,
+                            configurable && options.transport in listOf("auto", "h3")) { value ->
+                            model.options { it.copy(advanced = it.advanced.copy(opener = value)) }
+                        }
+                        OptionRow(stringResource(R.string.bc_aether_handshake_via), options.advanced.handshakeVia, AetherSettings.handshakeVias,
+                            configurable && options.transport in listOf("auto", "h3")) { value ->
+                            model.options { it.copy(advanced = it.advanced.copy(handshakeVia = value)) }
+                        }
+                        OptionRow(stringResource(R.string.bc_aether_nat64), options.advanced.nat64, AetherSettings.nat64s,
+                            configurable && options.transport == "gool") { value ->
+                            model.options { it.copy(advanced = it.advanced.copy(nat64 = value)) }
+                        }
+                        Footnote(c, stringResource(R.string.bc_aether_25_note), inPanel = true)
                         SettingField(stringResource(R.string.ui_address_blank_to_scan), options.advanced.endpointAddress, configurable) { value ->
                             model.options { it.copy(advanced = it.advanced.withEndpoint(address = value)) }
                         }
@@ -671,6 +685,8 @@ private fun optionLabel(option: String) = when (option) {
     "decoy" -> "Decoy"
     "fragA" -> "Frag A"
     "fragB" -> "Frag B"
+    "stun" -> "STUN"
+    "quic-v2" -> "QUIC v2"
     else -> option
 }
 

@@ -350,7 +350,7 @@ pub fn handshake_ms(raw: Option<&str>) -> u64 {
 // MAXIMUS-PURE-END
 
 fn truthy(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| crate::fragment::is_truthy(&v))
+    std::env::var(name).is_ok_and(|v| crate::settings::is_truthy(&v))
 }
 
 fn oob_enabled() -> bool {
@@ -678,7 +678,7 @@ async fn direct_handshake(
     ech: Option<Vec<u8>>,
     fragment: FragmentConfig,
 ) -> std::result::Result<LaneTls, String> {
-    let mut config = configuration(&fingerprint).map_err(|e| e.to_string())?;
+    let mut config = configuration(&fingerprint, Some(&sni)).map_err(|e| e.to_string())?;
     if let Some(list) = ech.as_deref() {
         crate::tls::ensure_offerable(list).map_err(|e| e.to_string())?;
         config.set_ech_config_list(list).map_err(|e| e.to_string())?;
@@ -712,7 +712,7 @@ async fn oob_handshake(address: SocketAddr, method: OobMethod, tls12: bool) -> s
 }
 
 async fn relay_handshake(host: String, address: SocketAddr, fingerprint: Fingerprint) -> std::result::Result<LaneTls, String> {
-    let config = configuration(&fingerprint).map_err(|e| e.to_string())?;
+    let config = configuration(&fingerprint, Some(&host)).map_err(|e| e.to_string())?;
     let tcp = crate::egress::tcp_connect(address)
         .await
         .map_err(|e| format!("connect: {e}"))?;
@@ -729,7 +729,7 @@ async fn relay_handshake(host: String, address: SocketAddr, fingerprint: Fingerp
 async fn doh_query(server: &'static str, path: &'static str, host: String, kind: &'static str, rtype: u64) -> Vec<IpAddr> {
     let Ok(ip) = server.parse::<IpAddr>() else { return Vec::new() };
     let query = async {
-        let config = configuration(&Fingerprint::default()).ok()?;
+        let config = configuration(&Fingerprint::default(), Some(server)).ok()?;
         let tcp = crate::egress::tcp_connect(SocketAddr::new(ip, 443)).await.ok()?;
         let _ = tcp.set_nodelay(true);
         let stream = LaneStream::Plain(FragmentingStream::new(tcp, FragmentConfig::disabled()));

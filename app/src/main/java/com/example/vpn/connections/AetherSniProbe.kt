@@ -117,6 +117,50 @@ object AetherSniProbe {
         "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com", "hcaptcha.com", "webiran.ir"
     )
 
+    /**
+     * Aether 2.5 takes several MASQUE names (`AETHER_MASQUE_SNI=a,b,c`): its gateway scan tries about one gateway in
+     * four with another name, and when only those answer it moves to that name. The names after the picked one, in order:
+     * [KEEP_IN_ROTATION] first, then the names newer Iranian clients send (PattNG's default `www.chess.com`, 2026-12-14).
+     * Never [IPV6_DEFAULT] on IPv4 paths (its MASQUE HTTP/2 is dropped there since 2026-12-07).
+     * Iran VPS 2026-12-16: MASQUE HTTP/2 from the datacentre stalled after validation with every name tried (www.chess.com,
+     * chess.com, chatgpt.com, eight Cloudflare-hosted names, the list and Aether's auto), on 2.4.0 and 2.5.2 alike, so the
+     * order keeps the name last verified on mobile lines (chatgpt.com) ahead of www.chess.com.
+     */
+    val LIST_EXTRAS = listOf(KEEP_IN_ROTATION, "www.chess.com")
+
+    /** How many names one start sends at most. */
+    const val LIST_SIZE = 3
+
+    /**
+     * The MASQUE name list for one start: [primary] (the pick, the remembered name or the user's), then [LIST_EXTRAS];
+     * on IPv6 Aether's default name leads ([forFamily] already made it the primary there) and chatgpt.com follows. The
+     * user's own name ([manual]) goes alone. Pure.
+     */
+    fun masqueSniList(primary: String, family: String, manual: Boolean = false): List<String> {
+        if (manual || !validName(primary)) return listOf(primary)
+        val v6 = family == "ipv6"
+        return (listOf(primary) + LIST_EXTRAS).distinct()
+            .filter { it == primary || v6 || it != IPV6_DEFAULT }
+            .filter(::validName).take(LIST_SIZE)
+    }
+
+    private val SERVED = Regex("^MAXIMUS_AETHER_SNI:([a-z0-9.-]{4,253}) opener=([a-z0-9+-]{1,24})$")
+
+    /** The name (and opener) a `MAXIMUS_AETHER_SNI:` line of the patched Aether reports a scan's gateway answered. Pure. */
+    fun parseServed(line: String): Pair<String, String>? =
+        SERVED.matchEntire(line.trim())?.let { m -> m.groupValues[1].takeIf(::validName)?.let { it to m.groupValues[2] } }
+
+    /** The name Aether's last scan moved to, and when. */
+    @Volatile private var served: Pair<String, Long>? = null
+
+    /** Called for every Aether output line; remembers the name a scan's gateway answered with. */
+    fun noteServed(line: String, now: Long = System.currentTimeMillis()) {
+        parseServed(line)?.let { served = it.first to now }
+    }
+
+    /** The name Aether reported using since [sinceMs] (its scan may have moved off the picked one), else [picked]. */
+    fun servedSince(sinceMs: Long, picked: String): String = served?.takeIf { it.second >= sinceMs }?.first ?: picked
+
     /** Aether's own MASQUE name. Over IPv6 any name passes, so IPv6 paths send it first ([forFamily]). */
     const val IPV6_DEFAULT = "www.cloudflare.com"
 

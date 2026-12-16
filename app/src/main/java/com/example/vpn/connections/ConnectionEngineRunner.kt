@@ -597,6 +597,34 @@ object ConnectionEngineRunner {
     const val H2_V6 = "h2-v6"
     /** Extras key marking the Hamrah-e-Aval IPv6-first variants ([WIREGUARD_V6], [H2_V6]). */
     const val V6_FIRST = "mciV6First"
+
+    /**
+     * Method name of the handshake-via fallback (Aether 2.5 `--handshake-via`): MASQUE over HTTP/3 whose handshake goes
+     * through Psiphon in [AetherSettings.VIA_DEFAULT_REGION], after which the same QUIC connection moves to the phone's own
+     * line (full speed; WARP tags the session with that region, so the exit is abroad). Tried once, after the direct
+     * carriers, the relays and WARP through Lantern, when the Aether option "handshake via" is left on Auto.
+     */
+    const val H3_VIA = "h3-via"
+    /** Extras key marking the [H3_VIA] attempt. */
+    internal const val VIA_FOLLOW_UP = "viaFollowUp"
+    /** Its window: Psiphon in the region has to come up before the handshake (Iran VPS: 30–110 s), then the move. */
+    const val VIA_ATTEMPT_MS = 150_000L
+    internal const val VIA_QUEUE_REASON = "the direct WARP carriers did not carry traffic here: one MASQUE HTTP/3 attempt " +
+        "whose handshake goes through Psiphon abroad, then moves to this line (exit abroad)"
+
+    /** Whether the automatic ladder may add the [H3_VIA] fallback. Pure. */
+    fun handshakeViaEligible(engineId: String, automatic: Boolean, options: AetherSettings, relayOnly: Boolean,
+                             reverseRelay: Boolean, psiphonAvailable: Boolean): Boolean =
+        engineId == AetherSidecar.ID && automatic && options.handshakeVia == "auto" && !relayOnly && !reverseRelay &&
+            psiphonAvailable && options.endpoint.isBlank() && options.exitNode.isBlank() &&
+            options.tor == "off" && options.psiphon == "off"
+
+    /** [candidate] (an automatic HTTP/3 attempt) as the [H3_VIA] fallback. Pure. */
+    fun viaFollowUp(candidate: VlessProfile): VlessProfile = candidate.copy(extraSettings =
+        org.json.JSONObject(candidate.extraSettings).put("carrier", "h3")
+            .put("handshakeVia", AetherSettings.VIA_DEFAULT_REGION).put(VIA_FOLLOW_UP, true).apply {
+                remove(AetherSidecar.CLEAN_PEER); remove(AetherSidecar.CLEAN_H2_PEER); remove(V6_FIRST); remove(AetherSidecar.SNI_SPLIT)
+            }.toString())
     /**
      * The IPv6-first steps are probes ahead of the known MCI path: each gets a short window so a dead IPv6 route
      * costs little ("wireguard" answers or fails fast; H2 gets the filtered-link H2 window).
@@ -947,6 +975,7 @@ object ConnectionEngineRunner {
             if (engine.id == AetherSidecar.ID) {
                 if (LanternRelayHop.requested(it)) H2_LANTERN
                 else if (it.optBoolean(RELAY_FOLLOW_UP)) it.optString("carrier") + "-relay"
+                else if (it.optBoolean(VIA_FOLLOW_UP)) H3_VIA
                 else if (it.optString(AetherSidecar.CLEAN_H2_PEER).isNotBlank()) CLEAN_H2
                 else if (it.optString(AetherSidecar.CLEAN_PEER).isNotBlank() && it.optString("carrier") == "h3") CLEAN_H3
                 else if (it.optString(AetherSidecar.CLEAN_PEER).isNotBlank() && it.optString("carrier") == "wireguard") CLEAN_WG
@@ -1027,7 +1056,13 @@ object ConnectionEngineRunner {
         val relays = if (relayEligible(engine.id, automatic, AetherSettings.read(ProfileExtras.read(profile)), relayExitNode))
             listOf("wireguard", "h2").filter { c -> baseChoices.any { method(it) == c } }
                 .map { c -> relayed(baseChoices.first { method(it) == c }, c, relayExitNode!!, relayExitRoute) } else emptyList()
-        val followUps = listOfNotNull(noizeChoice, mtuChoice) + relays
+        val profileOptions = AetherSettings.read(ProfileExtras.read(profile))
+        // Aether 2.5: the HTTP/3 handshake through Psiphon abroad, then the move to this line (H3_VIA), as a last resort.
+        val viaChoice = if (handshakeViaEligible(engine.id, automatic, profileOptions, relayOnly,
+                reverseRelay = profileOptions.tor == "reverse" || profileOptions.psiphon == "reverse",
+                psiphonAvailable = runCatching { Sidecars.ENGINES.first { it.id == PsiphonSidecar.ID }.let(Sidecars::executable) != null }.getOrDefault(false)))
+            baseChoices.firstOrNull { method(it) == "h3" }?.let(::viaFollowUp) else null
+        val followUps = listOfNotNull(noizeChoice, mtuChoice) + relays + listOfNotNull(viaChoice)
         val preferred = BuiltinMethodMemory.preferred(cacheScope, baseChoices.map(::method) + followUps.map(::method))
             // V1.0.5 (Build 184 device test): Serverless + Lantern tried fragA and fragB (16 s TLS timeouts each) before OOB,
             // the carrier Serverless Direct had verified on this network minutes earlier, and its 45 s ran out. Read-only:
@@ -1238,7 +1273,7 @@ object ConnectionEngineRunner {
         fun stallGuarded(name: String, carrier: String, extras: org.json.JSONObject) = AetherStartupStall.applies(
             engine.id, automatic, carrier, name, irancellLadder = irancellHttp2, cloudflareFiltered = preferWireGuard,
             rememberedGateway = cleanPeers.isNotEmpty(), verifiedHere = preferred != null,
-            relay = relayOnly || extras.optBoolean(RELAY_FOLLOW_UP))
+            relay = relayOnly || extras.optBoolean(RELAY_FOLLOW_UP) || extras.optBoolean(VIA_FOLLOW_UP))
         if (!relayOnly && queue.any { c -> ProfileExtras.read(c).let { stallGuarded(method(c), it.optString("carrier"), it) } })
             record("ladder", "queue", "START", AetherStartupStall.SUMMARY)
         var deferRelay = false
@@ -1252,6 +1287,15 @@ object ConnectionEngineRunner {
             lanternQueued = true
             record(H2_LANTERN, "queue", "START", reason)
             queue.addLast(lanternChoice)
+            return true
+        }
+        /** After everything else: the handshake-via fallback once ([H3_VIA]). Not on the Irancell plan or a recheck. */
+        var viaQueued = leading == H3_VIA || irancellHttp2 || recheckOnly || lanternOnly
+        fun queueVia(): Boolean {
+            if (viaQueued || viaChoice == null || deferRelay) return false
+            viaQueued = true
+            record(H3_VIA, "queue", "START", VIA_QUEUE_REASON)
+            queue.addLast(viaChoice)
             return true
         }
         /** Aether: the same transport must still carry traffic 6 s after the first check passed. */
@@ -1443,7 +1487,7 @@ object ConnectionEngineRunner {
                 if (engine.id == AetherSidecar.ID && automatic)
                     AetherRouteScores.record(networkKey, AetherRouteScores.Route(w.name, routeNoise(w.candidate)), verified = true)
                 ProfileExtras.read(w.candidate).optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }
-                    ?.let { AetherSniProbe.recordSuccess(networkKey, it) }
+                    ?.let { AetherSniProbe.recordSuccess(networkKey, AetherSniProbe.servedSince(raceStartedAt, it)) }
                 if (engine.id == AetherSidecar.ID && automatic) rememberCleanH2(w.name, w.candidate, networkKey, raceStartedAt, ::record)
                 if (engine.id == AetherSidecar.ID) WarpRegistrationMemory.clear(networkKey)
                 if (scope() == cacheScope) {
@@ -1483,11 +1527,12 @@ object ConnectionEngineRunner {
         while (true) {
             if (!irancellHttp2 && ladderBudget != null && !ladderStopped && queue.isNotEmpty() &&
                 !ProfileExtras.read(queue.first()).optBoolean(RELAY_FOLLOW_UP) &&
+                !ProfileExtras.read(queue.first()).optBoolean(VIA_FOLLOW_UP) &&
                 !manualFollowUp(ProfileExtras.read(queue.first()), manual, automatic) &&
                 ladderBudget - (System.currentTimeMillis() - ladderStartedAt) < LADDER_MIN_ATTEMPT_MS) {
                 ladderStopped = true
                 val dropped = queue.filterNot { ProfileExtras.read(it).optBoolean(RELAY_FOLLOW_UP) ||
-                    manualFollowUp(ProfileExtras.read(it), manual, automatic) }
+                    ProfileExtras.read(it).optBoolean(VIA_FOLLOW_UP) || manualFollowUp(ProfileExtras.read(it), manual, automatic) }
                 queue.removeAll(dropped)
                 record("ladder", "budget", "STOP", budgetStopText(ladderBudget, dropped.map { method(it) }, manual))
                 queueRelays("Aether budget used; trying WARP through a verified saved server once")
@@ -1499,7 +1544,7 @@ object ConnectionEngineRunner {
                     relayQueued = true
                     relays.forEach { record(method(it), "queue", "START", "direct WARP carried no data here; trying WARP through a verified saved server") }
                     queue.addAll(relays)
-                } else if (!queueLantern(LANTERN_QUEUE_REASON)) break
+                } else if (!queueLantern(LANTERN_QUEUE_REASON) && !queueVia()) break
             }
             // The Irancell readiness budget covers the direct carriers; the Lantern attempt has its own window.
             if (irancellHttp2 && System.currentTimeMillis() - ladderStartedAt >= irancellBudgetMs &&
@@ -1557,6 +1602,7 @@ object ConnectionEngineRunner {
                 stage = "local proxy did not become ready"
                 val lanternHop = LanternRelayHop.requested(extras)
                 val window = if (lanternHop) minOf(launch.readyTimeoutMs, LANTERN_ATTEMPT_MS)
+                    else if (extras.optBoolean(VIA_FOLLOW_UP)) minOf(launch.readyTimeoutMs, VIA_ATTEMPT_MS)
                     else if (name in CLEAN_METHODS) minOf(launch.readyTimeoutMs, CLEAN_H2_BUDGET_MS)
                     else if (automatic && extras.optBoolean(V6_FIRST) && onIrancell) minOf(launch.readyTimeoutMs, v6AttemptMs(manual))
                     else if (automatic && manual && extras.optBoolean(V6_FIRST)) minOf(launch.readyTimeoutMs, MANUAL_V6_SHARE_MS)
@@ -1577,6 +1623,7 @@ object ConnectionEngineRunner {
                 )
                 // On a metered filtered link a direct carrier never runs past what is left of the ladder budget.
                 val left = ladderBudget?.takeIf { !(irancellHttp2 && manual) && !extras.optBoolean(RELAY_FOLLOW_UP) &&
+                    !extras.optBoolean(VIA_FOLLOW_UP) &&
                     !manualFollowUp(extras, manual, automatic) }
                     ?.let { maxOf(LADDER_MIN_ATTEMPT_MS, it - (System.currentTimeMillis() - ladderStartedAt)) }
                 val capped = if (left != null) minOf(window, left) else window
@@ -1640,7 +1687,8 @@ object ConnectionEngineRunner {
                     AetherFingerprintBook.record(networkKey, candidate, verified = true)
                     if (engine.id == AetherSidecar.ID && automatic)
                         AetherRouteScores.record(networkKey, AetherRouteScores.Route(name, routeNoise(candidate)), verified = true)
-                    extras.optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }?.let { AetherSniProbe.recordSuccess(networkKey, it) }
+                    extras.optString(AetherSidecar.MASQUE_SNI).takeIf { it.isNotBlank() }
+                        ?.let { AetherSniProbe.recordSuccess(networkKey, AetherSniProbe.servedSince(attemptStartedAt, it)) }
                     if (engine.id == AetherSidecar.ID && automatic) rememberCleanH2(name, candidate, networkKey, attemptStartedAt, ::record)
                     if (engine.id == AetherSidecar.ID) WarpRegistrationMemory.clear(networkKey)
                     if (engine.id == AetherSidecar.ID && !extras.optBoolean(RELAY_FOLLOW_UP)) WarpDataPlaneHold.clear(networkKey)

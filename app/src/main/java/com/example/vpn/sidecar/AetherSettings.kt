@@ -33,7 +33,32 @@ data class AetherSettings(
      * The user's own Cloudflare Worker that relays the WARP account calls (blank = none), for example
      * https://warp-api.me.workers.dev/<secret>. Only Aether's account API lane uses it (AETHER_API_RELAY).
      */
-    val apiRelay: String = ""
+    val apiRelay: String = "",
+    /**
+     * Aether 2.5 openers: what goes ahead of every MASQUE HTTP/3 handshake (`--opener`). Iran drops an unknown UDP flow
+     * after about a dozen packets (the handshake passes, then the tunnel carries nothing); a flow that starts with a STUN
+     * request is let through, and a QUIC v2 first packet gets past filters that only know v1. "auto" (the default, on for
+     * every HTTP/3 attempt) sends both and moves to what answered; "stun", "quic-v2" or "off" are the user's own choice.
+     * HTTP/2 is TCP and WireGuard has no opener upstream, so only HTTP/3 carriers send it.
+     * Iran VPS (37.202.246.137), 2026-12-16, MASQUE HTTP/3, IPv4, SNI chatgpt.com: 2.4.0 without opener and 2.5.2
+     * `--opener off` found no gateway in 80 s; `auto` up in 3.5 s (chatgpt.com 200, 1.66 MB/s), `stun` 2.5 s (1.97 MB/s),
+     * `quic-v2` alone nothing. "auto" stays the default since it carries the STUN case and adapts per network.
+     */
+    val opener: String = "auto",
+    /**
+     * Aether 2.5 `--handshake-via`: the HTTP/3 handshake goes through Psiphon in a region abroad, then the same QUIC
+     * connection moves to the direct line (full speed, exit in that region). "auto" (default): the automatic ladder
+     * tries it once, as a fallback after the direct carriers; "off": never; a region code: every HTTP/3 attempt uses it.
+     * Iran VPS 2026-12-16: `--handshake-via DE` up in 11.1 s (exit DE via FRA, chatgpt.com 200, 1.63 MB/s).
+     */
+    val handshakeVia: String = "auto",
+    /**
+     * Aether 2.5 `--nat64` for WireGuard over MASQUE (gool): its WireGuard hop is dialled through a public NAT64 from
+     * inside WARP, so the exit is in that NAT64's country. "off" (default, the exit stays as before 2.5), "auto" (NL, GB,
+     * FI or US, whichever answers; direct when none does) or one country. Iran VPS 2026-12-16: gool over HTTP/2 failed
+     * with `--nat64 auto` and `off` alike (120 s), so it stays off.
+     */
+    val nat64: String = "off"
 ) {
     fun problem(carrier: String? = null): String? = when {
         apiRoute !in apiRoutes -> "Unsupported account API route"
@@ -53,6 +78,10 @@ data class AetherSettings(
         exitDialMode.length > 512 || exitDialMode.any { it.isISOControl() } -> "Invalid dialMode"
         alias.length > 120 -> "Alias is too long"
         !validMtu(mtu) -> "WireGuard MTU must be ${MTU_RANGE.first}–${MTU_RANGE.last}"
+        opener !in openers -> "Unsupported HTTP/3 opener"
+        handshakeVia !in handshakeVias -> "Unsupported handshake region"
+        nat64 !in nat64s -> "Unsupported NAT64 exit"
+        handshakeVia in VIA_REGIONS && (tor != "off" || psiphon != "off") -> "Handshake via Psiphon runs without a Tor or Psiphon carrier"
         !validRelay(apiRelay) -> "WARP API relay must be an https:// address of your own Cloudflare Worker"
         !range(fragmentSize, 1..16384) -> "Fragment size must be 1–16384 bytes or an ascending range"
         !range(fragmentDelay, 0..1000) -> "Fragment delay must be 0–1000 ms or an ascending range"
@@ -78,7 +107,7 @@ data class AetherSettings(
         .put("alias", alias.trim())
         .put("exitNode", exitNode).put("exitFinalMask", exitFinalMask).put("exitDialMode", exitDialMode.trim())
         .put("tor", tor).put("psiphon", psiphon).put("apiRoute", apiRoute).put("mtu", mtu.trim())
-        .put("apiRelay", apiRelay.trim())
+        .put("apiRelay", apiRelay.trim()).put("opener", opener).put("handshakeVia", handshakeVia).put("nat64", nat64)
 
     fun arguments(carrier: String, fragment: Boolean): List<String> {
         require(problem() == null) { problem().orEmpty() }
@@ -111,8 +140,16 @@ data class AetherSettings(
             if (ech && masque) addAll(listOf("--ech", "auto"))
             if (masque) addAll(AetherTlsProfiles.arguments(fingerprint))
             if (endpoint.isBlank() && carrier in listOf("wiw", "mim")) add(if (carrier == "wiw") "--wiw-scan" else "--mim-scan")
+            // Aether 2.5: openers on every HTTP/3 flow (Iran drops unknown UDP flows), the HTTP/3 handshake through Psiphon
+            // abroad, and gool's NAT64 exit. The Psiphon program itself is added by AetherSidecar.
+            if (carrier == "h3") addAll(listOf("--opener", opener))
+            viaRegion(carrier)?.let { addAll(listOf("--handshake-via", it)) }
+            if (carrier == "gool") addAll(listOf("--nat64", nat64))
         }
     }
+
+    /** The region the HTTP/3 handshake goes through ([handshakeVia] set to a region), or null. Pure. */
+    fun viaRegion(carrier: String): String? = handshakeVia.takeIf { carrier == "h3" && it in VIA_REGIONS }
 
     /** Engine environment for the WireGuard MTU, only for carriers that use it and only when set. */
     fun environment(carrier: String): Map<String, String> =
@@ -160,6 +197,13 @@ data class AetherSettings(
             (value.trim().all { it in '0'..'9' } && value.trim().length <= 4 && value.trim().toInt() in MTU_RANGE)
         val apiRoutes = listOf("auto", "native", "oob")
         val relayModes = listOf("off", "chain", "reverse", "only")
+        val openers = listOf("auto", "stun", "quic-v2", "off")
+        /** Regions where `--handshake-via` starts Psiphon. From Iran WARP lands on FRA, which DE reaches (Aether docs). */
+        val VIA_REGIONS = listOf("DE", "NL", "GB", "FI", "US")
+        /** The region the automatic ladder's handshake-via fallback uses. */
+        const val VIA_DEFAULT_REGION = "DE"
+        val handshakeVias = listOf("auto", "off") + VIA_REGIONS
+        val nat64s = listOf("off", "auto", "NL", "GB", "FI", "US")
         val keyKinds = listOf("all", "wg", "masque", "gool-classic", "mim", "gool")
         val scans = listOf("turbo", "balanced", "thorough", "verified", "ironclad")
         val noises = listOf("auto", "off", "light", "firewall", "balanced", "gfw", "aggressive")
@@ -171,7 +215,8 @@ data class AetherSettings(
             json.optString("apiSni"), readFingerprint(json), json.optString("alias"),
             json.optString("exitNode"), json.optString("exitFinalMask"), json.optString("exitDialMode"),
             json.optString("tor", "off"), json.optString("psiphon", "off"), json.optString("apiRoute", "auto"),
-            json.optString("mtu"), json.optString("apiRelay"))
+            json.optString("mtu"), json.optString("apiRelay"), json.optString("opener", "auto").ifBlank { "auto" },
+            json.optString("handshakeVia", "auto").ifBlank { "auto" }, json.optString("nat64", "off").ifBlank { "off" })
 
         private fun range(value: String, bounds: IntRange): Boolean {
             if (value.isBlank()) return true
