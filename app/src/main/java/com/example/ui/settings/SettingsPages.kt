@@ -160,6 +160,14 @@ fun ConnectionSettingsPage(
                     onCheckedChange = actions::setSpeedPickOnMetered
                 )
                 SettingsDivider()
+                SettingsSwitchRow(
+                    title = stringResource(R.string.ui_throughput_check),
+                    subtitle = stringResource(R.string.ui_throughput_check_subtitle),
+                    icon = Icons.Default.Speed,
+                    checked = settings.throughputCheck,
+                    onCheckedChange = actions::setThroughputCheck
+                )
+                SettingsDivider()
                 SettingsNavRow(
                     title = stringResource(R.string.ui_learned_network_data),
                     subtitle = learnedSummary,

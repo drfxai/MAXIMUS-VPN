@@ -33,7 +33,19 @@ import java.security.SecureRandom
  * opens says nothing about the hello and makes the row unknown.
  */
 object FirewallBehaviour {
-    enum class Probe(val key: String) { V4_CHROME("v4_chrome"), V4_SPLIT("v4_split"), V6_CHROME("v6_chrome") }
+    enum class Probe(val key: String) {
+        V4_CHROME("v4_chrome"), V4_SPLIT("v4_split"), V6_CHROME("v6_chrome"),
+        /**
+         * Not part of [classify]: a Chrome hello for a name every Iranian ISP blocks ([BLOCKED_NAME]) to the same edge,
+         * so how a blocked handshake ends ([cutStyle]) is seen even where the unlisted name passes. 2026-12-16 Iran test
+         * server (Shatel): www.youtube.com, twitter.com and www.instagram.com to 104.16.124.96 were reset in 0.13-0.2 s
+         * while www.cloudflare.com and a random workers.dev name were answered.
+         */
+        V4_BLOCKED("v4_blocked")
+    }
+
+    /** The blocked name of [Probe.V4_BLOCKED] (filtered in Iran since 2009; Cloudflare's edge answers it elsewhere). */
+    const val BLOCKED_NAME = "twitter.com"
 
     enum class Outcome(val key: String) {
         /** The server sent a TLS record back (ServerHello, HelloRetryRequest or an alert): nothing cut the hello. */
@@ -98,19 +110,30 @@ object FirewallBehaviour {
         val verdict: Verdict,
         val confident: Boolean,
         val reason: String,
-        val outcomes: Map<Probe, Outcome>
+        val outcomes: Map<Probe, Outcome>,
+        /**
+         * How each cut handshake ended (reset, non-TLS reply, silence), for [com.example.vpn.smart.BlockSignature];
+         * empty in rounds stored by older builds.
+         */
+        val cuts: Map<Probe, com.example.vpn.smart.BlockSignature.CutStyle> = emptyMap(),
+        /** The ISP of the link's public address ([com.example.vpn.smart.BlockSignature.Operator.key]); null when not looked up. */
+        val operator: String? = null
     ) {
         fun fresh(now: Long): Boolean = now - measuredAt in 0 until TTL_MS
 
         /** Whether [networkKey], in either key form, names this entry's network. */
         fun matches(networkKey: String?): Boolean = networkKey != null && (networkKey == identity || networkKey == coarse)
 
-        fun summary(): String = Probe.entries.joinToString(" ") { "${it.key}=${(outcomes[it] ?: Outcome.NOT_RUN).key}" }
+        fun summary(): String = Probe.entries.joinToString(" ") { p ->
+            "${p.key}=${(outcomes[p] ?: Outcome.NOT_RUN).key}" + (cuts[p]?.let { "/${it.key}" } ?: "")
+        }
 
         fun toJson(): JSONObject = JSONObject()
             .put("identity", identity).put("coarse", coarse).put("at", measuredAt)
             .put("verdict", verdict.key).put("confident", confident).put("reason", reason)
             .put("outcomes", JSONObject().also { o -> outcomes.forEach { (p, r) -> o.put(p.key, r.key) } })
+            .put("cuts", JSONObject().also { o -> cuts.forEach { (p, c) -> o.put(p.key, c.key) } })
+            .also { j -> operator?.let { j.put("operator", it) } }
 
         companion object {
             fun fromJson(o: JSONObject): Entry? = runCatching {
@@ -119,7 +142,11 @@ object FirewallBehaviour {
                     identity = o.getString("identity"), coarse = o.getString("coarse"), measuredAt = o.getLong("at"),
                     verdict = Verdict.of(o.optString("verdict")), confident = o.optBoolean("confident", false),
                     reason = o.optString("reason"),
-                    outcomes = Probe.entries.associateWith { Outcome.of(outs?.optString(it.key)) }
+                    outcomes = Probe.entries.associateWith { Outcome.of(outs?.optString(it.key)) },
+                    cuts = o.optJSONObject("cuts")?.let { c -> Probe.entries.mapNotNull { p ->
+                        com.example.vpn.smart.BlockSignature.CutStyle.of(c.optString(p.key).takeIf { it.isNotEmpty() })?.let { p to it } }.toMap() }
+                        .orEmpty(),
+                    operator = o.optString("operator").takeIf { it.isNotEmpty() }
                 )
             }.getOrNull()
         }
@@ -283,6 +310,17 @@ object FirewallBehaviour {
      * What the first bytes back from the server say. A TLS handshake or alert record from a TLS 1.x server is an
      * answer; anything else (an HTTP block page, garbage) counts as cut. Null: too few bytes to tell yet.
      */
+    /**
+     * How a cut handshake ended, for [com.example.vpn.smart.BlockSignature] (MahsaNet, net4people/bbs#692: a reset on
+     * MCI/TCI/Shatel, a non-TLS reply on Irancell/Asiatech, silence on Rightel). [bytes]: bytes read back before the
+     * end; [timedOut]: the reply wait ran out; otherwise the connection was reset or closed. Pure.
+     */
+    fun cutStyle(bytes: Int, timedOut: Boolean): com.example.vpn.smart.BlockSignature.CutStyle = when {
+        bytes > 0 -> com.example.vpn.smart.BlockSignature.CutStyle.NON_TLS
+        timedOut -> com.example.vpn.smart.BlockSignature.CutStyle.SILENT
+        else -> com.example.vpn.smart.BlockSignature.CutStyle.RST
+    }
+
     fun readReply(head: ByteArray, length: Int): Outcome? {
         if (length <= 0) return null
         val type = head[0].toInt() and 0xff

@@ -31,6 +31,7 @@ interface SettingsActions {
     fun setAutoFailover(enabled: Boolean) {}
     fun setPowerButtonFallback(enabled: Boolean) {}
     fun setSpeedPickOnMetered(enabled: Boolean) {}
+    fun setThroughputCheck(enabled: Boolean) {}
     fun setPreferredEngine(engine: EngineType) {}
     fun setRoutingMode(mode: RoutingMode) {}
     fun setDnsServer(dns: String) {}

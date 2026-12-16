@@ -375,6 +375,12 @@ class RayApplication : Application() {
                 save = { prefs.edit().putString("v1", it).apply() }
             )
         }.also { store -> com.example.vpn.connectivity.NetworkFirewalls.behaviour = store::confident }
+        // Iranian ISP ranges (assets/iran/operators.txt) for BlockSignature's operator on Wi-Fi and fixed lines; read off the main thread.
+        Thread({
+            runCatching { assets.open("iran/operators.txt").bufferedReader().use { it.readText() } }.getOrNull()?.let {
+                com.example.vpn.connectivity.FirewallProbe.operatorTable = com.example.vpn.smart.BlockSignature.OperatorTable.parse(it)
+            }
+        }, "operator-table").apply { isDaemon = true }.start()
         com.example.vpn.sidecar.Sidecars.psiphonLinkMetered = {
             val manager = getSystemService(android.net.ConnectivityManager::class.java)
             manager?.let { cm ->

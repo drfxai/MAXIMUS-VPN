@@ -24,7 +24,12 @@ import com.drfxai.maximus.core.ipc.TunnelState
 import com.drfxai.maximus.core.singbox.SingBoxConfig
 import com.drfxai.maximus.core.singbox.Upstream
 import com.drfxai.maximus.core.verify.ExitInfo
+import com.drfxai.maximus.core.verify.ThroughputProbe
 import com.drfxai.maximus.core.verify.TrafficVerifier
+import com.example.vpn.smart.BlockAwareOrder
+import com.example.vpn.smart.BlockSignature
+import com.example.vpn.smart.StallWatch
+import com.example.vpn.smart.ThroughputVerdict
 import com.drfxai.maximus.desktop.BuildInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -113,6 +118,12 @@ class ConnectionManager(
     /** Per-network memory (Psiphon regions; hashed network keys only), next to the run folder. */
     private val memory: NetworkMemoryFile = NetworkMemoryFile(File(runDir.parentFile, "network-memory.json")),
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The ISP of this PC's public address (BlockSignature); replaced in tests. */
+    private val lookupOperator: () -> BlockSignature.Operator = { ThroughputProbe.operator() },
+    /** Smart Connect's data check through an engine's SOCKS port ([ThroughputVerdict]); replaced in tests. */
+    private val dataCheck: (Upstream.Socks) -> Pair<ThroughputVerdict.Verdict, ThroughputVerdict.Read?> = { u ->
+        ThroughputProbe.check(ThroughputProbe.socks(u.port, u.username, u.password))
+    },
 ) {
     private companion object {
         /** How long Lantern may take after its ready line to carry the first verified request. */
@@ -227,15 +238,30 @@ class ConnectionManager(
         if (remembered != null) log.add("helper", "Smart Connect: $remembered won here last time; trying it first")
         val udpSkipped = if (req.smart && net.udpBlocked) req.nodes.count { it.needsUdp } else 0
         if (udpSkipped > 0) log.add("helper", "Smart Connect: UDP looks blocked on this network; skipping $udpSkipped UDP config(s)")
-        val plan = SmartConnectPlanner.plan(
+        val planned = SmartConnectPlanner.plan(
             smart = req.smart, pick = req.pick, available = available,
             nodes = req.nodes.map { NodeSummary(it.id, it.lastTestOk, it.lastLatencyMs,
                 needsCloudflare = if (it.personal) it.personalNeedsCloudflare else it.cdnTransport, needsUdp = it.needsUdp, personal = it.personal) },
             includeNodes = req.includeNodesInSmart || !req.smart, verifiedHere = verifiedHere, cloudflare = cf,
             udpBlocked = net.udpBlocked,
         )
-        if (plan.isEmpty()) {
+        if (planned.isEmpty()) {
             finishFailed(gen, Failure(FailureCode.ENGINE_MISSING, files.missing().joinToString()), emptyList(), cf); return
+        }
+        // How this network blocks (MahsaNet net4people #692 patterns, the ISP of this PC's address) orders the plan:
+        // ECH and (with UDP cut) UDP-heavy candidates left out, fragment presets last; a candidate that stalled mid-session
+        // ([ConnectRequest.avoid]) goes last. The classification goes to the log.
+        val operator = if (req.smart) runCatching(lookupOperator).getOrDefault(BlockSignature.Operator.OTHER) else BlockSignature.Operator.OTHER
+        val findings = SessionFindings()
+        fun classification() = BlockSignature.classify(BlockSignature.Evidence(
+            operator = operator, operatorSource = if (operator != BlockSignature.Operator.OTHER) BlockSignature.OperatorSource.ADDRESS else BlockSignature.OperatorSource.NONE,
+            udpBlocked = net.udpBlocked, udpFlowCutoffs = findings.udpCutoffs, earlyCutoffs = findings.earlyCutoffs, silentTunnels = findings.silent))
+        var classLine = classification().line().also { if (req.smart) log.add("helper", it) }
+        val plan = if (!req.smart) planned else {
+            val r = BlockAwareOrder.order(planned, classification()) { traitsOf(it, nodes) }
+            if (r.dropped.isNotEmpty() || r.moved > 0) log.add("helper", "block-aware order: left out ${r.dropped.size}, reordered ${r.moved}" +
+                r.dropped.map { it.second }.distinct().joinToString("; ", prefix = " (", postfix = ")").takeIf { r.dropped.isNotEmpty() }.orEmpty())
+            r.items.filter { it.key !in req.avoid } + r.items.filter { it.key in req.avoid }
         }
         // The planned order, for the Smart Connect sheet (stages that have not been reached yet show as waiting).
         update(gen) { it.copy(smart = req.smart, network = net.summary(), plan = plan.map { c -> com.drfxai.maximus.core.ipc.PlanStep(c.key, label(c, nodes)) }) }
@@ -270,6 +296,21 @@ class ConnectionManager(
             }
             val cLabel = label(c, nodes)
             val upstream = race.outcome.upstream
+            if (upstream != null && req.smart && upstream is Upstream.Socks) {
+                // Data check: one answer is not data. Nothing at all, or a stop within the first ~10 packets: the next
+                // candidate ("connected but no data", the most common failure in Iran).
+                val (verdict, read) = runCatching { dataCheck(upstream) }.getOrDefault(ThroughputVerdict.Verdict.NOT_TESTED to null)
+                log.add("helper", "$cLabel: data check ${verdict.key} · ${ThroughputVerdict.describe(verdict, read)}")
+                findings.record(verdict, udp = traitsOf(c, nodes).udpHeavy)
+                classification().line().takeIf { it != classLine }?.let { classLine = it; log.add("helper", it) }
+                if (ThroughputVerdict.fails(verdict, slowEngine = c.engine == EngineId.TOR) && queue.any { it.key !in tried }) {
+                    attempts += Attempt(c.key, cLabel, false, (clock() - started) / 1000,
+                        Failure(FailureCode.NO_TRAFFIC, "connected but no data: ${verdict.title}"))
+                    if (req.smart && c.key == remembered) networkKey?.let { k -> runCatching { memory.update { it.withoutWinner(k, c.key) } } }
+                    synchronized(this) { if (!cancelled(gen)) stopAll() }
+                    continue
+                }
+            }
             if (upstream != null && req.smart && !acceptSlow && upstream is Upstream.Socks) {
                 val rate = measure(upstream)
                 log.add("helper", "$cLabel: download through it ${rate?.let { "${it / 1024} KB/s" } ?: "not measured"}")
@@ -294,6 +335,8 @@ class ConnectionManager(
                 log.add("helper", "connected via $cLabel in ${seconds}s, exit ${outcome.exit.country ?: "?"}; variant: ${via ?: ConnectedViaText.AS_SAVED}; " +
                     com.example.vpn.verify.ExitTruth.describe(com.example.vpn.verify.ExitTruth.compare(claimed, outcome.exit.country)))
                 if (req.smart) networkKey?.let { k -> runCatching { memory.update { it.withWinner(k, c.key, clock()) } } }
+                watchedUpstream = upstream as? Upstream.Socks
+                watchedCandidate = c.key
                 watch(gen, req)
                 return
             }
@@ -371,6 +414,34 @@ class ConnectionManager(
         return RaceResult(last.c, last.result ?: Outcome(null, Failure(FailureCode.CANCELLED)), emptyList(),
             finished.dropLast(1).associate { it.c to (it.result ?: Outcome(null, Failure(FailureCode.CANCELLED))) })
     }
+
+    /** What this session's data checks found (BlockSignature evidence). */
+    private class SessionFindings {
+        var silent = 0; var earlyCutoffs = 0; var udpCutoffs = 0
+        fun record(v: ThroughputVerdict.Verdict, udp: Boolean) {
+            if (udp && v.dead) udpCutoffs++
+            else if (v == ThroughputVerdict.Verdict.SILENT) silent++
+            else if (v == ThroughputVerdict.Verdict.EARLY_CUTOFF) earlyCutoffs++
+        }
+    }
+
+    /** What a candidate is for [BlockAwareOrder]: UDP-heavy (MASQUE's QUIC, UDP configs), many exits, fragment, ECH. */
+    private fun traitsOf(c: Candidate, nodes: Map<String, NodeSpec>): BlockAwareOrder.Traits {
+        val node = c.nodeId?.let { nodes[it] }
+        val outbound = node?.outbound.orEmpty()
+        val multi = c.engine in setOf(EngineId.LANTERN, EngineId.PSIPHON, EngineId.PSIPHON_OVER_LANTERN, EngineId.SHIROKHORSHID,
+            EngineId.SHIROKHORSHID_OVER_LANTERN, EngineId.TOR)
+        return BlockAwareOrder.Traits(
+            udpHeavy = c.engine == EngineId.MASQUE || node?.needsUdp == true,
+            fragment = outbound.contains("\"tls_fragment\"") || outbound.contains("\"fragment\":true") || outbound.contains("\"fragment\": true"),
+            ech = Regex("\"ech\"\\s*:\\s*\\{[^}]*\"enabled\"\\s*:\\s*true").containsMatchIn(outbound),
+            multiExit = multi,
+        )
+    }
+
+    /** The engine port of the connected session, for the stall watchdog's data check; null for a direct node. */
+    @Volatile private var watchedUpstream: Upstream.Socks? = null
+    @Volatile private var watchedCandidate: String? = null
 
     /** Bytes per second of a short download through the engine's local SOCKS port; null when it could not be measured. */
     private fun measure(u: Upstream.Socks): Long? = runCatching {
@@ -794,10 +865,32 @@ class ConnectionManager(
 
     /** Watches the session; on an unexpected exit, kill switch or a clean failure. */
     private fun watch(gen: Int, req: ConnectRequest) {
+        // Stall watchdog: received bytes that stop moving while apps keep sending trigger a data check through the
+        // engine's port; a dead verdict moves a Smart Connect session to the next candidate (this one goes last).
+        val stall = StallWatch()
         Thread({
             while (!cancelled(gen)) {
                 Thread.sleep(2000)
-                stats?.let { api -> StatsReader.totals(api)?.let { (up, down) -> update(gen) { st -> st.copy(uploadBytes = up, downloadBytes = down) } } }
+                stats?.let { api -> StatsReader.totals(api)?.let { (up, down) ->
+                    update(gen) { st -> st.copy(uploadBytes = up, downloadBytes = down) }
+                    val socks = watchedUpstream
+                    if (socks != null && stall.observe(clock(), down, up) == StallWatch.Signal.CHECK) {
+                        val (v, r) = runCatching { dataCheck(socks) }.getOrDefault(ThroughputVerdict.Verdict.NOT_TESTED to null)
+                        val moveOn = stall.checked(clock(), v)
+                        log.add("helper", "stall watchdog: nothing received for ${stall.quietMs / 1000}s while apps sent; data check ${v.key} · " +
+                            ThroughputVerdict.describe(v, r))
+                        if (moveOn && !cancelled(gen)) {
+                            val current = watchedCandidate
+                            if (req.smart && current != null) {
+                                log.add("helper", "stall watchdog: ${v.title} mid-session; Smart Connect tries the next candidate")
+                                networkKey?.let { k -> runCatching { memory.update { it.withoutWinner(k, current) } } }
+                                Thread({ connect(req.copy(verifiedHere = null, avoid = (req.avoid + current).distinct())) }, "stall-reconnect").apply { isDaemon = true }.start()
+                                return@Thread
+                            }
+                            update(gen) { st -> st.copy(message = "connected, but no data is passing (${v.title})") }
+                        }
+                    }
+                } }
                 val dead = synchronized(this) { (running + listOfNotNull(tunnel)).firstOrNull { !it.alive() } } ?: continue
                 if (cancelled(gen)) return@Thread
                 val failure = FailureClassifier.classify(dead.name, dead.exitCode, dead.lastLines(), timedOut = false)

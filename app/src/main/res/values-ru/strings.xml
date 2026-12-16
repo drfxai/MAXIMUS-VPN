@@ -1395,6 +1395,8 @@
     <string name="ui_starts_only_the_selected_config">Запускается только выбранная конфигурация</string>
     <string name="ui_speed_pick_on_metered">Выбор по скорости в лимитных сетях</string>
     <string name="ui_speed_pick_on_metered_subtitle">После Smart Connect сравнивать скорость загрузки ещё с 2 рабочими серверами (около 6 МБ) и в мобильной сети</string>
+    <string name="ui_throughput_check">Проверка передачи данных</string>
+    <string name="ui_throughput_check_subtitle">Smart Connect пропускает путь, который отвечает, но не передаёт данные (около 128 КБ на движок), и перепроверяет соединение, если загрузка остановилась</string>
     <string name="ui_proxy_core">Ядро прокси</string>
     <string name="ui_local_proxy_mode">Режим локального прокси</string>
     <string name="ui_local_socks5_proxy">Локальный прокси SOCKS5</string>

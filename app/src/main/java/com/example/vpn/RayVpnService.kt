@@ -584,6 +584,8 @@ class RayVpnService : VpnService() {
                 }
 
                 lifecycle.newIntent()
+                // Smart Connect's data check (ThroughputVerdict, StallWatch) follows the user's setting for this Connect.
+                com.example.vpn.verify.EngineThroughput.enabled = runCatching { settingsRepository.getSettings().throughputCheck }.getOrDefault(true)
                 // "Time from connect to verified traffic" runs from this tap, across any fallback (ConnectTiming).
                 userConnectAt = System.currentTimeMillis()
                 userSession = true
@@ -666,6 +668,14 @@ class RayVpnService : VpnService() {
                 }
                 com.example.vpn.sidecar.EngineReaper.stopAll()
                 com.example.vpn.sidecar.EngineHandoff.clear()
+                // A test of the cancelled attempt still inside a blocking step can start or keep an engine after this
+                // moment (2026-12-08: libradiance.so from Smart Connect's Lantern race ran ~10 min after Stop). Swept again
+                // shortly after the teardown while nothing new started; untracked processes in the LAB folders are killed.
+                com.example.vpn.sidecar.EngineReaper.sweepAfterStop(
+                    roots = listOf(java.io.File(noBackupFilesDir, "lab-engines")),
+                    stillStopped = { _vpnState.value.status.let { it == ConnectionStatus.DISCONNECTED || it == ConnectionStatus.DISCONNECTING ||
+                        it == ConnectionStatus.FAILED } },
+                    log = { XrayLogManager.w("VPN", it) })
                 serviceScope.launch {
                     // A second Disconnect while one runs joins it instead of tearing down twice.
                     lifecycle.singleTeardown { userDisconnect() }
@@ -831,8 +841,21 @@ class RayVpnService : VpnService() {
         // Build 181 (3.6): Smart Connect's next built-ins follow how hard this network is filtered (SmartTiers).
         val tierSignals = smartTierSignals(network)
         val tier = com.example.vpn.smart.SmartTiers.tier(tierSignals)
-        val tiered = com.example.vpn.smart.SmartTiers.candidates(tierSignals, ConnectDeadline.CANDIDATES,
+        val tieredPlain = com.example.vpn.smart.SmartTiers.candidates(tierSignals, ConnectDeadline.CANDIDATES,
             relay = com.example.vpn.connections.CloudflareRelayRuntime.smartReady())
+        // How this network blocks (BlockSignature) orders the next built-ins too: UDP-heavy ones left out when UDP is cut.
+        val tiered = if (exactSession) tieredPlain else runCatching {
+            val cap = com.example.vpn.smart.NetworkCapabilityDetector.last
+            val cls = com.example.vpn.smart.BlockAware.classify(this, cap,
+                iranLike = com.example.vpn.connectivity.NetworkFirewalls.detect(network) != com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER ||
+                    com.example.vpn.lab.ExperimentPlanner.cloudflareBlocked(cap))
+            com.example.vpn.smart.BlockAware.log(cls, "deadline fallback")
+            val profiles = tieredPlain.associateWith { fallbackProfile(it) }
+            val ordered = com.example.vpn.smart.BlockAwareOrder.order(tieredPlain, cls) { id ->
+                profiles[id]?.let { com.example.vpn.smart.BlockAware.traits(it) } ?: com.example.vpn.smart.BlockAwareOrder.Traits() }
+            com.example.vpn.smart.BlockAware.describe(ordered) { it }?.let { XrayLogManager.i("SMART", "$it (deadline fallback)") }
+            ordered.items
+        }.getOrDefault(tieredPlain)
         // Build 181 (3.3): Iranian conduits only for a Smart fallback on a whitelist / near-shutdown network (read once).
         com.example.vpn.sidecar.ShirokhorshidSidecar.iranConduitsAllowedOnce =
             !manualPick && com.example.vpn.smart.SmartTiers.allowIranianConduits(tier)
@@ -4755,11 +4778,60 @@ class RayVpnService : VpnService() {
         return false
     }
 
+    /**
+     * The stall watchdog asked for a check ([com.example.vpn.smart.StallWatch]): nothing came back for a while although
+     * apps kept sending. A [com.example.vpn.smart.ThroughputVerdict] download goes through the live route (the engine's
+     * port, else the tunnel); a dead verdict moves a Smart Connect session on like a stall (runner-up, race, later stages),
+     * and is reported to failover for any other session. Anything else re-arms the watch.
+     */
+    private fun launchStallCheck(watch: com.example.vpn.smart.StallWatch, attemptId: String) {
+        serviceScope.launch(Dispatchers.IO) {
+            val state = _vpnState.value
+            if (state.attemptId != attemptId) return@launch
+            val endpoint = engineEndpoint
+            val dialer = endpoint?.let { com.example.vpn.verify.RouteDialers.engine(it) } ?: com.example.vpn.verify.RouteDialers.vpn(this@RayVpnService)
+            val workerExit = state.activeProfile?.let { com.example.vpn.verify.cloudflareWorkerExit(it.address, it.host, it.sni) } == true
+            val (verdict, read) = try {
+                com.example.vpn.verify.EngineThroughput.check(dialer, cloudflareWorkerExit = workerExit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                com.example.vpn.smart.ThroughputVerdict.Verdict.NOT_TESTED to null
+            }
+            val moveOn = synchronized(watch) { watch.checked(System.currentTimeMillis(), verdict) }
+            if (_vpnState.value.attemptId != attemptId || !_vpnState.value.isTunnelUp) return@launch
+            val line = com.example.vpn.smart.ThroughputVerdict.describe(verdict, read)
+            XrayLogManager.i("VPN", "stall watchdog: nothing received for ${watch.quietMs / 1000}s while apps sent; data check ${verdict.key} · $line")
+            if (!moveOn) return@launch
+            val running = _vpnState.value.activeProfile ?: return@launch
+            val network = com.example.vpn.smart.NetworkKey.current(this@RayVpnService)
+            runCatching { com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService) }.getOrNull()?.let {
+                com.example.vpn.smart.ThroughputBook.shared.record(it, verdict, com.example.vpn.smart.BlockAware.traits(running).udpHeavy)
+            }
+            runCatching {
+                com.example.vpn.smart.BlockAware.log(com.example.vpn.smart.BlockAware.classify(this@RayVpnService,
+                    com.example.vpn.smart.NetworkCapabilityDetector.last,
+                    iranLike = com.example.vpn.connectivity.NetworkFirewalls.detect(network) != com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER),
+                    "stall watchdog")
+            }
+            if (smartStarted && !exitPinned()) {
+                XrayLogManager.w("FAILOVER", "failover · stall watchdog · ${com.example.core.SecretRedactor.redact(running.name)} " +
+                    "${verdict.title} mid-session; trying the next path")
+                switchAfterStall(attemptId, network, running, stallBytes = read?.bytes?.toInt()?.takeIf { it > 0 })
+            } else {
+                failoverManager?.reportTunnelError("stall watchdog: ${verdict.title}")
+            }
+        }
+    }
+
     private fun startDurationAndPingWatchers(profile: VlessProfile, startTime: Long) {
         durationJob?.cancel()
         notificationSince = startTime
         var lastTx = 0L
         var lastRx = 0L
+        // The session's stall watchdog (StallWatch): received bytes that stop moving while apps keep sending.
+        val stallWatch = com.example.vpn.smart.StallWatch()
+        val watchAttempt = _vpnState.value.attemptId
         durationJob = serviceScope.launch {
             while (isActive && _vpnState.value.isTunnelUp) {
                 delay(1000)
@@ -4798,6 +4870,11 @@ class RayVpnService : VpnService() {
                     uploadSpeedBps = speedTx,
                     downloadSpeedBps = speedRx
                 ))
+                if (com.example.vpn.verify.EngineThroughput.enabled && _vpnState.value.isConnected &&
+                    _vpnState.value.attemptId == watchAttempt && watchAttempt != null &&
+                    synchronized(stallWatch) { stallWatch.observe(System.currentTimeMillis(), currentRx, currentTx) } == com.example.vpn.smart.StallWatch.Signal.CHECK) {
+                    launchStallCheck(stallWatch, watchAttempt)
+                }
                 // Degraded and failed states keep their own message; only a working tunnel shows live speeds.
                 if (_vpnState.value.isConnected) refreshConnectedNotification()
             }
@@ -5145,6 +5222,9 @@ class RayVpnService : VpnService() {
             // path has been measured. A verified local port is not device-level proof.
             if (measured != null && path == com.example.vpn.verify.ProbePath.TUN)
                 onTransferChecked(attemptId, freezeNetwork, evidence)
+            // A download that moved nothing at all through the engine's own port is different: the engine itself carries
+            // no data, so the device path cannot either ("connected but no data", ThroughputVerdict.SILENT).
+            else if (measured != null && silentTransfer(evidence)) onSilentTransfer(attemptId, freezeNetwork, measured, evidence)
             // Smart Connect only: a verified session that stays slow is not kept as it is (QualityMonitor).
             if (measured != null) checkQuality(attemptId, freezeNetwork, measured, evidence, dialer, step, workerExit)
             // Only a check through the tunnel itself says anything about the tunnel's MTU.
@@ -5800,7 +5880,36 @@ class RayVpnService : VpnService() {
             }
             (download as? com.example.vpn.verify.LegResult.Failed)?.stalled == true ->
                 switchAfterStall(attemptId, network, running, stallBytes = (download as? com.example.vpn.verify.LegResult.Failed)?.bytes)
+            silentTransfer(evidence) -> onSilentTransfer(attemptId, network, running, evidence)
         }
+    }
+
+    /**
+     * The tunnel answered its first small request, but the download timed out on every reference with not one byte
+     * and the upload was not confirmed either: "connected but no data" (HopFox: ~70 % of failures in Iran). Before
+     * this, such a session stayed up with nothing switching, because no branch above matched a zero-byte timeout.
+     */
+    private fun silentTransfer(evidence: com.example.vpn.verify.TrafficEvidence): Boolean {
+        if (!com.example.vpn.verify.EngineThroughput.enabled) return false
+        val down = evidence.download as? com.example.vpn.verify.LegResult.Failed ?: return false
+        return down.bytes == 0 && down.stage == com.example.vpn.diagnostics.FailureStage.TIMEOUT &&
+            evidence.upload !is com.example.vpn.verify.LegResult.Passed
+    }
+
+    private fun onSilentTransfer(attemptId: String, network: String, running: VlessProfile, evidence: com.example.vpn.verify.TrafficEvidence) {
+        if (_vpnState.value.attemptId != attemptId) return
+        val identity = runCatching { com.example.vpn.smart.NetworkIdentity.current(this) }.getOrNull()
+        val udp = runCatching { com.example.vpn.smart.BlockAware.traits(running).udpHeavy }.getOrDefault(false)
+        identity?.let { com.example.vpn.smart.ThroughputBook.shared.record(it, com.example.vpn.smart.ThroughputVerdict.Verdict.SILENT, udp) }
+        runCatching {
+            val cap = com.example.vpn.smart.NetworkCapabilityDetector.last
+            com.example.vpn.smart.BlockAware.log(com.example.vpn.smart.BlockAware.classify(this, cap,
+                iranLike = com.example.vpn.connectivity.NetworkFirewalls.detect(network) != com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER),
+                "silent session")
+        }
+        XrayLogManager.w("FAILOVER", "failover · silent · ${com.example.core.SecretRedactor.redact(running.name)} answered small requests " +
+            "but carried no data (${evidence.describe()}); trying the next path")
+        switchAfterStall(attemptId, network, running, stallBytes = null)
     }
 
     private fun speedPickMetered(): Boolean =

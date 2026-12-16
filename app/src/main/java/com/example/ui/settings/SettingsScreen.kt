@@ -732,6 +732,7 @@ private class ViewModelSettingsActions(private val vm: SettingsViewModel) : Sett
     override fun setAutoFailover(enabled: Boolean) = vm.setAutoFailover(enabled)
     override fun setPowerButtonFallback(enabled: Boolean) = vm.setPowerButtonFallback(enabled)
     override fun setSpeedPickOnMetered(enabled: Boolean) = vm.setSpeedPickOnMetered(enabled)
+    override fun setThroughputCheck(enabled: Boolean) = vm.setThroughputCheck(enabled)
     override fun setPreferredEngine(engine: EngineType) = vm.setPreferredEngine(engine)
     override fun setRoutingMode(mode: RoutingMode) = vm.setRoutingMode(mode)
     override fun setDnsServer(dns: String) = vm.setDnsServer(dns)

@@ -339,6 +339,13 @@ data class AppSettings(
      * Connect then downloads up to ~6 MB to compare servers. Off by default; on unmetered networks it always runs.
      */
     val speedPickOnMetered: Boolean = false,
+    /**
+     * Smart Connect's data check ([com.example.vpn.smart.ThroughputVerdict]): an engine that answers its first small
+     * request must also move a ~128 KB download before it wins, and a session whose download stops while apps keep
+     * sending is checked again ([com.example.vpn.smart.StallWatch]). On by default; a check that cannot reach its
+     * reference never fails an engine.
+     */
+    val throughputCheck: Boolean = true,
     val failoverThresholdMs: Long = 800L,
     val failoverPacketLossThreshold: Double = 30.0,
     val benchmarkConcurrency: Int = 6,

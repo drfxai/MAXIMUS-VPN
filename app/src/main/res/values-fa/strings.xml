@@ -1384,6 +1384,8 @@
     <string name="ui_starts_only_the_selected_config">فقط پیکربندی انتخاب‌شده اجرا می‌شود</string>
     <string name="ui_speed_pick_on_metered">انتخاب سریع‌ترین سرور در شبکه‌های محدودیت‌دار</string>
     <string name="ui_speed_pick_on_metered_subtitle">پس از اتصال هوشمند، سرعت دانلود با حداکثر ۲ سرور فعال دیگر (حدود ۶ مگابایت) حتی در داده همراه نیز مقایسه می‌شود</string>
+    <string name="ui_throughput_check">بررسی انتقال داده پس از اتصال</string>
+    <string name="ui_throughput_check_subtitle">اتصال هوشمند مسیری را که پاسخ می‌دهد ولی داده‌ای منتقل نمی‌کند کنار می‌گذارد (حدود ۱۲۸ کیلوبایت برای هر موتور) و اتصالی را که دانلودش متوقف شده دوباره بررسی می‌کند</string>
     <string name="ui_proxy_core">هسته پروکسی</string>
     <string name="ui_local_proxy_mode">حالت پروکسی محلی</string>
     <string name="ui_local_socks5_proxy">پروکسی محلی SOCKS5</string>

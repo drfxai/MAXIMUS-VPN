@@ -102,6 +102,11 @@ data class ConnectRequest(
      * config ([com.drfxai.maximus.core.singbox.TlsSpoof.SNIS]); null (the default) leaves it off.
      */
     val tlsSpoof: String? = null,
+    /**
+     * Candidate keys Smart Connect tries last: the stall watchdog found them carrying no data mid-session
+     * ([com.example.vpn.smart.StallWatch]); set by the helper itself on its reconnect, never by the UI.
+     */
+    val avoid: List<String> = emptyList(),
 )
 
 /** The Unlock DNS servers the helper's loopback forwarder asks, in order (the UI's ranked pick first). */
