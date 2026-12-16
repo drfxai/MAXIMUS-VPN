@@ -67,6 +67,54 @@ class ServerlessConnectionsTest {
             }
         }
     }
+    @Test fun decoyVariantPutsTheDecoyBetweenTheDirectTryAndOob() {
+        assertTrue("decoy" in ServerlessSidecar.variants)
+        assertEquals("serverless/Serverless-oob.jsonc", ServerlessSidecar.assetFor("decoy"))
+        val source = File("src/main/assets/serverless/Serverless-oob.jsonc").readText()
+        val result = ServerlessSidecar.config(source, 12345, "u", "p", "auto", decoySni = "chatgpt.com")
+        val outbounds = result.getJSONArray("outbounds")
+        val byTag = (0 until outbounds.length()).map { outbounds.getJSONObject(it) }.associateBy { it.getString("tag") }
+        val tryFallback = byTag.getValue("tcp-oob-try").getJSONObject("streamSettings").getJSONObject("sockopt").getJSONObject("fallback")
+        assertEquals(ServerlessSidecar.DECOY_TAG, tryFallback.getString("noResponseFallbackDialerProxy"))
+        val decoy = byTag.getValue(ServerlessSidecar.DECOY_TAG).getJSONObject("streamSettings")
+        assertEquals("Decoy222.auto.chatgpt.com", decoy.getJSONObject("sockopt").getString("dialMode"))
+        val decoyFallback = decoy.getJSONObject("sockopt").getJSONObject("fallback")
+        assertEquals("tcp-oob", decoyFallback.getString("noResponseFallbackDialerProxy"))
+        assertEquals("tcp-oob", decoyFallback.getString("failedDialFallbackDialerProxy"))
+        val masks = decoy.getJSONObject("finalmask").getJSONArray("tcp")
+        assertTrue((0 until masks.length()).none { masks.getJSONObject(it).getString("type") == "fragment" })
+        // OOB itself is unchanged, so a network where the decoy fails keeps the old behaviour.
+        val oob = byTag.getValue("tcp-oob").getJSONObject("streamSettings")
+        assertEquals("oob.0,0", oob.getJSONObject("sockopt").getString("dialMode"))
+        assertEquals("fragment", oob.getJSONObject("finalmask").getJSONArray("tcp").getJSONObject(1).getString("type"))
+        assertFalse(oob.getJSONObject("sockopt").has("fallback"))
+        val rules = result.getJSONObject("routing").getJSONArray("rules")
+        val routes = (0 until rules.length()).map { rules.getJSONObject(it) }
+        assertTrue(routes.all { it.getString("outboundTag") in byTag })
+        assertTrue(routes.none { it.getString("outboundTag") == "tcp-oob" })
+        val doh = routes.single { it.optJSONArray("inboundTag")?.optString(0) == "no-filter-dns" }
+        assertEquals(ServerlessSidecar.DECOY_TAG, doh.getString("outboundTag"))
+        // With Lantern behind it the decoy's failed dial still goes to OOB first.
+        val lantern = ServerlessSidecar.withLanternFallback(JSONObject(result.toString()), 41000, "a", "b")
+        val lanternOut = lantern.getJSONArray("outbounds")
+        val lanternDecoy = (0 until lanternOut.length()).map { lanternOut.getJSONObject(it) }.single { it.getString("tag") == ServerlessSidecar.DECOY_TAG }
+        assertEquals("tcp-oob", lanternDecoy.getJSONObject("streamSettings").getJSONObject("sockopt").getJSONObject("fallback")
+            .getString("failedDialFallbackDialerProxy"))
+        System.getenv("MAXIMUS_SERVERLESS_FIXTURES")?.let { directory ->
+            File(directory, "decoy").apply { mkdirs() }.resolve("decoy.json").writeText(result.toString())
+        }
+        // A saved-server exit keeps the plain OOB profile (no fallback to fall back on).
+        val exit = JSONObject().put("protocol", "socks").put("settings", JSONObject().put("address", "127.0.0.1").put("port", 19080))
+        val withExit = ServerlessSidecar.config(source, 12345, "u", "p", "auto", exitOutbound = exit, decoySni = "chatgpt.com")
+        assertFalse(withExit.toString().contains("Decoy222"))
+        // The decoy SNI is one the app offers; anything else falls back to the default.
+        assertEquals("chatgpt.com", ServerlessSidecar.decoySni("evil.example"))
+        assertEquals("www.google.com", ServerlessSidecar.decoySni(" WWW.GOOGLE.COM "))
+        val profile = ServerlessSidecar.profile("decoy", decoySni = "www.chess.com")
+        assertEquals("www.chess.com", ProfileExtras.read(profile).getString(ServerlessSidecar.KEY_DECOY_SNI))
+        assertNull(ServerlessSidecar.problem(profile))
+        assertFalse(ProfileExtras.read(ServerlessSidecar.profile("oob")).has(ServerlessSidecar.KEY_DECOY_SNI))
+    }
     @Test fun pinnedDirectOutboundsApplyTheSelectedExitWithoutBypassingDpiMasks() {
         for (variant in listOf("fragA", "fragB", "oob")) {
             val source = File("src/main/assets/serverless/Serverless-$variant.jsonc").readText()

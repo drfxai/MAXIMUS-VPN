@@ -129,6 +129,28 @@ class SubscriptionAndConfigTest {
         fixture("tun-socks", c)
     }
 
+    @Test fun tlsSpoofGoesOnlyOnDirectTcpTlsNodesInTun() {
+        val spoof = com.drfxai.maximus.core.singbox.TlsSpoof()
+        val vless = node("vless://$uuid@a.example:443?security=tls&sni=a.example&type=ws&path=/a").outbound
+        val c = SingBoxConfig.tun(Upstream.Node(vless), tlsSpoof = spoof)
+        val tls = (c["outbounds"] as JsonArray)[0].jsonObject["tls"]!!.jsonObject
+        assertEquals("chatgpt.com", tls["spoof"]!!.jsonPrimitive.content)
+        assertEquals("wrong-sequence", tls["spoof_method"]!!.jsonPrimitive.content)
+        assertEquals("a.example", tls["server_name"]!!.jsonPrimitive.content)
+        fixture("tun-vless-tls-spoof", c)
+        // Off by default, and never on REALITY, a server name equal to the spoof name, an IP-only TLS or a chain.
+        assertNull(((SingBoxConfig.tun(Upstream.Node(vless))["outbounds"] as JsonArray)[0].jsonObject["tls"] as JsonObject)["spoof"])
+        val reality = node("vless://$uuid@a.example:443?security=reality&sni=www.example.com&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=ab&fp=chrome&type=tcp").outbound
+        assertEquals(reality, SingBoxConfig.withTlsSpoof(reality, spoof))
+        val same = node("trojan://pw@a.example:443?security=tls&sni=chatgpt.com&type=tcp").outbound
+        assertEquals(same, SingBoxConfig.withTlsSpoof(same, spoof))
+        val noSni = node("trojan://pw@1.2.3.4:443?security=tls&type=tcp").outbound
+        assertEquals(noSni, SingBoxConfig.withTlsSpoof(noSni, spoof))
+        val chain = SingBoxConfig.tun(Upstream.Chain(vless, Upstream.Socks(41000, "u", "p")), tlsSpoof = spoof)
+        assertFalse(chain.toString().contains("spoof"))
+        assertTrue(runCatching { com.drfxai.maximus.core.singbox.TlsSpoof("evil.example") }.isFailure)
+    }
+
     @Test fun tunConfigThroughNodeAndWireGuardEndpoint() {
         val c = SingBoxConfig.tun(Upstream.Node(node("vless://$uuid@a.example:443?security=tls&sni=a.example&type=ws&path=/a").outbound))
         assertEquals("vless", (c["outbounds"] as JsonArray)[0].jsonObject["type"]!!.jsonPrimitive.content)

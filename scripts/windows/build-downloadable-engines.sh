@@ -44,7 +44,7 @@ mkdir -p "$stage/xray"
 unzip -q -o "$stage/xray.zip" xray.exe geoip.dat geosite.dat LICENSE -d "$stage/xray"
 
 # --- Serverless (patterniha Xray fork), built from the pinned commit ---
-SERVERLESS_VERSION=26.12.1
+SERVERLESS_VERSION=26.12.15
 mkdir -p "$stage/serverless"
 (ENGINE_TARGET=windows-amd64 OUT="$stage/serverless-build" bash "$root/scripts/engines/serverless.sh")
 mv "$stage/serverless-build/libserverless.so" "$stage/serverless/xray-serverless.exe"

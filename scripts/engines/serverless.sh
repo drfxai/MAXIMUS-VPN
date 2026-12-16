@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Patterniha's separate Xray fork: v26.12.1 (15494e0; ttl dialMode, TLS record and race fixes; v65 profiles need >= v26.11.23 for TCP fallback semantics).
-# v26.12.1 accepts only the flat outbound form (no settings.vnext / settings.servers): app/.../vpn/sidecar/ForkConfigFormat.kt converts every config the app writes for it.
+# Patterniha's separate Xray fork: v26.12.15 (be084ad; Decoy222 dialMode = rootless decoy-ClientHello SNI spoofing with a per-server TTL,
+# OOB fixes: urgent writes wait for the peer's ACK and a short urgent send fails instead of corrupting the stream; v26.12.1 added the ttl
+# dialMode; v65 profiles need >= v26.11.23 for TCP fallback semantics).
+# Since v26.12.1 the fork accepts only the flat outbound form (no settings.vnext / settings.servers): app/.../vpn/sidecar/ForkConfigFormat.kt converts every config the app writes for it.
 set -euo pipefail
 export GOTOOLCHAIN=go1.27.0
 source "$(dirname "$0")/common.sh"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=15494e07126ff81ca9fbd898aabfeabb9690aa4e
+REV=be084ade21cd469ae036342107325a631ba23996
 source_dir="$TASK_ROOT/build/serverless-source-$REV"
 if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
  mkdir -p "$source_dir"

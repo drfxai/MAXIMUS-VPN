@@ -20,7 +20,7 @@ import org.junit.Test
 import java.io.File
 import java.net.URLEncoder
 
-/** patterniha/Xray-core v26.12.1: flat outbounds, ttl dialMode, TLS-complete racing, latency-exempt nodes. */
+/** patterniha/Xray-core v26.12.1 (still in v26.12.15): flat outbounds, ttl dialMode, TLS-complete racing, latency-exempt nodes. */
 class ForkCoreBumpTest {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun parse(uri: String): VlessProfile = (VlessParser.parse(uri) as AppResult.Success).data
@@ -100,6 +100,23 @@ class ForkCoreBumpTest {
             assertFalse(bad, PatternihaFields.validDialMode(bad))
         }
         assertTrue(PatternihaFields.validDialMode(PatternihaFields.TTL_DIAL_MODE))
+    }
+
+    /** patterniha/Xray-core v26.12.14+: the Decoy222 option, as transport/internet/decoy.Parse reads it. */
+    @Test fun dialModeGrammarKnowsDecoy222() {
+        for (ok in listOf("Decoy222.auto.chatgpt.com", "Decoy222.fullhello.17.chatgpt.com", "Decoy222.strict.auto.www.google.com",
+                "Decoy222.strict.hellostart.auto-ipopt.a-b.example", "Decoy222.md5.chatgpt.com", "Decoy222.ipopt.x.y",
+                "Decoy222.hex.auto.160301000100", "Decoy222.255.chatgpt.com")) {
+            assertTrue(ok, PatternihaFields.validDialMode(ok))
+        }
+        for (bad in listOf("Decoy222.auto", "Decoy222.auto.", "Decoy222.0.chatgpt.com", "Decoy222.256.chatgpt.com",
+                "Decoy222.07.chatgpt.com", "Decoy222.auto.1.2.3.4", "Decoy222.auto.chat_gpt.com", "Decoy222.auto.a..b",
+                "Decoy222.auto.chatgpt.com;oob.0", "oob.0;Decoy222.auto.chatgpt.com", "decoy222.auto.chatgpt.com",
+                "Decoy222.clienthello.chatgpt.com", "Decoy222.hex.auto.16030100", "Decoy222.strict.strict.auto.a.b")) {
+            assertFalse(bad, PatternihaFields.validDialMode(bad))
+        }
+        for (sni in PatternihaFields.DECOY_SNIS) assertTrue(sni, PatternihaFields.validDialMode(PatternihaFields.decoyDialMode(sni)))
+        assertEquals(PatternihaFields.DEFAULT_DECOY_SNI, PatternihaFields.DECOY_SNIS.first())
     }
 
     @Test fun ttlPresetIsTheOobProfileWithTtlDialModeAndAManualPickOnly() {

@@ -13,7 +13,7 @@ import (
     "testing"
 
     "github.com/xtls/xray-core/core"
-    "github.com/xtls/xray-core/features/dns"
+    dns "github.com/xtls/xray-core/app/dns/types"
     _ "github.com/xtls/xray-core/main/distro/all"
     "golang.org/x/net/dns/dnsmessage"
 )
@@ -84,7 +84,7 @@ func TestMaximusDohBootstrapAndFallback(t *testing.T) {
             if err != nil { t.Fatal(err) }
             defer instance.Close()
             beforeBad, beforeGood := failed.Load(), answered.Load()
-            resolver := instance.GetFeature(dns.ClientType()).(dns.Client)
+            resolver := instance.DNS()
             ips, _, err := resolver.LookupIP("maximus-probe.invalid", dns.IPOption{IPv4Enable: true})
             if err != nil || len(ips) != 1 || ips[0].String() != "203.0.113.42" {
                 t.Fatalf("bootstrap and fallback failed: %v %v", ips, err)

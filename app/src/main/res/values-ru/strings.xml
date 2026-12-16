@@ -1673,6 +1673,8 @@
     <string name="bc_off">выкл</string>
     <string name="bc_family_dual">IPv4 + IPv6</string>
     <string name="bc_dpi_profile">Профиль DPI</string>
+    <string name="bc_decoy_sni">SNI-приманка</string>
+    <string name="bc_decoy_sni_hint">Профиль «Приманка» сначала отправляет поддельный ClientHello с этим разрешённым именем; он не доходит до сервера, а сервер получает настоящий. Если не проходит, как и раньше пробуется OOB. Только Android, без root.</string>
     <string name="bc_resolver">Резолвер</string>
     <string name="bc_tunnel_settings">Настройки туннеля</string>
     <string name="bc_advanced_hint">Значения по умолчанию подходят для большинства сетей. Меняйте их, только если проверка в Диагностике не проходит.</string>

@@ -7,7 +7,7 @@ args=parser.parse_args()
 repo=pathlib.Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('traffic', repo/'tools/singbox-validation/check.py')
 traffic=importlib.util.module_from_spec(spec);spec.loader.exec_module(traffic)
-rev='15494e07126ff81ca9fbd898aabfeabb9690aa4e'
+rev='be084ade21cd469ae036342107325a631ba23996'
 with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
     root=pathlib.Path(tmp); source=root/'source'; source.mkdir()
     subprocess.run(['git','init','-q',str(source)],check=True)
@@ -35,7 +35,9 @@ with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
         fixtures=sorted(args.fixtures.glob('*.json'));assert len(fixtures)==3
-        for path in fixtures:
+        # The "decoy" variant (Decoy222 dialMode, v26.12.14+): the fork must load it and carry traffic like the others.
+        decoy_fixtures=sorted((args.fixtures/'decoy').glob('*.json'));assert len(decoy_fixtures)==1
+        for path in fixtures+decoy_fixtures:
             config=json.loads(path.read_text());inbound=config['inbounds'][0]
             port=traffic.free_port();inbound['port']=port;auth=inbound['settings']['accounts'][0]
             active=root/'config.json';active.write_text(json.dumps(config))
@@ -70,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
             # or accidentally occupied by another process during the assertion.
             with socket.socket() as unavailable:
                 unavailable.bind(('127.0.0.1',0))
-                # patterniha/Xray-core v26.12.1 takes the flat outbound form (ForkConfigFormat); keep the nested one readable.
+                # patterniha/Xray-core v26.12.1+ takes the flat outbound form (ForkConfigFormat); keep the nested one readable.
                 exit_settings=config['outbounds'][-1]['settings']
                 (exit_settings['servers'][0] if 'servers' in exit_settings else exit_settings)['port']=unavailable.getsockname()[1]
                 active=root/'exit-config.json';active.write_text(json.dumps(config))

@@ -21,7 +21,8 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
     private val prefs = app.getSharedPreferences("galaxy_connections", 0)
     data class Options(val transport: String = "auto", val family: String = "auto",
         val variant: String = "auto", val fragment: Boolean = com.example.vpn.sidecar.AetherSidecar.DEFAULT_FRAGMENT, val vpnFallback: Boolean = false,
-        val advanced: AetherSettings = AetherSettings(), val resolver: String = "auto")
+        val advanced: AetherSettings = AetherSettings(), val resolver: String = "auto",
+        val decoySni: String = com.example.vpn.engine.PatternihaFields.DEFAULT_DECOY_SNI)
     data class UiState(val options: Options, val working: Boolean = false, val message: String? = null,
         val result: AccessProbe.Result? = null, val identity: Boolean = false,
         val wireguardIdentity: Boolean = false, val masqueIdentity: Boolean = false,
@@ -34,7 +35,8 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
         AetherSidecar.savedFragment(prefs.getBoolean("fragment", AetherSidecar.DEFAULT_FRAGMENT),
             prefs.getBoolean(AetherSidecar.FRAGMENT_CHOSEN, false)), prefs.getBoolean("vpnFallback", false),
         AetherSettings.read(org.json.JSONObject(prefs.getString(if (direct) "direct_advanced" else "aether_advanced", "{}") ?: "{}")),
-        prefs.getString("direct_resolver", "auto").orEmpty().takeIf { it in ServerlessSidecar.resolvers } ?: "auto")
+        prefs.getString("direct_resolver", "auto").orEmpty().takeIf { it in ServerlessSidecar.resolvers } ?: "auto",
+        ServerlessSidecar.decoySni(prefs.getString("direct_decoy_sni", null)))
     private val _ui = MutableStateFlow(UiState(readOptions()))
     val ui = _ui.asStateFlow()
     private var operation: Job? = null
@@ -81,12 +83,14 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
         if (_ui.value.working || VpnController.connectionState.value.status != ConnectionStatus.DISCONNECTED) return
         val before = _ui.value.options
         val o = change(before)
-        require(o.transport in AetherSidecar.transports && o.family in AetherSidecar.families && o.variant in ServerlessSidecar.variants && o.resolver in ServerlessSidecar.resolvers)
+        require(o.transport in AetherSidecar.transports && o.family in AetherSidecar.families && o.variant in ServerlessSidecar.variants && o.resolver in ServerlessSidecar.resolvers &&
+            o.decoySni in com.example.vpn.engine.PatternihaFields.DECOY_SNIS)
         prefs.edit().apply {
             if (direct) {
                 putString("direct_family", o.family)
                 putString("direct_resolver", o.resolver)
                 putString("variant", o.variant)
+                putString("direct_decoy_sni", o.decoySni)
                 putBoolean("vpnFallback", o.vpnFallback)
                 if (o.advanced.problem() == null) putString("direct_advanced", o.advanced.write(org.json.JSONObject()).toString())
             } else {
@@ -127,7 +131,7 @@ class ConnectionsViewModel(application: Application, private val direct: Boolean
         return command.joinToString(" ")
     }
 
-    fun profile(): VlessProfile = _ui.value.options.let { if (direct) ServerlessSidecar.profile(it.variant, it.family, it.vpnFallback, it.resolver, it.advanced)
+    fun profile(): VlessProfile = _ui.value.options.let { if (direct) ServerlessSidecar.profile(it.variant, it.family, it.vpnFallback, it.resolver, it.advanced, it.decoySni)
         else AetherSidecar.profile(it.transport, it.family, it.fragment, it.advanced) }
     fun bundled(): Boolean = Sidecars.isBundled(if (direct) ServerlessSidecar else AetherSidecar)
     fun cancel() { operation?.cancel() }

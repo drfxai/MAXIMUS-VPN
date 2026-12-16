@@ -494,8 +494,20 @@ class ConnectionManager(
         return Outcome(null, null, upstream = upstream, via = via)
     }
 
-    /** The system tunnel (TUN or System Proxy) on a prepared upstream, verified, with the real-path check. */
+    /**
+     * The system tunnel (TUN or System Proxy) on a prepared upstream, verified, with the real-path check. With the TLS
+     * spoof on and a personal config that did not come up through it, the tunnel is tried once more without it, so the
+     * option never leaves a config that works without it unusable.
+     */
     private fun finish(gen: Int, req: ConnectRequest, upstream: Upstream): Outcome {
+        val first = finishOnce(gen, req, upstream)
+        val spoofed = req.tlsSpoof != null && req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN && upstream is Upstream.Node
+        if (first.failure == null || !spoofed || req.engineCheckOnly || cancelled(gen)) return first
+        log.add("helper", "TLS spoof (${req.tlsSpoof}): the tunnel did not verify (${first.failure.code}); trying it without the spoof")
+        return finishOnce(gen, req.copy(tlsSpoof = null), upstream)
+    }
+
+    private fun finishOnce(gen: Int, req: ConnectRequest, upstream: Upstream): Outcome {
         if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
         if (req.engineCheckOnly) {
             // Self-test: the engine carried verified traffic through its local proxy; no system tunnel.
@@ -521,7 +533,8 @@ class ConnectionManager(
         } ?: Ports.free()
         // The tunnel: all system traffic and DNS through the upstream; the engines' own traffic goes direct.
         val cfg = if (localPort != null) SingBoxConfig.systemProxy(upstream, localPort, routing, gateway, statsApi)
-            else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi)
+            else SingBoxConfig.tun(upstream, bypassProcesses = bypass, routing = routing, gateway = gateway, stats = statsApi,
+                tlsSpoof = req.tlsSpoof?.let { sni -> runCatching { com.drfxai.maximus.core.singbox.TlsSpoof(sni) }.getOrNull() })
         val tun = startTunnel(gen, cfg) ?: return Outcome(null, Failure(FailureCode.CANCELLED))
         if (!tun.awaitReady(20) { cancelled(gen) }) return fail(tun, timedOut = tun.alive())
         if (localPort == null) {

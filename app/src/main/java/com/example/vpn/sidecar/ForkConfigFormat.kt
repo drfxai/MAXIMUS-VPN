@@ -14,7 +14,7 @@ import org.json.JSONObject
  * protocol has no nested form (freedom, blackhole, dns, wireguard, hysteria…), is returned unchanged. Pure.
  *
  * The JSON names were checked in infra/conf (vless.go, vmess.go, trojan.go, shadowsocks.go, socks.go, http.go) of
- * patterniha/Xray-core 15494e0 (v26.12.1); no code is copied.
+ * patterniha/Xray-core 15494e0 (v26.12.1), unchanged in be084ad (v26.12.15); no code is copied.
  */
 object ForkConfigFormat {
     private val VNEXT = setOf("vless", "vmess")

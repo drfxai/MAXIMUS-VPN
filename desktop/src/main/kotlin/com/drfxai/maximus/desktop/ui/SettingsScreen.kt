@@ -407,6 +407,18 @@ private fun AntiCensorshipSettingsPage(c: AppController, s: DesktopSettings, lan
             }
         }
         SettingsFootnote(S.CDN_EDGE_HINT.t(lang))
+        // sing-box tls.spoof on personal configs: TUN mode only (the elevated helper has the administrator rights it needs).
+        SettingsSectionLabel(S.TLS_SPOOF_SECTION.t(lang))
+        SettingsGroup {
+            SettingsSwitchRow(S.TLS_SPOOF.t(lang), s.tlsSpoof, { v -> c.updateSettings { it.copy(tlsSpoof = v) } }, S.TLS_SPOOF_HINT.t(lang), Filled.VpnLock)
+            if (s.tlsSpoof) {
+                SettingsDivider()
+                Box(Modifier.padding(16.dp)) {
+                    SettingsChips(com.drfxai.maximus.core.singbox.TlsSpoof.SNIS, s.tlsSpoofSni, { it }, { sni -> c.updateSettings { it.copy(tlsSpoofSni = sni) } })
+                }
+            }
+        }
+        SettingsFootnote(S.TLS_SPOOF_FOOT.t(lang))
     }
 
 @Composable

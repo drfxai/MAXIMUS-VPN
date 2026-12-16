@@ -189,6 +189,14 @@ internal fun BuiltinConnectionScreen(
                                 model.options { it.copy(variant = value) }
                             }
                         }
+                        if (options.variant == "decoy") {
+                            Hairline(c)
+                            PanelBlock(c, stringResource(R.string.bc_decoy_sni), stringResource(R.string.bc_decoy_sni_hint)) {
+                                ChipGroup(c, com.example.vpn.engine.PatternihaFields.DECOY_SNIS, options.decoySni, configurable, { it }) { value ->
+                                    model.options { it.copy(decoySni = value) }
+                                }
+                            }
+                        }
                         Hairline(c)
                         PanelBlock(c, stringResource(R.string.ui_ip_family)) {
                             PillSegmented(c, AetherSidecar.families, options.family, configurable, ::optionLabel) { value ->
@@ -660,6 +668,7 @@ private fun optionLabel(option: String) = when (option) {
     "ipv6" -> "IPv6"
     "oob" -> "OOB"
     "ttl" -> "TTL"
+    "decoy" -> "Decoy"
     "fragA" -> "Frag A"
     "fragB" -> "Frag B"
     else -> option

@@ -1663,6 +1663,8 @@
     <string name="bc_off">خاموش</string>
     <string name="bc_family_dual">IPv4 + IPv6</string>
     <string name="bc_dpi_profile">نمایه DPI</string>
+    <string name="bc_decoy_sni">SNI طعمه</string>
+    <string name="bc_decoy_sni_hint">پروفایل «طعمه» ابتدا یک ClientHello جعلی با این نام مجاز می‌فرستد که پیش از رسیدن به سرور از بین می‌رود و سرور نسخهٔ واقعی را می‌گیرد. اگر عبور نکند، مانند قبل OOB امتحان می‌شود. فقط اندروید، بدون روت.</string>
     <string name="bc_resolver">حل‌کننده DNS</string>
     <string name="bc_tunnel_settings">تنظیمات تونل</string>
     <string name="bc_advanced_hint">تنظیمات پیش‌فرض برای بیشتر شبکه‌ها کارآمد است. تنها زمانی آنها را تغییر دهید که یک بررسی در «تشخیص» ناموفق باشد.</string>

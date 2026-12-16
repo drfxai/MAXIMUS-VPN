@@ -92,4 +92,28 @@ class SubscriptionLinkTest {
         assertTrue(SubscriptionLink.isRestrictedHost("not:an:ipv6:zz"))
         assertTrue(SubscriptionLink.isRestrictedHost("64:ff9b::10.0.0.1"))
     }
+
+    @Test fun deviceHeadersCarryAPerHostIdThatIsNotAHardwareId() {
+        val id = "UE42LJXu4DbiCaBvQk7Zp2Lw"
+        assertTrue(SubscriptionLink.isValidInstallId(id))
+        // The same HMAC as hiddify-app's hwidForHost, so a panel sees one id format from both apps.
+        assertEquals("ae9437464ea55a0da501d7dc4e89abfe", SubscriptionLink.hwidForHost(id, "panel.example"))
+        val h = SubscriptionLink.deviceHeaders(" https://Panel.example:2096/sub/abc?x=1 ", id, "Android", "15", "Google Pixel 8")
+        assertEquals("ae9437464ea55a0da501d7dc4e89abfe", h["x-hwid"])
+        assertTrue(Regex("^[a-zA-Z0-9=-]{10,64}$").matches(h.getValue("x-hwid")))
+        assertEquals("Android", h["x-device-os"]); assertEquals("15", h["x-ver-os"]); assertEquals("Google Pixel 8", h["x-device-model"])
+        assertTrue(SubscriptionLink.hwidForHost(id, "other.example") != h["x-hwid"])
+        assertTrue(SubscriptionLink.hwidForHost("another-install-id-00000", "panel.example") != h["x-hwid"])
+        // Unknown values are left out; a header can never carry a line break.
+        val w = SubscriptionLink.deviceHeaders("https://panel.example/s", id, "Windows", "10.0\r\nX-Evil: 1", null)
+        assertEquals(setOf("x-hwid", "x-device-os", "x-ver-os"), w.keys)
+        assertFalse(w.getValue("x-ver-os").contains('\n'))
+        // No valid install id, or no host: nothing is sent.
+        assertTrue(SubscriptionLink.deviceHeaders("https://panel.example/s", null, "Android", "15", "x").isEmpty())
+        assertTrue(SubscriptionLink.deviceHeaders("https://panel.example/s", "short", "Android", "15", "x").isEmpty())
+        assertTrue(SubscriptionLink.deviceHeaders("not a url", id, "Android", "15", "x").isEmpty())
+        val ids = (1..50).map { SubscriptionLink.newInstallId() }.toSet()
+        assertEquals(50, ids.size)
+        assertTrue(ids.all { SubscriptionLink.isValidInstallId(it) })
+    }
 }
