@@ -88,6 +88,7 @@ class SettingsRepository(context: Context) {
             autoFailoverEnabled = prefs.getBoolean("auto_failover", true),
             powerButtonFallback = prefs.getBoolean("power_button_fallback", true),
             speedPickOnMetered = prefs.getBoolean("speed_pick_on_metered", false),
+            throughputCheck = prefs.getBoolean("throughput_check", true),
             failoverThresholdMs = prefs.getLong("failover_threshold", 800L),
             failoverPacketLossThreshold = prefs.getFloat("failover_loss", 30f).toDouble(),
             benchmarkConcurrency = prefs.getInt("benchmark_concurrency", 6),
@@ -126,6 +127,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("auto_failover", settings.autoFailoverEnabled)
             .putBoolean("power_button_fallback", settings.powerButtonFallback)
             .putBoolean("speed_pick_on_metered", settings.speedPickOnMetered)
+            .putBoolean("throughput_check", settings.throughputCheck)
             .putLong("failover_threshold", settings.failoverThresholdMs)
             .putFloat("failover_loss", settings.failoverPacketLossThreshold.toFloat())
             .putInt("benchmark_concurrency", settings.benchmarkConcurrency)

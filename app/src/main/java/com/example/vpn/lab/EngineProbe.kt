@@ -153,8 +153,12 @@ object EngineProbe {
                 })
             val chained = SidecarChain.probeProfile(profile, running.entryContext, running.entryLaunch)
             val started = System.currentTimeMillis()
-            val first = judge("chain", true, RealDelayProbe.measure(chained, timeoutSec))
-            val result = if (!first.stage.carriesTraffic || requests <= 1) first else combine(first, (2..requests).map {
+            val chainAnswer = judge("chain", true, RealDelayProbe.measure(chained, timeoutSec))
+            // Smart Connect's recovery tests (keep) prove data too; a chain is as slow as its slowest hop.
+            val first = if (!keep) chainAnswer else throughputGate(chain.hops.map { it.engineId }
+                .firstOrNull { it in com.example.vpn.verify.EngineThroughput.SLOW_ENGINES } ?: chain.hops.first().engineId,
+                profile, chainAnswer, com.example.vpn.verify.Socks5.endpointOf(chained))
+            val result = if (!first.stage.carriesTraffic || requests <= 1 || first.outcomes.lastOrNull() != true) first else combine(first, (2..requests).map {
                 Thread.sleep(FullAnalysis.STABLE_WINDOW_MS)
                 RealDelayProbe.measure(chained, timeoutSec) to (System.currentTimeMillis() - started)
             })
@@ -179,6 +183,8 @@ object EngineProbe {
         val ctx = SidecarContext(workDir, executable, Sidecars.freeLoopbackPort(), Sidecars.randomToken(9), Sidecars.randomToken(), mode)
         var running: com.example.vpn.sidecar.RunningEngine? = null
         var kept = false
+        // Read before anything starts: a Stop or a newer Connect after this point means the engine may not be parked.
+        val handoffEpoch = EngineHandoff.epoch()
         try {
             val settings = AppSettings().copy(operationalMode = mode)
             val managed = engine.id in setOf(com.example.vpn.sidecar.AetherSidecar.ID,
@@ -198,15 +204,20 @@ object EngineProbe {
             val engineCtx = started?.context ?: ctx
             val chained = SidecarChain.probeProfile(started?.profile ?: profile, engineCtx, launch)
             val began = System.currentTimeMillis()
-            val first = if (started != null) judge(engine.id, true, RealDelayProbe.Outcome.Delay(checkNotNull(started.check.latencyMs)))
+            val answered = if (started != null) judge(engine.id, true, RealDelayProbe.Outcome.Delay(checkNotNull(started.check.latencyMs)))
                 else judge(engine.id, true, RealDelayProbe.measure(chained, timeoutSec))
-            val result = if (!first.stage.carriesTraffic || requests <= 1) first else combine(first, (2..requests).map {
+            // A tiny request is not data: the engine must also move a ~128 KB download (ThroughputVerdict).
+            // Smart Connect's recovery tests (keep: the winner is handed to the connect) must prove data, not one answer.
+            val first = if (!keep) answered else throughputGate(engine.id, profile, answered, com.example.vpn.verify.Socks5.endpointOf(chained))
+            val result = if (!first.stage.carriesTraffic || requests <= 1 || first.outcomes.lastOrNull() != true) first else combine(first, (2..requests).map {
                 Thread.sleep(gapMs)
                 RealDelayProbe.measure(chained, timeoutSec) to (System.currentTimeMillis() - began)
             })
             if (keep && result.outcomes.lastOrNull() == true && process.isAlive) {
-                EngineHandoff.park(EngineHandoff.Parked(profile.id, engine.id, mode, process, engineCtx, launch, System.currentTimeMillis()))
-                kept = true
+                kept = EngineHandoff.park(EngineHandoff.Parked(profile.id, engine.id, mode, process, engineCtx, launch,
+                    System.currentTimeMillis()), startedAt = handoffEpoch)
+                if (!kept) com.example.xray.XrayLogManager.i("SMART", "Recovery ${engine.id}: passed after its attempt ended " +
+                    "(Stop or a newer Connect); stopped instead of kept.")
             }
             return result
         } catch (e: Exception) {
@@ -217,6 +228,44 @@ object EngineProbe {
             return judge(engine.id, false, null).copy(failure = detail ?: "engine preparation or startup failed")
         } finally {
             if (!kept) running?.stop()
+        }
+    }
+
+    /** Where the gate's findings go; replaced in tests. */
+    @Volatile internal var throughputNetwork: () -> String? = { runCatching {
+        com.example.vpn.smart.NetworkIdentity.current(com.example.RayApplication.instance) }.getOrNull() }
+
+    /** Runs the download through the engine's SOCKS port; replaced in tests. */
+    @Volatile internal var throughputCheck: (com.example.vpn.verify.Socks5.Endpoint) -> Pair<com.example.vpn.smart.ThroughputVerdict.Verdict,
+        com.example.vpn.smart.ThroughputVerdict.Read?> = { e ->
+        com.example.vpn.verify.EngineThroughput.check(com.example.vpn.verify.RouteDialers.engine(e)) }
+
+    /**
+     * After [answered] passed its small request: a [com.example.vpn.smart.ThroughputVerdict] download through the engine.
+     * Nothing at all, or a stop within the first ~10 packets: the engine failed ("connected but no data") and the search
+     * moves on to the next one. A stall later on: kept as degraded (pass then fail), so it wins only when nothing better
+     * carries data. Not reached or switched off: [answered] unchanged.
+     */
+    internal fun throughputGate(engineId: String, profile: VlessProfile, answered: Result,
+                                endpoint: com.example.vpn.verify.Socks5.Endpoint?): Result {
+        if (!answered.stage.carriesTraffic || endpoint == null || !com.example.vpn.verify.EngineThroughput.enabled ||
+            engineId in com.example.vpn.verify.EngineThroughput.SKIPPED_ENGINES) return answered
+        val (verdict, read) = runCatching { throughputCheck(endpoint) }.getOrElse { e ->
+            if (e is InterruptedException) throw e
+            com.example.vpn.smart.ThroughputVerdict.Verdict.NOT_TESTED to null
+        }
+        val slow = engineId in com.example.vpn.verify.EngineThroughput.SLOW_ENGINES
+        val udp = runCatching { com.example.vpn.smart.BlockAware.traits(profile).udpHeavy }.getOrDefault(false)
+        throughputNetwork()?.let { com.example.vpn.smart.ThroughputBook.shared.record(it, verdict, udp) }
+        val line = com.example.vpn.smart.ThroughputVerdict.describe(verdict, read)
+        runCatching { com.example.xray.XrayLogManager.i("SMART", "Throughput $engineId: ${verdict.key} · $line") }
+        return when {
+            com.example.vpn.smart.ThroughputVerdict.fails(verdict, slow) -> answered.copy(
+                stage = ConnectionStage.TUNNEL_ESTABLISHED, latencyMs = null, outcomes = listOf(false),
+                failure = "answered a small request but ${verdict.title}: $line")
+            com.example.vpn.smart.ThroughputVerdict.degraded(verdict, slow) -> answered.copy(
+                outcomes = listOf(true, false), failure = "data ${verdict.title}: $line")
+            else -> answered
         }
     }
 

@@ -747,8 +747,23 @@ class LabController(
                     if (lanternFirst) builtIn.filter { com.example.vpn.sidecar.RadianceSidecar.handles(it) }.take(1) else emptyList()
                 }
             } else saved + builtIn
-            val all = poolProfiles.distinctBy { com.example.vpn.connectivity.PathRef.of(it) }
+            val unordered = poolProfiles.distinctBy { com.example.vpn.connectivity.PathRef.of(it) }
                 .filter { it.id !in exclude && com.example.vpn.connectivity.PathRef.of(it) !in exclude }
+            // How this network blocks (BlockSignature: operator, cut style, UDP, silent/early-cut tunnels), in the app log,
+            // and the engines ordered for it: ECH-dependent and (with UDP cut) UDP-heavy ones left out, fragment presets last.
+            val blockClass = runCatching { com.example.vpn.smart.BlockAware.classify(context, cap,
+                iranLike = firewall != com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER || cloudflareBlocked) }.getOrNull()
+            blockClass?.let { com.example.vpn.smart.BlockAware.log(it, "recovery") }
+            val blockOrder = blockClass?.let { cls ->
+                runCatching { com.example.vpn.smart.BlockAwareOrder.order(unordered, cls) { com.example.vpn.smart.BlockAware.traits(it) } }.getOrNull()
+            }
+            blockOrder?.let { r -> com.example.vpn.smart.BlockAware.describe(r) { it.name }?.let {
+                XrayLogManager.i("SMART", com.example.core.SecretRedactor.redact(it)) } }
+            val blockFactor: (VlessProfile) -> Double = { p ->
+                blockClass?.let { runCatching { com.example.vpn.smart.BlockAwareOrder.decide(com.example.vpn.smart.BlockAware.traits(p), it).factor }
+                    .getOrNull() } ?: 1.0
+            }
+            val all = blockOrder?.items ?: unordered
             if (all.isEmpty()) return FastRecoveryOutcome(null, 0, true, "no other saved config or recovery engine is available")
             val families = all.map { it to familyOf(it) }
             // The engine ledger (LAB tests and real connects) adds what each engine did on this network:
@@ -776,7 +791,8 @@ class LabController(
                 pk.profile.id, pk.profile.name, pk.family, ipv6 = pk.profile.address.contains(':'),
                 provenHere = engineIds[pk.profile.id]?.let { ledger.verifiedHere(it, ledgerNetwork) } == true,
                 verifiedRecently = pk.profile.effectiveFingerprint in verifiedFingerprints,
-                firewallFactor = if (com.example.vpn.smart.FakeSniRecovery.isCandidate(pk.profile)) fakeFactor else 1.0
+                firewallFactor = (if (com.example.vpn.smart.FakeSniRecovery.isCandidate(pk.profile)) fakeFactor else 1.0) *
+                    blockFactor(pk.profile)
             ) }
             planner.add(candidates.values.toList())
             // Stop the moment the attempt is cancelled (the user pressed Stop, or a newer Connect arrived),

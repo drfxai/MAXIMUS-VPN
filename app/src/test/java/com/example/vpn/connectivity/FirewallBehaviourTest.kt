@@ -246,4 +246,29 @@ class FirewallBehaviourTest {
         val n = FirewallBehaviour.probeServerName()
         assertTrue(Regex("[a-z]{10}\\.workers\\.dev").matches(n))
     }
+
+    @Test fun cutStylesFollowHowTheHandshakeEnded() {
+        assertEquals(com.example.vpn.smart.BlockSignature.CutStyle.RST, FirewallBehaviour.cutStyle(bytes = 0, timedOut = false))
+        assertEquals(com.example.vpn.smart.BlockSignature.CutStyle.SILENT, FirewallBehaviour.cutStyle(bytes = 0, timedOut = true))
+        assertEquals(com.example.vpn.smart.BlockSignature.CutStyle.NON_TLS, FirewallBehaviour.cutStyle(bytes = 3, timedOut = false))
+        assertEquals(com.example.vpn.smart.BlockSignature.CutStyle.NON_TLS, FirewallBehaviour.cutStyle(bytes = 1, timedOut = true))
+    }
+
+    @Test fun cutsAndOperatorSurviveTheStoreAndOldRoundsStillLoad() {
+        var saved: String? = null
+        val store = FirewallBehaviour.Store({ saved }, { saved = it }, { 10L })
+        store.record(FirewallBehaviour.Entry("wifi:aaaa", "wifi", 10L, Verdict.UNKNOWN, false, "test",
+            mapOf(Probe.V4_CHROME to ANSWERED, Probe.V4_BLOCKED to CUT),
+            cuts = mapOf(Probe.V4_BLOCKED to com.example.vpn.smart.BlockSignature.CutStyle.RST), operator = "shatel"))
+        val reloaded = FirewallBehaviour.Store({ saved }, { }, { 10L }).latest!!
+        assertEquals(com.example.vpn.smart.BlockSignature.CutStyle.RST, reloaded.cuts[Probe.V4_BLOCKED])
+        assertEquals("shatel", reloaded.operator)
+        assertTrue(reloaded.summary(), reloaded.summary().contains("v4_blocked=cut/rst"))
+        // A round stored by an older build has neither.
+        val old = org.json.JSONObject(saved!!).apply { remove("cuts"); remove("operator") }.toString()
+        val legacy = FirewallBehaviour.Store({ old }, { }, { 10L }).latest!!
+        assertTrue(legacy.cuts.isEmpty())
+        assertNull(legacy.operator)
+    }
 }
+

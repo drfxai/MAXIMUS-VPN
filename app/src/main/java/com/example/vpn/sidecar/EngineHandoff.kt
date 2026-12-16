@@ -23,11 +23,50 @@ object EngineHandoff {
 
     private var parked: Parked? = null
 
-    /** Keeps [engine] for the next connect; a previously parked one is stopped. */
+    /**
+     * Bumped by every [clear] (Stop, a new Connect, a network change). A test reads it when it starts and parks only
+     * while it is unchanged: 2026-12-08 Iran rig, a Lantern test that passed its last request after Stop parked
+     * `libradiance.so` once Stop had already cleared the handoff, and nothing stopped it for ~10 minutes.
+     */
+    @Volatile private var epoch = 0L
+
+    /** The current epoch, read by a test when it starts (see [park]). */
+    fun epoch(): Long = epoch
+
+    /**
+     * Keeps [p] for the next connect; a previously parked one is stopped. Refused (false, and [p] is stopped) when the
+     * test that found it belongs to an attempt that has ended since [startedAt]: Stop or a newer Connect cleared the
+     * handoff ([epoch] moved), or the test's own thread was interrupted or left behind by a cancelled caller.
+     */
     @Synchronized
-    fun park(p: Parked) {
+    fun park(p: Parked, startedAt: Long = epoch): Boolean {
+        if (startedAt != epoch || Thread.currentThread().isInterrupted || com.example.vpn.Abandonable.abandoned()) {
+            discard(p)
+            return false
+        }
         parked?.let { discard(it) }
         parked = p
+        scheduleExpiry(p)
+        return true
+    }
+
+    /** Whether an engine is parked right now. */
+    val holding: Boolean @Synchronized get() = parked != null
+
+    /** A parked engine nobody takes is stopped after [MAX_AGE_MS] even when no later take, park or clear comes. */
+    private fun scheduleExpiry(p: Parked) {
+        EXPIRY.schedule({
+            synchronized(this) {
+                if (parked === p) {
+                    parked = null
+                    discard(p)
+                }
+            }
+        }, MAX_AGE_MS + EXPIRY_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private val EXPIRY: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "engine-handoff-expiry").apply { isDaemon = true } }
     }
 
     /**
@@ -58,9 +97,10 @@ object EngineHandoff {
     @Synchronized
     fun holds(workDir: java.io.File): Boolean = parked?.context?.workDir == workDir
 
-    /** Stops whatever is parked. */
+    /** Stops whatever is parked; a test still running from before cannot park afterwards ([epoch]). */
     @Synchronized
     fun clear() {
+        epoch++
         parked?.let { discard(it) }
         parked = null
     }
@@ -70,4 +110,5 @@ object EngineHandoff {
     }
 
     const val MAX_AGE_MS = 60_000L
+    const val EXPIRY_GRACE_MS = 5_000L
 }

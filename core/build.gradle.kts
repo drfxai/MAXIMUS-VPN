@@ -33,6 +33,12 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/engine/DeepLinkImport.kt",
   // The MASQUE engine's negotiated TLS key exchange (usque's report line; post-quantum badge on Home).
   "com/example/vpn/sidecar/TlsKeyExchange.kt",
+  // Smart Connect's data check (throughput verdict, stall watchdog) and how the network blocks (MahsaNet #692 patterns,
+  // Iranian ISP by address range) with the engine order that follows from it.
+  "com/example/vpn/smart/ThroughputVerdict.kt",
+  "com/example/vpn/smart/ThroughputBook.kt",
+  "com/example/vpn/smart/BlockSignature.kt",
+  "com/example/vpn/smart/BlockAwareOrder.kt",
 )
 val sharedAndroidTests = listOf(
   "com/example/vpn/connections/CloudflareRangesTest.kt",
@@ -43,6 +49,8 @@ val sharedAndroidTests = listOf(
   "com/example/vpn/subscription/SubscriptionLinkTest.kt",
   "com/example/vpn/engine/DeepLinkImportTest.kt",
   "com/example/vpn/sidecar/TlsKeyExchangeTest.kt",
+  "com/example/vpn/smart/ThroughputVerdictTest.kt",
+  "com/example/vpn/smart/BlockSignatureTest.kt",
 )
 val androidRoot = rootDir.resolve("../app/src")
 
@@ -57,7 +65,7 @@ val syncSharedTests by tasks.registering(Sync::class) {
 
 // The Unlock mode server list: the Android asset unlock/dns.txt (one copy), read by core UnlockDnsList.bundled().
 val syncSharedResources by tasks.registering(Sync::class) {
-  from(androidRoot.resolve("main/assets")) { include("unlock/dns.txt") }
+  from(androidRoot.resolve("main/assets")) { include("unlock/dns.txt", "iran/operators.txt") }
   into(layout.buildDirectory.dir("generated/shared-android/resources"))
 }
 

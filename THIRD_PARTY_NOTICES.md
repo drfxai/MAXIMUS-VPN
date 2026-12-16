@@ -1009,3 +1009,20 @@ Xray's own features: the observatory (10 s probes) with the leastPing balancer a
 `xPaddingBytes`, and per-way REALITY camouflage sites that rotate with the existing port rotation. MPL-2.0 is
 compatible with this project's AGPL-3.0-only licence (MPL-2.0 section 3.3, the program is used unmodified as a
 separate executable).
+
+## Iranian ISP address ranges — IPtoASN database (2026-12-16)
+
+The APK and the Windows core bundle `assets/iran/operators.txt` (SHA-256 `0286bdd9e48035d4946f8102ead5bb86bddd7c752f7b52655b4a078cb01b5e99` at the time of writing): the IPv4/IPv6
+ranges announced by six Iranian ISPs (MCI AS197207, MTN Irancell AS44244, TCI AS58224, Shatel AS31549, Asiatech AS43754,
+Rightel AS57218). It is used only on the device, to name the ISP of the device's own public address for Smart Connect's
+block classification (`BlockSignature`); no address is sent to any lookup service.
+
+- Source: the IPtoASN database by Frank Denis, https://iptoasn.com/ (`ip2asn-combined.tsv.gz`), filtered to those ASNs
+  and collapsed to CIDRs by `scripts/data/iran-operators.py` (this project's own code, AGPL-3.0-only).
+- Licence of the data: Open Data Commons Public Domain Dedication and License (PDDL) v1.0,
+  https://opendatacommons.org/licenses/pddl/1-0/ — no conditions; credited here anyway. Compatible with AGPL-3.0.
+- RIPEstat (RIPE NCC) data is deliberately not used for the bundled file: the RIPEstat Service Terms and Conditions,
+  Article 3.3 (https://www.ripe.net/about-us/legal/ripestat-service-terms-and-conditions), do not allow re-distributing
+  RIPEstat Data.
+- The per-ISP block patterns (`BlockSignature`, `BlockAwareOrder`) follow the findings MahsaNet published in its IRGFW
+  reports (https://github.com/net4people/bbs/issues/692); only the observations are used, no code or data was copied.

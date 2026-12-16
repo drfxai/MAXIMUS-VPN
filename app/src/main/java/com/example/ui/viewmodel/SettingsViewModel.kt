@@ -70,6 +70,12 @@ class SettingsViewModel(
         settingsRepository.updateSettings(current.copy(powerButtonFallback = enabled))
     }
 
+    fun setThroughputCheck(enabled: Boolean) {
+        val current = settingsRepository.getSettings()
+        XrayLogManager.i("SETTINGS", "Smart Connect data check updated: $enabled")
+        settingsRepository.updateSettings(current.copy(throughputCheck = enabled))
+    }
+
     fun setSpeedPickOnMetered(enabled: Boolean) {
         val current = settingsRepository.getSettings()
         XrayLogManager.i("SETTINGS", "Speed pick on metered networks updated: $enabled")
