@@ -321,9 +321,10 @@ object ToolScripts {
             fi
             §SUDO chown root:maximus "§DIR/server.key" "§DIR/server.pub"
             §SUDO chmod 640 "§DIR/server.key"; §SUDO chmod 644 "§DIR/server.pub"
-            # The query name alphabet: 32 of a-z0-9 in random order, kept with the key.
+            # The query name alphabet, kept with the key: 0, 1, 8 and 9 (never in base32, so names never look like it)
+            # and 28 random characters of a-z2-7, in random order.
             if [ ${if (newKey) 1 else 0} = 1 ] || ! §SUDO grep -Eqx '[a-z0-9]{32}' "§DIR/alphabet" 2>/dev/null; then
-              ALPHA=§(for c in a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9; do echo "§c"; done | shuf | head -n 32 | tr -d '\n')
+              ALPHA=§( { for c in a b c d e f g h i j k l m n o p q r s t u v w x y z 2 3 4 5 6 7; do echo "§c"; done | shuf | head -n 28; printf '0\n1\n8\n9\n'; } | shuf | tr -d '\n')
               printf '%s\n' "§ALPHA" | write_file "§DIR/alphabet" 0640
             fi
             §SUDO chown root:maximus "§DIR/alphabet"; §SUDO chmod 640 "§DIR/alphabet"
