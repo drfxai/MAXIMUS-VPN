@@ -115,7 +115,7 @@ class DnsttSidecar : SidecarEngine {
         const val KEY_BACKUP_DOMAINS = "backupDomains"
         const val KEY_PER_RESOLVER = "qpsPerResolver"
         const val KEY_ALPHABET = "alphabet"
-        /** dnstt-client's built-in custom alphabet, which every server-tools-v3 server knows. */
+        /** dnstt-client's built-in custom alphabet, which every server-tools-v3 (and later) server knows. */
         const val ALPHABET_DEFAULT = "default"
         const val MAX_RESOLVERS = 6
         const val MAX_BACKUP_DOMAINS = 3

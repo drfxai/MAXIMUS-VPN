@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: server-tools-v3
+  TAG: server-tools-v4
 
 jobs:
   publish:

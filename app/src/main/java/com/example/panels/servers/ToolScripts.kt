@@ -7,7 +7,7 @@ package com.example.panels.servers
  * refuses any file whose hash differs, wherever it came from.
  */
 object ServerBinaries {
-    const val RELEASE_TAG = "server-tools-v3"
+    const val RELEASE_TAG = "server-tools-v4"
     const val BASE_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$RELEASE_TAG"
 
     val SHA256: Map<String, String> = mapOf(
@@ -17,8 +17,8 @@ object ServerBinaries {
         "hysteria-linux-arm64" to "c0788f9ae2ae91f05fc90265e4793963811c9d325ff5276eed9a3fe1b0e16534",
         "maximus-socks-linux-amd64" to "7628ca100349b4a2d7739a3c6427e6638443f73db4073118f3a460084458d19d",
         "maximus-socks-linux-arm64" to "5a42edbbc9c06017de567e91351b822c70749f4f66559ff774b7aa5bfcea21ab",
-        "xray-linux-amd64" to "21bcb66e8740022fb4e27d5a4fc0af95ee5462ce1cfb4637a5d1551b91772fdf",
-        "xray-linux-arm64" to "9503ec7ad90830e2da13e43d022c346b2e7d13814d2c4f6b9ea88969cf926887"
+        "xray-linux-amd64" to "92407aa48cb4b8aa1799995be878d0beb1cc8a9ddf4d9c2e964dd1cdb032b59d",
+        "xray-linux-arm64" to "6e26e727b5b04e064dbf331b4a53043f894d357054273a107ba76b090490c2d3"
     )
 
     fun sha(name: String, arch: String): String =

@@ -997,3 +997,15 @@ reading the projects' public documentation:
   in Backhaul's `retry_interval`.
 - Whole-server TCP tuning on the Iran side (BBR, fq, buffers) — Backhaul's optimisations (`skip_optz`)
   and [WaterWall](https://github.com/radkesvat/WaterWall) (MPL-2.0) `tcp-tune`.
+
+## Maximus Tunnel hardening (2026-12-16)
+
+The server programs for Maximus Tunnel (`scripts/server-tools/build.sh`, release `server-tools-v4`, which also carries
+v3's dnstt-server with the custom query-name alphabet) now build
+Xray-core `v26.11.9` (commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, Mozilla Public License 2.0, above) instead
+of `v26.9.9`, the same release as the bundled libXray, so the phone and both servers run one Xray version.
+Hysteria `v2.13.0` (MIT), dnstt-server (as patched in v3) and the SOCKS helper are unchanged. No code was copied; the hardened link only uses
+Xray's own features: the observatory (10 s probes) with the leastPing balancer and Hysteria2 as fallback, XHTTP `xmux` connection recycling and
+`xPaddingBytes`, and per-way REALITY camouflage sites that rotate with the existing port rotation. MPL-2.0 is
+compatible with this project's AGPL-3.0-only licence (MPL-2.0 section 3.3, the program is used unmodified as a
+separate executable).

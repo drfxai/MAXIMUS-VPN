@@ -2145,9 +2145,9 @@
     <string name="home_post_quantum_badge">محافظت‌شده با رمزنگاری پساکوانتومی</string>
     <string name="ui_tunnel_link_section">لینک</string>
     <string name="ui_tunnel_tuning">بهینه‌سازی لینک</string>
-    <string name="ui_tunnel_tuning_sub">Keepalive و جابه‌جایی سریع روی هر لینک، BBR، بافر کم برای سرورهای ۱ گیگ، ترافیک هر مسیر</string>
+    <string name="ui_tunnel_tuning_sub">بررسی سلامت هر ۱۰ ثانیه با جابه‌جایی فوری، چرخش سایت‌های پوششی، تازه‌سازی لینک‌های XHTTP، Keepalive، BBR، بافر کم برای سرورهای ۱ گیگ، ترافیک هر مسیر</string>
     <string name="ui_tunnel_watchdog">نگهبان خودترمیم</string>
-    <string name="ui_tunnel_watchdog_sub">هر دقیقه تونل را آزمایش می‌کند و پس از ۳ خطای پشت سر هم آن را ری‌استارت می‌کند</string>
+    <string name="ui_tunnel_watchdog_sub">هر ۳۰ ثانیه تونل را آزمایش می‌کند (و هر ۵ دقیقه یک دانلود واقعی) و پس از ۳ خطای پشت سر هم آن را ری‌استارت می‌کند</string>
     <string name="ui_tunnel_forwards">فوروارد پورت</string>
     <string name="ui_tunnel_forwards_label">پورت‌های فوروارد</string>
     <string name="ui_tunnel_forwards_hint">هر خط یکی: 8443=203.0.113.7:443 یا udp:2000-2010=1.2.3.4:53. ترافیکِ این پورت‌های سرور ایران از سرور خارج به همان آدرس می‌رود.</string>

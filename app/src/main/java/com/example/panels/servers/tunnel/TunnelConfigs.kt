@@ -18,6 +18,8 @@ import java.net.URLEncoder
 object TunnelConfigs {
     const val PORT = "@PORT@"
     const val TAG = "@TAG@"
+    /** The camouflage site of one rotating way; the rotate script fills it in when [TunnelSpec.rotatesSni] (see [TunnelSni]). */
+    const val SNI = "@SNI@"
     const val PROBE_URL = "https://www.gstatic.com/generate_204"
     /** A second, independent target that also names the address the request arrived from (its `ip=` line). */
     const val TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
@@ -89,9 +91,11 @@ object TunnelConfigs {
                 // reverse link unless a rule allows it ("blocked target ... blackholing connection"), which left
                 // the Reverse way linked but unable to carry a request. Allow the public internet, keep private
                 // and reserved ranges blocked for every way.
-                .put("settings", JSONObject().put("domainStrategy", "UseIP").put("finalRules", JSONArray()
+                .put("settings", JSONObject().also { if (spec?.hardened != true) it.put("domainStrategy", "UseIP") }.put("finalRules", JSONArray()
                     .put(JSONObject().put("action", "block").put("ip", JSONArray(PRIVATE_NETS + RESERVED_NETS)))
-                    .put(JSONObject().put("action", "allow")))))
+                    .put(JSONObject().put("action", "allow"))))
+                // Xray 26.11 moved freedom's domainStrategy into sockopt (the old place still works, with a warning).
+                .also { if (spec?.hardened == true) it.put("streamSettings", JSONObject().put("sockopt", JSONObject().put("domainStrategy", "UseIP"))) })
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole")))
         // IPOnDemand resolves a name as soon as the first IP rule is checked, so a name pointing at 127.0.0.1,
         // a private network or the cloud metadata address is blocked too. (IPIfNonMatch never resolved here:
@@ -127,14 +131,48 @@ object TunnelConfigs {
         return JSONObject().put("outbounds", JSONArray().put(outbound)).toString(2)
     }
 
+    /** The exit's camouflage site in a template: a placeholder when the sites rotate, else the fixed site. */
+    private fun exitSni(spec: TunnelSpec) = if (spec.rotatesSni) SNI else spec.exitSni
+
+    // ------------------------------------------------------------------ hardened link (TunnelSpec.hardened)
+
+    /**
+     * Seconds between the hardened link's health probes of every path (30 s before). One failed probe
+     * takes a path out of the balancer until a probe passes again, so a path that connects but stops
+     * carrying data is dropped within about this long.
+     */
+    const val PROBE_INTERVAL_S = 10
+
+    /** XHTTP padding (Xray's default range, written out so both sides agree on it). */
+    const val XHTTP_PADDING = "100-1000"
+    /**
+     * XHTTP connection recycling: a link carries at most this many requests and lives at most this
+     * many seconds before new requests open a fresh one, so no single TCP flow across the border
+     * lives for hours (Xray's defaults are 600-900 requests and 1800-3000 s), and HTTP/2 PINGs keep
+     * an idle link visibly alive every [XHTTP_KEEPALIVE_S] seconds.
+     */
+    const val XHTTP_MAX_REQUESTS = "300-600"
+    const val XHTTP_MAX_SECS = "300-900"
+    const val XHTTP_MAX_CONCURRENCY = "16-32"
+    const val XHTTP_KEEPALIVE_S = 20
+
+    private fun xhttpSettings(spec: TunnelSpec, client: Boolean): JSONObject {
+        val x = JSONObject().put("path", spec.xhttpPath).put("mode", "auto")
+        if (!spec.hardened) return x
+        x.put("xPaddingBytes", XHTTP_PADDING)
+        if (client) x.put("xmux", JSONObject().put("maxConcurrency", XHTTP_MAX_CONCURRENCY).put("hMaxRequestTimes", XHTTP_MAX_REQUESTS)
+            .put("hMaxReusableSecs", XHTTP_MAX_SECS).put("hKeepAlivePeriod", XHTTP_KEEPALIVE_S))
+        return x
+    }
+
     /** One exit inbound for [t] (REALITY or XHTTP); the port and tag are filled in on the server. */
     fun abroadTemplate(spec: TunnelSpec, t: TunnelTransport): String {
         require(t in TunnelTransport.ROTATING)
         val client = JSONObject().put("id", spec.linkUuid)
         if (t == TunnelTransport.REALITY) client.put("flow", "xtls-rprx-vision")
         val stream = JSONObject().put("security", "reality")
-            .put("realitySettings", reality(spec.exitSni, spec.exitShortId))
-        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+            .put("realitySettings", reality(exitSni(spec), spec.exitShortId))
+        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", xhttpSettings(spec, client = false))
         else stream.put("network", "raw")
         if (spec.tuning) stream.put("sockopt", JSONObject().put("tcpKeepAliveIdle", KEEPALIVE_IDLE).put("tcpKeepAliveInterval", KEEPALIVE_INTERVAL)
             .put("tcpUserTimeout", USER_TIMEOUT_MS))
@@ -200,16 +238,29 @@ object TunnelConfigs {
             .put("log", JSONObject().put("loglevel", "warning"))
             .tuned(spec)
             .put("inbounds", inbounds)
-            .put("observatory", JSONObject().put("subjectSelector", JSONArray().put("t-"))
-                .put("probeUrl", PROBE_URL).put("probeInterval", "30s").put("enableConcurrency", true))
+            .put("observatory", JSONObject().put("subjectSelector", JSONArray().put("t-")).put("probeUrl", PROBE_URL)
+                .put("probeInterval", if (spec.hardened) "${PROBE_INTERVAL_S}s" else "30s").put("enableConcurrency", true))
             .put("routing", JSONObject().put("domainStrategy", "AsIs")
                 .put("balancers", JSONArray().put(JSONObject().put("tag", "abroad")
-                    .put("selector", JSONArray().put("t-"))
+                    .put("selector", JSONArray(balancerSelector(spec)))
                     .put("strategy", JSONObject().put("type", "leastPing"))
                     .put("fallbackTag", fallbackTag(spec))))
                 .put("rules", rules))
             .text()
     }
+
+    /**
+     * The paths the balancer picks from. A hardened link keeps Hysteria2 out of the race and makes it
+     * the fallback instead: from Iranian data centres UDP flows are throttled or cut after a few packets
+     * (2026 field reports, and 2-3 Mbps on the test pair while the TCP ways carried 30+), yet its
+     * probes often answer fastest, so leastPing kept choosing it. It still takes over when every TCP
+     * way fails its probe.
+     */
+    fun balancerSelector(spec: TunnelSpec): List<String> =
+        if (spec.hysteriaIsFallback)
+            TunnelTransport.entries.filter { it in spec.transports && it != TunnelTransport.HYSTERIA2 }.map { it.tagPrefix }
+        else listOf("t-")
+
 
     /** Inbound tag of the watchdog's loopback port (see [TunnelSpec.watchPort]). */
     const val WATCH_IN = "watch"
@@ -225,7 +276,7 @@ object TunnelConfigs {
      * The tag the balancer uses before the first health probe finishes. A rotating way's tag names
      * its port; the rotate script moves it to each new period's port.
      */
-    fun fallbackTag(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): String = when (val t = spec.fallbackTransport) {
+    fun fallbackTag(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): String = when (val t = spec.balancerFallback) {
         TunnelTransport.HYSTERIA2, TunnelTransport.REVERSE -> t.tagPrefix
         else -> pathTag(t, TunnelPorts.current(spec, t, nowMs).first())
     }
@@ -239,7 +290,9 @@ object TunnelConfigs {
     /** Xray's API on loopback only: rotations add and remove ports through it instead of restarting. */
     fun api(spec: TunnelSpec): String = JSONObject().put("api", JSONObject().put("tag", "api")
         .put("listen", "127.0.0.1:${spec.apiPort}").put("services", JSONArray().put("HandlerService")
-            .also { if (spec.tuning) it.put("StatsService") })).toString(2)
+            .also { if (spec.tuning) it.put("StatsService") }
+            // The hardened link's status reads which path the balancer picks (xray api bi).
+            .also { if (spec.hardened) it.put("RoutingService") })).toString(2)
 
     /** One Iran-server outbound to the exit over [t]; port and tag are filled in on the server. */
     fun iranTemplate(spec: TunnelSpec, abroadHost: String, t: TunnelTransport): String {
@@ -247,17 +300,17 @@ object TunnelConfigs {
         val user = JSONObject().put("id", spec.linkUuid).put("encryption", "none")
         if (t == TunnelTransport.REALITY) user.put("flow", "xtls-rprx-vision")
         val stream = JSONObject().put("security", "reality").put("realitySettings", JSONObject()
-            .put("serverName", spec.exitSni).put("fingerprint", "chrome")
+            .put("serverName", exitSni(spec)).put("fingerprint", "chrome")
             .put("publicKey", spec.exitPublicKey).put("shortId", spec.exitShortId))
-        // XHTTP already pools and reuses its HTTP/2 connections (Xray's xmux defaults).
-        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", JSONObject().put("path", spec.xhttpPath).put("mode", "auto"))
+        // XHTTP pools and reuses its HTTP/2 connections (xmux); the hardened link recycles them sooner.
+        if (t == TunnelTransport.XHTTP) stream.put("network", "xhttp").put("xhttpSettings", xhttpSettings(spec, client = true))
         else stream.put("network", "raw")
         if (spec.tuning) stream.put("sockopt", sockopt())
         val outbound = JSONObject().put("tag", TAG).put("protocol", "vless")
             .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject()
                 .put("address", abroadHost).put("port", PORT).put("users", JSONArray().put(user)))))
             .put("streamSettings", stream)
-        // Xray 26.9 reads the outbound's top-level "mux" (later releases move it into settings.multiplex;
+        // Xray 26.9 to 26.11 read the outbound's top-level "mux" (checked in infra/conf/xray.go of v26.11.9;
         // update this together with the pinned Xray).
         if (t == TunnelTransport.MUX) outbound.put("mux", JSONObject().put("enabled", true).put("concurrency", MUX_CONCURRENCY)
             .put("xudpConcurrency", MUX_XUDP).put("xudpProxyUDP443", "reject"))

@@ -361,7 +361,11 @@ class TunnelController(
                             com.example.panels.servers.tunnel.SpoofCarrierSpec.sources(ui.spoofAbroad),
                             ui.spoofUpload, ui.spoofDownload, port, localPort).validate()
                     } else null
-                    p.copy(entrySni = ui.entrySni.ifBlank { p.entrySni }, exitSni = ui.exitSni.ifBlank { p.exitSni }, spoof = carrier)
+                    val exit = ui.exitSni.ifBlank { p.exitSni }
+                    // A camouflage site picked by hand stays one of the rotating sites of a hardened link.
+                    val exitSnis = if (p.exitSnis.isEmpty() || exit in p.exitSnis) p.exitSnis
+                        else (listOf(exit) + p.exitSnis).take(p.exitSnis.size)
+                    p.copy(entrySni = ui.entrySni.ifBlank { p.entrySni }, exitSni = exit, exitSnis = exitSnis, spoof = carrier)
                 }
                 val out = withContext(Dispatchers.IO) { manager.install(iran, abroad, planned, ui.renewKeys, progress) }
                 val oldProfile = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId

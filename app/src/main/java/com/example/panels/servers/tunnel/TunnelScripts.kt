@@ -23,13 +23,30 @@ object TunnelScripts {
     const val SYSCTL_PREV = "/etc/maximus/tunnel-sysctl.prev"
     /** Failed watchdog checks in a row before the tunnel's services restart (frp's healthCheck.maxFailed default). */
     const val WATCH_FAILS = 3
+    /** Most camouflage sites the links to the server abroad take turns with. */
+    const val MAX_EXIT_SNIS = 6
+    /** The hardened watchdog downloads this many bytes through the tunnel every [WATCH_DATA_EVERY] checks ("connected but no data"). */
+    const val WATCH_DATA_BYTES = 262_144
+    const val WATCH_DATA_EVERY = 10
+    /** Seconds between watchdog checks. */
+    const val WATCH_INTERVAL_S = 30
     /** Most forwarded ports or ranges one tunnel opens. */
     const val MAX_FORWARDS = 16
 
     val UNITS = listOf("maximus-tunnel", "maximus-tunnel-hy")
 
     /** Sites the REALITY handshake can imitate, tried in order from each server (TLS 1.3 and HTTP/2 needed). */
-    val ABROAD_SNI = listOf("www.microsoft.com", "www.apple.com", "dl.google.com", "www.cloudflare.com", "www.samsung.com", "www.amazon.com")
+    val ABROAD_SNI = listOf("dl.google.com", "www.samsung.com", "www.amazon.com", "www.nvidia.com", "www.mozilla.org",
+        "www.microsoft.com", "www.apple.com", "www.cloudflare.com")
+
+    /**
+     * Targets Xray itself warns about for REALITY (infra/conf/transport_security.go, v26.11.9: names with
+     * apple, icloud or microsoft and .ru/.ir/.cn sites "increase the likelihood of your server's IP being
+     * blocked"); a hardened link leaves them out of its rotating sites when at least two others answer.
+     */
+    fun discouragedTarget(sni: String): Boolean = sni.lowercase().let { s ->
+        s.endsWith(".ru") || s.endsWith(".ir") || s.endsWith(".cn") || "apple" in s || "icloud" in s || "microsoft" in s
+    }
     val IRAN_SNI = listOf("www.digikala.com", "www.aparat.com", "www.divar.ir", "snapp.ir", "www.speedtest.net", "www.microsoft.com", "www.apple.com")
 
     private val SNI = Regex("^(?=.{4,200}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$")
@@ -51,6 +68,7 @@ object TunnelScripts {
         require(HEX.matches(spec.seed) && spec.seed.length >= 32) { "Invalid rotation seed" }
         require(UUID.matches(spec.entryUuid) && UUID.matches(spec.linkUuid)) { "Invalid tunnel id" }
         require(SNI.matches(spec.entrySni) && SNI.matches(spec.exitSni)) { "Invalid camouflage site" }
+        require(spec.exitSnis.size <= MAX_EXIT_SNIS && spec.exitSnis.all { SNI.matches(it) } && spec.exitSnis.distinct().size == spec.exitSnis.size) { "Invalid camouflage site list" }
         require(HEX.matches(spec.entryShortId) && spec.entryShortId.length <= 16 && HEX.matches(spec.exitShortId) && spec.exitShortId.length <= 16) { "Invalid short id" }
         require(PATH.matches(spec.xhttpPath)) { "Invalid XHTTP path" }
         require(ToolScripts.SECRET.matches(spec.hyAuth) && ToolScripts.SECRET.matches(spec.hyObfs)) { "Invalid Hysteria2 secret" }
@@ -149,6 +167,15 @@ object TunnelScripts {
             case " §AVOID §3 " in *" §p "*) n=§((n + 1)) ;; *) echo "§p"; return 0 ;; esac
           done
         }
+        # The camouflage site of way number §1 (0-based, in NAMES order) in period §2: consecutive
+        # entries of SNIS from an offset that moves every period (see TunnelSni in the app). Empty
+        # without SNIS; the templates then carry the one fixed site and no @SNI@.
+        sni_at() {
+          [ -n "§{SNIS:-}" ] || return 0
+          sc=§(echo §SNIS | wc -w)
+          sh=§(printf 'sni:%s' "§2" | openssl dgst -sha256 -hmac "§SEED" | awk '{print §NF}' | cut -c1-8)
+          echo §SNIS | awk -v i=§(( (0x§sh + §1) % sc + 1 )) '{print §i}'
+        }
         # Every transport's port for one period, each avoiding the ones picked before it (P_<name>).
         ports_at() {
           taken=""
@@ -177,20 +204,25 @@ object TunnelScripts {
         for t in §NAMES; do
           if [ "§HOURS" -gt 0 ]; then eval "nowall=\"§nowall \§P_§t\""; else eval "nowall=\"§nowall \§FIXED_§t\""; fi
         done
+        k=0
         for t in §NAMES; do
           if [ "§HOURS" -gt 0 ]; then
             eval "pn=\§P_§t; pp=\§PP_§t"
+            sn=§(sni_at §k §e); sp=§(sni_at §k §((e - 1)))
           else
             eval "pn=\§FIXED_§t"; pp="§pn"
+            sn=§(sni_at §k 0); sp="§sn"
           fi
+          k=§((k + 1))
           # Files and tags are named by port, so a port that stays open keeps its inbound or
-          # outbound untouched across a rotation (its open connections live on).
-          sed -e "s/@PORT@/§pn/" -e "s/@TAG@/t-§t-§pn/" "§D/tpl/§t.json" > "§new/20-t-§t-§pn.json"
+          # outbound untouched across a rotation (its open connections live on); each port keeps
+          # the camouflage site of the period it opened in.
+          sed -e "s/@PORT@/§pn/" -e "s/@TAG@/t-§t-§pn/" -e "s/@SNI@/§sn/g" "§D/tpl/§t.json" > "§new/20-t-§t-§pn.json"
           ports="§ports §pn"
           [ -z "§{FALLBACK:-}" ] || [ "§t" != "§FALLBACK" ] || fb="t-§t-§pn"
           # The previous period's port stays open too, unless another transport listens on it now.
           if [ "§pp" != "§pn" ] && case " §nowall " in *" §pp "*) false ;; *) true ;; esac; then
-            sed -e "s/@PORT@/§pp/" -e "s/@TAG@/t-§t-§pp/" "§D/tpl/§t.json" > "§new/20-t-§t-§pp.json"
+            sed -e "s/@PORT@/§pp/" -e "s/@TAG@/t-§t-§pp/" -e "s/@SNI@/§sp/g" "§D/tpl/§t.json" > "§new/20-t-§t-§pp.json"
             ports="§ports §pp"
           fi
         done
@@ -284,10 +316,10 @@ object TunnelScripts {
     """.trimIndent()
 
     /**
-     * The watchdog (a root oneshot every minute). On the Iran server it sends a real request through
+     * The watchdog (a root oneshot every [WATCH_INTERVAL_S] seconds). On the Iran server it sends a real request through
      * the balancer's loopback door; on the server abroad it checks that the reverse link to the Iran
      * server is connected. After [WATCH_FAILS] misses in a row it restarts only this tunnel's own
-     * services, and each restart doubles the misses needed for the next one (up to an hour), so a
+     * services, and each restart doubles the misses needed for the next one (up to 60 checks), so a
      * border that is simply closed does not cause a restart loop.
      */
     private val WATCH_SCRIPT = """
@@ -300,13 +332,24 @@ object TunnelScripts {
         S=/run/maximus-tunnel-watch
         mkdir -p "§S"
         ok=0
+        why=""
         case "§MODE" in
           iran)
             for i in 1 2; do
               code=§(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -x "socks5h://127.0.0.1:§PORT" "§URL" 2>/dev/null || true)
               if [ "§code" = 204 ]; then ok=1; break; fi
               sleep 2
-            done ;;
+            done
+            # Hardened link: every DATA_EVERY-th passing check also pulls DATA_BYTES through the tunnel,
+            # because the common failure in Iran is a link that connects and answers small requests but
+            # stalls once data flows.
+            if [ "§ok" = 1 ] && [ -n "§{DATA_URL:-}" ]; then
+              runs=§((§(cat "§S/runs" 2>/dev/null || echo 0) + 1)); echo "§runs" > "§S/runs"
+              if [ §((runs % §{DATA_EVERY:-10})) -eq 0 ]; then
+                got=§(curl -s -o /dev/null -w '%{size_download}' --max-time 20 -x "socks5h://127.0.0.1:§PORT" "§DATA_URL" 2>/dev/null || true)
+                if [ "§got" != "§DATA_BYTES" ]; then ok=0; why=" stall"; fi
+              fi
+            fi ;;
           abroad)
             if ss -Htn state established "( dport = :§RV_PORT )" 2>/dev/null | grep -q .; then ok=1; fi ;;
         esac
@@ -316,8 +359,8 @@ object TunnelScripts {
           echo 0 > "§S/fails"; echo "§MAX_FAILS" > "§S/need"; echo "ok §now" > "§S/last"; exit 0
         fi
         fails=§((§(cat "§S/fails" 2>/dev/null || echo 0) + 1))
-        echo "§fails" > "§S/fails"; echo "fail §now §fails" > "§S/last"
-        echo "Tunnel check failed (§fails in a row, restart at §need)"
+        echo "§fails" > "§S/fails"; echo "fail §now §fails§why" > "§S/last"
+        echo "Tunnel check failed§why (§fails in a row, restart at §need)"
         if [ "§fails" -ge "§need" ]; then
           units=maximus-tunnel
           if systemctl is-enabled --quiet maximus-tunnel-hy 2>/dev/null; then units="§units maximus-tunnel-hy"; fi
@@ -338,8 +381,8 @@ object TunnelScripts {
     ).joinToString("\n")
 
     private val WATCH_TIMER = listOf(
-        "[Unit]", "Description=Maximus Tunnel watchdog every minute", "", "[Timer]",
-        "OnBootSec=2min", "OnUnitActiveSec=60s", "AccuracySec=5s", "", "[Install]", "WantedBy=timers.target"
+        "[Unit]", "Description=Maximus Tunnel watchdog every $WATCH_INTERVAL_S seconds", "", "[Timer]",
+        "OnBootSec=2min", "OnUnitActiveSec=${WATCH_INTERVAL_S}s", "AccuracySec=5s", "", "[Install]", "WantedBy=timers.target"
     ).joinToString("\n")
 
     /** The Iran server's whole-system tuning (Backhaul's and Waterwall's "tcp-tune"): BBR + fq where the kernel has BBR, bigger TCP buffers. */
@@ -384,9 +427,13 @@ object TunnelScripts {
         §SUDO rm -f $DIR/watch.env
     """.trimIndent()
 
-    private fun iranWatchEnv(spec: TunnelSpec) = if (spec.watchdog) listOf(
+    private fun iranWatchEnv(spec: TunnelSpec) = if (spec.watchdog) (listOf(
         "MODE=iran", "PORT=${spec.watchPort}", "URL=${TunnelConfigs.PROBE_URL}", "MAX_FAILS=$WATCH_FAILS"
+    ) + if (spec.hardened) listOf("DATA_URL=$WATCH_DATA_URL", "DATA_BYTES=$WATCH_DATA_BYTES", "DATA_EVERY=$WATCH_DATA_EVERY") else emptyList()
     ).joinToString("\n") else null
+
+    /** What the hardened watchdog downloads through the tunnel (the server abroad fetches it, not the Iran server). */
+    const val WATCH_DATA_URL = "https://speed.cloudflare.com/__down?bytes=$WATCH_DATA_BYTES"
 
     private fun abroadWatchEnv(spec: TunnelSpec) =
         if (spec.watchdog && TunnelTransport.REVERSE in spec.transports) listOf("MODE=abroad", "RV_PORT=${spec.entryPort}", "MAX_FAILS=$WATCH_FAILS").joinToString("\n") else null
@@ -424,7 +471,9 @@ object TunnelScripts {
             "AVOID=\"${spec.avoidPorts.sorted().joinToString(" ")}\"",
             // Loopback port of the running Xray's API, for rotations without a restart (empty: restart).
             "API=${spec.apiPort.takeIf { it > 0 } ?: ""}",
-            "FALLBACK=${spec.fallbackTransport.takeIf { role == TunnelSpec.ROLE_IRAN && it in TunnelTransport.ROTATING }?.id ?: ""}"
+            "FALLBACK=${spec.balancerFallback.takeIf { role == TunnelSpec.ROLE_IRAN && it in TunnelTransport.ROTATING }?.id ?: ""}",
+            // Camouflage sites the rotating ways take turns with (empty: one fixed site in the templates).
+            "SNIS=\"${if (spec.rotatesSni) spec.exitSnis.joinToString(" ") else ""}\""
         ) + names.mapNotNull { t -> spec.fixedPorts[t]?.let { "FIXED_${t.id}=$it" } }).joinToString("\n")
     }
 
@@ -878,6 +927,8 @@ object TunnelScripts {
           if [ "§st" != active ] && ! systemctl is-enabled --quiet §u 2>/dev/null; then st=off; fi
           result "SVC_§u" "§st"
         done
+        # The Xray version on this server (the phone's libXray and both servers should match).
+        result XRAY "§($BIN/xray version 2>/dev/null | awk 'NR == 1 {print §2}')"
         if §SUDO test -f /etc/systemd/system/maximus-spoof.service; then
           result SVC_maximus-spoof "§(systemctl is-active maximus-spoof 2>/dev/null || true)"
         fi
@@ -950,6 +1001,10 @@ object TunnelScripts {
                   for (g in t) if (g ~ /^(t-|fw-)/) printf "%s %d %d\n", g, u[g], d[g] }' | while read -r g up dn; do
             result "TRAFFIC_§g" "§up:§dn"
           done
+        fi
+        # The path the balancer sends new connections over now (hardened link: RoutingService).
+        if [ -n "§API" ] && §SUDO grep -q RoutingService $DIR/conf.d/${TunnelConfigs.API_FILE} 2>/dev/null; then
+          result BALANCER "§($BIN/xray api bi --server="127.0.0.1:§API" abroad 2>/dev/null | grep -o 't-[a-z0-9-]*' | head -n1)"
         fi
         if §SUDO test -f $DIR/watch.env; then
           result WATCH "§(cat /run/maximus-tunnel-watch/last 2>/dev/null || echo waiting)"
