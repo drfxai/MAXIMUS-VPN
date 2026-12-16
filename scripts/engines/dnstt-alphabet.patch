@@ -1,0 +1,389 @@
+diff -ruN a/dnstt-client/alphabet.go b/dnstt-client/alphabet.go
+--- a/dnstt-client/alphabet.go
++++ b/dnstt-client/alphabet.go
+@@ -0,0 +1,181 @@
++package main
++
++import (
++	"bytes"
++	"crypto/rand"
++	"encoding/base32"
++	"fmt"
++	"log"
++	"math/big"
++	"strings"
++	"sync"
++)
++
++// Query name encodings.
++//
++// Plain dnstt writes the query payload in lower-case base32 (a-z, 2-7) cut into
++// 63-octet labels. Some networks (Iran, November 2026) cut a UDP DNS flow as
++// soon as its query names look like base32, so -alphabet lets the client write
++// names in a custom 32-character alphabet drawn from a-z and 0-9 instead.
++//
++// A custom-alphabet name starts with one marker character from markerChars
++// (0, 1, 8 or 9, chosen at random for every query). Base32 never produces
++// these, so a server tells the two encodings apart from the first character
++// alone and keeps answering clients of either kind. Labels have random lengths
++// (minCustomLabel to 63) so that the label layout no longer follows from the
++// payload size. The server joins the labels before decoding, so this needs no
++// change there.
++//
++// A server that predates custom alphabets answers every custom-alphabet query
++// with "name does not exist". After fallbackNameErrors such answers in a row
++// without one good answer, the client goes back to base32 for good.
++
++// defaultAlphabet is used for -alphabet default. Servers built with
++// dnstt-server-alphabet.patch use it when they are given no -alphabet.
++const defaultAlphabet = "k3x9mq1vz8hb0wct7nyr5dpj2fg6las4"
++
++// markerChars start every custom-alphabet name.
++const markerChars = "0189"
++
++// minCustomLabel is the shortest label, except the last, of a custom-alphabet
++// name.
++const minCustomLabel = 40
++
++// fallbackNameErrors is how many NXDOMAIN answers in a row, before any good
++// answer, make the client give up on the custom alphabet.
++const fallbackNameErrors = 24
++
++// nameCodec encodes every query name; nil means plain base32.
++var nameCodec *queryCodec
++
++// alphabetFlag is the -alphabet option.
++var alphabetFlag string
++
++// queryCodec turns query payloads into the labels of a DNS name.
++type queryCodec struct {
++	mu       sync.Mutex
++	custom   *base32.Encoding // nil: plain base32
++	alphabet string
++	// fallback is set once the client has gone back to base32.
++	fallback   bool
++	everGood   bool
++	nameErrors int
++}
++
++// parseAlphabet checks an -alphabet value: "" for plain base32, "default" for
++// defaultAlphabet, or 32 distinct characters from a-z and 0-9 (any case).
++func parseAlphabet(s string) (string, error) {
++	s = strings.ToLower(strings.TrimSpace(s))
++	switch s {
++	case "", "base32":
++		return "", nil
++	case "default", "auto":
++		return defaultAlphabet, nil
++	}
++	if len(s) != 32 {
++		return "", fmt.Errorf("the alphabet must have 32 characters, not %d", len(s))
++	}
++	seen := map[rune]bool{}
++	for _, c := range s {
++		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
++			return "", fmt.Errorf("the alphabet may only use a-z and 0-9, not %q", c)
++		}
++		if seen[c] {
++			return "", fmt.Errorf("the alphabet repeats %q", c)
++		}
++		seen[c] = true
++	}
++	if s == "abcdefghijklmnopqrstuvwxyz234567" {
++		return "", nil
++	}
++	return s, nil
++}
++
++func newQueryCodec(alphabet string) *queryCodec {
++	c := &queryCodec{alphabet: alphabet}
++	if alphabet != "" {
++		c.custom = base32.NewEncoding(strings.ToUpper(alphabet)).WithPadding(base32.NoPadding)
++	}
++	return c
++}
++
++// usesCustom reports whether queries are written in the custom alphabet now.
++func (c *queryCodec) usesCustom() bool {
++	if c == nil {
++		return false
++	}
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.custom != nil && !c.fallback
++}
++
++// labels encodes payload into the labels of a query name (without the domain).
++func (c *queryCodec) labels(payload []byte) [][]byte {
++	if !c.usesCustom() {
++		encoded := make([]byte, base32Encoding.EncodedLen(len(payload)))
++		base32Encoding.Encode(encoded, payload)
++		return chunks(bytes.ToLower(encoded), 63)
++	}
++	encoded := make([]byte, 1+c.custom.EncodedLen(len(payload)))
++	encoded[0] = markerChars[randInt(len(markerChars))]
++	c.custom.Encode(encoded[1:], payload)
++	encoded = bytes.ToLower(encoded)
++	var result [][]byte
++	for len(encoded) > 0 {
++		sz := minCustomLabel + randInt(63-minCustomLabel+1)
++		if sz > len(encoded) {
++			sz = len(encoded)
++		}
++		result = append(result, encoded[:sz])
++		encoded = encoded[sz:]
++	}
++	return result
++}
++
++// good records an answer that carried tunnel data.
++func (c *queryCodec) good() {
++	if c == nil {
++		return
++	}
++	c.mu.Lock()
++	c.everGood = true
++	c.nameErrors = 0
++	c.mu.Unlock()
++}
++
++// nameError records an NXDOMAIN answer and falls back to base32 when the
++// server never understood the custom alphabet.
++func (c *queryCodec) nameError() {
++	if c == nil {
++		return
++	}
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.custom == nil || c.fallback || c.everGood {
++		return
++	}
++	c.nameErrors++
++	if c.nameErrors >= fallbackNameErrors {
++		c.fallback = true
++		log.Printf("the server does not answer custom-alphabet names; using base32 names")
++	}
++}
++
++// customNameCapacity is dnsNameCapacity for custom-alphabet names: one marker
++// character and labels as short as minCustomLabel.
++func customNameCapacity(free int) int {
++	// free octets hold encoded characters plus one length octet per label.
++	// With labels of at least minCustomLabel characters (the last one may
++	// be shorter), n characters need at most n/minCustomLabel+1 labels.
++	n := (free - 1) * minCustomLabel / (minCustomLabel + 1)
++	n -= 1 // marker
++	return n * 5 / 8
++}
++
++func randInt(n int) int {
++	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
++	if err != nil {
++		panic(err)
++	}
++	return int(v.Int64())
++}
+diff -ruN a/dnstt-client/alphabet_test.go b/dnstt-client/alphabet_test.go
+--- a/dnstt-client/alphabet_test.go
++++ b/dnstt-client/alphabet_test.go
+@@ -0,0 +1,133 @@
++package main
++
++import (
++	"bytes"
++	"crypto/rand"
++	"encoding/base32"
++	"strings"
++	"testing"
++
++	"www.bamsoftware.com/git/dnstt.git/dns"
++)
++
++// serverDecode mirrors dnstt-server-alphabet.patch: a name whose first
++// character is a marker is custom-alphabet, any other is base32.
++func serverDecode(t *testing.T, alphabet string, labels [][]byte) []byte {
++	t.Helper()
++	encoded := bytes.ToUpper(bytes.Join(labels, nil))
++	enc := base32.StdEncoding.WithPadding(base32.NoPadding)
++	if len(encoded) > 0 && strings.IndexByte(markerChars, encoded[0]) >= 0 {
++		enc = base32.NewEncoding(strings.ToUpper(alphabet)).WithPadding(base32.NoPadding)
++		encoded = encoded[1:]
++	}
++	out := make([]byte, enc.DecodedLen(len(encoded)))
++	n, err := enc.Decode(out, encoded)
++	if err != nil {
++		t.Fatalf("decode %q: %v", encoded, err)
++	}
++	return out[:n]
++}
++
++func TestParseAlphabet(t *testing.T) {
++	for _, s := range []string{"", "base32", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"} {
++		if a, err := parseAlphabet(s); err != nil || a != "" {
++			t.Errorf("%q: got %q %v, want plain base32", s, a, err)
++		}
++	}
++	if a, err := parseAlphabet("Default"); err != nil || a != defaultAlphabet {
++		t.Errorf("default: got %q %v", a, err)
++	}
++	if _, err := parseAlphabet(defaultAlphabet); err != nil {
++		t.Errorf("defaultAlphabet refused: %v", err)
++	}
++	for _, s := range []string{"abc", defaultAlphabet[:31] + "k", defaultAlphabet[:31] + "-", defaultAlphabet + "x"} {
++		if _, err := parseAlphabet(s); err == nil {
++			t.Errorf("%q accepted", s)
++		}
++	}
++}
++
++func TestCustomNamesRoundTrip(t *testing.T) {
++	domain, _ := dns.ParseName("t.example.com")
++	for _, alphabet := range []string{defaultAlphabet, "v9u8t0s1rqponmlkjihgfedcba765432"} {
++		c := newQueryCodec(alphabet)
++		for size := 0; size < 200; size++ {
++			p := make([]byte, size)
++			rand.Read(p)
++			labels := c.labels(p)
++			if size > 0 && strings.IndexByte(markerChars, labels[0][0]) < 0 {
++				t.Fatalf("name does not start with a marker: %q", labels[0])
++			}
++			for i, l := range labels {
++				if len(l) > 63 || (i < len(labels)-1 && len(l) < minCustomLabel) {
++					t.Fatalf("label %d has %d characters", i, len(l))
++				}
++				if !bytes.Equal(l, bytes.ToLower(l)) {
++					t.Fatalf("label not lower case: %q", l)
++				}
++			}
++			if _, err := dns.NewName(append(labels, domain...)); err != nil && size < 120 {
++				t.Fatalf("size %d: %v", size, err)
++			}
++			if got := serverDecode(t, alphabet, labels); !bytes.Equal(got, p) {
++				t.Fatalf("size %d: round trip changed the payload", size)
++			}
++		}
++	}
++}
++
++func TestPlainNamesUnchanged(t *testing.T) {
++	var c *queryCodec
++	p := []byte("CLIENTID\xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious")
++	labels := c.labels(p)
++	want := "ingesrkokreujy6zumkse43vobsxey3bnruwm4tbm5uwy2ltoruwgzlyobuwc3d.jmrxwg2lpovzq"
++	if got := string(bytes.Join(labels, []byte("."))); got != want {
++		t.Fatalf("got %s, want %s", got, want)
++	}
++	if got := serverDecode(t, "", labels); !bytes.Equal(got, p) {
++		t.Fatal("base32 round trip changed the payload")
++	}
++}
++
++// Every query the client may build at the computed MTU must fit in a name.
++func TestCustomCapacityFits(t *testing.T) {
++	saved := nameCodec
++	defer func() { nameCodec = saved }()
++	nameCodec = newQueryCodec(defaultAlphabet)
++	for _, d := range []string{"t.example.com", "a.b", "tunnel.some-very-long-domain-name-for-testing.example.co.uk"} {
++		domain, _ := dns.ParseName(d)
++		capacity := dnsNameCapacity(domain)
++		for i := 0; i < 200; i++ {
++			p := make([]byte, capacity)
++			rand.Read(p)
++			if _, err := dns.NewName(append(nameCodec.labels(p), domain...)); err != nil {
++				t.Fatalf("%s: payload of %d bytes does not fit: %v", d, capacity, err)
++			}
++		}
++	}
++}
++
++func TestFallbackToBase32(t *testing.T) {
++	c := newQueryCodec(defaultAlphabet)
++	for i := 0; i < fallbackNameErrors-1; i++ {
++		c.nameError()
++	}
++	if !c.usesCustom() {
++		t.Fatal("fell back too early")
++	}
++	c.nameError()
++	if c.usesCustom() {
++		t.Fatal("did not fall back after NXDOMAIN answers only")
++	}
++
++	// A server that answered once keeps the custom alphabet, whatever the
++	// network injects later.
++	c = newQueryCodec(defaultAlphabet)
++	c.good()
++	for i := 0; i < 10*fallbackNameErrors; i++ {
++		c.nameError()
++	}
++	if !c.usesCustom() {
++		t.Fatal("fell back after a good answer")
++	}
++}
+diff -ruN a/dnstt-client/dns.go b/dnstt-client/dns.go
+--- a/dnstt-client/dns.go
++++ b/dnstt-client/dns.go
+@@ -213,11 +213,13 @@
+ 		payload, domain, ok, nameError := dnsResponsePayload(&resp, c.pool)
+ 		if nameError {
+ 			c.pool.nameError(r)
++			nameCodec.nameError()
+ 		}
+ 		if !ok {
+ 			continue
+ 		}
+ 		c.pool.good(r, domain)
++		nameCodec.good()
+ 
+ 		// Pull out the packets contained in the payload.
+ 		r := bytes.NewReader(payload)
+@@ -319,10 +321,8 @@
+ 		decoded = buf.Bytes()
+ 	}
+ 
+-	encoded := make([]byte, base32Encoding.EncodedLen(len(decoded)))
+-	base32Encoding.Encode(encoded, decoded)
+-	encoded = bytes.ToLower(encoded)
+-	labels := chunks(encoded, 63)
++	// Base32 in 63-octet labels, or the -alphabet encoding (alphabet.go).
++	labels := nameCodec.labels(decoded)
+ 	labels = append(labels, domain...)
+ 	name, err := dns.NewName(labels)
+ 	if err != nil {
+diff -ruN a/dnstt-client/main.go b/dnstt-client/main.go
+--- a/dnstt-client/main.go
++++ b/dnstt-client/main.go
+@@ -76,6 +76,9 @@
+ 		// Subtract the length of the label and the length octet.
+ 		capacity -= len(label) + 1
+ 	}
++	if nameCodec.usesCustom() {
++		return customNameCapacity(capacity)
++	}
+ 	// Each label may be up to 63 bytes long and requires 64 bytes to
+ 	// encode.
+ 	capacity = capacity * 63 / 64
+@@ -286,6 +289,7 @@
+ 	}
+ 	flag.Var(&dohURLs, "doh", "URL of DoH resolver (may be repeated)")
+ 	flag.Var(&dotAddrs, "dot", "address of DoT resolver (may be repeated)")
++	flag.StringVar(&alphabetFlag, "alphabet", "", "write query names in this 32-character alphabet (a-z, 0-9) instead of base32, or \"default\" for the built-in one; needs a server that knows it")
+ 	flag.StringVar(&backupDomains, "domains", "", "comma-separated backup tunnel domains served by the same server, used in turn when the current one stops answering")
+ 	flag.BoolVar(&perResolverRate, "qps-per-resolver", false, "apply the -qps limit to each resolver instead of to all of them together")
+ 	flag.StringVar(&pubkeyString, "pubkey", "", fmt.Sprintf("server public key (%d hex digits)", noise.KeyLen*2))
+@@ -308,6 +312,15 @@
+ 		fmt.Fprintf(os.Stderr, "invalid domain %+q: %v\n", flag.Arg(0), err)
+ 		os.Exit(1)
+ 	}
++	alphabet, err := parseAlphabet(alphabetFlag)
++	if err != nil {
++		fmt.Fprintf(os.Stderr, "invalid -alphabet: %v\n", err)
++		os.Exit(1)
++	}
++	nameCodec = newQueryCodec(alphabet)
++	if alphabet != "" {
++		log.Printf("query names use a custom alphabet")
++	}
+ 	localAddr, err := net.ResolveTCPAddr("tcp", flag.Arg(1))
+ 	if err != nil {
+ 		fmt.Fprintln(os.Stderr, err)

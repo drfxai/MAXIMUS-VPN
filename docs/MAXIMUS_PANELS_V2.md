@@ -42,8 +42,10 @@ moved to a new port or given new keys where that makes sense, and removed.
 
 dnstt-server, Hysteria2, Xray and a small loopback-only SOCKS5 server (`tools/server-tools/socks`) are
 built reproducibly by `scripts/server-tools/build.sh` (Go 1.26.8; Xray v26.9.9 with Go 1.27.2, `-trimpath`, empty build id)
-and published by `.github/workflows/server-tools.yml` to the prerelease `server-tools-v2` (`server-tools-v1`
-stays for older app builds; v2's dnstt-server answers several tunnel domains, for backup domains).
+and published by `.github/workflows/server-tools.yml` to the prerelease `server-tools-v3` (`server-tools-v1` and
+`-v2` stay for older app builds; v2's dnstt-server answers several tunnel domains, for backup domains; v3's also
+answers query names in a custom alphabet next to base32, and each install gets its own random alphabet in
+`/etc/maximus/dnstt/alphabet`, reported to the app and put in the `dnstt://` link as `alphabet=`).
 The app pins the SHA-256 of every file (`tools/server-tools/SHA256SUMS`), and the install
 scripts refuse a download whose hash differs. Nothing is piped into a shell.
 

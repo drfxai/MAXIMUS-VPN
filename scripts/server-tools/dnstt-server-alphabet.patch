@@ -1,0 +1,169 @@
+diff -ruN a/dnstt-server/alphabet.go b/dnstt-server/alphabet.go
+--- a/dnstt-server/alphabet.go
++++ b/dnstt-server/alphabet.go
+@@ -0,0 +1,68 @@
++package main
++
++import (
++	"encoding/base32"
++	"fmt"
++	"strings"
++)
++
++// Query names in a custom alphabet.
++//
++// Some networks cut a UDP DNS flow as soon as its query names look like
++// base32, so a client may write them in a custom 32-character alphabet from
++// a-z and 0-9 (dnstt-client -alphabet). Such a name starts with one marker
++// character from markerChars, which base32 never produces, so this server
++// answers base32 clients and custom-alphabet clients at the same time.
++
++// defaultAlphabet is the alphabet used without -alphabet; dnstt-client
++// -alphabet default uses the same one.
++const defaultAlphabet = "k3x9mq1vz8hb0wct7nyr5dpj2fg6las4"
++
++// markerChars start every custom-alphabet name.
++const markerChars = "0189"
++
++// customEncoding decodes custom-alphabet names (upper case).
++var customEncoding = newCustomEncoding(defaultAlphabet)
++
++func newCustomEncoding(alphabet string) *base32.Encoding {
++	return base32.NewEncoding(strings.ToUpper(alphabet)).WithPadding(base32.NoPadding)
++}
++
++// parseAlphabet checks an -alphabet value: "" or "default" for
++// defaultAlphabet, or 32 distinct characters from a-z and 0-9 (any case).
++func parseAlphabet(s string) (string, error) {
++	s = strings.ToLower(strings.TrimSpace(s))
++	if s == "" || s == "default" || s == "auto" {
++		return defaultAlphabet, nil
++	}
++	if len(s) != 32 {
++		return "", fmt.Errorf("the alphabet must have 32 characters, not %d", len(s))
++	}
++	seen := map[rune]bool{}
++	for _, c := range s {
++		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
++			return "", fmt.Errorf("the alphabet may only use a-z and 0-9, not %q", c)
++		}
++		if seen[c] {
++			return "", fmt.Errorf("the alphabet repeats %q", c)
++		}
++		seen[c] = true
++	}
++	return s, nil
++}
++
++// decodeName decodes the joined, upper-cased labels of a query name: a
++// custom-alphabet name when it starts with a marker, base32 otherwise.
++func decodeName(encoded []byte) ([]byte, error) {
++	enc := base32Encoding
++	if len(encoded) > 0 && strings.IndexByte(markerChars, encoded[0]) >= 0 {
++		enc = customEncoding
++		encoded = encoded[1:]
++	}
++	payload := make([]byte, enc.DecodedLen(len(encoded)))
++	n, err := enc.Decode(payload, encoded)
++	if err != nil {
++		return nil, err
++	}
++	return payload[:n], nil
++}
+diff -ruN a/dnstt-server/alphabet_test.go b/dnstt-server/alphabet_test.go
+--- a/dnstt-server/alphabet_test.go
++++ b/dnstt-server/alphabet_test.go
+@@ -0,0 +1,43 @@
++package main
++
++import (
++	"bytes"
++	"testing"
++)
++
++func TestDecodeNameBothEncodings(t *testing.T) {
++	want := []byte("CLIENTID\xe3\xd9\xa3\x15\x22supercalifragilisticexpialidocious")
++	// base32, as every dnstt client writes it.
++	plain := []byte("INGESRKOKREUJY6ZUMKSE43VOBSXEY3BNRUWM4TBM5UWY2LTORUWGZLYOBUWC3DJMRXWG2LPOVZQ")
++	if got, err := decodeName(plain); err != nil || !bytes.Equal(got, want) {
++		t.Fatalf("base32: %q %v", got, err)
++	}
++	// The same payload in the default custom alphabet, after each marker.
++	enc := newCustomEncoding(defaultAlphabet)
++	body := make([]byte, enc.EncodedLen(len(want)))
++	enc.Encode(body, want)
++	for _, m := range []byte(markerChars) {
++		if got, err := decodeName(append([]byte{m}, body...)); err != nil || !bytes.Equal(got, want) {
++			t.Fatalf("custom after %c: %q %v", m, got, err)
++		}
++	}
++	// A custom name without a marker is not taken for base32 silently
++	// unless it happens to decode; a marker with base32 text fails.
++	if _, err := decodeName(append([]byte{'0'}, []byte("!!!!")...)); err == nil {
++		t.Fatal("garbage accepted")
++	}
++}
++
++func TestParseAlphabet(t *testing.T) {
++	if a, err := parseAlphabet(""); err != nil || a != defaultAlphabet {
++		t.Fatalf("empty: %q %v", a, err)
++	}
++	if a, err := parseAlphabet("V9U8T0S1RQPONMLKJIHGFEDCBA765432"); err != nil || a != "v9u8t0s1rqponmlkjihgfedcba765432" {
++		t.Fatalf("upper case: %q %v", a, err)
++	}
++	for _, s := range []string{"short", defaultAlphabet[:31] + "k", defaultAlphabet[:31] + "_"} {
++		if _, err := parseAlphabet(s); err == nil {
++			t.Errorf("%q accepted", s)
++		}
++	}
++}
+diff -ruN a/dnstt-server/main.go b/dnstt-server/main.go
+--- a/dnstt-server/main.go
++++ b/dnstt-server/main.go
+@@ -466,16 +466,15 @@
+ 		return resp, nil
+ 	}
+ 
++	// base32, or a custom alphabet after a marker character (alphabet.go).
+ 	encoded := bytes.ToUpper(bytes.Join(prefix, nil))
+-	payload := make([]byte, base32Encoding.DecodedLen(len(encoded)))
+-	n, err := base32Encoding.Decode(payload, encoded)
++	payload, err := decodeName(encoded)
+ 	if err != nil {
+ 		// Base32 error, make like the name doesn't exist.
+ 		resp.Flags |= dns.RcodeNameError
+ 		log.Printf("NXDOMAIN: base32 decoding: %v", err)
+ 		return resp, nil
+ 	}
+-	payload = payload[:n]
+ 
+ 	// We require clients to support EDNS(0) with a minimum payload size;
+ 	// otherwise we would have to set a small KCP MTU (only around 200
+@@ -880,7 +879,27 @@
+ 	flag.StringVar(&privkeyFilename, "privkey-file", "", "read server private key from file (with -gen-key, write to file)")
+ 	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "with -gen-key, write server public key to file")
+ 	flag.StringVar(&udpAddr, "udp", "", "UDP address to listen on (required)")
++	alphabetFlag := flag.String("alphabet", "", "32-character alphabet (a-z, 0-9) of clients that do not use base32 names; empty for the built-in one")
++	alphabetFile := flag.String("alphabet-file", "", "read the -alphabet value from a file")
+ 	flag.Parse()
++	if *alphabetFile != "" {
++		if *alphabetFlag != "" {
++			fmt.Fprintf(os.Stderr, "only one of -alphabet and -alphabet-file may be used\n")
++			os.Exit(1)
++		}
++		b, err := os.ReadFile(*alphabetFile)
++		if err != nil {
++			fmt.Fprintf(os.Stderr, "cannot read -alphabet-file: %v\n", err)
++			os.Exit(1)
++		}
++		*alphabetFlag = string(b)
++	}
++	if a, err := parseAlphabet(*alphabetFlag); err != nil {
++		fmt.Fprintf(os.Stderr, "invalid -alphabet: %v\n", err)
++		os.Exit(1)
++	} else {
++		customEncoding = newCustomEncoding(a)
++	}
+ 
+ 	log.SetFlags(log.LstdFlags | log.LUTC)
+ 

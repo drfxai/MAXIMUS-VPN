@@ -20,6 +20,10 @@ import java.util.Base64
  * dnstt it runs QUIC with multipath congestion control inside the tunnel, so it can combine several
  * resolvers and recovers on its own when one path degrades.
  *
+ * Deprecated (Dec 2026): the slipstream-rust server most operators run is archived and MoaV 2.5 stopped routing
+ * Slipstream. Existing profiles keep working, but the DNS tunnel ladder tries Slipstream after MasterDNS and dnstt
+ * ([com.example.vpn.dnsfirst.DnsTunnelLadder.DEPRECATED]) and the editor says so.
+ *
  * The server end (`slipstream-server`, set up from the Panels Install Center) forwards the tunnel to a
  * SOCKS5 helper with no login, so for this app the client's local port is a SOCKS5 port, exactly as for
  * dnstt. Xray still owns the TUN, DNS and kill switch; its only proxy becomes that loopback port.

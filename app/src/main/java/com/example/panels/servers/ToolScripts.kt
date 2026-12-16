@@ -7,12 +7,12 @@ package com.example.panels.servers
  * refuses any file whose hash differs, wherever it came from.
  */
 object ServerBinaries {
-    const val RELEASE_TAG = "server-tools-v2"
+    const val RELEASE_TAG = "server-tools-v3"
     const val BASE_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$RELEASE_TAG"
 
     val SHA256: Map<String, String> = mapOf(
-        "dnstt-server-linux-amd64" to "cd10e81a7bc305a72822324ead7beb7c68bc88a3b0b35798412a08a39adb46b3",
-        "dnstt-server-linux-arm64" to "42daffa2107e3dd04b1c6b3973b31e3fd2c7532b47361563a43f48e4f8d847a5",
+        "dnstt-server-linux-amd64" to "528439fc4a751ced0b3c27840cded3b501ca6298ce0902efaf19a7f6549cae91",
+        "dnstt-server-linux-arm64" to "163b6a94faafc38d4cbdd56b73d04028db25906812ddaaa8ad5cf5d29748709d",
         "hysteria-linux-amd64" to "17d92c287c49f3eeffb0cfdbecc610e03164482fa8518d3b791a5d1df4dbc7c2",
         "hysteria-linux-arm64" to "c0788f9ae2ae91f05fc90265e4793963811c9d325ff5276eed9a3fe1b0e16534",
         "maximus-socks-linux-amd64" to "7628ca100349b4a2d7739a3c6427e6638443f73db4073118f3a460084458d19d",
@@ -222,7 +222,9 @@ object ToolScripts {
      * needs to run as root and does not collide with a local resolver on 127.0.0.53. Tunnel streams
      * go to the loopback SOCKS helper on [socksPort]. [newKey] replaces the key pair. The server also
      * answers [backups], tunnel names under other domains the user delegated to it, so clients can
-     * move to one when [domain] is blocked and keep their session.
+     * move to one when [domain] is blocked and keep their session. Each server gets its own random query
+     * name alphabet ($DNSTT_DIR/alphabet, replaced with the key), reported as ALPHABET: clients that use it
+     * write names that do not look like base32; base32 clients keep working.
      */
     fun dnsttInstall(domain: String, arch: String, dnsPort: Int, socksPort: Int, newKey: Boolean, backups: List<String> = emptyList()): ToolScript {
         require(DOMAIN.matches(domain)) { "Invalid tunnel domain" }
@@ -239,7 +241,8 @@ object ToolScripts {
             "Maximus DNS tunnel (dnstt)",
             listOf(
                 "ExecStartPre=+/usr/local/lib/maximus/dnstt-redirect add $dnsPort",
-                "ExecStart=/usr/local/bin/maximus-dnstt-server -udp :$dnsPort -privkey-file $DNSTT_DIR/server.key $domains 127.0.0.1:$socksPort",
+                "ExecStart=/usr/local/bin/maximus-dnstt-server -udp :$dnsPort -privkey-file $DNSTT_DIR/server.key " +
+                    "-alphabet-file $DNSTT_DIR/alphabet $domains 127.0.0.1:$socksPort",
                 "ExecStopPost=+/usr/local/lib/maximus/dnstt-redirect del $dnsPort"
             ),
             after = "network-online.target maximus-socks.service"
@@ -318,6 +321,12 @@ object ToolScripts {
             fi
             §SUDO chown root:maximus "§DIR/server.key" "§DIR/server.pub"
             §SUDO chmod 640 "§DIR/server.key"; §SUDO chmod 644 "§DIR/server.pub"
+            # The query name alphabet: 32 of a-z0-9 in random order, kept with the key.
+            if [ ${if (newKey) 1 else 0} = 1 ] || ! §SUDO grep -Eqx '[a-z0-9]{32}' "§DIR/alphabet" 2>/dev/null; then
+              ALPHA=§(for c in a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9; do echo "§c"; done | shuf | head -n 32 | tr -d '\n')
+              printf '%s\n' "§ALPHA" | write_file "§DIR/alphabet" 0640
+            fi
+            §SUDO chown root:maximus "§DIR/alphabet"; §SUDO chmod 640 "§DIR/alphabet"
 
             step 4
             write_file /etc/systemd/system/maximus-socks.service 0644 <<'UNIT'
@@ -337,6 +346,7 @@ object ToolScripts {
             §SUDO systemctl restart maximus-socks maximus-dnstt
             wait_active maximus-socks maximus-dnstt
             result PUBKEY "§(§SUDO cat "§DIR/server.pub" | tr -d ' \n')"
+            result ALPHABET "§(§SUDO cat "§DIR/alphabet" | tr -d ' \n')"
             result DNS_PORT $dnsPort
             result SOCKS_PORT $socksPort
             """,

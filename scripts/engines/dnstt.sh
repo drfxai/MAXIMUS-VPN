@@ -12,6 +12,11 @@
 # all of them, or per resolver with -qps-per-resolver), rests a resolver that stops answering (never over
 # NXDOMAIN answers alone), and moves to a backup tunnel domain (-domains) when the current one stops
 # answering. The session carries on when the server answers every domain (dnstt-server-domains.patch).
+#
+# dnstt-alphabet.patch adds -alphabet: query names in a custom 32-character alphabet (a-z, 0-9) behind a marker
+# character instead of base32, in random-length labels, because Iran cuts plain-UDP DNS flows whose names look
+# like base32 (Xray-core PR #7457). Default stays base32. Servers with dnstt-server-alphabet.patch answer both;
+# against an older server the client goes back to base32 after a run of NXDOMAIN answers.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
@@ -25,5 +30,6 @@ patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-query-ra
 patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-multipath.patch"
 
 patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-timing-jitter.patch"
+patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-alphabet.patch"
 
 build_main "$SRC" ./dnstt-client dnstt

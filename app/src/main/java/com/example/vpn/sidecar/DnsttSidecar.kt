@@ -40,9 +40,15 @@ import java.net.URLEncoder
  * whose host is an IP address (well-known DoH names are swapped for their addresses), or an IP
  * address for DoT and UDP.
  *
+ * scripts/engines/dnstt-alphabet.patch adds -alphabet: query names are written in a custom 32-character
+ * alphabet (a-z, 0-9) behind a marker character instead of base32, because some networks (Iran, Nov 2026)
+ * cut a plain-UDP DNS flow once its names look like base32. Servers from the Install Center (server-tools-v3)
+ * answer both kinds; against an older server the client goes back to base32 by itself after a run of
+ * "name does not exist" answers. A profile without an alphabet keeps plain base32.
+ *
  * Link format, chosen for this app (resolver parameters may be repeated, in order of preference):
  * `dnstt://<server public key hex>@<tunnel domain>?doh=<url>|dot=<ip[:port]>|udp=<ip[:port]>[&...][&utls=<spec>][&qps=<1-4>]
- *  [&perresolver=1][&domains=<backup>,<backup>]#<name>`
+ *  [&perresolver=1][&domains=<backup>,<backup>][&alphabet=<32 chars>|default]#<name>`
  */
 class DnsttSidecar : SidecarEngine {
     override val id: String = ID
@@ -81,7 +87,9 @@ class DnsttSidecar : SidecarEngine {
         /** Tunnel domains on the same server to move to when [domain] stops answering. */
         val backupDomains: List<String> = emptyList(),
         /** The rate limit counts per resolver, so the total is [qps] times the number of resolvers. */
-        val perResolver: Boolean = false
+        val perResolver: Boolean = false,
+        /** Query name alphabet: "" for base32, [ALPHABET_DEFAULT], or 32 distinct characters from a-z0-9. */
+        val alphabet: String = ""
     ) {
         val kind: ResolverKind get() = resolvers.first().kind
         val resolver: String get() = resolvers.first().address
@@ -106,6 +114,9 @@ class DnsttSidecar : SidecarEngine {
         const val KEY_RESOLVERS = "resolvers"
         const val KEY_BACKUP_DOMAINS = "backupDomains"
         const val KEY_PER_RESOLVER = "qpsPerResolver"
+        const val KEY_ALPHABET = "alphabet"
+        /** dnstt-client's built-in custom alphabet, which every server-tools-v3 server knows. */
+        const val ALPHABET_DEFAULT = "default"
         const val MAX_RESOLVERS = 6
         const val MAX_BACKUP_DOMAINS = 3
         /** Queries per second when a profile names none: under the ~5 a second that gets blocked. */
@@ -118,6 +129,22 @@ class DnsttSidecar : SidecarEngine {
         private val PUBKEY = Regex("^[0-9a-fA-F]{64}$")
         private val LABEL = Regex("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
         private val UTLS = Regex("^[A-Za-z0-9_.,*]{1,200}$")
+        private val ALPHABET = Regex("^[a-z0-9]{32}$")
+        private const val BASE32_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+
+        /**
+         * A query name alphabet as dnstt-client -alphabet takes it: "" (base32), [ALPHABET_DEFAULT], or 32
+         * distinct characters from a-z and 0-9. Throws with a user-facing message.
+         */
+        fun normalizeAlphabet(value: String): String {
+            val v = value.trim().lowercase()
+            if (v.isEmpty() || v == "base32" || v == BASE32_ALPHABET) return ""
+            if (v == ALPHABET_DEFAULT || v == "auto") return ALPHABET_DEFAULT
+            require(ALPHABET.matches(v) && v.toSet().size == 32) {
+                "The query alphabet must be 32 different characters from a-z and 0-9, or \"default\"."
+            }
+            return v
+        }
 
         /** A new DNS tunnel profile; throws [IllegalArgumentException] with a user-facing message. */
         fun profile(
@@ -131,9 +158,10 @@ class DnsttSidecar : SidecarEngine {
             /** Resolvers after the first, in order. */
             moreResolvers: List<Pair<ResolverKind, String>> = emptyList(),
             backupDomains: List<String> = emptyList(),
-            perResolver: Boolean = false
+            perResolver: Boolean = false,
+            alphabet: String = ""
         ): VlessProfile {
-            val s = validate(pubkey, domain, listOf(kind to resolver) + moreResolvers, utls, qps, backupDomains, perResolver)
+            val s = validate(pubkey, domain, listOf(kind to resolver) + moreResolvers, utls, qps, backupDomains, perResolver, alphabet)
             return withSettings(VlessProfile(name = "", address = s.domain, port = 53, uuid = ""), s).copy(
                 name = name.trim().ifEmpty { "DNS tunnel ${s.domain}" },
                 profileType = ProfileType.VLESS,
@@ -145,7 +173,7 @@ class DnsttSidecar : SidecarEngine {
         fun withSettings(profile: VlessProfile, s: Settings): VlessProfile {
             // Other extras on the profile are kept; the DNS tunnel's own keys are rewritten.
             val extras = JSONObject(ProfileExtras.read(profile).toString())
-            for (k in listOf(KEY_RESOLVERS, KEY_UTLS, KEY_QPS, KEY_BACKUP_DOMAINS, KEY_PER_RESOLVER)) extras.remove(k)
+            for (k in listOf(KEY_RESOLVERS, KEY_UTLS, KEY_QPS, KEY_BACKUP_DOMAINS, KEY_PER_RESOLVER, KEY_ALPHABET)) extras.remove(k)
             extras
                 .put(KEY_ENGINE, ENGINE_MARKER)
                 .put(KEY_PUBKEY, s.pubkey)
@@ -161,12 +189,13 @@ class DnsttSidecar : SidecarEngine {
             if (s.qps != DEFAULT_QPS) extras.put(KEY_QPS, s.qps)
             if (s.backupDomains.isNotEmpty()) extras.put(KEY_BACKUP_DOMAINS, org.json.JSONArray(s.backupDomains))
             if (s.perResolver) extras.put(KEY_PER_RESOLVER, true)
+            if (s.alphabet.isNotEmpty()) extras.put(KEY_ALPHABET, s.alphabet)
             return profile.copy(address = s.domain, port = 53, extraSettings = extras.toString())
         }
 
         /**
          * [fresh] (from a server install) with the phone-side choices of [old] kept: its resolvers, rate,
-         * per-resolver setting and uTLS. The key, domain and backup domains come from [fresh]. When [old]
+         * per-resolver setting and uTLS. The key, domain, backup domains and query alphabet come from [fresh]. When [old]
          * is not a usable DNS tunnel profile, [fresh] is returned as it is.
          */
         fun carryOver(old: VlessProfile, fresh: VlessProfile): VlessProfile {
@@ -200,7 +229,7 @@ class DnsttSidecar : SidecarEngine {
             val perResolver = params["perresolver"].let { it == "1" || it.equals("true", true) }
             val (kind, resolver) = resolvers.first()
             return profile(pubkey, domain, resolver, kind, name, params["utls"].orEmpty(), params["qps"].orEmpty(),
-                resolvers.drop(1), backups, perResolver)
+                resolvers.drop(1), backups, perResolver, params["alphabet"].orEmpty())
         }
 
         fun parseOrNull(link: String): VlessProfile? = runCatching { parse(link) }.getOrNull()
@@ -231,6 +260,7 @@ class DnsttSidecar : SidecarEngine {
             if (s.qps != DEFAULT_QPS) query.append("&qps=").append(s.qps)
             if (s.perResolver) query.append("&perresolver=1")
             if (s.backupDomains.isNotEmpty()) query.append("&domains=").append(s.backupDomains.joinToString(",") { encode(it) })
+            if (s.alphabet.isNotEmpty()) query.append("&alphabet=").append(s.alphabet)
             return "$SCHEME://${s.pubkey}@${s.domain}?$query#${encode(profile.name)}"
         }
 
@@ -250,7 +280,8 @@ class DnsttSidecar : SidecarEngine {
             val backups = extras.optJSONArray(KEY_BACKUP_DOMAINS)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             return validate(
                 extras.optString(KEY_PUBKEY), extras.optString(KEY_DOMAIN), resolvers,
-                extras.optString(KEY_UTLS), extras.optString(KEY_QPS), backups, extras.optBoolean(KEY_PER_RESOLVER, false)
+                extras.optString(KEY_UTLS), extras.optString(KEY_QPS), backups, extras.optBoolean(KEY_PER_RESOLVER, false),
+                extras.optString(KEY_ALPHABET)
             )
         }
 
@@ -262,6 +293,7 @@ class DnsttSidecar : SidecarEngine {
             args += listOf("-qps", s.qps.coerceIn(1, MAX_QPS).toString())
             if (s.perResolver && s.resolvers.size > 1) args += "-qps-per-resolver"
             if (s.backupDomains.isNotEmpty()) args += listOf("-domains", s.backupDomains.joinToString(","))
+            if (s.alphabet.isNotEmpty()) args += listOf("-alphabet", s.alphabet)
             args += listOf(s.domain, "127.0.0.1:$port")
             return args
         }
@@ -276,7 +308,8 @@ class DnsttSidecar : SidecarEngine {
             utls: String,
             qps: String = "",
             backupDomains: List<String> = emptyList(),
-            perResolver: Boolean = false
+            perResolver: Boolean = false,
+            alphabet: String = ""
         ): Settings {
             val key = pubkey.trim().lowercase()
             require(PUBKEY.matches(key)) { "The DNS tunnel server public key must be 64 hex digits." }
@@ -296,7 +329,7 @@ class DnsttSidecar : SidecarEngine {
             require(backups.size <= MAX_BACKUP_DOMAINS) { "A DNS tunnel may have up to $MAX_BACKUP_DOMAINS backup domains." }
             backups.forEach { require(validDomain(it)) { "The backup domain $it is not a valid domain name." } }
             require((backups + zone).distinct().size == backups.size + 1) { "A backup domain repeats the tunnel domain or another backup." }
-            return Settings(key, zone, list, fingerprint, rate, backups, perResolver && list.size > 1)
+            return Settings(key, zone, list, fingerprint, rate, backups, perResolver && list.size > 1, normalizeAlphabet(alphabet))
         }
 
         /**

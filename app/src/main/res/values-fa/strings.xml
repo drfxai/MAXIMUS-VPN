@@ -1266,6 +1266,10 @@
     <string name="ui_one_per_line_up_to">هر مورد در یک خط، حداکثر %1$s</string>
     <string name="ui_resolvers">حل‌کننده‌ها</string>
     <string name="ui_query_rate">نرخ پرس‌وجو</string>
+    <string name="ui_slipstream_deprecated">Slipstream منسوخ شده است: سروری که بیشتر کاربران اجرا می‌کنند دیگر نگهداری نمی‌شود. همچنان کار می‌کند، اما MAXIMUS اکنون اول MasterDNS و dnstt را امتحان می‌کند. هر وقت توانستید به یکی از آن‌ها بروید.</string>
+    <string name="ui_query_names">نام‌های پرس‌وجو</string>
+    <string name="ui_query_alphabet">الفبا (خالی = base32)</string>
+    <string name="ui_query_alphabet_hint">برخی شبکه‌ها تونل‌های DNS را که نام‌هایشان شبیه base32 است قطع می‌کنند. الفبایی را که سرورتان گزارش می‌دهد وارد کنید یا برای الفبای داخلی «default» بنویسید. سرور قدیمی‌تری که آن را نمی‌شناسد پس از چند ثانیه دوباره base32 می‌گیرد.</string>
     <string name="ui_dns_queries_per_second">پرس‌وجوی DNS در ثانیه</string>
     <string name="ui_count_the_limit_per_resolver">شمارش محدودیت برای هر حل‌کننده</string>
     <string name="ui_faster_with_several_resolvers_but">سریع‌تر با چندین حل‌کننده، اما تعداد کل پرس‌وجوها بیشتر است</string>

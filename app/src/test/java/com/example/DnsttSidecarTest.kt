@@ -107,6 +107,35 @@ class DnsttSidecarTest {
     }
 
     @Test
+    fun queryAlphabetIsOptInAndRoundTrips() {
+        // No alphabet: plain base32 names, nothing new in the link or the command line.
+        val plain = DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8")
+        assertEquals("", DnsttSidecar.settings(plain).alphabet)
+        assertFalse(DnsttSidecar.toLink(plain).contains("alphabet"))
+        assertFalse(DnsttSidecar.command(DnsttSidecar.settings(plain), "x", 1).contains("-alphabet"))
+
+        val alphabet = "v9u8t0s1rqponmlkjihgfedcba765432"
+        val custom = DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8&alphabet=${alphabet.uppercase()}#A")
+        val s = DnsttSidecar.settings(custom)
+        assertEquals(alphabet, s.alphabet)
+        assertEquals(listOf("x", "-udp", "8.8.8.8:53", "-pubkey", key, "-qps", "4", "-alphabet", alphabet, "t.example.com", "127.0.0.1:1"),
+            DnsttSidecar.command(s, "x", 1))
+        assertEquals(s, DnsttSidecar.settings(DnsttSidecar.parse(DnsttSidecar.toLink(custom))))
+        assertEquals(DnsttSidecar.ALPHABET_DEFAULT,
+            DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?alphabet=default")).alphabet)
+        assertEquals("the standard base32 alphabet is plain base32", "",
+            DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?alphabet=abcdefghijklmnopqrstuvwxyz234567")).alphabet)
+        for (bad in listOf("short", alphabet.dropLast(1) + "v", alphabet.dropLast(1) + "-")) {
+            assertTrue(refused("dnstt://$key@t.example.com?alphabet=$bad").contains("alphabet"))
+        }
+        // A fresh install brings the server's alphabet; the phone keeps its own resolvers.
+        val fresh = DnsttSidecar.profile(key, "t.example.com", alphabet = "default")
+        val kept = DnsttSidecar.carryOver(plain, fresh)
+        assertEquals("default", DnsttSidecar.settings(kept).alphabet)
+        assertEquals(DnsttSidecar.settings(plain).resolvers, DnsttSidecar.settings(kept).resolvers)
+    }
+
+    @Test
     fun linkRoundTripsAndBadStoredProfilesReportAProblem() {
         val profile = DnsttSidecar.profile(key.uppercase(), "T.Example.com.", "9.9.9.9", ResolverKind.DOT, "Tunnel #1")
         val link = DnsttSidecar.toLink(profile)

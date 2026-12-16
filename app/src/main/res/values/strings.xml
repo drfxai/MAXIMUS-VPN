@@ -1274,6 +1274,10 @@
     <string name="ui_one_per_line_up_to">One per line, up to %1$s</string>
     <string name="ui_resolvers">Resolvers</string>
     <string name="ui_query_rate">Query rate</string>
+    <string name="ui_slipstream_deprecated">Slipstream is deprecated: the server most people run is no longer maintained. It keeps working, but MAXIMUS now tries MasterDNS and dnstt first. Move to one of them when you can.</string>
+    <string name="ui_query_names">Query names</string>
+    <string name="ui_query_alphabet">Alphabet (empty = base32)</string>
+    <string name="ui_query_alphabet_hint">Some networks cut DNS tunnels whose names look like base32. Use the alphabet your server reports, or \"default\" for the built-in one. An older server that does not know it gets base32 again after a few seconds.</string>
     <string name="ui_dns_queries_per_second">DNS queries per second</string>
     <string name="ui_count_the_limit_per_resolver">Count the limit per resolver</string>
     <string name="ui_faster_with_several_resolvers_but">Faster with several resolvers, but more queries in all</string>

@@ -199,13 +199,15 @@ class ServerManager(
                         val r = runScript(shell, ToolScripts.dnsttInstall(domain, arch, dnsPort, socksPort, options.renew, backups), progress)
                         val pubkey = r["PUBKEY"].orEmpty()
                         require(pubkey.matches(Regex("[0-9a-fA-F]{64}"))) { "The server did not return the tunnel key" }
+                        // Query name alphabet (server-tools-v3); a server that reports none keeps base32 names.
+                        val alphabet = r["ALPHABET"].orEmpty().takeIf { a -> runCatching { com.example.vpn.sidecar.DnsttSidecar.normalizeAlphabet(a) }.getOrNull()?.isNotEmpty() == true }
                         val installed = InstalledTool(
                             toolId, port = 53, profileId = previous?.profileId,
                             settings = mapOf(
                                 ToolProfiles.DNSTT_DOMAIN to domain, ToolProfiles.DNSTT_BASE to DnsDelegation.normalizeBase(options.baseDomain),
                                 ToolProfiles.DNSTT_LABEL to options.tunnelLabel, ToolProfiles.DNSTT_PUBKEY to pubkey.lowercase(),
                                 ToolProfiles.DNSTT_PORT to dnsPort.toString(), ToolProfiles.SOCKS_PORT to socksPort.toString()
-                            ) + ownNameServer(options) + (if (options.backupBases.isEmpty()) emptyMap() else mapOf(
+                            ) + (alphabet?.let { mapOf(ToolProfiles.DNSTT_ALPHABET to it) } ?: emptyMap()) + ownNameServer(options) + (if (options.backupBases.isEmpty()) emptyMap() else mapOf(
                                 ToolProfiles.DNSTT_BACKUP_BASES to options.backupBases.joinToString(","),
                                 ToolProfiles.DNSTT_BACKUPS to backups.joinToString(",")
                             ))

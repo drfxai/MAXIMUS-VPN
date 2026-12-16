@@ -87,9 +87,10 @@ object MmInstallPlans {
                 val domain = o.domain.trim().lowercase()
                 MmPlan(recipe, ToolScripts.dnsttInstall(domain, arch, DNSTT_INNER_PORT, DNSTT_SOCKS_PORT, newKey = true).text, emptyList(), 15 * 60_000L) { r, _ ->
                     val pub = r["PUBKEY"].orEmpty()
+                    val alphabet = r["ALPHABET"].orEmpty().takeIf { Regex("[a-z0-9]{32}").matches(it) && it.toSet().size == 32 }.orEmpty()
                     MmInstall(kind = recipe.name, title = "dnstt · $domain", units = recipe.units, ports = listOf("53/udp"),
                         secrets = mapOf("pubkey" to pub, "domain" to domain),
-                        links = if (pub.isNotBlank()) listOf(MmClientLinks.dnstt(pub, domain, "$label · DNS tunnel")) else emptyList(),
+                        links = if (pub.isNotBlank()) listOf(MmClientLinks.dnstt(pub, domain, "$label · DNS tunnel", alphabet = alphabet)) else emptyList(),
                         notes = "ns:$domain")
                 }
             }

@@ -71,10 +71,19 @@ class DnsTunnelLadderTest {
             "c.d.com" to emptyList()
         )
         val plan = DnsTunnelLadder.plan(listOf(dnstt, slip, cotten), caps, memory(), net)
-        // Slipstream's best resolver measured faster, so it goes first in each round.
-        assertEquals(listOf("p-slip", "p-dnstt", "p-cot"), plan.take(3).map { it.profileId })
-        assertEquals("as-configured", plan[2].variant)
+        // Slipstream's best resolver measured faster, but Slipstream is deprecated: it goes last in each round.
+        assertEquals(listOf("p-dnstt", "p-cot", "p-slip"), plan.take(3).map { it.profileId })
+        assertEquals("as-configured", plan[1].variant)
         assertEquals(DnsTunnelLadder.plan(listOf(dnstt, slip, cotten), caps, memory(), net, maxRungs = 4).size, 4)
+    }
+
+    @Test
+    fun aSlipstreamTunnelThatWorkedHereBeforeStillLeads() {
+        val m = memory()
+        m.recordWin(net, "p-slip", "h2", DnsTunnelLadder.Rung("p-slip", EngineKind.SLIPSTREAM, "single-udp", Via.UDP, listOf("5.5.5.5")), 200)
+        val caps = mapOf("t.a.com" to listOf(caps("5.5.5.5", "t.a.com")), "s.b.com" to listOf(caps("5.5.5.5", "s.b.com")))
+        assertEquals("p-slip", DnsTunnelLadder.plan(listOf(dnstt, slip), caps, m, net).first().profileId)
+        assertTrue(EngineKind.SLIPSTREAM in DnsTunnelLadder.DEPRECATED)
     }
 
     @Test

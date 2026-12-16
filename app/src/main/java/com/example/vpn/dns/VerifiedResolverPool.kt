@@ -48,6 +48,23 @@ class VerifiedResolverPool(
     fun needsScan(network: String): Boolean =
         scans[network]?.let { clock() - it.at !in 0 until TTL_MS / 2 } ?: true
 
+    /**
+     * A DNS tunnel did not carry traffic on [network] through [failed] (resolver IPs; may be empty). Those resolvers
+     * leave the pool, and the pool asks for a rescan right away ([needsScan]) unless its scan is under
+     * [RESCAN_MIN_MS] old: UDP/53 is throttled at peak hours on some Iranian operators (WhiteDNS, Oct 2026), so a
+     * resolver verified this morning may be useless tonight, and a 6-hour wait for the next scan is too long.
+     */
+    @Synchronized
+    fun reportFailure(network: String, failed: List<String>) {
+        val scan = scans[network] ?: return
+        val now = clock()
+        val left = scan.entries.filter { it.ip !in failed }
+        val at = if (now - scan.at >= RESCAN_MIN_MS) minOf(scan.at, now - TTL_MS / 2) else scan.at
+        if (left.size == scan.entries.size && at == scan.at) return
+        scans[network] = Scan(at, left)
+        persist()
+    }
+
     @Synchronized
     fun clear() { scans.clear(); persist() }
 
@@ -86,6 +103,8 @@ class VerifiedResolverPool(
         /** Twelve hours: carriers change their DNS filtering often, and a rescan is cheap. */
         const val TTL_MS = 12 * 60 * 60 * 1000L
         const val MAX_PER_NETWORK = 12
+        /** A failure right after a scan does not ask for another one (the scan itself was the fresh look). */
+        const val RESCAN_MIN_MS = 3 * 60 * 1000L
         private const val MAX_NETWORKS = 8
         private const val SCHEMA = 1
 

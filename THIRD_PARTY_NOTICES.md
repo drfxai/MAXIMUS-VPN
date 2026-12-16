@@ -35,8 +35,11 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   icons or other branding assets are copied. Shir o Khorshid is not developed or endorsed by Psiphon Inc.
 - dnstt `v1.20260501.0` (David Fifield), CC0 1.0 Universal (public domain). Runs as a separate program
   (`libdnstt.so`); source https://www.bamsoftware.com/git/dnstt.git, built by `scripts/engines/dnstt.sh` with
-  `scripts/engines/dnstt-query-rate.patch` (a query rate cap) and `scripts/engines/dnstt-multipath.patch` (several
-  resolvers, backup domains) applied. The Install Center's dnstt-server adds `scripts/server-tools/dnstt-server-domains.patch`.
+  `scripts/engines/dnstt-query-rate.patch` (a query rate cap), `scripts/engines/dnstt-multipath.patch` (several
+  resolvers, backup domains), `scripts/engines/dnstt-timing-jitter.patch` and `scripts/engines/dnstt-alphabet.patch`
+  (query names in a custom alphabet instead of base32) applied. The Install Center's dnstt-server adds
+  `scripts/server-tools/dnstt-server-domains.patch` and `scripts/server-tools/dnstt-server-alphabet.patch`. The patches
+  are this project's own work (AGPL-3.0-only; the upstream code stays CC0).
 - usque `v4.2.1` (Diniboy1123, commit `6aa03fc97d12848dce34eedbd187fb1077b5d1ea`), MIT License. A Cloudflare WARP client over MASQUE
   (WireGuard inside HTTP/3). Runs as a separate program (`libusque.so`) reached over a local SOCKS port;
   source https://github.com/Diniboy1123/usque/tree/v4.2.1, built by `scripts/engines/usque.sh` with one MAXIMUS patch
