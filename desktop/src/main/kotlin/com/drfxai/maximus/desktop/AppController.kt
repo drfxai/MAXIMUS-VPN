@@ -178,6 +178,9 @@ class AppController {
             }
             val req = base.copy(routing = st.routing, gatewayPort = st.gatewayPort.takeIf { st.gatewayEnabled }, psiphonRegion = st.psiphonRegion,
                 cdnEdgeIps = st.cdnEdgeIps, cdnEdgeSni = st.cdnEdgeSni, preflight = st.preflight, mode = st.mode,
+                // tls.spoof needs administrator rights, which only TUN mode's elevated helper has.
+                tlsSpoof = st.tlsSpoofSni.takeIf { st.tlsSpoof && st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN &&
+                    it in com.drfxai.maximus.core.singbox.TlsSpoof.SNIS },
                 // Kill switch is a TUN feature (it blocks at the adapter); System Proxy mode cannot enforce it.
                 killSwitch = st.killSwitch && st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN)
                 .let { r -> if (opMode == com.drfxai.maximus.core.modes.OperatingMode.DAILY) r else
@@ -752,7 +755,7 @@ class AppController {
     }
 
     private fun refreshSubscriptionNow(sub: Subscription) {
-        val body = runCatching { SubscriptionFetcher.fetchWithMeta(sub.url, sub.userAgent) }
+        val body = runCatching { SubscriptionFetcher.fetchWithMeta(sub.url, sub.userAgent, extraHeaders = SubscriptionDeviceId::headers) }
         body.onSuccess { f ->
             val r = store.applySubscription(sub, f.body, System.currentTimeMillis(), f.meta)
             val shown = store.load().subscriptions.firstOrNull { it.id == sub.id }?.name ?: sub.name

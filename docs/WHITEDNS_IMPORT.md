@@ -20,7 +20,7 @@ that unsupported budget; native Cotten retains 4 qps. Neither mode automatically
 falls back to the other. This is not a claim of a universal anti-censorship rate.
 
 SOAR uses the separate Apache-2.0 getlantern/soar client at
-`a8af533d82284f5e6ab13b706552596c108bacf2` (v0.2.3). The original MAXIMUS helper
+`2a113bf20907a305c6bfb4b0f49141a88a10b5ce` (v0.2.6). The original MAXIMUS helper
 exposes authenticated loopback SOCKS CONNECT, passes destination names to Soar,
 and uses only the supplied resolvers. Upstream resolver discovery flags in links
 are deliberately overridden by this manual-only policy, explained in the editor.

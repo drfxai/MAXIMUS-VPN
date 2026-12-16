@@ -97,6 +97,11 @@ data class ConnectRequest(
     val localProxyPort: Int? = null,
     /** Unlock mode (mode = DNS_UNLOCK): the servers to answer from, best first, and query shaping. */
     val unlock: UnlockRequest? = null,
+    /**
+     * TUN mode only (the elevated helper): sing-box `tls.spoof` with this allowed name on a directly dialled personal
+     * config ([com.drfxai.maximus.core.singbox.TlsSpoof.SNIS]); null (the default) leaves it off.
+     */
+    val tlsSpoof: String? = null,
 )
 
 /** The Unlock DNS servers the helper's loopback forwarder asks, in order (the UI's ranked pick first). */

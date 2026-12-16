@@ -45,6 +45,7 @@ object ConnectionRoute {
             "serverless" -> "Direct Serverless · " + when (e.optString("variant")) {
                 "oob" -> "OOB"
                 "ttl" -> "TTL (disorder)"
+                "decoy" -> "Decoy SNI"
                 "fragA" -> "Fragment A"
                 "fragB" -> "Fragment B"
                 else -> "method not reported"

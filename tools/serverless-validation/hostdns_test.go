@@ -15,7 +15,7 @@ import (
     "time"
 
     "github.com/xtls/xray-core/core"
-    "github.com/xtls/xray-core/features/dns"
+    dns "github.com/xtls/xray-core/app/dns/types"
     xproxy "golang.org/x/net/proxy"
 )
 
@@ -79,7 +79,7 @@ func TestBuiltinHostDomainHandoff(t *testing.T) {
             if err := json.Unmarshal(data, &config); err != nil { t.Fatal(err) }
             first := config["outbounds"].([]any)[0].(map[string]any)
             // The host config is written for the app's stock libXray (nested settings.servers); this test runs it on
-            // patterniha/Xray-core v26.12.1, which only reads the flat form (upstream #7505), so flatten it here.
+            // patterniha/Xray-core v26.12.1+, which only reads the flat form (upstream #7505), so flatten it here.
             settings := first["settings"].(map[string]any)
             if servers, ok := settings["servers"].([]any); ok && len(servers) > 0 {
                 server := servers[0].(map[string]any)
@@ -104,7 +104,7 @@ func TestBuiltinHostDomainHandoff(t *testing.T) {
             if err != nil { t.Fatal(err) }
             defer outer.Close()
             start := time.Now()
-            client := outer.GetFeature(dns.ClientType()).(dns.Client)
+            client := outer.DNS()
             ips, _, err := client.LookupIP("maximus-app.invalid", dns.IPOption{IPv4Enable:true, FakeEnable:true})
             _, fakePool, _ := net.ParseCIDR("198.18.0.0/15")
             if err != nil || len(ips) == 0 || !fakePool.Contains(ips[0]) {

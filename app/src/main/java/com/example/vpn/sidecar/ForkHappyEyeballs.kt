@@ -21,7 +21,7 @@ import org.json.JSONObject
  * sends no DNS query of its own; with fewer than [MIN_ADDRESSES] addresses the old single pinned address is kept.
  *
  * Names checked in infra/conf/transport_sockopt.go (HappyEyeballsConfig) and transport_security.go (TLSConfig) of
- * patterniha/Xray-core 15494e0 (v26.12.1); no code is copied.
+ * patterniha/Xray-core 15494e0 (v26.12.1), unchanged in be084ad (v26.12.15); no code is copied.
  */
 object ForkHappyEyeballs {
     const val MIN_ADDRESSES = 2

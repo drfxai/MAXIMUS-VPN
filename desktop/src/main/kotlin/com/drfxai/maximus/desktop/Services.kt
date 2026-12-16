@@ -124,6 +124,24 @@ class NodeTester(private val singbox: File = AppPaths.engine(EngineId.SINGBOX), 
 }
 
 /**
+ * The random per-install id behind the `x-hwid` header provider panels get with a subscription
+ * ([SubscriptionLink.deviceHeaders]), kept in the user's data folder; no hardware id goes into it. The headers also
+ * name the OS ("Windows") and its version; the PC model is not sent.
+ */
+object SubscriptionDeviceId {
+    private val file: File get() = File(AppPaths.userDir, "subscription-device-id")
+
+    @Synchronized fun installId(): String {
+        runCatching { file.readText().trim() }.getOrNull()?.takeIf { SubscriptionLink.isValidInstallId(it) }?.let { return it }
+        return SubscriptionLink.newInstallId().also { id -> runCatching { file.writeText(id) } }
+    }
+
+    fun headers(url: String): Map<String, String> = runCatching {
+        SubscriptionLink.deviceHeaders(url, installId(), "Windows", System.getProperty("os.version"), null)
+    }.getOrDefault(emptyMap())
+}
+
+/**
  * Fetches a subscription URL (through whatever route the system has, so through the tunnel when connected).
  *
  * Every hop is checked before it is opened: http(s) only, never a loopback, private or link-local host or an address a
@@ -140,7 +158,9 @@ object SubscriptionFetcher {
 
     /** [userAgent] null or blank: [SubscriptionLink.DEFAULT_USER_AGENT] (v2rayN-compatible, so panels send share links). */
     fun fetchWithMeta(url: String, userAgent: String?, timeoutMs: Int = 20_000,
-                      resolve: (String) -> List<java.net.InetAddress> = { java.net.InetAddress.getAllByName(it).toList() }): Fetched {
+                      resolve: (String) -> List<java.net.InetAddress> = { java.net.InetAddress.getAllByName(it).toList() },
+                      /** Device headers for a provider's panel ([SubscriptionDeviceId]), computed per hop's URL. */
+                      extraHeaders: (String) -> Map<String, String> = { emptyMap() }): Fetched {
         var current = url.trim()
         repeat(MAX_REDIRECTS + 1) {
             check(current, resolve)
@@ -149,6 +169,7 @@ object SubscriptionFetcher {
             c.instanceFollowRedirects = false
             c.setRequestProperty("User-Agent", SubscriptionLink.userAgent(userAgent))
             c.setRequestProperty("Accept", "*/*")
+            for ((name, value) in extraHeaders(current)) c.setRequestProperty(name, value)
             try {
                 val code = c.responseCode
                 if (code in 300..399) {
@@ -201,6 +222,9 @@ data class DesktopSettings(
     val psiphonRegionAuto: Boolean = true,
     val cdnEdgeIps: String = "",
     val cdnEdgeSni: String = "",
+    /** sing-box `tls.spoof` on personal configs in TUN mode (off by default), with this allowed name. */
+    val tlsSpoof: Boolean = false,
+    val tlsSpoofSni: String = com.drfxai.maximus.core.singbox.TlsSpoof.DEFAULT_SNI,
     val preflight: Boolean = true,
     /** Smart Connect orders personal configs by a parallel real-path quality test first. */
     val qualitySmart: Boolean = true,

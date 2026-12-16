@@ -68,7 +68,15 @@ class SubscriptionManager(
     /** The User-Agent each subscription is fetched with (panels pick the list format by it). */
     val userAgents: SubscriptionUserAgentStore = runCatching {
         SubscriptionUserAgentStore.Prefs(com.example.RayApplication.instance.getSharedPreferences("subscription_user_agent", android.content.Context.MODE_PRIVATE))
-    }.getOrElse { SubscriptionUserAgentStore.InMemory() }
+    }.getOrElse { SubscriptionUserAgentStore.InMemory() },
+    /**
+     * The device headers a provider's panel gets with its subscription ([SubscriptionLink.deviceHeaders]): `x-hwid`,
+     * a per-host id made from a random per-install id, plus the OS, its version and the phone model. The app's own
+     * signed lists get none.
+     */
+    private val deviceHeaders: (String) -> Map<String, String> = { url ->
+        runCatching { SubscriptionDeviceId.headers(com.example.RayApplication.instance, url) }.getOrDefault(emptyMap())
+    }
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
     private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, SubscriptionLink.Meta>()
@@ -328,12 +336,13 @@ class SubscriptionManager(
      * Downloads one address through the SSRF-safe client, resolving through DoH when DNS is blocked. [userAgent] is the
      * subscription's own or the v2rayN-compatible default, so panels answer with a share-link list.
      */
-    private fun httpDownload(url: String, userAgent: String): String {
-        val request = Request.Builder()
+    private fun httpDownload(url: String, userAgent: String, extraHeaders: Map<String, String> = emptyMap()): String {
+        val builder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
             .header("Accept", "*/*")
-            .build()
+        for ((name, value) in extraHeaders) builder.header(name, value)
+        val request = builder.build()
         val response = try { client.newCall(request).execute() } catch (e: javax.net.ssl.SSLException) {
             throw java.io.IOException(SubscriptionInput.failure(e))
         }
@@ -426,7 +435,8 @@ class SubscriptionManager(
         val fetcher = SubscriptionFetcher(
             // The app's own signed lists keep the app's User-Agent; a provider's panel gets the subscription's (v2rayN by default).
             download = (download ?: { url: String ->
-                httpDownload(url, if (isFree || signedOfficial) APP_USER_AGENT else SubscriptionLink.userAgent(userAgents.get(subscription.id)))
+                if (isFree || signedOfficial) httpDownload(url, APP_USER_AGENT)
+                else httpDownload(url, SubscriptionLink.userAgent(userAgents.get(subscription.id)), deviceHeaders(url))
             }).let { get ->
                 when {
                     // The free list is taken from any address only with a valid signature beside it.

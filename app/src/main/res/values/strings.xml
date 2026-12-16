@@ -1674,6 +1674,8 @@
     <string name="bc_off">off</string>
     <string name="bc_family_dual">IPv4 + IPv6</string>
     <string name="bc_dpi_profile">DPI profile</string>
+    <string name="bc_decoy_sni">Decoy SNI</string>
+    <string name="bc_decoy_sni_hint">The Decoy profile sends a fake ClientHello with this allowed name first; it dies before the server, which gets the real one. If it does not get through, OOB is tried as before. Android only, no root.</string>
     <string name="bc_resolver">Resolver</string>
     <string name="bc_tunnel_settings">Tunnel settings</string>
     <string name="bc_advanced_hint">Defaults work for most networks. Change these only when a check in Diagnostics fails.</string>

@@ -37,6 +37,26 @@ data class StatsApi(val port: Int, val secret: String) {
     init { require(port in 1..65535); require(secret.length >= 16) }
 }
 
+/**
+ * sing-box 1.14's `tls.spoof` (common/tlsspoof): before a personal config's TLS ClientHello a forged one with the allowed
+ * name [sni] is injected, which the real server rejects ([method]: wrong TCP sequence by default) while an SNI filter
+ * lets the connection through. Needs administrator rights on Windows (WinDivert, embedded in the official build), so
+ * only TUN mode, run by the elevated helper, uses it. Off unless the user turns it on.
+ */
+data class TlsSpoof(val sni: String = DEFAULT_SNI, val method: String = DEFAULT_METHOD) {
+    init {
+        require(SNIS.contains(sni)) { "unsupported spoof SNI" }
+        require(method in METHODS) { "unsupported spoof method" }
+    }
+    companion object {
+        /** Names that stay reachable inside Iran, so the firewall lets a hello that names them through. */
+        val SNIS = listOf("chatgpt.com", "auth.vercel.com", "www.chess.com", "www.google.com")
+        const val DEFAULT_SNI = "chatgpt.com"
+        val METHODS = listOf("wrong-sequence", "wrong-checksum", "wrong-ack", "wrong-md5", "wrong-timestamp")
+        const val DEFAULT_METHOD = "wrong-sequence"
+    }
+}
+
 /** Routing extras for [SingBoxConfig.tun] / [SingBoxConfig.systemProxy]: rules plus where the bundled rule-sets are. */
 data class RoutingInput(val settings: com.drfxai.maximus.core.routing.RoutingSettings, val ruleSetDir: String? = null)
 
@@ -82,6 +102,8 @@ object SingBoxConfig {
          * enters the TUN (it never leaves beside it), as on Android (VpnRoutePolicy).
          */
         ipv6: Boolean = false,
+        /** sing-box `tls.spoof` on a directly dialled personal config ([withTlsSpoof]); null (the default) leaves it off. */
+        tlsSpoof: TlsSpoof? = null,
     ): JsonObject = buildJsonObject {
         putJsonObject("log") { put("level", logLevel); put("timestamp", true) }
         put("dns", dns(upstream, remoteDns, ipv6, routing))
@@ -97,7 +119,8 @@ object SingBoxConfig {
                 put("stack", tun.stack)
             })
         }
-        outboundsAndEndpoints(upstream)
+        outboundsAndEndpoints(if (tlsSpoof != null && upstream is Upstream.Node && !upstream.endpoint)
+            upstream.copy(outbound = withTlsSpoof(upstream.outbound, tlsSpoof)) else upstream)
         putJsonObject("route") {
             putJsonArray("rules") {
                 if (upstream is Upstream.Block) {
@@ -277,6 +300,27 @@ object SingBoxConfig {
         }
         put("outbounds", outbounds)
         if (upstream is Upstream.Node && upstream.endpoint) put("endpoints", JsonArray(listOf(tagged(upstream.outbound, PROXY_TAG))))
+    }
+
+    /** Outbound types whose TLS runs over a TCP connection sing-box dials itself (not QUIC, not WireGuard). */
+    private val SPOOF_TYPES = setOf("vless", "vmess", "trojan", "http", "shadowtls", "anytls", "naive")
+
+    /**
+     * [outbound] with `tls.spoof` and `tls.spoof_method` set, when sing-box 1.14.7 accepts them there: a TCP protocol
+     * with TLS on, a server name that is not the spoof name, no REALITY ("spoof is unsupported in reality"), no
+     * TLS fragmentation (both would split or reorder the same hello). Anything else is returned unchanged. Pure.
+     */
+    fun withTlsSpoof(outbound: JsonObject, spoof: TlsSpoof): JsonObject {
+        val type = (outbound["type"] as? JsonPrimitive)?.content ?: return outbound
+        if (type !in SPOOF_TYPES) return outbound
+        val tls = outbound["tls"] as? JsonObject ?: return outbound
+        fun flag(key: String) = (tls[key] as? JsonPrimitive)?.content == "true"
+        if (!flag("enabled") || flag("disable_sni") || flag("fragment") || flag("record_fragment")) return outbound
+        if ((tls["reality"] as? JsonObject)?.let { (it["enabled"] as? JsonPrimitive)?.content == "true" } == true) return outbound
+        val name = (tls["server_name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (name.isEmpty() || name.equals(spoof.sni, ignoreCase = true) || name.all { it.isDigit() || it == '.' || it == ':' }) return outbound
+        val newTls = JsonObject(tls + mapOf("spoof" to JsonPrimitive(spoof.sni), "spoof_method" to JsonPrimitive(spoof.method)))
+        return JsonObject(outbound + ("tls" to newTls))
     }
 
     fun tagged(obj: JsonObject, tag: String): JsonObject {

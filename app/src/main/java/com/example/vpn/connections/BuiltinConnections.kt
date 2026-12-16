@@ -188,7 +188,8 @@ object BuiltinConnections {
                 p.getString("variant", "auto").takeIf { it in ServerlessSidecar.variants } ?: "auto",
                 family, p.getBoolean("vpnFallback", false),
                 p.getString("direct_resolver", "auto").takeIf { it in ServerlessSidecar.resolvers } ?: "auto",
-                advanced("direct_advanced")
+                advanced("direct_advanced"),
+                ServerlessSidecar.decoySni(p.getString("direct_decoy_sni", null))
             )
         }.getOrElse { if (id == AETHER) AetherSidecar.profile() else ServerlessSidecar.profile() }
     }

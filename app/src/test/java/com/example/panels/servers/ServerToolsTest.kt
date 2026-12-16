@@ -82,7 +82,7 @@ class ServerToolsTest {
 
     @Test fun standaloneDnsServerScriptsUseVerifiedSourcesAndNeverClaimSilentUpgrades() {
         val soar = DnsServerScripts.soar("t.example.com").text
-        assertTrue(soar.contains("go install github.com/getlantern/soar/cmd/soar-server@v0.2.4"))
+        assertTrue(soar.contains("go install github.com/getlantern/soar/cmd/soar-server@v0.2.6"))
         assertTrue(soar.contains("GOSUMDB=sum.golang.org"))
         assertTrue(soar.contains("-allow-ports 80,443"))
         val cotten = DnsServerScripts.cotten("t.example.com", "amd64").text

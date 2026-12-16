@@ -17,27 +17,44 @@ object ServerlessSidecar : SidecarEngine {
      * "ttl" (patterniha/Xray-core v26.12.1 `ttl` dialMode) is the "oob" profile with every `oob.0,0` dialMode replaced by
      * [com.example.vpn.engine.PatternihaFields.TTL_DIAL_MODE]: a manual pick only, not in the automatic order
      * ([com.example.vpn.connections.ConnectionEngineRunner.serverlessOrder]) until a device test shows where it helps.
+     *
+     * "decoy" (v26.12.14 `Decoy222` dialMode, rootless SNI spoofing with a TTL measured per server) is the "oob" profile
+     * with one more step in front of its OOB path ([decoyPreset]): a direct try, then the decoy ClientHello, then OOB as
+     * before. Also a manual pick only.
      */
-    val variants = listOf("auto", "fragA", "fragB", "oob", "ttl")
+    val variants = listOf("auto", "fragA", "fragB", "oob", "ttl", "decoy")
 
-    /** The pinned upstream profile a variant is built from ("ttl" is derived from "oob"). */
-    fun assetFor(variant: String): String = "serverless/Serverless-${if (variant == "ttl") "oob" else variant}.jsonc"
+    /** Extras key: the decoy SNI of the "decoy" variant (one of [com.example.vpn.engine.PatternihaFields.DECOY_SNIS]). */
+    const val KEY_DECOY_SNI = "decoySni"
+    const val DECOY_TAG = "tcp-decoy"
+
+    /** The pinned upstream profile a variant is built from ("ttl" and "decoy" are derived from "oob"). */
+    fun assetFor(variant: String): String = "serverless/Serverless-${if (variant == "ttl" || variant == "decoy") "oob" else variant}.jsonc"
+
+    /** The saved decoy SNI when it is one the app offers, else the default. */
+    fun decoySni(saved: String?): String = saved?.trim()?.lowercase()
+        ?.takeIf { it in com.example.vpn.engine.PatternihaFields.DECOY_SNIS } ?: com.example.vpn.engine.PatternihaFields.DEFAULT_DECOY_SNI
     override fun handles(profile: VlessProfile) = ProfileExtras.read(profile).optString("engine") == ID
     override fun problem(profile: VlessProfile): String? = when {
         ProfileExtras.read(profile).optString("variant", "auto") !in variants -> "Unsupported serverless profile"
         ProfileExtras.read(profile).optString("family", "auto") !in AetherSidecar.families -> "Unsupported IP family"
         ProfileExtras.read(profile).optString("resolver", "auto") !in resolvers -> "Unsupported encrypted DNS resolver"
+        ProfileExtras.read(profile).optString(KEY_DECOY_SNI).let { it.isNotEmpty() && it !in com.example.vpn.engine.PatternihaFields.DECOY_SNIS } -> "Unsupported decoy SNI"
         else -> AetherSettings.read(ProfileExtras.read(profile)).problem()
     }
-    fun profile(variant: String = "auto", family: String = "auto", vpnFallback: Boolean = false, resolver: String = "auto", advanced: AetherSettings = AetherSettings()) : VlessProfile {
+    fun profile(variant: String = "auto", family: String = "auto", vpnFallback: Boolean = false, resolver: String = "auto", advanced: AetherSettings = AetherSettings(),
+                decoySni: String = com.example.vpn.engine.PatternihaFields.DEFAULT_DECOY_SNI) : VlessProfile {
         require(variant in variants && family in AetherSidecar.families && resolver in resolvers && advanced.problem() == null)
+        require(decoySni in com.example.vpn.engine.PatternihaFields.DECOY_SNIS)
+        val extras = advanced.write(JSONObject()).put("engine", ID)
+            .put("variant", variant).put("family", family).put("vpnFallback", vpnFallback).put("resolver", resolver)
+        if (variant == "decoy") extras.put(KEY_DECOY_SNI, decoySni)
         return VlessProfile(id = "maximus-serverless", name = advanced.alias.ifBlank { "Direct Serverless" }, address = ID, port = 0, uuid = "",
-            protocolType = ProtocolType.MIXED, extraSettings = advanced.write(JSONObject()).put("engine", ID)
-                .put("variant", variant).put("family", family).put("vpnFallback", vpnFallback).put("resolver", resolver).toString())
+            protocolType = ProtocolType.MIXED, extraSettings = extras.toString())
     }
     /** Adapt the upstream profiles to an authenticated Android sidecar with end-to-end TLS. */
     fun config(source: String, port: Int, user: String, password: String, family: String, resolver: String = "auto", advanced: AetherSettings = AetherSettings(),
-        exitOutbound: JSONObject? = null, ttl: Boolean = false): JSONObject {
+        exitOutbound: JSONObject? = null, ttl: Boolean = false, decoySni: String? = null): JSONObject {
         require(port in 1..65535 && user.isNotBlank() && password.isNotBlank())
         require(family in AetherSidecar.families && resolver in resolvers)
         val root = JSONObject(source)
@@ -169,8 +186,60 @@ object ServerlessSidecar : SidecarEngine {
                 }
             }
         }
+        // The decoy step goes in front of the OOB path only without a saved-server exit: with an exit every direct
+        // outbound dials through it and has no fallback, so a decoy that failed would have nothing to fall back to.
+        if (decoySni != null && exitOutbound == null) decoyPreset(root, decoySni)
         return ForkConfigFormat.config(root)
     }
+
+    /**
+     * The "decoy" variant, on the Android form of the "oob" profile (redirect outbounds already removed), in place:
+     * adds [DECOY_TAG], a direct outbound whose dialMode sends a decoy ClientHello with [sni] first
+     * ([com.example.vpn.engine.PatternihaFields.decoyDialMode]), and puts it between each direct try and its OOB
+     * fallback: try direct → (no answer) decoy → (failed dial or no answer) OOB, so a network where the decoy does not
+     * work keeps the OOB behaviour, one wait later. Routes and the DNS rule that went straight to OOB go to the decoy
+     * step too. The decoy keeps the merge mask but not OOB's fragment mask (the fork refuses a decoy under a mask that
+     * splits the ClientHello). Returns [root].
+     */
+    fun decoyPreset(root: JSONObject, sni: String): JSONObject {
+        val dialMode = com.example.vpn.engine.PatternihaFields.decoyDialMode(sni)
+        val out = root.getJSONArray("outbounds")
+        var oobTag: String? = null
+        var oob: JSONObject? = null
+        for (i in 0 until out.length()) {
+            val o = out.getJSONObject(i)
+            val fallback = o.optJSONObject("streamSettings")?.optJSONObject("sockopt")?.optJSONObject("fallback") ?: continue
+            val target = fallback.optString("noResponseFallbackDialerProxy")
+            if (target.isEmpty() || target == DECOY_TAG) continue
+            oobTag = target
+            fallback.put("noResponseFallbackDialerProxy", DECOY_TAG)
+        }
+        val masked = oobTag ?: return root
+        for (i in 0 until out.length()) if (out.getJSONObject(i).optString("tag") == masked) oob = out.getJSONObject(i)
+        val decoy = JSONObject((oob ?: return root).toString()).put("tag", DECOY_TAG)
+        val stream = decoy.getJSONObject("streamSettings")
+        stream.optJSONObject("finalmask")?.optJSONArray("tcp")?.let { masks ->
+            val kept = JSONArray()
+            for (j in 0 until masks.length()) if (masks.getJSONObject(j).optString("type") != "fragment") kept.put(masks.getJSONObject(j))
+            stream.getJSONObject("finalmask").put("tcp", kept)
+        }
+        val sock = stream.optJSONObject("sockopt") ?: JSONObject().also { stream.put("sockopt", it) }
+        sock.put("dialMode", dialMode)
+        sock.put("fallback", JSONObject().put("failedDialFallbackDialerProxy", masked).put("noResponseFallbackDialerProxy", masked)
+            .put("maxBufferSize", 16_384).put("waitMs", DECOY_WAIT_MS).put("passPrimaryConnAddress", true))
+        out.put(decoy)
+        root.optJSONObject("routing")?.optJSONArray("rules")?.let { rules ->
+            for (i in 0 until rules.length()) {
+                val r = rules.getJSONObject(i)
+                if (r.optString("outboundTag") == masked) r.put("outboundTag", DECOY_TAG)
+            }
+        }
+        return root
+    }
+
+    /** How long the decoy step waits for an answer before OOB (the per-server TTL probe adds about one round trip). */
+    const val DECOY_WAIT_MS = 2_500
+
     /**
      * Rewrites every `sockopt.dialMode` of the source profile's outbounds to the TTL preset, in
      * place. The fragmentation masks stay: the first fragment is the write that leaves with TTL 1. Returns [root].
@@ -216,7 +285,9 @@ object ServerlessSidecar : SidecarEngine {
             if (sock.has("dialerProxy")) continue // a saved-server exit already carries this path
             val fallback = sock.optJSONObject("fallback")
             if (fallback != null) {
-                fallback.put("failedDialFallbackDialerProxy", LANTERN_TAG).put("noIPFallbackDialerProxy", LANTERN_TAG)
+                // The decoy step's failed dial keeps going to OOB first ([decoyPreset]); OOB's own goes to Lantern.
+                if (!fallback.has("failedDialFallbackDialerProxy")) fallback.put("failedDialFallbackDialerProxy", LANTERN_TAG)
+                fallback.put("noIPFallbackDialerProxy", LANTERN_TAG)
                 if (fallback.optInt("waitMs", 0) > LANTERN_TRY_WAIT_MS) fallback.put("waitMs", LANTERN_TRY_WAIT_MS)
             } else {
                 sock.put("fallback", JSONObject().put("failedDialFallbackDialerProxy", LANTERN_TAG)
@@ -281,7 +352,8 @@ object ServerlessSidecar : SidecarEngine {
         val source = Sidecars.openAsset?.invoke(assetFor(variant))?.bufferedReader()?.use { it.readText() }
             ?: error("Pinned serverless configuration is missing")
         val file = File(context.workDir, CONFIG_FILE).apply {
-            parentFile?.mkdirs(); writeText(config(source, context.socksPort, context.socksUser, context.socksPass, e.optString("family", "auto"), e.optString("resolver", "auto"), advanced, exit, ttl = variant == "ttl").toString())
+            parentFile?.mkdirs(); writeText(config(source, context.socksPort, context.socksUser, context.socksPass, e.optString("family", "auto"), e.optString("resolver", "auto"), advanced, exit, ttl = variant == "ttl",
+                decoySni = if (variant == "decoy") decoySni(e.optString(KEY_DECOY_SNI)) else null).toString())
             setReadable(false, false); setReadable(true, true); setWritable(false, false); setWritable(true, true)
         }
         return SidecarLaunch(listOf(context.executable.absolutePath, "run", "-c", file.absolutePath),

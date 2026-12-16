@@ -2,7 +2,7 @@ package com.example.panels.servers
 
 /** Fixed-version stand-alone DNS tunnel servers; no remote installer scripts are executed. */
 object DnsServerScripts {
-    const val SOAR_VERSION = "v0.2.4"
+    const val SOAR_VERSION = "v0.2.6"
     const val COTTEN_VERSION = "v2026.10.24.183015-7db7b73"
     private val COTTEN_SHA = mapOf(
         "amd64" to "276412ca9aeb1d56b7e7306947ca7abaf9c668901245fb2b256163d477ad13cb",
@@ -112,7 +112,7 @@ object DnsServerScripts {
             trap rollback EXIT
             step 2
             GOBIN="§stage" GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
-              go install github.com/getlantern/soar/cmd/soar-server@v0.2.4 || exit 31
+              go install github.com/getlantern/soar/cmd/soar-server@v0.2.6 || exit 31
             [ -x "§stage/soar-server" ] || exit 31
             step 3
             "§stage/soar-server" keygen | awk '§1=="private"{print §2}' > "§stage/key"

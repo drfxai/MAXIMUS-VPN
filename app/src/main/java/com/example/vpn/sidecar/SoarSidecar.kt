@@ -30,7 +30,7 @@ class SoarSidecar : SidecarEngine {
 
     companion object {
         const val ID = "soar"
-        const val REVISION = "a8af533d82284f5e6ab13b706552596c108bacf2"
+        const val REVISION = "2a113bf20907a305c6bfb4b0f49141a88a10b5ce"
         fun profile(domain: String, key: String, resolvers: List<String>, tuning: JSONObject, name: String): VlessProfile {
             val o = normalized(domain, key, resolvers, tuning)
             return withConfig(VlessProfile(name = name, address = o.getString("domain"), port = 53, uuid = key,

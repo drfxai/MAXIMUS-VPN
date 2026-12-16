@@ -14,6 +14,11 @@ import java.net.URI
  *   `support-url`.
  * - [userAgent]: the User-Agent a subscription is fetched with. Panels pick the format by it; the default is
  *   v2rayN-compatible, so they answer with the share-link list every importer reads.
+ * - [deviceHeaders]: the device headers panels limit a subscription's devices by (Remnawave's HWID device limit,
+ *   https://docs.rw/features/hwid-device-limit, read by Marzban forks too): `x-hwid` plus `x-device-os`, `x-ver-os`
+ *   and `x-device-model`. The id is not a hardware id: it is an HMAC of the panel's host keyed by a random id made
+ *   once per install ([newInstallId], idea from hiddify-app eca8150, no code copied), so each panel sees the same id
+ *   on every update while two panels cannot tell they see the same device.
  */
 object SubscriptionLink {
     /** v2rayN-compatible: 3X-UI, Marzban, Hiddify and Remnawave answer it with a base64 share-link list. */
@@ -156,6 +161,46 @@ object SubscriptionLink {
             else -> null
         }
         return v4 != null && restrictedV4(v4)
+    }
+
+    /** 24 random letters and digits, made once per install; no hardware id goes into it. */
+    fun newInstallId(random: java.util.Random = java.security.SecureRandom()): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        return String(CharArray(INSTALL_ID_LENGTH) { alphabet[random.nextInt(alphabet.length)] })
+    }
+
+    const val INSTALL_ID_LENGTH = 24
+
+    /** A stored install id the app made ([newInstallId]); anything else is replaced by a new one. */
+    fun isValidInstallId(id: String?): Boolean =
+        id != null && id.length == INSTALL_ID_LENGTH && id.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+
+    /**
+     * The `x-hwid` sent to [host]: the first 32 hex digits of HMAC-SHA256(key = [installId], host in lower case).
+     * 32 hex digits fit the pattern Remnawave accepts (`[a-zA-Z0-9=-]{10,64}`).
+     */
+    fun hwidForHost(installId: String, host: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(installId.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(host.trim().lowercase().toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }.take(32)
+    }
+
+    /**
+     * The device headers of a subscription request to [url]: `x-hwid` ([hwidForHost] of the URL's host), and
+     * `x-device-os`, `x-ver-os`, `x-device-model` when known (printable ASCII, one line, at most 64 characters; blank
+     * ones are left out). Empty when [installId] is not one the app made or the URL has no host.
+     */
+    fun deviceHeaders(url: String, installId: String?, os: String, osVersion: String?, model: String?): Map<String, String> {
+        if (!isValidInstallId(installId)) return emptyMap()
+        val host = runCatching { URI(url.trim()).host }.getOrNull()?.trim('[', ']')?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+        fun clean(v: String?) = v.orEmpty().filter { it.code in 0x20..0x7E }.trim().take(64).takeIf { it.isNotEmpty() }
+        return buildMap {
+            put("x-hwid", hwidForHost(installId!!, host))
+            clean(os)?.let { put("x-device-os", it) }
+            clean(osVersion)?.let { put("x-ver-os", it) }
+            clean(model)?.let { put("x-device-model", it) }
+        }
     }
 
     /** The User-Agent to fetch with: the subscription's own (printable ASCII, one line) or [DEFAULT_USER_AGENT]. */
