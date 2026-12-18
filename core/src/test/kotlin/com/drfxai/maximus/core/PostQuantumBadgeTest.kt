@@ -29,6 +29,20 @@ class PostQuantumBadgeTest {
         assertFalse(PostQuantum.badgeVisible(null))
     }
 
+    @Test fun aetherBadgeOnlyFromItsNegotiatedHybridGroup() {
+        val aether = HelperStatus(state = TunnelState.CONNECTED, current = EngineId.AETHER.key)
+        val hybrid = com.drfxai.maximus.core.engine.AetherLaunch.parseGroup("MAXIMUS_AETHER_TLS_GROUP:h3:4588")!!
+        assertEquals("h3", hybrid.carrier)
+        assertTrue(PostQuantum.badgeVisible(aether.copy(keyExchangeGroup = PostQuantum.aggregate(listOf(hybrid.group)))))
+        val classical = com.drfxai.maximus.core.engine.AetherLaunch.parseGroup("MAXIMUS_AETHER_TLS_GROUP:h2:29")!!
+        assertFalse(PostQuantum.badgeVisible(aether.copy(keyExchangeGroup = PostQuantum.aggregate(listOf(classical.group)))))
+        // WireGuard carriers report nothing; settings alone never show it; other lines are not reports.
+        assertFalse(PostQuantum.badgeVisible(aether))
+        assertNull(com.drfxai.maximus.core.engine.AetherLaunch.parseGroup("MAXIMUS_USQUE_TLS_GROUP:h3:4588"))
+        assertNull(com.drfxai.maximus.core.engine.AetherLaunch.parseGroup("MAXIMUS_AETHER_TLS_GROUP:wg:4588"))
+        assertNull(com.drfxai.maximus.core.engine.AetherLaunch.parseGroup("MAXIMUS_AETHER_TLS_GROUP:h3:999999"))
+    }
+
     @Test fun aggregateIsHybridOnlyWhenEveryRunningHandshakeIs() {
         assertNull(PostQuantum.aggregate(emptyList()))
         assertEquals(0x11EC, PostQuantum.aggregate(listOf(0x11EC)))

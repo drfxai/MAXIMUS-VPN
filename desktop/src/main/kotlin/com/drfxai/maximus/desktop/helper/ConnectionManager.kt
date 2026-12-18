@@ -78,6 +78,7 @@ class EngineFiles(private val dir: File, val store: EngineStore? = null) {
         if (radiance.isFile && shirokhorshid.isFile && psiphonSettings.isFile) add(EngineId.SHIROKHORSHID_OVER_LANTERN)
         if (tor != null) add(EngineId.TOR)
         if (usque != null) add(EngineId.MASQUE)
+        if (aether != null) add(EngineId.AETHER)
     }
 
     fun missing(): List<String> = listOf(singbox, wintun, radiance, psiphon, psiphonSettings).filter { !it.isFile }.map { it.name }
@@ -87,6 +88,8 @@ class EngineFiles(private val dir: File, val store: EngineStore? = null) {
     val torFolder: File? get() = store?.takeIf { it.installedVersion("tor") != null }?.folder("tor")
     /** Downloaded usque (MASQUE). */
     val usque: File? get() = store?.program("masque")
+    /** Downloaded Aether (its HTTP/3 handshake through Psiphon also uses the bundled psiphon.exe). */
+    val aether: File? get() = store?.program("aether")
 }
 
 /**
@@ -150,7 +153,7 @@ class ConnectionManager(
     private var request: ConnectRequest? = null
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** The key exchange each running usque (MASQUE) program's latest handshake negotiated (post-quantum badge). */
+    /** The key exchange each running usque (MASQUE) or Aether program's latest handshake negotiated (post-quantum badge). */
     private val keyExchange = java.util.concurrent.ConcurrentHashMap<Sidecar, Int>()
 
     /** The status, with the key exchange of the MASQUE programs still running (only while connected). */
@@ -551,6 +554,37 @@ class ConnectionManager(
                 verifySocksUntil(gen, s.second, s.first, null, null, minOf(left(), 30))?.let { return Outcome(null, it) }
                 Upstream.Socks(s.first)
             }
+            EngineId.AETHER -> {
+                val ladder = com.drfxai.maximus.core.engine.AetherLaunch.ladder(req.aetherMode)
+                var last: Failure? = null
+                var up: Pair<Upstream.Socks, String>? = null
+                for ((i, carrier) in ladder.withIndex()) {
+                    if (cancelled(gen)) return Outcome(null, Failure(FailureCode.CANCELLED))
+                    // Each carrier has its own window; the last one may use whatever is left of the connection's budget.
+                    val window = if (i == ladder.lastIndex) left() else minOf(left(), carrier.seconds.toLong())
+                    if (left() <= 1) break
+                    val r = startAether(gen, carrier, window)
+                    if (r.failure != null && r.sidecar == null) {
+                        last = r.failure; log.add("helper", "aether ${carrier.key}: ${r.failure.code} ${r.failure.detail}")
+                        if (r.failure.code == FailureCode.ENGINE_MISSING || r.failure.code == FailureCode.CANCELLED) return Outcome(null, r.failure)
+                        continue
+                    }
+                    val sc = r.sidecar!!
+                    val ready = sc.awaitReady(window) { cancelled(gen) || r.exhausted.get() }
+                    val f = if (!ready) fail(sc, timedOut = sc.alive()).failure
+                        else verifySocksUntil(gen, sc, r.port, r.user, r.pass, minOf(left(), 20))
+                    if (f == null) { up = Upstream.Socks(r.port, r.user, r.pass) to carrier.label; break }
+                    last = f
+                    log.add("helper", "aether ${carrier.key} failed: ${f.code} ${f.detail}" +
+                        if (i < ladder.lastIndex) "; next: ${ladder[i + 1].key}" else "")
+                    // Stop this carrier (and any Psiphon it started) before the next one binds a new port.
+                    sc.stop(); keyExchange.remove(sc); synchronized(this) { running.remove(sc) }
+                    if (f.code == FailureCode.CANCELLED) return Outcome(null, f)
+                }
+                val (socks, carrierLabel) = up ?: return Outcome(null, last ?: Failure(FailureCode.CANCELLED))
+                via = "Aether · $carrierLabel"
+                socks
+            }
             EngineId.MASQUE -> {
                 val m = startMasque(gen, left()) ?: return Outcome(null, Failure(FailureCode.ENGINE_MISSING, "MASQUE (usque) is not downloaded or does not match its pinned hash"))
                 if (m.failure != null) return Outcome(null, m.failure)
@@ -592,7 +626,8 @@ class ConnectionManager(
         val routing = com.drfxai.maximus.core.singbox.RoutingInput(req.routing, files.rulesDir.absolutePath.takeIf { files.rulesAvailable() })
         val gateway = req.gatewayPort?.let { com.drfxai.maximus.core.singbox.Gateway(it, username = req.gatewayUser, password = req.gatewayPass) }
         val statsApi = com.drfxai.maximus.core.singbox.StatsApi(Ports.free(), secret(24)).also { stats = it }
-        val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX, EngineId.TOR_EXE, "lyrebird.exe", EngineId.USQUE_EXE)
+        val bypass = listOf(EngineId.RADIANCE, EngineId.PSIPHON_EXE, EngineId.SHIROKHORSHID_EXE, EngineId.SINGBOX, EngineId.TOR_EXE, "lyrebird.exe", EngineId.USQUE_EXE,
+            EngineId.AETHER_EXE)
         val proxyMode = req.mode == com.drfxai.maximus.core.ipc.ConnectionMode.SYSTEM_PROXY
         // A user-set System Proxy port (e.g. 10808) is used as is; a taken one fails clearly instead of a random port.
         val localPort = if (!proxyMode) null else req.localProxyPort?.takeIf { it != com.drfxai.maximus.core.net.LocalProxyPort.AUTO }?.let { p ->
@@ -800,6 +835,47 @@ class ConnectionManager(
         return Masque(s, port, user, pass)
     }
 
+    private class AetherStart(val sidecar: Sidecar?, val port: Int, val user: String, val pass: String, val failure: Failure? = null,
+                              /** Set when Aether reports its gateway scan found nothing (no need to wait out the window). */
+                              val exhausted: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false))
+
+    /**
+     * Aether on one [carrier] as a local SOCKS with a per-session user and password ([com.drfxai.maximus.core.engine.AetherLaunch]).
+     * Its WARP identity lives in the helper's administrators-only data folder; Aether registers one itself on the first
+     * start. The HTTP/3 handshake through Psiphon runs the bundled psiphon.exe as Aether's own child (stopped with it).
+     */
+    private fun startAether(gen: Int, carrier: com.drfxai.maximus.core.engine.AetherLaunch.Carrier, seconds: Long): AetherStart {
+        val exe = files.aether ?: return AetherStart(null, 0, "", "", Failure(FailureCode.ENGINE_MISSING, "Aether is not downloaded or does not match its pinned hash"))
+        if (files.store?.intact("aether") != true) {
+            log.add("helper", "aether: files do not match the pinned manifest")
+            return AetherStart(null, 0, "", "", Failure(FailureCode.ENGINE_MISSING, "Aether does not match its pinned hash"))
+        }
+        val data = File(engineData, "aether").apply { mkdirs() }
+        val identity = com.drfxai.maximus.core.engine.AetherLaunch.Identity(File(data, "identity.toml").absolutePath, File(data, "wireguard.toml").absolutePath)
+        var psiphonConfig: String? = null
+        if (carrier.needsPsiphon) {
+            if (!files.psiphon.isFile || !files.psiphonSettings.isFile)
+                return AetherStart(null, 0, "", "", Failure(FailureCode.ENGINE_MISSING, "the handshake through Psiphon needs the bundled psiphon.exe"))
+            psiphonConfig = File(runDir, "aether-psiphon-base.json").apply { parentFile.mkdirs(); writeText(files.psiphonSettings.readText()) }.absolutePath
+        }
+        val port = Ports.free(); val user = secret(12); val pass = secret(24)
+        val exhausted = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var program: Sidecar
+        program = Sidecar("aether", com.drfxai.maximus.core.engine.AetherLaunch.command(exe.absolutePath, carrier, port, identity,
+                psiphonExe = files.psiphon.absolutePath.takeIf { carrier.needsPsiphon }),
+            com.drfxai.maximus.core.engine.AetherLaunch.environment(carrier, user, pass, psiphonConfig), data, log,
+            com.drfxai.maximus.core.engine.AetherLaunch.readyLine(port), onLine = { line ->
+                com.drfxai.maximus.core.engine.AetherLaunch.parseGroup(line)?.let { r ->
+                    val before = keyExchange.put(program, r.group)
+                    if (before != r.group) log.add("helper", "aether: ${com.example.vpn.sidecar.TlsKeyExchange.describe(r)}")
+                }
+                if (com.drfxai.maximus.core.engine.AetherLaunch.scanExhausted(line)) exhausted.set(true)
+            })
+        log.add("helper", "aether: ${carrier.label} (scan ${com.drfxai.maximus.core.engine.AetherLaunch.SCAN}) for up to ${seconds}s")
+        val s = start(gen, program) ?: return AetherStart(null, 0, "", "", Failure(FailureCode.CANCELLED))
+        return AetherStart(s, port, user, pass, exhausted = exhausted)
+    }
+
     /** True once [port] on loopback accepts a connection while [s] runs, within [seconds]. */
     private fun awaitPort(gen: Int, s: Sidecar, port: Int, seconds: Long): Boolean {
         val deadline = System.currentTimeMillis() + seconds * 1000
@@ -924,7 +1000,7 @@ class ConnectionManager(
     }
 
     private fun deleteRunFiles() {
-        listOf("sing-box.json", "psiphon.json", "shirokhorshid.json", "chain-node.json", "torrc").forEach { File(runDir, it).delete() }
+        listOf("sing-box.json", "psiphon.json", "shirokhorshid.json", "chain-node.json", "torrc", "aether-psiphon-base.json").forEach { File(runDir, it).delete() }
     }
 
     private fun label(c: Candidate, nodes: Map<String, NodeSpec>): String {
@@ -941,6 +1017,7 @@ class ConnectionManager(
             EngineId.CHAIN_LANTERN_NODE -> "Lantern → $node"
             EngineId.TOR -> "Tor (Snowflake)"
             EngineId.MASQUE -> "Cloudflare WARP (MASQUE)"
+            EngineId.AETHER -> "Aether (WARP)"
         }
     }
 

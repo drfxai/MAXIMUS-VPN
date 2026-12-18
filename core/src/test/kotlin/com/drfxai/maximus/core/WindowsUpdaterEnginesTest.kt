@@ -161,9 +161,12 @@ class WindowsUpdaterEnginesTest {
 
     @Test fun catalogCoversAndroidEnginesAndConnections() {
         val ids = WindowsEngines.ALL.map { it.id }
-        listOf("sing-box", "lantern", "psiphon", "shirokhorshid", "tor", "masque", "xray", "serverless", "mihomo", "dnstt").forEach { assertTrue(it, it in ids) }
+        listOf("sing-box", "lantern", "psiphon", "shirokhorshid", "tor", "masque", "aether", "xray", "serverless", "mihomo", "dnstt").forEach { assertTrue(it, it in ids) }
         assertEquals("tor", EngineId.TOR.downloadable)
         assertEquals("masque", EngineId.MASQUE.downloadable)
+        assertEquals("aether", EngineId.AETHER.downloadable)
+        assertEquals(WindowsEngines.Delivery.DOWNLOADABLE, WindowsEngines.byId("aether")!!.delivery)
+        assertEquals(listOf(EngineId.AETHER), WindowsEngines.byId("aether")!!.usedBy)
         assertNull(EngineId.LANTERN.downloadable)
         WindowsEngines.downloadable.forEach { assertTrue(it.id, it.main != null) }
         // Tor and MASQUE are manual picks: Smart Connect's built-in order is unchanged.

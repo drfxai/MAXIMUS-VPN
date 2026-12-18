@@ -13,6 +13,8 @@
 #   serverless patterniha's Xray fork (Serverless), scripts/engines/serverless.sh cross-built for windows/amd64
 #   mihomo     MetaCubeX mihomo, scripts/engines/mihomo.sh cross-built for windows/amd64
 #   dnstt      dnstt-client with the Android patches, scripts/engines/dnstt.sh cross-built for windows/amd64
+#   aether     Aether 2.5.2 (Rust/BoringSSL, MSVC): built on a Windows runner by scripts/windows/build-aether.sh, whose
+#              output folder is passed here as AETHER_WINDOWS_DIR (required)
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${OUT:-$root/build/windows-downloadable}"
@@ -57,14 +59,21 @@ MIHOMO_VERSION=1.19.34
 DNSTT_VERSION=1.20260501.0
 (ENGINE_TARGET=windows-amd64 OUT="$stage/dnstt" bash "$root/scripts/engines/dnstt.sh")
 
+# --- Aether (the pinned, hardened source; built on Windows by scripts/windows/build-aether.sh) ---
+AETHER_VERSION=2.5.2
+: "${AETHER_WINDOWS_DIR:?AETHER_WINDOWS_DIR must name the folder scripts/windows/build-aether.sh wrote}"
+for f in aether.exe LICENSE.txt TRADEMARK.md SOURCE.txt MAXIMUS_PATCH.py; do test -s "$AETHER_WINDOWS_DIR/$f"; done
+mkdir -p "$stage/aether"
+cp -R "$AETHER_WINDOWS_DIR"/. "$stage/aether/"
+
 # Every program must be a Windows x64 executable.
 for f in tor/tor/tor.exe tor/tor/pluggable_transports/lyrebird.exe masque/usque.exe xray/xray.exe \
-         serverless/xray-serverless.exe mihomo/mihomo.exe dnstt/dnstt.exe; do
+         serverless/xray-serverless.exe mihomo/mihomo.exe dnstt/dnstt.exe aether/aether.exe; do
   file "$stage/$f" | grep -q 'PE32+ executable.*x86-64' || { echo "$f is not a Windows x64 program" >&2; file "$stage/$f" >&2; exit 1; }
 done
 
 # Deterministic ZIPs (sorted names, fixed times) and the pinned manifest.
 python3 "$root/scripts/windows/engine_manifest.py" pack "$stage" "$OUT" \
   "tor=$TOR_VERSION" "masque=$USQUE_VERSION" "xray=$XRAY_VERSION" "serverless=$SERVERLESS_VERSION" \
-  "mihomo=$MIHOMO_VERSION" "dnstt=$DNSTT_VERSION"
+  "mihomo=$MIHOMO_VERSION" "dnstt=$DNSTT_VERSION" "aether=$AETHER_VERSION"
 ls -l "$OUT"

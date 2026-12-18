@@ -132,7 +132,7 @@ class FeaturesTest {
         assertEquals("chain-psiphon-node:n1", Candidate(EngineId.CHAIN_PSIPHON_NODE, "n1").key)
         assertTrue(runCatching { Candidate(EngineId.CHAIN_NODE_PSIPHON) }.isFailure)
         val nodes = listOf(com.drfxai.maximus.core.engine.NodeSummary("n1", true, 100, false))
-        val all = EngineId.entries.toSet()
+        val all = EngineId.entries.toSet() - EngineId.AETHER // downloaded Aether: AetherLaunchTest
         assertEquals(listOf(Candidate(EngineId.CHAIN_LANTERN_NODE, "n1")),
             SmartConnectPlanner.plan(false, Candidate(EngineId.CHAIN_LANTERN_NODE, "n1"), all, nodes, false, null, CloudflareState(0, 0)))
         assertTrue(SmartConnectPlanner.plan(false, Candidate(EngineId.CHAIN_LANTERN_NODE, "gone"), all, nodes, false, null, CloudflareState(0, 0)).isEmpty())

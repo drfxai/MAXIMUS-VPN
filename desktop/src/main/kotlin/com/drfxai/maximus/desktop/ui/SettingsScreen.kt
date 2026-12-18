@@ -391,6 +391,15 @@ private fun AntiCensorshipSettingsPage(c: AppController, s: DesktopSettings, lan
                     leading = { cc -> if (cc.isNotEmpty()) CountryFlag(cc, 12) })
             }
         }
+        // Aether (downloadable): its carrier, as on Android's Aether editor; Automatic runs the ladder.
+        SettingsSectionLabel(S.AETHER_MODE.t(lang))
+        SettingsGroup {
+            Box(Modifier.padding(16.dp)) {
+                SettingsChips(com.drfxai.maximus.core.engine.AetherLaunch.MODES, s.aetherMode, { aetherModeLabel(it, lang) },
+                    { m -> c.updateSettings { it.copy(aetherMode = m) } })
+            }
+        }
+        SettingsFootnote(S.AETHER_MODE_HINT.t(lang))
         SettingsSectionLabel(S.CDN_EDGE.t(lang))
         SettingsGroup {
             Column(Modifier.padding(16.dp)) {
