@@ -124,7 +124,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          sudo apt-get -qq update && sudo apt-get -qq install -y wireguard-tools >/dev/null
+          # NEEDRESTART_MODE=l: list services that would need a restart, never restart them (build 200 rig: an apt install
+          # on the Iran VPS let needrestart restart a running service). Use the same prefix for any apt run on the VPS:
+          #   sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq update
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y wireguard-tools >/dev/null
           sudo useradd -m -s /bin/bash emu
           echo "EMU_UID=$(id -u emu)" >> "$GITHUB_ENV"
           curl -sSLo /tmp/pt.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip
@@ -208,7 +212,33 @@ jobs:
           ADB=/tmp/platform-tools/adb
           end=$(( $(date +%s) + HOLD_MINUTES * 60 ))
           seeded=0
+          mkdir -p /tmp/results
+          # Watchdog (build 200 rig: two emulators vanished mid-session with no trace). A rolling system/crash/events
+          # logcat is kept on the runner (never the app's own log lines: this artifact is public); when the device
+          # disappears, its tail, the emulator's own log, the runner's kernel log and memory are saved for the artifact.
+          ( while true; do $ADB logcat -v threadtime -b system -b crash -b events 2>/dev/null \
+              | grep -v -E 'MaximusVPN|fxai\.maximusvpn|com\.drfxai' >> /tmp/logcat-ring.txt; sleep 5; done ) &
+          LOGCAT_PID=$!
+          lost=0
+          save_lost() {
+            d=/tmp/results/device-lost-$(date -u +%H%M%S)
+            mkdir -p "$d"
+            tail -n 3000 /tmp/logcat-ring.txt > "$d/logcat-system-tail.txt" 2>/dev/null || true
+            tail -n 400 /tmp/emulator.log > "$d/emulator-tail.log" 2>/dev/null || true
+            sudo dmesg -T 2>/dev/null | tail -n 200 > "$d/runner-dmesg.txt" || true
+            free -m > "$d/runner-mem.txt" 2>&1 || true
+            ps -eo pid,rss,etime,cmd | grep -E 'qemu|emulator' | grep -v grep > "$d/emulator-ps.txt" 2>&1 || true
+            $ADB devices -l > "$d/adb-devices.txt" 2>&1 || true
+            echo "device lost at $(date -u +%FT%TZ); saved to $d"
+          }
           while [ "$(date +%s)" -lt "$end" ]; do
+            if [ "$($ADB get-state 2>/dev/null)" != "device" ]; then
+              if [ $lost = 0 ]; then save_lost; lost=1; fi
+            else
+              lost=0
+              # keep the ring bounded
+              [ "$(stat -c %s /tmp/logcat-ring.txt 2>/dev/null || echo 0)" -gt 50000000 ] && tail -n 20000 /tmp/logcat-ring.txt > /tmp/lr && mv /tmp/lr /tmp/logcat-ring.txt
+            fi
             if [ $seeded = 0 ] && $ADB shell ls /data/local/tmp/seed-now >/dev/null 2>&1; then
               $ADB root; sleep 4; $ADB wait-for-device
               D=/data/user/0/com.drfxai.maximusvpn/no_backup/engine-programs
@@ -221,8 +251,8 @@ jobs:
             $ADB shell ls /data/local/tmp/iran-done >/dev/null 2>&1 && break
             sleep 20
           done
-          mkdir -p /tmp/results
-          # No device logcat here: this artifact is public, and the operator pulls (and redacts) logs over the tunnel.
+          kill $LOGCAT_PID 2>/dev/null || true
+          # No app logcat here: this artifact is public, and the operator pulls (and redacts) app logs over the tunnel.
           $ADB shell rm -f /data/local/tmp/fs.txt /data/local/tmp/mt.txt >/dev/null 2>&1 || true
           cp /tmp/emulator.log /tmp/adb-server.log /tmp/results/ 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
