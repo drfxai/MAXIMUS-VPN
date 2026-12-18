@@ -40,14 +40,15 @@ concurrency:
 
 env:
   WG_ENDPOINT: 37.202.246.137:51888
-  WG_SERVER_PUB: ReIdulI46xKrCg+BxlGOwKw4TcrUN6FZ9b0yfkcdTk8=
+  WG_SERVER_PUB: F99Ul6kqOsF6K13QfC/gOIdnY/llovURGBYo+4odYGk=
   BASELINE_TAG: V1.0.7
-  # build 197 universal APK (published V1.0.7 signed release, 2026-12-07)
-  BASELINE_SHA256: ea9da5691f79850c7b7e6fb81c2aaeef1c5aed9b2af4a061f1e4672e7434edaf
+  # build 200 universal APK (published V1.0.7 signed release, 2026-12-17)
+  BASELINE_SHA256: ab473a8e9d1e7e715561b11898ca438fc25ec2c09e654c6492d2a3b1fd46b67f
 
 jobs:
   build-pr:
     name: Build APK under test
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -105,13 +106,18 @@ jobs:
           retention-days: 7
 
   iran-emulator:
-    name: Emulator via Iranian exit
+    name: Emulator via Iranian exit (device ${{ matrix.dev }})
     if: github.ref_name != 'ci/iran-e2e-apk'
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 260
+    strategy:
+      fail-fast: false
+      matrix:
+        dev: [0, 1, 2]
     env:
       GH_TOKEN: ${{ github.token }}
-      HOLD_MINUTES: ${{ inputs.hold_minutes || '180' }}
+      HOLD_MINUTES: ${{ inputs.hold_minutes || '240' }}
+      DEV: ${{ matrix.dev }}
     steps:
       - name: Enable KVM, tools, emu user
         run: |
@@ -129,7 +135,8 @@ jobs:
           sudo sh -c 'umask 077; wg genkey > /etc/wireguard/ci.key'
           PUB=$(sudo sh -c 'wg pubkey < /etc/wireguard/ci.key')
           echo "WG_PUB=$PUB"
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=iran-wg-pubkey \
+          echo "WG_ADDR=10.77.0.$((2 + DEV))" >> "$GITHUB_ENV"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=iran-wg-pubkey-$DEV \
             -f description="$PUB run=$GITHUB_RUN_ID" >/dev/null
       - name: Tunnel for the emu user only
         run: |
@@ -137,7 +144,7 @@ jobs:
           set -x
           sudo wg set wg0 private-key /etc/wireguard/ci.key peer "$WG_SERVER_PUB" endpoint "$WG_ENDPOINT" \
             allowed-ips 0.0.0.0/0 persistent-keepalive 15
-          sudo ip addr add 10.77.0.2/24 dev wg0
+          sudo ip addr add $WG_ADDR/24 dev wg0
           sudo ip link set wg0 mtu 1380 up
           sudo ip route add default dev wg0 table 200
           sudo ip rule add uidrange "$EMU_UID-$EMU_UID" lookup 200 pref 100
@@ -179,46 +186,54 @@ jobs:
           $ADB shell settings put global animator_duration_scale 0
           $ADB shell svc power stayon true
           $ADB shell 'printf "GET /cdn-cgi/trace HTTP/1.0\r\nHost: cloudflare.com\r\n\r\n" | nc 1.1.1.1 80' | grep -E '^(ip|loc)=' || true
+      - name: Install the published release APK, fetch its downloadable engines (seeded only on request)
+        run: |
+          ADB=/tmp/platform-tools/adb
+          cd /tmp
+          gh release download "$BASELINE_TAG" -R "$GITHUB_REPOSITORY" -p "MAXIMUSVPN-$BASELINE_TAG-universal.apk" -p SHA256SUMS
+          grep universal SHA256SUMS | sha256sum -c -
+          echo "$BASELINE_SHA256  MAXIMUSVPN-$BASELINE_TAG-universal.apk" | sha256sum -c -
+          $ADB install -r -g "MAXIMUSVPN-$BASELINE_TAG-universal.apk"
+          $ADB shell dumpsys package com.drfxai.maximusvpn | grep -E 'versionCode|versionName' | head -2
+          # The engines the app would download itself (same pinned files): kept on the runner and pushed into the app's
+          # engine-programs directory only when the operator asks (flag file), so first-run downloads can be tested too.
+          mkdir -p /tmp/eng && unzip -p "MAXIMUSVPN-$BASELINE_TAG-universal.apk" assets/engines/downloadable.json > /tmp/eng/m.json
+          jq -r '.engines[]|select(.abi=="x86_64")|"\(.name) \(.sha256) \(.download_sha256) \(.url)"' /tmp/eng/m.json | while read n s ds u; do
+            curl -sSLo /tmp/eng/$n.gz "$u" && echo "$ds  /tmp/eng/$n.gz" | sha256sum -c - && gunzip -c /tmp/eng/$n.gz > /tmp/eng/lib$n.so \
+              && echo "$s  /tmp/eng/lib$n.so" | sha256sum -c - && echo "x86_64 $s" > /tmp/eng/lib$n.so.sha256 && rm /tmp/eng/$n.gz
+          done
+          ls -la /tmp/eng
       - name: Hold the device for the operator
         run: |
           ADB=/tmp/platform-tools/adb
           end=$(( $(date +%s) + HOLD_MINUTES * 60 ))
-          pushed=0
+          seeded=0
           while [ "$(date +%s)" -lt "$end" ]; do
-            if [ $pushed = 0 ]; then
-              if gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n pr-apk -D /tmp/pr-apk >/dev/null 2>&1; then
-                $ADB push /tmp/pr-apk/app-debug.apk /data/local/tmp/pr.apk && $ADB push /tmp/pr-apk/SOURCE_SHA /data/local/tmp/pr.sha && pushed=1
-                # The APK under test is the PR head build (debug, x86_64, baseline release engines), not a release.
-                $ADB install -r -g /tmp/pr-apk/app-debug.apk && echo "installed PR build $(cat /tmp/pr-apk/SOURCE_SHA)"
-              fi
-            fi
-            # A newer APK under test built by a push to ci/iran-e2e-apk after this run started (a fix): install it.
-            newer=$(gh run list -R "$GITHUB_REPOSITORY" -w iran-e2e.yml -b ci/iran-e2e-apk -s success -L1 \
-              --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-            if [ -n "$newer" ] && [ "$newer" -gt "$GITHUB_RUN_ID" ] && [ "$newer" != "${installed_run:-}" ]; then
-              rm -rf /tmp/apk-new && if gh run download "$newer" -R "$GITHUB_REPOSITORY" -n pr-apk -D /tmp/apk-new >/dev/null 2>&1; then
-                # Another runner signs with another debug key: replace the app when an in-place update is refused.
-                $ADB install -r -g /tmp/apk-new/app-debug.apk || { $ADB uninstall com.drfxai.maximusvpn.debug; $ADB install -g /tmp/apk-new/app-debug.apk; } \
-                  && $ADB push /tmp/apk-new/SOURCE_SHA /data/local/tmp/pr.sha && installed_run=$newer \
-                  && echo "installed newer PR build $(cat /tmp/apk-new/SOURCE_SHA) from run $newer"
-              fi
+            if [ $seeded = 0 ] && $ADB shell ls /data/local/tmp/seed-now >/dev/null 2>&1; then
+              $ADB root; sleep 4; $ADB wait-for-device
+              D=/data/user/0/com.drfxai.maximusvpn/no_backup/engine-programs
+              U=$($ADB shell stat -c %u /data/user/0/com.drfxai.maximusvpn | tr -d '\r')
+              $ADB shell mkdir -p $D
+              for f in /tmp/eng/lib*.so /tmp/eng/lib*.so.sha256; do $ADB push "$f" $D/ >/dev/null; done
+              $ADB shell "chown $U:$U $(dirname $D) && chown -R $U:$U $D && chmod 700 $D && chmod 400 $D/*.so && chmod 600 $D/*.sha256 && restorecon -R $(dirname $D)"
+              $ADB shell ls -la $D && $ADB shell touch /data/local/tmp/seeded && seeded=1 && echo "seeded engines"
             fi
             $ADB shell ls /data/local/tmp/iran-done >/dev/null 2>&1 && break
             sleep 20
           done
           mkdir -p /tmp/results
           # No device logcat here: this artifact is public, and the operator pulls (and redacts) logs over the tunnel.
-          $ADB shell rm -f /data/local/tmp/fs.txt >/dev/null 2>&1 || true
+          $ADB shell rm -f /data/local/tmp/fs.txt /data/local/tmp/mt.txt >/dev/null 2>&1 || true
           cp /tmp/emulator.log /tmp/adb-server.log /tmp/results/ 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: iran-e2e-results
+          name: iran-e2e-results-${{ matrix.dev }}
           path: /tmp/results/
           if-no-files-found: ignore
           retention-days: 14
       - name: Retire the key status
         if: always()
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=iran-wg-pubkey \
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=iran-wg-pubkey-$DEV \
             -f description="run $GITHUB_RUN_ID finished; key discarded" >/dev/null || true
