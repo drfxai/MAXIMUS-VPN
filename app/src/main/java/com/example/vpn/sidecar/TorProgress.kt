@@ -33,6 +33,19 @@ class TorProgress(private val file: File) {
     companion object {
         private const val MAX_READ = 64 * 1024
 
+        /**
+         * Tor's bootstrap percentage while a start is under way, for Home (null when no Tor start is running). Build 200
+         * Iran rig: Snowflake took ~320 s to bootstrap and Home said only "Finding a path…" the whole time.
+         */
+        val bootstrap: kotlinx.coroutines.flow.MutableStateFlow<Int?> = kotlinx.coroutines.flow.MutableStateFlow(null)
+
+        /** The percentage in a [summary] line ("Tor 30%: Loading relay descriptors"), or null. Pure. */
+        fun percentOf(summaryLine: String): Int? =
+            Regex("^Tor (\\d{1,3})%").find(summaryLine)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }
+
+        /** The value Home shows after [line]: the highest percentage so far (Tor never goes back). Pure. */
+        fun next(current: Int?, line: String): Int? = percentOf(line)?.let { p -> maxOf(p, current ?: 0) } ?: current
+
         /** "Bootstrapped 10% (conn_done): Connected to a relay" and warnings; other notices are noise. */
         internal fun summary(line: String): String? {
             val body = line.substringAfter("] ", line).trim()

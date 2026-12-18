@@ -46,6 +46,9 @@ object FirewallProbe {
     @Volatile var store: FirewallBehaviour.Store? = null
     private val running = AtomicBoolean(false)
 
+    /** A probe round started by [atConnect] is still under way (Smart Connect may wait briefly for its verdict). */
+    val inFlight: Boolean get() = running.get()
+
     /** The phone moved to another network (or lost it): forget a result measured elsewhere. No probe. */
     fun onNetworkChanged(context: Context) {
         val s = store ?: return

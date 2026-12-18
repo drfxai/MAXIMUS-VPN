@@ -716,6 +716,35 @@ class LabController(
                 com.example.vpn.smart.FakeSniMemory.record(currentIdentity, v, passed)
             }
             val cloudflareBlocked = ExperimentPlanner.cloudflareBlocked(cap)
+            // Build 200 Iran rig: on a fresh install the recovery stage tried Psiphon, ByeDPI and Tor first and only failover,
+            // minutes later, downloaded Lantern. Once this network's block signature says Iran, Lantern is fetched here
+            // (bounded) and raced first in the parallel round.
+            val iranianHere = !rememberedOnly && runCatching { com.example.vpn.smart.BlockAware.classify(context, cap,
+                iranLike = firewall != com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER || cloudflareBlocked).iranian }
+                .getOrDefault(false)
+            if (com.example.vpn.smart.IranFastPath.fetchLanternInRecovery(rememberedOnly = rememberedOnly,
+                    lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
+                    lanternDownloadable = Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar),
+                    blockIranian = iranianHere)) {
+                val binary = com.example.vpn.sidecar.RadianceSidecar.binary
+                val waitMs = com.example.vpn.smart.IranFastPath.recoveryFetchWindow(deadlineMs - System.currentTimeMillis())
+                if (waitMs > 0) {
+                    onProgress("Downloading Lantern for this network")
+                    XrayLogManager.i("SMART", "Recovery: this network blocks like Iran's filter and Lantern is not on this phone: " +
+                        "downloading it first (up to ${waitMs / 1000}s), then it goes first.")
+                    runCatching { com.example.vpn.sidecar.EngineDownloads.download(context, binary) }
+                    val fetched = withTimeoutOrNull(waitMs) {
+                        while (!com.example.vpn.sidecar.LanternRelayHop.available()) {
+                            if (com.example.vpn.sidecar.EngineDownloads.progress.value[binary] is com.example.vpn.sidecar.EngineDownloads.Progress.Failed) break
+                            delay(500)
+                        }
+                        com.example.vpn.sidecar.LanternRelayHop.available()
+                    } ?: false
+                    XrayLogManager.i("SMART", if (fetched) "Recovery: Lantern downloaded; it is raced first." else
+                        "Recovery: Lantern did not download in time; the other recovery engines go on.")
+                }
+            }
+            val lanternFirstHere = iranianHere && com.example.vpn.sidecar.LanternRelayHop.available()
             val caps = com.example.vpn.smart.RecoveryEngineCaps.Budget(
                 com.example.vpn.smart.RecoveryEngineCaps.constrained(device.metered, cloudflareBlocked))
             val bridgeBook = com.example.vpn.smart.WebTunnelFailureBook.shared
@@ -856,7 +885,7 @@ class LabController(
             val round = if (rememberedOnly) emptyList() else com.example.vpn.smart.ParallelEngineRound.pick(
                 pool.filter { Sidecars.isEngineProfile(it.profile) }
                     .sortedWith(compareByDescending<FullAnalysis.Pick> {
-                        it.family == PathFamily.RADIANCE && candidates.getValue(it.profile.id).provenHere
+                        it.family == PathFamily.RADIANCE && (candidates.getValue(it.profile.id).provenHere || lanternFirstHere)
                     }.thenByDescending { planner.score(candidates.getValue(it.profile.id)) })
                     .map { pk ->
                         val chain = com.example.vpn.sidecar.ChainRunner.readChain(pk.profile)

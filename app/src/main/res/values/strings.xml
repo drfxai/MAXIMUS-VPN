@@ -2223,4 +2223,7 @@
     <string name="bc_aether_handshake_via">HTTP/3 handshake via Psiphon</string>
     <string name="bc_aether_nat64">WireGuard over MASQUE exit (NAT64)</string>
     <string name="bc_aether_25_note">Opener: what goes ahead of each HTTP/3 handshake (STUN and QUIC v2 get past filters that cut unknown UDP flows). Handshake via Psiphon: Auto tries it once after the direct carriers; a region makes every HTTP/3 attempt start through Psiphon there and then move to your own line (exit in that region). NAT64: the WireGuard hop of WireGuard over MASQUE leaves through a public NAT64 abroad.</string>
+    <string name="tor_bootstrap_progress">Tor is starting: %1$d%% (Snowflake can take a few minutes on a filtered network)</string>
+    <string name="asc_status_no_data">Connected, but no data passes through the AI exit</string>
+    <string name="decoy_partial_hint">Decoy mode helps only some sites: others (for example x.com or Telegram) may stay blocked. For those, use a VPN method.</string>
 </resources>

@@ -2212,4 +2212,7 @@
     <string name="bc_aether_handshake_via">دست‌دهی HTTP/3 از راه سایفون</string>
     <string name="bc_aether_nat64">خروجی WireGuard روی MASQUE (NAT64)</string>
     <string name="bc_aether_25_note">بازکننده: آنچه پیش از هر دست‌دهی HTTP/3 فرستاده می‌شود (STUN و QUIC v2 از فیلترهایی که جریان‌های ناشناختهٔ UDP را قطع می‌کنند می‌گذرند). دست‌دهی از راه سایفون: حالت خودکار یک بار پس از حامل‌های مستقیم امتحانش می‌کند؛ با انتخاب یک منطقه، هر تلاش HTTP/3 از راه سایفون در آن منطقه شروع می‌شود و سپس به خط خود شما منتقل می‌شود (خروجی در همان منطقه). NAT64: گام WireGuard در WireGuard روی MASQUE از یک NAT64 عمومی در خارج خارج می‌شود.</string>
+    <string name="tor_bootstrap_progress">Tor در حال راه‌اندازی: %1$d%% (Snowflake در شبکهٔ فیلترشده ممکن است چند دقیقه طول بکشد)</string>
+    <string name="asc_status_no_data">وصل، اما داده‌ای از خروجی هوش مصنوعی عبور نمی‌کند</string>
+    <string name="decoy_partial_hint">حالت Decoy فقط برای برخی سایت‌ها کار می‌کند: برخی دیگر (مثلاً x.com یا تلگرام) ممکن است مسدود بمانند. برای آن‌ها از یک روش VPN استفاده کنید.</string>
 </resources>

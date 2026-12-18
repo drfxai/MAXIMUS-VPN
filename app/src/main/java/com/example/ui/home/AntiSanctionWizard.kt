@@ -56,10 +56,14 @@ internal fun antiSanctionStatusLine(context: Context, configured: Boolean, activ
             AntiSanctionRace.Path.PSIPHON_EXIT -> context.getString(R.string.asc_path_psiphon_exit)
             null -> ""
         }
-        fun mark(v: AiTrace.Verdict?) = if (v == AiTrace.Verdict.OK) "✓" else "✗"
         val country = s.country?.let { com.example.data.model.ConnectionRoute.exitName(it) ?: it } ?: "?"
-        val prefix = context.getString(if (active) R.string.asc_status_connected else R.string.asc_status_last)
-        return "● $prefix · $path · $country · ChatGPT ${mark(s.chatgpt)} · Claude ${mark(s.claude)}"
+        // Build 201: never "Connected" with ticks when the app's own data check found no data through the exit.
+        val prefix = context.getString(when {
+            s.dataOk == false -> R.string.asc_status_no_data
+            active -> R.string.asc_status_connected
+            else -> R.string.asc_status_last
+        })
+        return "● $prefix · $path · $country · ${AntiSanctionChain.marks(s)}"
     }
     if (s.phase == AntiSanctionChain.Phase.FAILED) return context.getString(R.string.asc_status_failed) +
         (s.reason?.let { " (${reasonText(context, it)})" } ?: "")

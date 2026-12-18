@@ -45,7 +45,15 @@ object AntiSanctionChain {
         val claude: AiTrace.Verdict? = null,
         val nodeName: String? = null,
         val reason: String? = null,
-        val at: Long = 0L
+        val at: Long = 0L,
+        /** Gemini reached through the exit (a plain HTTPS answer); null when it was not checked. */
+        val gemini: AiTrace.Verdict? = null,
+        /**
+         * The app's own upload/download check through the exit after connect: true passed, false "answered small
+         * requests but carried no data", null not run yet. Build 200 Iran rig: Home showed ChatGPT ✓ Claude ✓ while that
+         * check said no data (chatgpt.com stalled, Gemini timed out).
+         */
+        val dataOk: Boolean? = null
     )
 
     enum class Phase { IDLE, CONNECTING, CONNECTED, FAILED }
@@ -54,6 +62,26 @@ object AntiSanctionChain {
     val status: StateFlow<Status> = _status
 
     fun update(transform: (Status) -> Status) { _status.value = transform(_status.value) }
+
+    /** The data check after connect finished ([Status.dataOk]); only a connected session takes it. */
+    fun dataChecked(passed: Boolean) = update { afterDataCheck(it, passed) }
+
+    /** Pure form of [dataChecked]. */
+    fun afterDataCheck(s: Status, passed: Boolean): Status = if (s.phase == Phase.CONNECTED) s.copy(dataOk = passed) else s
+
+    /**
+     * The per-service marks Home shows: ✓ only when that service's check passed and the data check did not say "no
+     * data" (then every mark is ⚠); Gemini "?" when it was not checked. Pure.
+     */
+    fun marks(s: Status): String {
+        fun mark(v: AiTrace.Verdict?, unchecked: String = "✗") = when {
+            s.dataOk == false -> "⚠"
+            v == null -> unchecked
+            v == AiTrace.Verdict.OK -> "✓"
+            else -> "✗"
+        }
+        return "ChatGPT ${mark(s.chatgpt)} · Claude ${mark(s.claude)} · Gemini ${mark(s.gemini, unchecked = "?")}"
+    }
 
     private val lanes: MutableSet<AntiSanctionRace.Path> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 

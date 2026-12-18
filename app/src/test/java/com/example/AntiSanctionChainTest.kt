@@ -389,7 +389,7 @@ class AntiSanctionChainTest {
         assertEquals(true to "ok", AntiSanctionSession.ProbeQueue.run(lock, { decided }) { true to "ok" })
         decided = true
         var ran = false
-        assertEquals(false to "skipped", AntiSanctionSession.ProbeQueue.run(lock, { decided }) { ran = true; true to "late" })
+        assertEquals(false to AntiSanctionSession.ProbeQueue.SKIPPED, AntiSanctionSession.ProbeQueue.run(lock, { decided }) { ran = true; true to "late" })
         assertFalse(ran)
         assertFalse(lock.isLocked)
     }

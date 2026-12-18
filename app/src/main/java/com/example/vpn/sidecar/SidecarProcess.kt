@@ -41,6 +41,16 @@ class SidecarProcess(
     /** V1.0.5: the program's last output lines (redacted, bounded), for a failure that names no cause. */
     private val outputTail = ArrayDeque<String>()
 
+    /**
+     * Build 200 Iran rig: direct Psiphon and Shir o Khorshid printed their tunnel line (`Tunnels {"count":1}`) and the app
+     * called them ready, then every request through the local port failed (PROXY_HANDSHAKE_FAILED): the filter cut the
+     * tunnel right after it came up. For the Psiphon family, ready now also needs one real HTTPS request through the
+     * local port ([TunnelCheck]); until one passes the engine keeps its own retries running within its window.
+     */
+    private val tunnelCheck: Boolean = readyLine != null && psiphonFamily(name)
+    @Volatile private var lastTunnelCheckMs = 0L
+    @Volatile private var tunnelChecksFailed = 0
+
     /** Psiphon only: the last notices before readiness (type + sanitized fields), for the startup-failure event. */
     fun psiphonNotices(): String? = psiphonStartup.recentNotices()
 
@@ -203,13 +213,16 @@ class SidecarProcess(
                     stopping, engineSaid(firstCrash, tail))
                 return false
             }
-            if (sawReadyLine && portOpen(socksPort)) { ready = true; return true }
+            if (sawReadyLine && portOpen(socksPort) && (!tunnelCheck || tunnelCarries())) { ready = true; return true }
             if (giveUp()) {
                 if (startupFailure == null) startupFailure = "Engine start abandoned early by the connection plan; traffic is unverified."
                 return false
             }
             Thread.sleep(100)
         }
+        if (startupFailure == null && tunnelCheck && sawReadyLine && tunnelChecksFailed > 0) startupFailure =
+            TunnelCheck.cutAfterReady(if (name.removePrefix("lab-") == ShirokhorshidSidecar.ID) "Shir o Khorshid" else "Psiphon",
+                timeoutMs, tunnelChecksFailed)
         if (startupFailure == null) startupFailure = if (name == AetherSidecar.ID && !sawReadyLine)
             aetherTimeout(startupStage, failureHint, timeoutMs)
         else if (psiphonFamily(name) && !sawReadyLine)
@@ -220,6 +233,22 @@ class SidecarProcess(
             "no reply came back through its transport (for a DNS tunnel: check the NS delegation and the resolvers); inspect engine logs."
         else "Engine did not open a ready local proxy within ${timeoutMs / 1000}s; inspect engine logs."
         return false
+    }
+
+    /** One [TunnelCheck] through the local port, at most every [TunnelCheck.INTERVAL_MS]; true when it passed. */
+    private fun tunnelCarries(): Boolean {
+        val now = System.nanoTime() / 1_000_000
+        if (lastTunnelCheckMs != 0L && now - lastTunnelCheckMs < TunnelCheck.INTERVAL_MS) return false
+        lastTunnelCheckMs = now
+        val ok = TunnelCheck.through(socksPort, TunnelCheck.TIMEOUT_MS)
+        if (!ok) {
+            tunnelChecksFailed++
+            if (tunnelChecksFailed == 1) XrayLogManager.i("VPN", "Engine ${name.removePrefix("lab-")} reported a tunnel, but a request " +
+                "through its local port did not pass yet; it is not ready until one does.")
+        } else if (tunnelChecksFailed > 0) {
+            XrayLogManager.i("VPN", "Engine ${name.removePrefix("lab-")}: a request passed through its tunnel after $tunnelChecksFailed failed check(s).")
+        }
+        return ok
     }
 
     override fun stop() {

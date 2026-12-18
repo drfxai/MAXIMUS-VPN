@@ -34,4 +34,28 @@ object ExitTrace {
         if (fresh?.country == null || previousCountry == null || fresh.country == previousCountry) return null
         return "Exit changed: $previousCountry → ${fresh.country} (the engine moved to another exit); the card shows the latest trace."
     }
+
+    /** The two trace pages the reads alternate between (both Cloudflare, same `loc=`/`ip=` format). */
+    val TARGETS = listOf(
+        com.example.vpn.verify.TrafficCheck.Target("www.cloudflare.com", 443, "/cdn-cgi/trace", cloudflare = true),
+        com.example.vpn.verify.TrafficCheck.Target("cloudflare.com", 443, "/cdn-cgi/trace", cloudflare = true)
+    )
+
+    /** The trace page of read number [read] (0-based). Pure. */
+    fun target(read: Int): com.example.vpn.verify.TrafficCheck.Target = TARGETS[Math.floorMod(read, TARGETS.size)]
+
+    /** At most this many distinct exit countries are kept per attempt. */
+    const val MAX_SEEN = 3
+
+    /** [seen] after a read that found [country] (distinct, newest kept, at most [MAX_SEEN]). Pure. */
+    fun seen(seen: List<String>, country: String?): List<String> {
+        val c = country?.trim()?.uppercase(java.util.Locale.US)?.takeIf { it.length == 2 } ?: return seen
+        return (seen.filter { it != c } + c).takeLast(MAX_SEEN)
+    }
+
+    /** How long after connect a missing exit still reads as "checking" rather than unknown. */
+    const val PENDING_MS = 60_000L
+
+    /** Whether the exit is still being read: connected less than [PENDING_MS] ago. Pure. */
+    fun pending(connectedAt: Long?, now: Long): Boolean = connectedAt != null && now - connectedAt in 0 until PENDING_MS
 }

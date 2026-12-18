@@ -60,6 +60,12 @@ data class ConnectionState(
     val exitCountryCode: String? = null,
     /** The exit address websites see, measured through the tunnel; null until measured. */
     val exitIp: String? = null,
+    /**
+     * Every exit country the tunnel's traces found in this attempt (oldest first, at most a few). Build 200 Iran rig:
+     * Lantern showed "United States" while other connections left through Germany; Lantern spreads connections over
+     * several proxies, so more than one country here is shown as such ([ConnectionRoute.withExitCountry]).
+     */
+    val exitCountriesSeen: List<String> = emptyList(),
     val pingCheckedAt: Long? = null,
     val vpnIp: String? = null,
     val errorMessage: String? = null,
