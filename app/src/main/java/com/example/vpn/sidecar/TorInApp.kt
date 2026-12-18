@@ -32,6 +32,11 @@ object TorInApp {
             override val isAlive: Boolean get() = !stopped && SidecarProcess.portOpen(socksPort)
 
             override fun awaitReady(timeoutMs: Long): Boolean {
+                TorProgress.bootstrap.value = 0
+                try { return waitReady(timeoutMs) } finally { TorProgress.bootstrap.value = null }
+            }
+
+            private fun waitReady(timeoutMs: Long): Boolean {
                 val startedAt = System.currentTimeMillis()
                 val deadline = TorStartDeadline(startedAt, timeoutMs)
                 while (!stopped && !deadline.expired(System.currentTimeMillis())) {
@@ -39,6 +44,7 @@ object TorInApp {
                     progress.newLines().forEach {
                         com.example.xray.XrayLogManager.i("TOR", it)
                         EngineSignals.publish("tor", it)
+                        TorProgress.bootstrap.value = TorProgress.next(TorProgress.bootstrap.value, it)
                         SnowflakeRendezvous.observe(it)
                         // Build 177: the connect deadline cut a manual Tor pick at 180 s while Tor was at 30 % and
                         // still advancing. Each advance that moves Tor's own deadline is announced to the connect

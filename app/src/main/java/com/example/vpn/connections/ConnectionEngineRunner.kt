@@ -844,11 +844,19 @@ object ConnectionEngineRunner {
         if (firewall == com.example.vpn.connectivity.NetworkFirewalls.Firewall.MCI) listOf("oob", "fragA", "fragB")
         else listOf("fragA", "fragB", "oob")
 
+    /**
+     * Aether's automatic carriers, in order. Build 200 Iran rig (2026-12-18): MASQUE HTTP/3 connected in 43 s and the
+     * automatic pick ended on it, while MASQUE HTTP/2 failed 0/4 (SNI chatgpt.com ×3, www.speedtest.net; the gateway
+     * answered, then `h2: SOCKS: timeout`). HTTP/3 now goes first and HTTP/2 after it; HTTP/2 stays selectable, and the
+     * operator ladders (Irancell, Hamrah-e-Aval) and reverse relays keep their own order. Without UDP, HTTP/3 fails at once.
+     */
+    val AUTO_CARRIERS = listOf("h3", "h2", "wireguard")
+
     fun candidates(profile: VlessProfile, ipv4Only: Boolean = false,
                    firewall: com.example.vpn.connectivity.NetworkFirewalls.Firewall = com.example.vpn.connectivity.NetworkFirewalls.Firewall.OTHER): List<VlessProfile> {
         val e = ProfileExtras.read(profile)
         val variants = when {
-            AetherSidecar.handles(profile) && e.optString("carrier", "auto") == "auto" -> (if (AetherSettings.read(e).let { it.tor in listOf("reverse", "only") || it.psiphon in listOf("reverse", "only") }) listOf("h2") else listOf("h2", "h3", "wireguard")).map {
+            AetherSidecar.handles(profile) && e.optString("carrier", "auto") == "auto" -> (if (AetherSettings.read(e).let { it.tor in listOf("reverse", "only") || it.psiphon in listOf("reverse", "only") }) listOf("h2") else AUTO_CARRIERS).map {
                 profile.copy(extraSettings = org.json.JSONObject(e.toString()).put("carrier", it).toString())
             }
             ServerlessSidecar.handles(profile) && e.optString("variant", "auto") == "auto" -> serverlessOrder(firewall).map {

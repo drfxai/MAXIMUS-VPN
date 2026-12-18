@@ -595,6 +595,7 @@ class RayVpnService : VpnService() {
                 antiSanctionSession = profileId == com.example.vpn.antisanction.AntiSanctionChain.PROFILE_ID
                 powerButtonSession = intent?.getBooleanExtra(EXTRA_POWER_BUTTON, false) == true
                 manualSameEngineRetries = 0
+                recoveryCheckRetries = 0
                 smartStarted = smart
                 smartRetries = 0
                 cancelSmartRetry()
@@ -1062,6 +1063,8 @@ class RayVpnService : VpnService() {
     @Volatile private var antiSanctionSession = false
     /** Restarts of the same engine after a manual pick's first traffic check failed, in this Connect ([ManualCheckFailure]). */
     @Volatile private var manualSameEngineRetries = 0
+    /** Recovery-found paths dropped at once after a failed traffic check, in this Connect ([com.example.vpn.smart.IranFastPath.dropRecoveryPathNow]). */
+    @Volatile private var recoveryCheckRetries = 0
     /** The session was started by the power button itself; false for a pick in a list or an engine page (N2). */
     @Volatile private var powerButtonSession = false
     /** The user's Connect tap not yet followed by verified traffic; 0 otherwise ([ConnectTiming]). */
@@ -1531,6 +1534,8 @@ class RayVpnService : VpnService() {
         private var provenDead: Boolean = false
         private var raceFirst: Boolean = false
         private var raced: Boolean = false
+        /** The path came from this run's recovery search (stage F), not from a saved server or a remembered route. */
+        private var foundByRecovery: Boolean = false
         private var recoveryExhausted: Boolean = false
         private var safeMtu: Int = 0
         private var selectedFrozenLogged: Boolean = false
@@ -1941,12 +1946,25 @@ class RayVpnService : VpnService() {
             // In comparison mode only replay a recently verified Lantern route before testing the selected server.
             // 2026-12-07 Iranian-link test: Lantern connected in 25 s while Smart Connect spent minutes on saved servers
             // first. On a link that looks like Iran's filter, Lantern is raced first even with nothing remembered here.
-            val iranLike = runCatching {
+            // Build 200 Iran rig: on a fresh install the firewall probe (started at Connect) named the block a few seconds
+            // after this decision; a search that could fetch Lantern now waits briefly for it (IranFastPath.PROBE_WAIT_MS).
+            if (!raced && runCatching { com.example.vpn.smart.IranFastPath.waitForProbe(smartSearch = raceFirst, lockExit = lockExit,
+                    force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
+                    lanternDownloadable = com.example.vpn.sidecar.Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar)) }
+                    .getOrDefault(false) && com.example.vpn.connectivity.FirewallProbe.inFlight) {
+                withTimeoutOrNull(com.example.vpn.smart.IranFastPath.PROBE_WAIT_MS) {
+                    while (com.example.vpn.connectivity.FirewallProbe.inFlight) delay(250)
+                }
+            }
+            val blockIranian = runCatching { com.example.vpn.smart.BlockAware.classify(this@RayVpnService,
+                com.example.vpn.smart.NetworkCapabilityDetector.last, iranLike = false).also {
+                    com.example.vpn.smart.BlockAware.log(it, "connect") }.iranian }.getOrDefault(false)
+            val iranLike = com.example.vpn.smart.IranFastPath.iranLike(runCatching {
                 com.example.vpn.smart.IranFastPath.filteredLikeIran(
                     firewall = com.example.vpn.connectivity.NetworkFirewalls.detect(routeNetwork),
                     cloudflareBlocked = cloudflareBlocked, level = _environment.value?.level,
                     states = plan.reading?.let { it.restrictions + it.primary }.orEmpty())
-            }.getOrDefault(false)
+            }.getOrDefault(false), blockIranian)
             // Lantern is an in-app download: on such a link, fetch it now so the race below (and stage F) can use it.
             if (!raced && runCatching { com.example.vpn.smart.IranFastPath.fetchLantern(smartSearch = raceFirst, lockExit = lockExit,
                     force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
@@ -1972,7 +1990,8 @@ class RayVpnService : VpnService() {
                     smartSearch = raceFirst, lockExit = lockExit, force = force,
                     lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
                     firewall = com.example.vpn.connectivity.NetworkFirewalls.detect(routeNetwork),
-                    cloudflareBlocked = cloudflareBlocked, level = _environment.value?.level,
+                    // The block signature counts as Iran's filter here too (IranFastPath.iranLike).
+                    cloudflareBlocked = cloudflareBlocked || blockIranian, level = _environment.value?.level,
                     states = plan.reading?.let { it.restrictions + it.primary }.orEmpty())
             }.getOrDefault(false)
             if (!raced && raceFirst && !lockExit && !force && !aetherLast && !xrayExhausted) {
@@ -2333,6 +2352,7 @@ class RayVpnService : VpnService() {
                     activeProfile = found.profile
                     profile = chosen
                     raced = true
+                    foundByRecovery = true
                     ladder.advance(com.example.vpn.connectivity.RecoveryStage.FIRST_VERIFIED_PATH)
                     mutateState { it.copy(activeProfile = found.profile, attemptedProfileId = found.profile.id) }
                     XrayLogManager.i("SMART", "Recovery found ${found.family.title} (${com.example.core.SecretRedactor.redact(found.profile.name)}) " +
@@ -3132,6 +3152,22 @@ class RayVpnService : VpnService() {
                     disconnectResources()
                     updateState(_vpnState.value.copy(status = ConnectionStatus.FAILED, errorMessage = message, failureStage = stage))
                     endFailedSession("Traffic blocked: connection failed")
+                    return true
+                }
+                // Build 200 Iran rig: Tor WebTunnel passed the recovery throughput test, then the app's own traffic check
+                // timed out ("No traffic yet") and the session waited ~80 s for the failover watchdog's three checks. A path
+                // the recovery search just found that fails this check counts as failed at once: the search goes on
+                // without it (the saved servers already failed in this run, so they are not searched again).
+                if (com.example.vpn.smart.IranFastPath.dropRecoveryPathNow(exact = exactSession, foundByRecovery = foundByRecovery,
+                        retriesSoFar = recoveryCheckRetries)) {
+                    recoveryCheckRetries++
+                    XrayLogManager.w("SMART", "$pickName came from the recovery search but carried no traffic in the app's own " +
+                        "check (${stage.name}); it counts as failed now and Smart Connect goes on without it.")
+                    com.example.vpn.diagnostics.EngineStages.record(stageEngine, "dropped after failed check",
+                        "recovery path carried no traffic (${stage.name}); search continues")
+                    showForegroundNotification("$pickName carried no traffic; trying the next method...")
+                    disconnectResources()
+                    connectLocked(userProfile, smart = true, exclude = exclude + requestedProfile.id + XRAY_EXHAUSTED_MARKER)
                     return true
                 }
             }
@@ -4540,7 +4576,13 @@ class RayVpnService : VpnService() {
         val check = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
             com.example.vpn.antisanction.AntiSanctionSession.aiCheck(started.verify)
         }
-        XrayLogManager.i("VPN", "anti-sanction · AI check: ChatGPT ${check.chatgpt}, Claude ${check.claude}, exit ${check.country ?: "?"}")
+        // Gemini has no trace page: one HTTPS answer through the exit says whether it is reached (shown, never fatal).
+        val gemini = if (!check.passed) null else kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            com.example.vpn.antisanction.AntiSanctionSession.geminiCheck(started.verify)
+        }
+        XrayLogManager.i("VPN", "anti-sanction · AI check: ChatGPT ${check.chatgpt}, Claude ${check.claude}" +
+            (gemini?.let { ", Gemini ${if (it == com.example.vpn.antisanction.AiTrace.Verdict.OK) "reached" else "no answer"}" } ?: "") +
+            ", exit ${check.country ?: "?"}")
         val network = com.example.vpn.connections.BuiltinMethodMemory.network()
         val store = com.example.vpn.antisanction.AntiSanctionStore(this)
         if (check.passed) started.node?.let {
@@ -4551,7 +4593,8 @@ class RayVpnService : VpnService() {
                 phase = if (check.passed) com.example.vpn.antisanction.AntiSanctionChain.Phase.CONNECTED
                     else com.example.vpn.antisanction.AntiSanctionChain.Phase.FAILED,
                 path = started.path, country = check.country, chatgpt = check.chatgpt, claude = check.claude,
-                nodeName = started.node?.name, reason = if (check.passed) null else check.reason.name, at = System.currentTimeMillis())
+                nodeName = started.node?.name, reason = if (check.passed) null else check.reason.name, at = System.currentTimeMillis(),
+                gemini = gemini)
         }
         return if (check.passed) passed else null to com.example.vpn.diagnostics.FailureStage.HTTP_STATUS_INVALID
     }
@@ -4890,6 +4933,9 @@ class RayVpnService : VpnService() {
             // What the TUN → engine meter had counted when this attempt's checks began (device traffic since then).
             val meterBaseline = com.example.vpn.verify.TunPathStatus.meter?.takeIf { !it.isClosed }?.snapshot()
             var exitTries = 0
+            // Trace reads so far: they alternate between two Cloudflare names, so an engine that spreads connections over
+            // several exits (Lantern) shows each of them (ExitTrace.target).
+            var exitReads = 0
             while (isActive && _vpnState.value.isTunnelUp && _vpnState.value.attemptId == attemptId) {
                 val wasConnected = _vpnState.value.isConnected
                 // 2026-11-25: a manual engine pick stayed "Finding a path" while other apps' traffic flowed. When the
@@ -4930,7 +4976,8 @@ class RayVpnService : VpnService() {
                         // Read until known, again right after connect, then every tenth check (ExitTrace, build 177).
                         val exit = if (com.example.vpn.diagnostics.ExitTrace.due(known, exitTries, okStreak)) runCatching {
                             kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                                com.example.vpn.diagnostics.LiveTunnelProbe.traceVia(com.example.vpn.verify.RouteDialers.engine(endpoint), probeStepMs())
+                                com.example.vpn.diagnostics.LiveTunnelProbe.traceVia(com.example.vpn.verify.RouteDialers.engine(endpoint), probeStepMs(),
+                                    com.example.vpn.diagnostics.ExitTrace.target(exitReads++))
                             }
                         }.onFailure { if (it is CancellationException) throw it; exitTries++ }.getOrNull() else null
                         if (exit != null) exitTries = 0
@@ -4949,7 +4996,8 @@ class RayVpnService : VpnService() {
                         com.example.data.model.ConnectionVerification.afterCheck(it, attemptId, true, sample.latencyMs, System.currentTimeMillis(), path =
                             if (engineEndpoint == null) com.example.vpn.verify.ProbePath.TUN else com.example.vpn.verify.ProbePath.ENGINE_PROXY)
                             .let { s -> if (s.attemptId == attemptId) s.copy(exitCountryCode = sample.country,
-                                exitIp = if (engineEndpoint != null) sample.ip else sample.ip ?: s.exitIp) else s }
+                                exitIp = if (engineEndpoint != null) sample.ip else sample.ip ?: s.exitIp,
+                                exitCountriesSeen = com.example.vpn.diagnostics.ExitTrace.seen(s.exitCountriesSeen, sample.country)) else s }
                     }
                     if (!wasConnected && _vpnState.value.isConnected && _vpnState.value.attemptId == attemptId) {
                         XrayLogManager.i("VPN", "Traffic now goes through the tunnel (${sample.latencyMs} ms): CONNECTED.")
@@ -5797,6 +5845,13 @@ class RayVpnService : VpnService() {
         val rescue = freezeRescue?.takeIf { it.variantId == running.id }
         val label = rescue?.let { "failover · freeze16k · ${it.rescue.label} ${com.example.core.SecretRedactor.redact(running.name)}" }
         val download = evidence.download
+        // "رفع تحریم سریع": Home's per-service ticks follow this data check too (AntiSanctionChain.marks).
+        if (antiSanctionSession) {
+            val dataOk = download is com.example.vpn.verify.LegResult.Passed
+            com.example.vpn.antisanction.AntiSanctionChain.dataChecked(dataOk)
+            if (!dataOk) XrayLogManager.w("VPN", "anti-sanction · the data check through the exit carried no data: " +
+                "Home shows the AI services as not usable (⚠) instead of ✓")
+        }
         val uplinkStall = com.example.vpn.stealth.recordslice.UplinkShield.signature(evidence)
         // The Uplink Shield's result on this network: it helped when the upload no longer stalls at 16 KB.
         // MSS ladder: a step that did not help, with downloads passing, steps down at once (1360 → 1220 → 1140).
@@ -6835,7 +6890,8 @@ class RayVpnService : VpnService() {
         val state = _vpnState.value
         val server = state.activeProfile?.name ?: activeProfile?.name ?: "Maximus VPN"
         val route = com.example.data.model.ConnectionRoute.withExitCountry(
-            state.activeRoute ?: notificationCore, state.exitCountryCode
+            state.activeRoute ?: notificationCore, state.exitCountryCode, state.exitCountriesSeen,
+            pending = state.exitIp == null && com.example.vpn.diagnostics.ExitTrace.pending(state.lastConnectedTime, System.currentTimeMillis())
         )
         val since = notificationSince.takeIf { it > 0 } ?: System.currentTimeMillis()
         return baseNotification()

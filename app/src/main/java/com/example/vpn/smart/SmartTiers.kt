@@ -81,6 +81,9 @@ object SmartTiers {
         ConfigFreeMethod.PSIPHON_RADIANCE,        // over-Lantern chains
         ConfigFreeMethod.AETHER_LANTERN,
         ConfigFreeMethod.SHIROKHORSHID_RADIANCE,
+        // Build 200 Iran rig: MASQUE HTTP/3 connected in 43 s while HTTP/2 failed 0/4; HTTP/3 goes first (left out
+        // without UDP), HTTP/2 after it.
+        ConfigFreeMethod.AETHER_H3,
         ConfigFreeMethod.AETHER_H2,               // short WARP MASQUE HTTP/2 with the SNI pre-check's name
         ConfigFreeMethod.TOR_SNOWFLAKE,           // AMP / SQS / Netlify / CDN77 rendezvous ladder
         // Phase 3: then Tor over the public WebTunnel bridges (TCP + HTTPS, no UDP, no broker); runnable only when bundled.

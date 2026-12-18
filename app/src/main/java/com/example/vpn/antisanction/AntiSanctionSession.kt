@@ -141,7 +141,8 @@ class AntiSanctionSession(
         for (batch in nodes.chunked(PROBE_BATCH)) {
             if (lane.aborted) return null
             val decided = java.util.concurrent.atomic.AtomicBoolean(false)
-            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS) { node ->
+            val outcome = FirstAnswer.run(batch, aborted = { lane.aborted }, staggerMs = PROBE_STAGGER_MS,
+                label = { com.example.core.SecretRedactor.redact(it.name) }) { node ->
                 probeOne(node, carrier, timeoutSec, skip = { decided.get() || lane.aborted }, onPass = { decided.set(true) })
             }
             decided.set(true)
@@ -176,11 +177,17 @@ class AntiSanctionSession(
      * the lock in the moment before the winner was read and ran its full 8 s anyway). Pure.
      */
     object ProbeQueue {
+        /**
+         * What a probe that never ran reports. Build 200 Iran rig: the log said "direct probe: skipped, 7263 ms" next to
+         * "direct won", which read as a contradiction; the skipped one was the other node, after this one had answered.
+         */
+        const val SKIPPED = "skipped (another node answered first)"
+
         fun run(lock: java.util.concurrent.locks.Lock, skip: () -> Boolean, onPass: () -> Unit = {},
                 body: () -> Pair<Boolean, String>): Pair<Boolean, String> {
             lock.lock()
             try {
-                if (skip()) return false to "skipped"
+                if (skip()) return false to SKIPPED
                 return body().also { if (it.first) onPass() }
             } finally {
                 lock.unlock()
@@ -327,6 +334,22 @@ class AntiSanctionSession(
         /** The ChatGPT and Claude traces through [endpoint] (the overlay's verify port), both at once. Blocking, ≤ ~20 s. */
         fun aiCheck(endpoint: Socks5.Endpoint, stepTimeoutMs: Int = 6_000): AiTrace.Check =
             AiTrace.checkConcurrently { host, timeoutMs -> fetchTrace(endpoint, host, timeoutMs ?: stepTimeoutMs) }
+
+        /**
+         * Gemini through the exit: any HTTP answer from gemini.google.com means it is reached (Build 200 Iran rig: it timed
+         * out twice while ChatGPT and Claude passed their trace check, and Home said nothing about it).
+         */
+        fun geminiCheck(endpoint: Socks5.Endpoint, stepTimeoutMs: Int = 8_000): AiTrace.Verdict = runCatching {
+            val status = com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.engine(endpoint),
+                stepTimeoutMs = stepTimeoutMs).status(com.example.vpn.verify.TrafficCheck.Target(GEMINI_HOST, 443, "/"))
+            geminiVerdict(status)
+        }.getOrDefault(AiTrace.Verdict.NO_ANSWER)
+
+        const val GEMINI_HOST = "gemini.google.com"
+
+        /** A 2xx-4xx answer reached Gemini; anything else did not. Pure. */
+        fun geminiVerdict(status: Int?): AiTrace.Verdict =
+            if (status != null && status in 200..499) AiTrace.Verdict.OK else AiTrace.Verdict.NO_ANSWER
 
         private fun fetchTrace(endpoint: Socks5.Endpoint, host: String, stepTimeoutMs: Int): AiTrace.Trace? = runCatching {
             val (status, body) = com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.engine(endpoint),

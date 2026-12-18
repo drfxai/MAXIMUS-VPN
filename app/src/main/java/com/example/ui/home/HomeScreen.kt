@@ -52,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -570,6 +571,18 @@ fun HomeScreen(
                 color = AppTheme.colors.textSecondary,
                 fontSize = 13.sp
             )
+            // Build 201: Tor (Snowflake can take minutes on a filtered link) shows how far its bootstrap got.
+            val torBootstrap by com.example.vpn.sidecar.TorProgress.bootstrap.collectAsStateWithLifecycle()
+            if (earthMode == EarthMode.CONNECTING) torBootstrap?.let { pct ->
+                Text(
+                    text = stringResource(R.string.tor_bootstrap_progress, pct),
+                    color = AppTheme.colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp).testTag("home_tor_bootstrap")
+                )
+                LinearProgressIndicator(progress = { pct / 100f },
+                    modifier = Modifier.padding(top = 4.dp).width(160.dp).testTag("home_tor_bootstrap_bar"))
+            }
         }
 
         val connectedProfile = connectionState.activeProfile ?: activeProfile
@@ -584,7 +597,9 @@ fun HomeScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.ui_active_connection_path), color = AppTheme.colors.textSecondary, fontSize = 11.sp)
                     Text(com.example.data.model.ConnectionRoute.withExitCountry(
-                        connectionState.activeRoute ?: "Route not reported", exitCode), color = AppTheme.colors.primary,
+                        connectionState.activeRoute ?: "Route not reported", exitCode, connectionState.exitCountriesSeen,
+                        pending = exitCode == null && com.example.vpn.diagnostics.ExitTrace.pending(connectionState.lastConnectedTime,
+                            System.currentTimeMillis())), color = AppTheme.colors.primary,
                         fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (directRoute) stringResource(R.string.ui_device_direct_dpi_bypass_internet)
                         else stringResource(R.string.ui_device_android_vpn_internet, connectionState.activeRoute ?: "selected route"),
@@ -592,6 +607,10 @@ fun HomeScreen(
                     // Exit truth: the country the config's name claims next to the one measured through the tunnel.
                     // Only an exit measured through the live tunnel counts; a stale code from an earlier attempt shows as unknown.
                     ExitTruthRow(connectionState.exitCountryCode?.takeIf { connectionState.isTunnelUp }, connectedProfile?.name)
+                    // Build 201: Decoy SNI passes some filtered sites but not all (Iran rig: x.com and Telegram stayed blocked).
+                    if (directRoute && connectedProfile?.let { com.example.vpn.engine.ProfileExtras.read(it).optString("variant") } == "decoy")
+                        Text(stringResource(R.string.decoy_partial_hint), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
+                            modifier = Modifier.testTag("home_decoy_hint"))
                     connectionState.connectedVia?.let { via ->
                         val shown = if (via == com.example.vpn.smart.ConnectedVia.AS_SAVED) stringResource(R.string.connected_via_as_saved) else via
                         Text(stringResource(R.string.connected_via, shown), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
@@ -1619,7 +1638,7 @@ private fun ConfigFreeMethodPicker(
                     } else {
                         val groups = if (transports) listOf(
                             Triple(R.string.ui_picker_transports, R.string.ui_picker_transports_hint,
-                                listOf(ConfigFreeMethod.AETHER_H2, ConfigFreeMethod.AETHER_H3, ConfigFreeMethod.AETHER_WG)),
+                                listOf(ConfigFreeMethod.AETHER_H3, ConfigFreeMethod.AETHER_H2, ConfigFreeMethod.AETHER_WG)),
                             Triple(R.string.ui_picker_nested, R.string.ui_picker_nested_hint,
                                 listOf(ConfigFreeMethod.AETHER_GOOL, ConfigFreeMethod.AETHER_GOOL_CLASSIC, ConfigFreeMethod.AETHER_MIM)),
                             Triple(R.string.ui_picker_chains, R.string.ui_picker_chains_hint,

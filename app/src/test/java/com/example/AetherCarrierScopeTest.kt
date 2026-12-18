@@ -20,7 +20,7 @@ class AetherCarrierScopeTest {
     @Test fun autoCarrierUsesIpv4OnlyWhenSameLinkMeasurementSaysNoIpv6() {
         val original = AetherSidecar.profile("auto", "auto")
         val measured = ConnectionEngineRunner.candidates(original, ipv4Only = true)
-        assertEquals(listOf("h2", "h3", "wireguard"), measured.map { ProfileExtras.read(it).optString("carrier") })
+        assertEquals(listOf("h3", "h2", "wireguard"), measured.map { ProfileExtras.read(it).optString("carrier") })
         assertTrue(measured.all { ProfileExtras.read(it).optString("family") == "ipv4" })
         val unmeasured = ConnectionEngineRunner.candidates(original)
         assertTrue(unmeasured.all { ProfileExtras.read(it).optString("family") == "auto" })

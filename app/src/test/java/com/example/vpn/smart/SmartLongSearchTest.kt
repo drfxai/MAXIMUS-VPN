@@ -30,7 +30,8 @@ class SmartLongSearchTest {
         assertEquals(ConnectDeadline.budgetFor(psiphon, manual = true, directPsiphon = true),
             ConnectDeadline.budgetFor(psiphon, manual = true, directPsiphon = true, smart = true))
         assertEquals(ConnectDeadline.PSIPHON_MANUAL_MS, ConnectDeadline.budgetFor(psiphon, manual = true, directPsiphon = true, smart = true))
-        assertEquals(ConnectDeadline.ENGINE_MS, ConnectDeadline.budgetFor(sok, manual = true, directPsiphon = false, smart = true))
+        // Build 201: a manual Shir o Khorshid pick gets the same window as direct Psiphon (Build 200 Iran rig: cut at 42 s).
+        assertEquals(ConnectDeadline.SHIROKHORSHID_MANUAL_MS, ConnectDeadline.budgetFor(sok, manual = true, directPsiphon = false, smart = true))
         // Not Smart Connect (auto failover, Always-on): unchanged.
         assertEquals(ConnectDeadline.ENGINE_MS, ConnectDeadline.budgetFor(psiphon, manual = false, directPsiphon = true))
         assertEquals(ConnectDeadline.ENGINE_MS, ConnectDeadline.budgetFor(sok, manual = false, directPsiphon = false, smart = false))

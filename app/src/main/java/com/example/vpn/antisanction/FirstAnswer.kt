@@ -26,6 +26,8 @@ object FirstAnswer {
         pollMs: Long = 250L,
         /** Item i starts i × this many ms after the first (0: all at once). */
         staggerMs: Long = 0L,
+        /** Names each report in the log ("node: 7263 ms"); null keeps the bare report. */
+        label: ((T) -> String)? = null,
         check: (T) -> Pair<Boolean, String>
     ): Outcome<T> {
         if (items.isEmpty()) return Outcome(null, emptyList())
@@ -44,7 +46,7 @@ object FirstAnswer {
             if (aborted()) return Outcome(null, reports)
             val answer = answers.poll(pollMs, TimeUnit.MILLISECONDS) ?: continue
             left--
-            reports += answer.third
+            reports += label?.let { "${it(items[answer.first])}: ${answer.third}" } ?: answer.third
             if (answer.second) return Outcome(items[answer.first], reports)
         }
         return Outcome(null, reports)

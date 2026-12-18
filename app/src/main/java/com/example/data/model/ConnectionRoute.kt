@@ -20,8 +20,34 @@ object ConnectionRoute {
             ?.let { Locale.Builder().setRegion(it).build().getDisplayCountry(Locale.ENGLISH) }
     }
 
-    fun withExitCountry(route: String, countryCode: String?): String =
-        "$route · ${exitName(countryCode) ?: if (exitsThroughTor(route)) TOR_EXIT_NAME else "Unknown country"}"
+    /**
+     * The route with its exit, read from the traces through the tunnel (never from an engine's default label):
+     *  - Tor routes are the Tor network;
+     *  - a WARP route whose trace says Iran is labelled as WARP (Build 200 Iran rig: WARP exits 104.28.x geolocate as IR,
+     *    so services see an Iranian address; it is not a clean exit);
+     *  - more than one country in [seen] (an engine that spreads connections over several exits, such as Lantern) shows
+     *    them all as varying;
+     *  - no trace yet while the exit is still being read ([pending]) says so instead of "Unknown country".
+     * Pure.
+     */
+    fun withExitCountry(route: String, countryCode: String?, seen: List<String> = emptyList(), pending: Boolean = false): String =
+        "$route · ${exitText(route, countryCode, seen, pending)}"
+
+    const val WARP_IRAN_EXIT = "WARP exit (geolocated as Iran)"
+    const val CHECKING_EXIT = "checking exit…"
+    const val UNKNOWN_EXIT = "Unknown country"
+
+    /** Whether [route] leaves through Cloudflare WARP (Aether, MASQUE, Matrix's WARP carriers). Pure. */
+    fun exitsThroughWarp(route: String): Boolean = route.contains("WARP") || route.startsWith("MASQUE")
+
+    fun exitText(route: String, countryCode: String?, seen: List<String> = emptyList(), pending: Boolean = false): String {
+        if (exitsThroughTor(route) && (countryCode == null || countryCode.trim().uppercase(Locale.US) == TOR_EXIT_CODE)) return TOR_EXIT_NAME
+        val code = countryCode?.trim()?.uppercase(Locale.US)
+        val name = exitName(code) ?: return if (pending) CHECKING_EXIT else UNKNOWN_EXIT
+        if (code == "IR" && exitsThroughWarp(route)) return WARP_IRAN_EXIT
+        val names = (seen.map { it.trim().uppercase(Locale.US) } + code!!).distinct().mapNotNull { exitName(it) }
+        return if (names.size > 1) names.joinToString(" / ") + " (exit varies)" else name
+    }
 
     /**
      * Build 179 device test (N6): a working Tor session showed "Tor · Unknown country" because the exit trace through

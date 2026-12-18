@@ -76,4 +76,48 @@ object IranFastPath {
         lanternDownloadable: Boolean,
         iranLike: Boolean
     ): Boolean = smartSearch && !lockExit && !force && !lanternInstalled && lanternDownloadable && iranLike
+
+    /**
+     * Build 200 Iran rig (fresh install, Lantern not yet downloaded): the link was not recognised as Iran's filter when
+     * the search started, because the firewall behaviour probe ([com.example.vpn.connectivity.FirewallProbe], started at
+     * Connect) had not finished yet; it found the blocked name cut with a TCP reset a few seconds later. Smart Connect
+     * spent 2 min on saved servers and 2 more on Psiphon, ByeDPI and Tor before failover downloaded Lantern (437 s to
+     * verified traffic). Now a Smart search that could fetch Lantern waits up to [PROBE_WAIT_MS] for that probe, and the
+     * block signature ([BlockSignature.Classification.iranian]) counts as an Iran signal. Pure.
+     */
+    const val PROBE_WAIT_MS = 7_000L
+
+    /** Whether the search waits for the firewall probe before deciding (it could fetch Lantern on this phone). Pure. */
+    fun waitForProbe(smartSearch: Boolean, lockExit: Boolean, force: Boolean, lanternInstalled: Boolean,
+                     lanternDownloadable: Boolean): Boolean =
+        smartSearch && !lockExit && !force && !lanternInstalled && lanternDownloadable
+
+    /** The link counts as Iran's filter by its measured signals or by its block signature. Pure. */
+    fun iranLike(filtered: Boolean, blockIranian: Boolean): Boolean = filtered || blockIranian
+
+    /**
+     * The recovery stage (saved servers failed) fetches Lantern itself when the block signature says Iran and the phone
+     * does not have it yet, instead of leaving that to failover minutes later. Pure.
+     */
+    fun fetchLanternInRecovery(rememberedOnly: Boolean, lanternInstalled: Boolean, lanternDownloadable: Boolean,
+                               blockIranian: Boolean): Boolean =
+        !rememberedOnly && !lanternInstalled && lanternDownloadable && blockIranian
+
+    /** Time left for the engines after a Lantern download in recovery. */
+    const val RECOVERY_AFTER_FETCH_MS = 30_000L
+
+    /** How long the recovery stage waits for Lantern's download, given [leftMs] of its own window; 0: do not wait. Pure. */
+    fun recoveryFetchWindow(leftMs: Long): Long =
+        minOf(LANTERN_FETCH_MS, leftMs - RECOVERY_AFTER_FETCH_MS).coerceAtLeast(0L)
+
+    /** At most this many recovery-found paths are dropped at once per Connect; after that the failover watchdog decides. */
+    const val MAX_RECOVERY_DROPS = 2
+
+    /**
+     * A path the Smart search's recovery stage found, whose post-connect traffic check then failed, counts as failed at
+     * once (the search continues without it) instead of waiting for the failover watchdog. Never for the user's own pick
+     * of one connection ([exact]). Pure.
+     */
+    fun dropRecoveryPathNow(exact: Boolean, foundByRecovery: Boolean, retriesSoFar: Int): Boolean =
+        !exact && foundByRecovery && retriesSoFar < MAX_RECOVERY_DROPS
 }

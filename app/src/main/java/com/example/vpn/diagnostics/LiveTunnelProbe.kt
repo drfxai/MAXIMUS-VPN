@@ -44,8 +44,9 @@ object LiveTunnelProbe {
      * own tunnel. 2026-11-25: Serverless Direct showed "Measuring…" for 8 minutes because the exit was only ever measured
      * through the VPN network, which such a session cannot use. Throws when the trace page does not answer.
      */
-    fun traceVia(dialer: com.example.vpn.verify.Dialer, stepTimeoutMs: Int = 4_000): Exit {
-        val (status, body) = com.example.vpn.verify.TrafficCheck(dialer, stepTimeoutMs = stepTimeoutMs).fetchText(TRACE, 8_192)
+    fun traceVia(dialer: com.example.vpn.verify.Dialer, stepTimeoutMs: Int = 4_000,
+                 target: com.example.vpn.verify.TrafficCheck.Target = TRACE): Exit {
+        val (status, body) = com.example.vpn.verify.TrafficCheck(dialer, stepTimeoutMs = stepTimeoutMs).fetchText(target, 8_192)
         check(status == 200) { "Trace page returned HTTP $status" }
         return parseTrace(body)
     }

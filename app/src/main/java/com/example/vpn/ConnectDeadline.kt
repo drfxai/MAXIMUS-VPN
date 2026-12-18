@@ -34,6 +34,8 @@ object ConnectDeadline {
      * plus the traffic check, so the same engine can finish retrying itself before the pick counts as failed.
      */
     const val PSIPHON_MANUAL_MS = com.example.vpn.sidecar.PsiphonRegionPlan.TOTAL_AUTO_MS + 20_000L
+    /** The user's own pick of direct Shir o Khorshid: the same window as direct Psiphon ([PSIPHON_MANUAL_MS]). */
+    const val SHIROKHORSHID_MANUAL_MS = PSIPHON_MANUAL_MS
     /** The user's own Aether pick: [com.example.vpn.connections.ConnectionEngineRunner.RACE_DEFAULT_DEADLINE_MS]. */
     const val AETHER_MANUAL_MS = 200_000L
     /** Shir o Khorshid as a chain's entry hop: its own 120 s scan window plus the traffic check. */
@@ -115,6 +117,9 @@ object ConnectDeadline {
         val base = com.example.vpn.smart.SmartLongSearch.budgetMs(budgetMs(engines), engines, smart, manual)
         return when {
             manual && directPsiphon -> maxOf(base, PSIPHON_MANUAL_MS)
+            // Build 200 Iran rig: a manual Shir o Khorshid pick ended at 42 s (60 s budget, 18 s left after the check) while
+            // direct Psiphon got its ~95 s window; the fork runs the same tunnel core and now gets the same time.
+            manual && engines == listOf(com.example.vpn.sidecar.ShirokhorshidSidecar.ID) -> maxOf(base, SHIROKHORSHID_MANUAL_MS)
             // Aether's own carrier ladder (scan, then the next carrier) before it reports anything: the engine's default
             // readiness window plus the check. An Irancell ladder announces its exact budget (EngineBudgetHint).
             manual && engines.firstOrNull() == com.example.vpn.sidecar.AetherSidecar.ID -> maxOf(base, AETHER_MANUAL_MS)

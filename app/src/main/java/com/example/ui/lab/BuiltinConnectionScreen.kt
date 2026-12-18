@@ -128,7 +128,9 @@ internal fun BuiltinConnectionScreen(
                             ui.working -> stringResource(R.string.ui_working)
                             failed -> stringResource(R.string.ui_connection_failed)
                             fallback && !idle -> stringResource(R.string.ui_warp_fallback)
-                            own && !idle -> session.statusLabel
+                            // Build 200 Iran rig: a connected Decoy session read "ENGINE PROXY VERIFIED"; connected is "Connected".
+                            own && !idle -> if (session.isConnected) stringResource(R.string.ui_connected_2)
+                                else stringResource(com.example.ui.language.UiText.status(session))
                             !idle -> stringResource(R.string.ui_another_session_is_active)
                             ui.result?.traffic == true -> stringResource(R.string.ui_local_access_verified)
                             else -> stringResource(R.string.ui_ready_to_connect)
@@ -154,6 +156,8 @@ internal fun BuiltinConnectionScreen(
                 if (ui.working || own && session.isBusy) LinearProgressIndicator(
                     Modifier.fillMaxWidth(), color = c.accent, trackColor = c.stroke)
                 if (fallback && !idle) LabText(stringResource(R.string.ui_direct_access_failed_your_enabled), c.text2, 12.sp)
+                if (direct && own && session.isConnected && options.variant == "decoy")
+                    LabText(stringResource(R.string.decoy_partial_hint), c.text2, 12.sp)
                 val message = if (failed || own && !idle) session.errorMessage ?: ui.message else ui.message
                 message?.let { LabText(it, c.text2, 12.sp) }
                 if (ui.working) TextButton(onClick = model::cancel) { Text(stringResource(R.string.ui_cancel_operation)) }
