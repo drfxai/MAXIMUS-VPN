@@ -528,7 +528,7 @@ class AppController {
 
     /** The launch update pop-up's "Later": that version stays hidden for a day. */
     fun snoozeUpdate() {
-        val v = update.value?.version ?: return
+        val v = update.value?.snoozeKey ?: return
         updateSettings { it.copy(updateSnoozedVersion = v, updateSnoozedUntil = System.currentTimeMillis() + com.drfxai.maximus.core.update.UpdateCheck.SNOOZE_MS) }
     }
 

@@ -219,6 +219,11 @@ jobs:
     timeout-minutes: 45
     outputs:
       version: ${{ steps.dist.outputs.version }}
+      build: ${{ steps.dist.outputs.build }}
+    env:
+      # The Windows build number built into the app (BuildInfo.BUILD); the publish job signs the same number into
+      # windows-update.json, so the in-app updater offers a rebuild of the same version (higher build) without a bump.
+      MAXIMUS_WINDOWS_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -431,6 +436,8 @@ jobs:
           Pop-Location
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($env:MAXIMUS_WINDOWS_BUILD -notmatch '^[1-9][0-9]{0,7}$') { throw "bad MAXIMUS_WINDOWS_BUILD '$env:MAXIMUS_WINDOWS_BUILD'" }
+          "build=$env:MAXIMUS_WINDOWS_BUILD" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MAXIMUS-VPN-V${{ env.VERSION }}-Windows-x64
@@ -699,12 +706,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
           V: ${{ needs.desktop.outputs.version }}
+          # The build number the desktop job built into this app (BuildInfo.BUILD), signed into the manifest.
+          BUILD: ${{ needs.desktop.outputs.build }}
         run: |
           set -euo pipefail
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,7}$ ]] || { echo "::error::no Windows build number from the desktop job ('$BUILD')"; exit 1; }
           if [ -z "$HUB_SIGNING_KEY" ]; then echo "::error::HUB_SIGNING_KEY is not set; refusing to publish an unsigned Windows update"; exit 1; fi
           python3 src/scripts/windows/engine_manifest.py check engines/windows-engines.json engines
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.txt || : > notes.txt
-          python3 src/scripts/windows/update_manifest.py dist "$V" "$TAG" notes.txt > dist/windows-update.json
+          python3 src/scripts/windows/update_manifest.py --build "$BUILD" dist "$V" "$TAG" notes.txt > dist/windows-update.json
+          test "$(jq -r .build dist/windows-update.json)" = "$BUILD"
           umask 077
           key="$RUNNER_TEMP/hub.pem"
           printf '%s\n' "$HUB_SIGNING_KEY" > "$key"

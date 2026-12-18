@@ -26,9 +26,19 @@ object UpdateCheck {
         val manifest: Asset? = null, val signature: Asset? = null,
         /** The release text (changelog), shown as plain text; never trusted for anything else. */
         val notes: String = "",
+        /** The build number from the verified signed manifest ([withManifest]); null until then or when it has none. */
+        val build: Int? = null,
     ) {
         val signed: Boolean get() = manifest != null && signature != null
+        /** "V1.0.3", or "V1.0.3 (201)" when the signed manifest gave a build number. */
+        val display: String get() = display(version, build)
+        /** What "Later" stores: the version, plus the build when there is one, so a newer rebuild is not hidden. */
+        val snoozeKey: String get() = if (build != null) "$version+$build" else version
     }
+
+    /** "V1.0.3", or "V1.0.3 (201)" with a build number above 0. */
+    fun display(version: String, build: Int?): String =
+        "V" + version.trim().removePrefix("V").removePrefix("v") + (if (build != null && build > 0) " ($build)" else "")
 
     private val winName = Regex("^MAXIMUS-VPN-V(\\d+\\.\\d+\\.\\d+)-Windows-x64(-Setup\\.exe|\\.msi)$")
 
@@ -46,8 +56,12 @@ object UpdateCheck {
     /**
      * The update to offer for [current] from the releases list JSON, preferring the installer kind the user has
      * ([preferSetup]: Setup.exe, else the MSI). Null when nothing newer exists.
+     *
+     * With [sameVersion] a release carrying the same version is a candidate too (the newest listed one when versions
+     * tie): it is only a possible same-version rebuild, so the caller must offer it only after [withManifest] accepts
+     * its verified signed manifest (a higher build number). A newer version always wins over the same version.
      */
-    fun pick(releasesJson: String, current: String, preferSetup: Boolean): Offer? {
+    fun pick(releasesJson: String, current: String, preferSetup: Boolean, sameVersion: Boolean = false): Offer? {
         val arr = runCatching { json.parseToJsonElement(releasesJson) as JsonArray }.getOrNull() ?: return null
         val offers = arr.mapNotNull { el ->
             val r = el as? JsonObject ?: return@mapNotNull null
@@ -64,7 +78,22 @@ object UpdateCheck {
                 assets.firstOrNull { it.name == UpdateManifest.FILE }, assets.firstOrNull { it.name == UpdateManifest.SIGNATURE_FILE },
                 notes(r.str("body").orEmpty()))
         }
-        return offers.filter { compare(it.version, current) > 0 }.maxWithOrNull { a, b -> compare(a.version, b.version) }
+        return offers.filter { compare(it.version, current).let { c -> c > 0 || (sameVersion && c == 0) } }
+            .maxWithOrNull { a, b -> compare(a.version, b.version) }
+    }
+
+    /**
+     * [offer] completed with its verified signed manifest [m] (UpdateManifest.verify passed): its build number and
+     * notes. Null when it must not be offered: a same-version offer is kept only when the manifest is for this
+     * release and version, lists the installer, and has a higher build than [currentBuild] (UpdateManifest.isNewer).
+     * A newer-version offer is kept as before (the install re-checks everything against the manifest).
+     */
+    fun withManifest(offer: Offer, m: UpdateManifest.Manifest, current: String, currentBuild: Int): Offer? {
+        val enriched = offer.copy(notes = m.notes.ifBlank { offer.notes }, build = m.build)
+        if (compare(offer.version, current) > 0) return enriched
+        val ok = m.tag == offer.tag && compare(m.version, offer.version) == 0 && m.entry(offer.installer.name) != null &&
+            UpdateManifest.isNewer(m, current, currentBuild)
+        return if (ok) enriched else null
     }
 
     /** The release text as plain changelog lines: no HTML comments, at most [max] characters. */
@@ -74,9 +103,16 @@ object UpdateCheck {
     /** "Later" on the launch pop-up hides that version for a day (the Android AppUpdateChecker.SNOOZE_MS). */
     const val SNOOZE_MS = 24L * 60 * 60 * 1000
 
-    /** Whether the launch pop-up offers [offerVersion], given what "Later" stored. */
-    fun shouldPopup(offerVersion: String, snoozedVersion: String, snoozedUntil: Long, now: Long): Boolean =
-        !(snoozedVersion.isNotEmpty() && compare(offerVersion, snoozedVersion) == 0 && now < snoozedUntil)
+    /**
+     * Whether the launch pop-up offers [offerVersion] (an [Offer.snoozeKey]: "1.0.3" or "1.0.3+201"), given what
+     * "Later" stored. A key with a build number matches only the same version and build, so a newer rebuild pops up.
+     */
+    fun shouldPopup(offerVersion: String, snoozedVersion: String, snoozedUntil: Long, now: Long): Boolean {
+        if (snoozedVersion.isEmpty() || now >= snoozedUntil) return true
+        val same = if ('+' in offerVersion || '+' in snoozedVersion) offerVersion.trim() == snoozedVersion.trim()
+            else compare(offerVersion, snoozedVersion) == 0
+        return !same
+    }
 
     /** The SHA-256 for [fileName] from a SHA256SUMS file ("<64 hex>  <name>" lines), lower-case, or null. */
     fun sumFor(sums: String, fileName: String): String? = sums.lineSequence().map { it.trim().trimEnd('\r') }.mapNotNull { line ->

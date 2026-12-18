@@ -16,8 +16,8 @@ import java.util.Base64
  * manifest) can pass as an update manifest, and this one cannot pass as a list.
  *
  * The app installs a download only when: the signature checks against the key built into the app, the manifest is
- * for a version newer than the running one and for the release it was found on, and the file's size and SHA-256 equal
- * the manifest's. A release without a signed manifest is never installed in-app (the user is sent to the release
+ * for a newer (version, build) than the running app ([isNewer]: a newer version, or the same version with a higher
+ * build number) and for the release it was found on, and the file's size and SHA-256 equal the manifest's. A release without a signed manifest is never installed in-app (the user is sent to the release
  * page instead); SHA256SUMS-windows.txt alone is not trusted. Authenticode is checked as well (see [authenticodeAccepts]).
  */
 object UpdateManifest {
@@ -26,6 +26,8 @@ object UpdateManifest {
     const val SIGNATURE_FILE = "windows-update.json.sig"
     const val SIGNED_PREFIX = "MAXIMUS-WINDOWS-UPDATE-V1\n"
     private const val MAX_BYTES = 64 * 1024
+    /** Upper bound for a build number (GitHub run numbers are far below it). */
+    const val MAX_BUILD = 99_999_999
 
     private val json = Json { ignoreUnknownKeys = true }
     private val sha = Regex("^[0-9a-f]{64}$")
@@ -53,6 +55,13 @@ object UpdateManifest {
         val authenticode: Authenticode = Authenticode(),
         /** Short release notes the workflow copied from the release text (display only). */
         val notes: String = "",
+        /**
+         * The Windows build number of these files (windows-desktop.yml's run number, the same one built into the app as
+         * BuildInfo.BUILD). Signed with the rest, so a same-version rebuild can be offered without a version bump.
+         * Absent in manifests written before it existed: then only a newer version is offered (the old rule).
+         * Apps from before this field ignore it (unknown keys are skipped), so a newer version still reaches them.
+         */
+        val build: Int? = null,
     ) {
         fun entry(name: String): Entry? = files.firstOrNull { it.name == name }
     }
@@ -82,6 +91,7 @@ object UpdateManifest {
         if (!version.matches(m.version)) throw Refused("The update manifest's version is malformed")
         if (m.tag.isBlank() || m.tag.length > 40) throw Refused("The update manifest names no release")
         if (m.files.isEmpty()) throw Refused("The update manifest lists no files")
+        if (m.build != null && m.build !in 1..MAX_BUILD) throw Refused("The update manifest's build number is malformed")
         m.files.forEach { e ->
             if (!fileName.matches(e.name) || !sha.matches(e.sha256) || e.size <= 0) throw Refused("The update manifest has a malformed entry")
             // Each file must be for the manifest's own version: an older installer cannot be passed off as this one.
@@ -94,12 +104,25 @@ object UpdateManifest {
     }
 
     /**
-     * The offer is acceptable: the manifest was found on release [tag], is for a version newer than [current], and
-     * lists [installerName]. Returns the manifest's entry for it.
+     * Whether [m] is newer than the running app ([current] version, [currentBuild] its BuildInfo.BUILD): a newer
+     * version, or the same version with a higher build number. An older version is never newer (no downgrade). The
+     * same version needs a build number on both sides: a manifest without one, or an app built without one
+     * ([currentBuild] 0, a local build), is not offered the same version again (the rule before build numbers).
      */
-    fun entryFor(m: Manifest, tag: String, current: String, installerName: String): Entry {
+    fun isNewer(m: Manifest, current: String, currentBuild: Int): Boolean {
+        val c = UpdateCheck.compare(m.version, current)
+        if (c != 0) return c > 0
+        val b = m.build ?: return false
+        return currentBuild > 0 && b > currentBuild
+    }
+
+    /**
+     * The offer is acceptable: the manifest was found on release [tag], is newer than the running app ([isNewer] with
+     * [current] and [currentBuild]), and lists [installerName]. Returns the manifest's entry for it.
+     */
+    fun entryFor(m: Manifest, tag: String, current: String, installerName: String, currentBuild: Int = 0): Entry {
         if (m.tag != tag) throw Refused("The update manifest belongs to another release (${m.tag.take(40)})")
-        if (UpdateCheck.compare(m.version, current) <= 0) throw Refused("The update manifest is not newer than this version")
+        if (!isNewer(m, current, currentBuild)) throw Refused("The update manifest is not newer than this version and build")
         return m.entry(installerName) ?: throw Refused("The update manifest does not list $installerName")
     }
 

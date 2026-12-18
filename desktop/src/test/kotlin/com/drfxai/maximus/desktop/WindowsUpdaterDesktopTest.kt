@@ -41,15 +41,38 @@ class WindowsUpdaterDesktopTest {
         val req = UpdateInstallRequest(download.absolutePath, Base64.getEncoder().encodeToString(m), sig, "V9.0.0", name)
         val staging = tempDir("staging")
         val notSigned: (File) -> Pair<String, String?> = { "NotSigned" to null }
-        val checked = UpdateInstaller.check(req, staging, "1.0.1", pub, notSigned)
+        val checked = UpdateInstaller.check(req, staging, "1.0.1", pub, authenticode = notSigned)
         assertEquals(File(staging, name), checked.file)
         assertEquals("9.0.0", checked.manifest.version)
         // A broken Authenticode signature, a swapped file, or a manifest for another release is refused.
         assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.1", pub) { "HashMismatch" to null } }
         download.writeBytes("SETUP".toByteArray())
-        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.1", pub, notSigned) }
-        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req.copy(tag = "V8.0.0"), staging, "1.0.1", pub, notSigned) }
-        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "9.0.0", pub, notSigned) }
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.1", pub, authenticode = notSigned) }
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req.copy(tag = "V8.0.0"), staging, "1.0.1", pub, authenticode = notSigned) }
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "9.0.0", pub, authenticode = notSigned) }
+    }
+
+    @Test fun helperInstallsASameVersionRebuildOnlyWithAHigherSignedBuild() {
+        val k = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val pub = Base64.getEncoder().encodeToString(k.public.encoded)
+        val name = "MAXIMUS-VPN-V1.0.3-Windows-x64-Setup.exe"
+        val bytes = "rebuild".toByteArray()
+        val m = """{"schema":"maximus-windows-update/1","version":"1.0.3","tag":"V1.0.7","build":202,"files":[{"name":"$name","size":${bytes.size},"sha256":"${sha(bytes)}"}]}""".toByteArray()
+        val sig = Base64.getEncoder().encodeToString(Signature.getInstance("SHA256withECDSA").run { initSign(k.private); update(UpdateManifest.signedBytes(m)); sign() })
+        val download = File(tempDir("dl"), name).apply { writeBytes(bytes) }
+        val req = UpdateInstallRequest(download.absolutePath, Base64.getEncoder().encodeToString(m), sig, "V1.0.7", name)
+        val staging = tempDir("staging")
+        val notSigned: (File) -> Pair<String, String?> = { "NotSigned" to null }
+        assertEquals(202, UpdateInstaller.check(req, staging, "1.0.3", pub, 201, notSigned).manifest.build)
+        // The same build, a newer installed build (no downgrade), or a helper without a build number refuse it.
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.3", pub, 202, notSigned) }
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.3", pub, 300, notSigned) }
+        assertThrows(UpdateManifest.Refused::class.java) { UpdateInstaller.check(req, staging, "1.0.3", pub, authenticode = notSigned) }
+    }
+
+    @Test fun buildInfoCarriesABuildNumber() {
+        assertTrue(BuildInfo.BUILD >= 0)
+        assertEquals(BuildInfo.DISPLAY_VERSION, com.drfxai.maximus.desktop.ui.installedDisplay(null))
     }
 
     @Test fun installerScriptUpgradesInPlace() {
