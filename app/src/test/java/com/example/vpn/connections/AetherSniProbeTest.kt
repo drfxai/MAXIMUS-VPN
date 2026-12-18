@@ -67,9 +67,10 @@ class AetherSniProbeTest {
         AetherSniProbe.handshake = { c, _ ->
             when (c.sni) {
                 "x.cloudflare.com" -> result(c, AetherSniProbe.Outcome.ALERT)
-                // The allowlisted names go first; here the filter drops them at once.
+                // The allowlisted names go first; here the filter drops them at once, as it does the random names.
+                // Only the Zero Trust probes hang, so the window still bounds a batch whatever the allowlist's length.
                 in AetherSniProbe.IRAN_WHITE -> result(c, AetherSniProbe.Outcome.DROPPED)
-                else -> { Thread.sleep(5_000); result(c, AetherSniProbe.Outcome.DROPPED) }
+                else -> { if (c.zeroTrust) Thread.sleep(5_000); result(c, AetherSniProbe.Outcome.DROPPED) }
             }
         }
         val lines = mutableListOf<String>()
