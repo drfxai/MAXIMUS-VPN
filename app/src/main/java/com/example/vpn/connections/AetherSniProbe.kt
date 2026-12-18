@@ -107,14 +107,16 @@ object AetherSniProbe {
      * (MASQUE over IPv6 still passes with any name, so IPv6 paths send [IPV6_DEFAULT] first, see [forFamily]).
      * `hcaptcha.com` was on the allowlist through the 2026 shutdown, `webiran.ir` is used by shared Iranian MASQUE
      * configs; the rest are names Iranian users report passing (2026-12-07 list: speed tests, academic and developer
-     * sites, Iranian sites). Cloudflare's MASQUE edge answers any name with its own pinned certificate, so these names
+     * sites, Iranian sites; `tgju.org` since Hiddify 6.0.0 added it next to speedtest.net to its WARP MASQUE names,
+     * 2026-12-06). Cloudflare's MASQUE edge answers any name with its own pinned certificate, so these names
      * work outside Iran as well. Tried in this order (the name that carried traffic here comes first, [remembered]); a
      * name that fails here is skipped for [MEMORY_MS] ([recordFailure]) and the next one is used, except
      * [KEEP_IN_ROTATION], which comes back after one other name was tried ([skippedNames]).
      */
     val IRAN_WHITE = listOf(
-        "chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "scopus.com", "sourceforge.net",
-        "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com", "hcaptcha.com", "webiran.ir"
+        "chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "tgju.org", "scopus.com",
+        "sourceforge.net", "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com",
+        "hcaptcha.com", "webiran.ir"
     )
 
     /**

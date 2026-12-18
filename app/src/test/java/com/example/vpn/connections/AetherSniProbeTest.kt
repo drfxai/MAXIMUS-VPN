@@ -144,6 +144,7 @@ class AetherSniProbeTest {
         assertEquals(listOf("speed.cloudflare.com", "www.speedtest.net"), AetherSniProbe.IRAN_WHITE.filter { it in com.example.vpn.smartsni.SmartSni.POOL })
         assertTrue(AetherSniProbe.IRAN_WHITE.all { AetherSniProbe.validName(it) })
         assertEquals(AetherSniProbe.IRAN_WHITE.size, AetherSniProbe.IRAN_WHITE.toSet().size)
+        assertEquals(15, AetherSniProbe.IRAN_WHITE.size)
     }
 
     @Test fun chatgptIsSkippedOnlyWhileItIsTheLatestFailure() {
@@ -171,8 +172,8 @@ class AetherSniProbeTest {
     }
 
     @Test fun theAllowlistIsTheUsersListInOrder() {
-        assertEquals(listOf("chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "scopus.com",
-            "sourceforge.net", "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com",
+        assertEquals(listOf("chatgpt.com", "speed.cloudflare.com", "www.speedtest.net", "speedtest.net", "tgju.org",
+            "scopus.com", "sourceforge.net", "npmjs.com", "tandfonline.com", "speedtest.org", "qaraati.ir", "iranva.ir", "yahoo.com",
             "hcaptcha.com", "webiran.ir"), AetherSniProbe.IRAN_WHITE)
         val c = AetherSniProbe.candidates("abcdefghijkl.com")
         assertEquals(1, c.count { it.sni == "www.speedtest.net" })
@@ -189,7 +190,7 @@ class AetherSniProbeTest {
         val lines = mutableListOf<String>()
         assertEquals("speedtest.net", AetherSniProbe.precheck("cell:1", timeoutMs = 2_000) { lines += it })
         assertFalse("a name that failed here is not probed again", "chatgpt.com" in probed)
-        // speed.cloudflare.com, www.speedtest.net, speedtest.net, scopus.com: one batch, then stop.
+        // speed.cloudflare.com, www.speedtest.net, speedtest.net, tgju.org: one batch, then stop.
         assertEquals(AetherSniProbe.PROBE_BATCH, probed.size)
         assertTrue(lines.any { it.contains("later candidates not probed") })
     }
