@@ -213,12 +213,15 @@ object UpdateInstaller {
 
     data class Checked(val file: File, val manifest: UpdateManifest.Manifest)
 
-    /** All the checks, on the helper's own copy; [authenticode] reports (status, thumbprint) for a file. */
-    fun check(req: UpdateInstallRequest, staging: File, current: String, publicKey: String,
+    /**
+     * All the checks, on the helper's own copy; [authenticode] reports (status, thumbprint) for a file. [currentBuild]
+     * is this build's BuildInfo.BUILD: the same version is installed only with a higher signed build number.
+     */
+    fun check(req: UpdateInstallRequest, staging: File, current: String, publicKey: String, currentBuild: Int = 0,
               authenticode: (File) -> Pair<String, String?>): Checked {
         val bytes = runCatching { Base64.getDecoder().decode(req.manifestBase64) }.getOrNull() ?: throw UpdateManifest.Refused("manifest not readable")
         val m = UpdateManifest.verify(bytes, req.signatureBase64, publicKey)
-        val entry = UpdateManifest.entryFor(m, req.tag, current, req.name)
+        val entry = UpdateManifest.entryFor(m, req.tag, current, req.name, currentBuild)
         if (entry.name.endsWith("-Portable.zip")) throw UpdateManifest.Refused("the portable ZIP is not installed by the updater")
         val src = File(req.path)
         if (!src.isFile) throw UpdateManifest.Refused("the downloaded file is missing")

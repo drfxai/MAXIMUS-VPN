@@ -113,8 +113,8 @@ object HelperMain {
                         !secure -> IpcResponse(false, "the administrators-only update folder is not available")
                         else -> runCatching {
                             val checked = UpdateInstaller.check(r, SecureDirs.staging, com.drfxai.maximus.desktop.BuildInfo.VERSION,
-                                UpdateInstaller.publicKey(), UpdateInstaller::authenticodeOf)
-                            log.add("helper", "update V${checked.manifest.version} verified (signed manifest, size, SHA-256, Authenticode); installing")
+                                UpdateInstaller.publicKey(), com.drfxai.maximus.desktop.BuildInfo.BUILD, UpdateInstaller::authenticodeOf)
+                            log.add("helper", "update V${checked.manifest.version}${checked.manifest.build?.let { " build $it" } ?: ""} verified (signed manifest, size, SHA-256, Authenticode); installing")
                             manager.disconnect()
                             UpdateInstaller.launch(checked.file)
                             // The installer replaces this program's files: answer, then exit.

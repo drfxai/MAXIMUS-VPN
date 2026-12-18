@@ -47,13 +47,20 @@ val generateBuildInfo by tasks.registering {
   // release build. Empty without the secret, and then the free list is refused as unsigned (the Android rule).
   val hubKey = System.getenv("HUB_PUBLIC_KEY").orEmpty().trim()
   require(hubKey.all { it.isLetterOrDigit() || it in "+/=" }) { "HUB_PUBLIC_KEY must be base64" }
+  // The Windows build number (windows-desktop.yml's run number; the publish job writes the same number into the signed
+  // windows-update.json), so the in-app updater can offer a rebuild of the same version. 0 in local builds: unknown,
+  // and such a build is never offered the same version again.
+  val buildEnv = System.getenv("MAXIMUS_WINDOWS_BUILD").orEmpty().trim()
+  val build = if (buildEnv.isEmpty()) 0 else requireNotNull(buildEnv.toIntOrNull()?.takeIf { it in 1..99_999_999 }) { "MAXIMUS_WINDOWS_BUILD must be a number from 1 to 99999999" }
   inputs.property("version", v)
   inputs.property("hubKey", hubKey)
+  inputs.property("build", build)
   outputs.dir(out)
   doLast {
     val f = out.get().file("com/drfxai/maximus/desktop/BuildInfo.kt").asFile
     f.parentFile.mkdirs()
     f.writeText("package com.drfxai.maximus.desktop\n\nobject BuildInfo {\n    const val VERSION = \"$v\"\n    /** As the user sees it: V1.0.1. */\n    const val DISPLAY_VERSION = \"V$v\"\n" +
+      "    /** Windows build number (CI run number of windows-desktop.yml); 0 in a local build. */\n    const val BUILD = $build\n" +
       "    /** The free config list's signing key (public half, DER base64); empty in builds without it. */\n    const val HUB_PUBLIC_KEY = \"$hubKey\"\n}\n")
   }
 }

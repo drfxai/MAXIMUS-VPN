@@ -19,6 +19,14 @@ Upgrades: the MSI (fixed upgrade code `6f3a8f0e-4d2b-4b7e-9d61-2a5c3e9b7a41`) re
 that code, older or newer, so V1.0.1 (MSI ProductVersion 1.0.1) also replaces the earlier 1.1.x test MSIs. Setup.exe
 (fixed AppId) replaces an earlier Setup.exe install and uninstalls an MSI install of the app before installing.
 
+In-app updates compare (version, build). Each Windows build carries a build number (`BuildInfo.BUILD`, the
+`windows-desktop.yml` run number, `MAXIMUS_WINDOWS_BUILD`), and the publish job signs the same number into
+`windows-update.json` (`"build"`). The app offers a newer version, or the same version with a higher signed build (a
+same-version rebuild such as Windows V1.0.3 republished on the V1.0.7 release); never an older version or build. A
+manifest without `build`, or a local build (`BUILD` 0), keeps the version-only rule. Apps from before build numbers
+(the Windows V1.0.3 builds published up to Android build 201) compare the version only, so they see a rebuild only
+when the Windows version moves on or after a manual reinstall.
+
 ## Layout
 
 | Path | What |

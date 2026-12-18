@@ -237,9 +237,12 @@ fun CommunityPopupContent(lang: String, onOpenLink: (String) -> Unit, onClose: (
     }
 }
 
-/** "New update available": the offered and the installed version (Windows builds carry no build number). */
+/**
+ * "New update available": the offered and the installed version. A build number is shown when the signed manifest gave
+ * one ([build]): a same-version rebuild reads "V1.0.3 (201)" against the installed "V1.0.3 (196)".
+ */
 @Composable
-fun UpdatePopupContent(lang: String, version: String, onLater: () -> Unit, onDownload: () -> Unit) {
+fun UpdatePopupContent(lang: String, version: String, build: Int? = null, onLater: () -> Unit, onDownload: () -> Unit) {
     Box(Modifier.widthIn(max = 420.dp).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         LuxCard(Modifier.padding(top = 62.dp)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 76.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -257,10 +260,10 @@ fun UpdatePopupContent(lang: String, version: String, onLater: () -> Unit, onDow
                 ) {
                     Icon(Filled.Settings, contentDescription = null, tint = Lux.gold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(String.format(AndroidStrings.UI_VERSION.t(lang), ltr("V" + version.trimStart('v', 'V'))), color = Lux.goldLight, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(String.format(AndroidStrings.UI_VERSION.t(lang), ltr(UpdateCheck.display(version, build))), color = Lux.goldLight, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(String.format(S.UPDATE_YOU_HAVE.t(lang), ltr(BuildInfo.DISPLAY_VERSION)) + " · " + S.BUILD_BADGE.t(lang), color = Lux.textSoft.copy(alpha = 0.75f), fontSize = 12.sp)
+                Text(String.format(S.UPDATE_YOU_HAVE.t(lang), ltr(installedDisplay(build))) + " · " + S.BUILD_BADGE.t(lang), color = Lux.textSoft.copy(alpha = 0.75f), fontSize = 12.sp)
                 Spacer(Modifier.height(18.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val laterShape = RoundedCornerShape(18.dp)
@@ -385,14 +388,18 @@ private fun Hero(lang: String, state: UpdateProgressModel.State, accent: Color, 
     }
 }
 
+/** This app's version, with its build number when the offer carries one (so a same-version rebuild reads clearly). */
+internal fun installedDisplay(offerBuild: Int?): String =
+    if (offerBuild != null && BuildInfo.BUILD > 0) UpdateCheck.display(BuildInfo.VERSION, BuildInfo.BUILD) else BuildInfo.DISPLAY_VERSION
+
 @Composable
 private fun VersionChips(lang: String, release: UpdateCheck.Offer, accent: Color) {
     val colors = AppTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip(S.UPD_INSTALLED.t(lang), ltr(BuildInfo.DISPLAY_VERSION), container = colors.surfacePill, content = colors.textSecondary, modifier = Modifier.weight(1f))
+            Chip(S.UPD_INSTALLED.t(lang), ltr(installedDisplay(release.build)), container = colors.surfacePill, content = colors.textSecondary, modifier = Modifier.weight(1f))
             Icon(AutoMirroredFilled.ArrowForward, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Chip(S.UPD_NEW.t(lang), ltr("V" + release.version.trimStart('v', 'V')) + " · " + S.BUILD_BADGE.t(lang),
+            Chip(S.UPD_NEW.t(lang), ltr(release.display) + " · " + S.BUILD_BADGE.t(lang),
                 container = accent.copy(alpha = 0.16f), content = accent, border = accent.copy(alpha = 0.45f), modifier = Modifier.weight(1.3f))
         }
         Text(String.format(AndroidStrings.UI_DOWNLOAD_SIZE_FROM_THE_OFFICIAL.t(lang), ltr(UpdateProgressModel.megabytes(release.installer.size))), fontSize = 11.sp, color = colors.textMuted)
@@ -572,11 +579,11 @@ fun LaunchOverlays(c: AppController, lang: String, onChooseMethod: () -> Unit) {
 
     val o = offer
     val updatePopup = !tour && !wizardOpen && !community && !sheet && !session.updateHandled && o != null &&
-        UpdateCheck.shouldPopup(o.version, settings.updateSnoozedVersion, settings.updateSnoozedUntil, System.currentTimeMillis())
+        UpdateCheck.shouldPopup(o.snoozeKey, settings.updateSnoozedVersion, settings.updateSnoozedUntil, System.currentTimeMillis())
     val later = { c.snoozeUpdate(); c.launchSession.value = session.copy(updateHandled = true) }
     ModalOverlay(updatePopup, onDismiss = later) {
         Box(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 24.dp)) {
-            UpdatePopupContent(lang, o?.version ?: "", onLater = later, onDownload = { c.launchSession.value = session.copy(updateHandled = true); c.installUpdate() })
+            UpdatePopupContent(lang, o?.version ?: "", o?.build, onLater = later, onDownload = { c.launchSession.value = session.copy(updateHandled = true); c.installUpdate() })
         }
     }
 

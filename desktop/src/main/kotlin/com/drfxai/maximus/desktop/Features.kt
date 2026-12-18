@@ -164,7 +164,7 @@ object WizardProbe {
 /**
  * In-app updates (GitHub Releases): check, show the changelog, download, verify, then install through the elevated
  * helper. A download is accepted only against the release's signed manifest ([UpdateManifest]: ECDSA signature with
- * the key built into this app, release, newer version, size, SHA-256); the helper repeats every check on its own copy
+ * the key built into this app, release, newer version or same version with a higher build, size, SHA-256); the helper repeats every check on its own copy
  * and checks Authenticode before it runs the installer. A release without a signed manifest is not installed in-app.
  */
 object UpdateService {
@@ -186,14 +186,21 @@ object UpdateService {
      * out (else the release text). Only display: the install checks the manifest again.
      */
     fun check(preferSetup: Boolean): UpdateCheck.Offer? {
-        val offer = UpdateCheck.pick(getBytes(UpdateCheck.API).toString(Charsets.UTF_8), BuildInfo.VERSION, preferSetup) ?: return null
-        val m = offer.manifest ?: return offer
-        val s = offer.signature ?: return offer
-        if (!ProjectDownloads.allowed(m.url, m.name) || !ProjectDownloads.allowed(s.url, s.name)) return offer
+        // A release of this same version is a candidate only for a build that knows its own build number; it is offered
+        // only when its signed manifest verifies and names a higher build (a same-version rebuild, no version bump).
+        val offer = UpdateCheck.pick(getBytes(UpdateCheck.API).toString(Charsets.UTF_8), BuildInfo.VERSION, preferSetup,
+            sameVersion = BuildInfo.BUILD > 0) ?: return null
+        val sameVersion = UpdateCheck.compare(offer.version, BuildInfo.VERSION) == 0
+        // A newer version without a checkable manifest is still shown (the user is sent to the release page); the same
+        // version never is.
+        val fallback = if (sameVersion) null else offer
+        val m = offer.manifest ?: return fallback
+        val s = offer.signature ?: return fallback
+        if (!ProjectDownloads.allowed(m.url, m.name) || !ProjectDownloads.allowed(s.url, s.name)) return fallback
         return runCatching {
             val manifest = UpdateManifest.verify(getBytes(m.url, max = 64 * 1024), getBytes(s.url, max = 8 * 1024).toString(Charsets.US_ASCII), BuildInfo.HUB_PUBLIC_KEY)
-            offer.copy(notes = manifest.notes.ifBlank { offer.notes })
-        }.getOrDefault(offer)
+            UpdateCheck.withManifest(offer, manifest, BuildInfo.VERSION, BuildInfo.BUILD)
+        }.getOrDefault(fallback)
     }
 
     /** A download that passed every check here; the helper checks it again before installing. */
@@ -209,7 +216,7 @@ object UpdateService {
         val manifestBytes = getBytes(manifestAsset.url, max = 64 * 1024)
         val signature = getBytes(sigAsset.url, max = 8 * 1024).toString(Charsets.US_ASCII).trim()
         val m = UpdateManifest.verify(manifestBytes, signature, BuildInfo.HUB_PUBLIC_KEY)
-        val entry = UpdateManifest.entryFor(m, offer.tag, BuildInfo.VERSION, offer.installer.name)
+        val entry = UpdateManifest.entryFor(m, offer.tag, BuildInfo.VERSION, offer.installer.name, BuildInfo.BUILD)
         val dir = File(AppPaths.userDir, "updates").apply { mkdirs() }
         val out = File(dir, entry.name)
         val c = open(offer.installer.url, 30_000)
