@@ -32,7 +32,13 @@ enum class EngineId(val key: String) {
     /** Tor through Tor's built-in Snowflake bridges (downloadable engine "tor"; a manual pick, not in Smart Connect). */
     TOR("tor"),
     /** Cloudflare WARP over MASQUE (usque; downloadable engine "masque"; a manual pick, not in Smart Connect). */
-    MASQUE("masque");
+    MASQUE("masque"),
+    /**
+     * Aether 2.5.2 (Cloudflare WARP: MASQUE over HTTP/3 or HTTP/2, the HTTP/3 handshake through Psiphon, WireGuard,
+     * WARP-in-WARP with a NAT64 exit; downloadable engine "aether"), the same pinned and hardened build as Android's.
+     * Smart Connect tries it after the bundled built-ins once it is downloaded ([SmartConnectPlanner]).
+     */
+    AETHER("aether");
 
     /** True for connections that carry a personal config (a candidate then names its node). */
     val needsNode: Boolean get() = this == NODE || this == CHAIN_PSIPHON_NODE || this == CHAIN_NODE_PSIPHON || this == CHAIN_LANTERN_NODE
@@ -51,12 +57,15 @@ enum class EngineId(val key: String) {
         CHAIN_LANTERN_NODE -> listOf(RADIANCE)
         TOR -> listOf(TOR_EXE)
         MASQUE -> listOf(USQUE_EXE)
+        // Aether starts psiphon.exe itself (as its child) only for the HTTP/3 handshake through Psiphon.
+        AETHER -> listOf(AETHER_EXE)
     }
 
     /** The downloadable engine (WindowsEngines id) this connection needs, or null when it runs on bundled engines only. */
     val downloadable: String? get() = when (this) {
         TOR -> "tor"
         MASQUE -> "masque"
+        AETHER -> "aether"
         else -> null
     }
 
@@ -67,6 +76,7 @@ enum class EngineId(val key: String) {
         const val SINGBOX = "sing-box.exe"
         const val TOR_EXE = "tor.exe"
         const val USQUE_EXE = "usque.exe"
+        const val AETHER_EXE = "aether.exe"
         fun fromKey(key: String): EngineId? = entries.firstOrNull { it.key == key }
     }
 }
@@ -118,6 +128,11 @@ object EngineBudgets {
     const val TOR_SECONDS = 150
     /** First start registers a WARP device, then the MASQUE handshake. */
     const val MASQUE_SECONDS = 60
+    /**
+     * Aether's whole automatic ladder (HTTP/3, HTTP/2, HTTP/3 handshake via Psiphon, WireGuard), each step with its own
+     * window ([com.drfxai.maximus.core.engine.AetherLaunch.Carrier.seconds]); a single chosen carrier stops at its own.
+     */
+    const val AETHER_SECONDS = 300
 
     fun seconds(engine: EngineId): Int = when (engine) {
         EngineId.LANTERN -> LANTERN_SECONDS
@@ -130,6 +145,7 @@ object EngineBudgets {
         EngineId.CHAIN_LANTERN_NODE -> LANTERN_SECONDS + NODE_SECONDS
         EngineId.TOR -> TOR_SECONDS
         EngineId.MASQUE -> MASQUE_SECONDS
+        EngineId.AETHER -> AETHER_SECONDS
     }
 }
 
@@ -146,9 +162,13 @@ object EngineBudgets {
  *    healthy / untested / failed places as other nodes.
  *  - After direct Psiphon fails, Psiphon over Lantern follows once ([PsiphonFallbackLadder]). Shir o Khorshid and the
  *    chains are manual picks (Smart Connect's order is unchanged).
+ *  - Aether (downloadable, as on Android's config-free list) follows the bundled built-ins once it is downloaded; Tor
+ *    and usque MASQUE stay manual picks.
  */
 object SmartConnectPlanner {
     val BUILT_IN_ORDER = listOf(EngineId.LANTERN, EngineId.PSIPHON_OVER_LANTERN, EngineId.PSIPHON)
+    /** Downloadable connections Smart Connect tries after [BUILT_IN_ORDER], only when downloaded (in `available`). */
+    val DOWNLOADED_ORDER = listOf(EngineId.AETHER)
 
     fun plan(
         smart: Boolean,
@@ -171,7 +191,7 @@ object SmartConnectPlanner {
             }
             return if (ok) listOf(p) else emptyList()
         }
-        val builtIns = BUILT_IN_ORDER.filter { it in available }.map { Candidate(it) }
+        val builtIns = (BUILT_IN_ORDER + DOWNLOADED_ORDER).filter { it in available }.map { Candidate(it) }
         val usable = when {
             EngineId.NODE !in available -> emptyList()
             includeNodes -> nodes

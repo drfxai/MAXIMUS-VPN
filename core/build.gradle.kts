@@ -33,6 +33,8 @@ val sharedAndroidSources = listOf(
   "com/example/vpn/engine/DeepLinkImport.kt",
   // The MASQUE engine's negotiated TLS key exchange (usque's report line; post-quantum badge on Home).
   "com/example/vpn/sidecar/TlsKeyExchange.kt",
+  // Aether's MASQUE TLS client profiles (the same wire arguments on Android and Windows).
+  "com/example/vpn/sidecar/AetherTlsProfiles.kt",
   // Smart Connect's data check (throughput verdict, stall watchdog) and how the network blocks (MahsaNet #692 patterns,
   // Iranian ISP by address range) with the engine order that follows from it.
   "com/example/vpn/smart/ThroughputVerdict.kt",

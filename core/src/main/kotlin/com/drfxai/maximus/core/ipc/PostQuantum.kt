@@ -20,8 +20,14 @@ object PostQuantum {
         else -> groups.first { !TlsKeyExchange.isHybrid(it) }
     }
 
-    /** Home shows the badge: connected through the MASQUE (usque) engine whose handshake negotiated a hybrid group. Pure. */
+    /** The connections whose engine reports its negotiated group: usque MASQUE and Aether (MAXIMUS_AETHER_TLS_GROUP). */
+    val REPORTING = setOf(EngineId.MASQUE.key, EngineId.AETHER.key)
+
+    /**
+     * Home shows the badge: connected through usque MASQUE or Aether, whose running handshake negotiated a hybrid group.
+     * Aether's WireGuard carriers make no TLS handshake and so never report one: no badge there. Pure.
+     */
     fun badgeVisible(status: HelperStatus?): Boolean =
-        status != null && status.state == TunnelState.CONNECTED && status.current == EngineId.MASQUE.key &&
+        status != null && status.state == TunnelState.CONNECTED && status.current in REPORTING &&
             TlsKeyExchange.isHybrid(status.keyExchangeGroup)
 }

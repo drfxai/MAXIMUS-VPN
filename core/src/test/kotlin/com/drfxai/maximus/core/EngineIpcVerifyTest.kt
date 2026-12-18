@@ -32,7 +32,8 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 class EngineIpcVerifyTest {
-    private val all = EngineId.entries.toSet()
+    // Everything but the downloaded Aether (its place after the built-ins: AetherLaunchTest).
+    private val all = EngineId.entries.toSet() - EngineId.AETHER
     private val cfOk = CloudflareState(3, 3)
     private val cfZero = CloudflareState(0, 3)
 

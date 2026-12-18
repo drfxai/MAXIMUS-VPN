@@ -84,16 +84,22 @@ class Sidecar(
     }
 
     fun alive(): Boolean = process?.isAlive == true
+    /** The running program (tests: its children after [stop]). */
+    internal val handle: ProcessHandle? get() = process?.toHandle()
     fun lastLines(): List<String> = synchronized(tail) { tail.toList() }
 
     fun stop() {
         val p = process ?: return
+        // The child processes are listed before anything is stopped: once the program is gone Windows no longer links its
+        // children to it (Aether's psiphon.exe for the HTTP/3 handshake through Psiphon would be left running).
+        val children = runCatching { p.descendants().toList() }.getOrDefault(emptyList())
         if (p.isAlive) {
-            // Child processes first (sing-box has none; Radiance and Psiphon may), then the program itself.
-            p.descendants().forEach { runCatching { it.destroy() } }
+            // Child processes first (sing-box has none; Radiance, Psiphon and Aether may), then the program itself.
+            children.forEach { runCatching { it.destroy() } }
             p.destroy()
-            if (!p.waitFor(3, TimeUnit.SECONDS)) { p.descendants().forEach { runCatching { it.destroyForcibly() } }; p.destroyForcibly(); p.waitFor(2, TimeUnit.SECONDS) }
+            if (!p.waitFor(3, TimeUnit.SECONDS)) { (children + p.descendants().toList()).forEach { runCatching { it.destroyForcibly() } }; p.destroyForcibly(); p.waitFor(2, TimeUnit.SECONDS) }
         }
+        children.filter { it.isAlive }.forEach { runCatching { it.destroyForcibly() } }
     }
 }
 

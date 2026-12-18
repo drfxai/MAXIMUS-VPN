@@ -177,7 +177,9 @@ class AppController {
                 else -> ConnectRequest(false, Candidate(EngineId.fromKey(sel) ?: EngineId.LANTERN), emptyList(), false, st.killSwitch)
             }
             val req = base.copy(routing = st.routing, gatewayPort = st.gatewayPort.takeIf { st.gatewayEnabled }, psiphonRegion = st.psiphonRegion,
-                cdnEdgeIps = st.cdnEdgeIps, cdnEdgeSni = st.cdnEdgeSni, preflight = st.preflight, mode = st.mode,
+                cdnEdgeIps = st.cdnEdgeIps, cdnEdgeSni = st.cdnEdgeSni,
+                aetherMode = st.aetherMode.takeIf { it in com.drfxai.maximus.core.engine.AetherLaunch.MODES } ?: com.drfxai.maximus.core.engine.AetherLaunch.AUTO,
+                preflight = st.preflight, mode = st.mode,
                 // tls.spoof needs administrator rights, which only TUN mode's elevated helper has.
                 tlsSpoof = st.tlsSpoofSni.takeIf { st.tlsSpoof && st.mode == com.drfxai.maximus.core.ipc.ConnectionMode.TUN &&
                     it in com.drfxai.maximus.core.singbox.TlsSpoof.SNIS },

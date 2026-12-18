@@ -222,6 +222,8 @@ data class DesktopSettings(
     val psiphonRegionAuto: Boolean = true,
     val cdnEdgeIps: String = "",
     val cdnEdgeSni: String = "",
+    /** Aether (downloadable): "auto" (its ladder, the default) or one carrier ([com.drfxai.maximus.core.engine.AetherLaunch.MODES]). */
+    val aetherMode: String = "auto",
     /** sing-box `tls.spoof` on personal configs in TUN mode (off by default), with this allowed name. */
     val tlsSpoof: Boolean = false,
     val tlsSpoofSni: String = com.drfxai.maximus.core.singbox.TlsSpoof.DEFAULT_SNI,

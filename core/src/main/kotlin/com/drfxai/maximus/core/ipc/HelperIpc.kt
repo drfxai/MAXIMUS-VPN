@@ -87,6 +87,11 @@ data class ConnectRequest(
     /** Shir o Khorshid CDN edge IPs/CIDRs and SNI names (text as the user typed it). */
     val cdnEdgeIps: String = "",
     val cdnEdgeSni: String = "",
+    /**
+     * Aether's carrier: "auto" (HTTP/3 → HTTP/2 → HTTP/3 handshake via Psiphon → WireGuard) or one carrier key
+     * ([com.drfxai.maximus.core.engine.AetherLaunch.MODES]).
+     */
+    val aetherMode: String = "auto",
     /** Real-path preflight (YouTube generate_204 + one more through the tunnel) before Connected. */
     val preflight: Boolean = true,
     val mode: ConnectionMode = ConnectionMode.TUN,

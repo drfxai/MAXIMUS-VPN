@@ -12,7 +12,7 @@ except this note:
 | `wintun.dll` | `scripts/windows/fetch-wintun.sh` (wintun.net 0.14.1, SHA-256 pinned) | Wintun Prebuilt Binaries License |
 
 Lower-use engines are **not** bundled: `scripts/windows/build-downloadable-engines.sh` packs Tor, MASQUE (usque),
-Xray, Serverless, Mihomo and dnstt as `MAXIMUS-VPN-Windows-engine-*.zip` plus `windows-engines.json`, which the build
+Xray, Serverless, Mihomo, dnstt and Aether (built on a Windows runner by `scripts/windows/build-aether.sh`) as `MAXIMUS-VPN-Windows-engine-*.zip` plus `windows-engines.json`, which the build
 puts into the app (`ENGINE_MANIFEST_FILE`). The app downloads a ZIP from the project's releases on demand; the elevated
 helper checks it against that pinned manifest and unpacks it into `%ProgramData%\MAXIMUS VPN\programs` (administrators
 only).
