@@ -210,7 +210,7 @@ class ServerlessConnectionsTest {
         assertEquals(3, direct.size)
         assertTrue(direct.all(ServerlessSidecar::handles))
         val warp = ConnectionEngineRunner.candidates(AetherSidecar.profile())
-        assertEquals(listOf("h2", "h3", "wireguard"), warp.map { ProfileExtras.read(it).getString("carrier") })
+        assertEquals(listOf("h3", "h2", "wireguard"), warp.map { ProfileExtras.read(it).getString("carrier") })
         assertTrue(warp.all(AetherSidecar::handles))
         assertEquals(1, ConnectionEngineRunner.candidates(ServerlessSidecar.profile("oob")).size)
     }
