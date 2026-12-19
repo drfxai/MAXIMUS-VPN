@@ -285,6 +285,10 @@ private fun XrayConfigEditor(
             }
 
             if (security == "tls") {
+                FakeTtlSpoofSection(draft) { draft = it }
+            }
+
+            if (security == "tls") {
                 EditSection(stringResource(R.string.ui_certificate_ech)) {
                     EditField(stringResource(R.string.ui_ech_config_list), draft.echConfigList, monospace = true) { draft = draft.copy(echConfigList = it) }
                     EditField("ECH sockopt (JSON)", draft.echSockopt, monospace = true, minLines = 2) {
@@ -343,6 +347,70 @@ private fun XrayConfigEditor(
             onConfirm = { confirmDiscard = false; onBack() },
             onDismiss = { confirmDiscard = false }
         )
+    }
+}
+
+/**
+ * Opt-in "fake-TTL SNI spoof" for one TLS profile (Android, no root): off by default. On, the
+ * profile is dialled through the bundled ByeDPI engine, which first sends a fake ClientHello naming
+ * the decoy with a TTL that dies before the server ([com.example.vpn.sidecar.FakeTtlSpoof]).
+ */
+@Composable
+private fun FakeTtlSpoofSection(draft: VlessProfile, onChange: (VlessProfile) -> Unit) {
+    val spoof = com.example.vpn.sidecar.FakeTtlSpoof
+    val enabled = spoof.isEnabled(draft)
+    val blocked = if (enabled) null else spoof.ineligibleReason(draft)
+    var sniText by remember(draft.id) { mutableStateOf(spoof.sni(draft).ifBlank { spoof.SUGGESTED_SNIS.first() }) }
+    var note by remember(draft.id) { mutableStateOf<String?>(null) }
+    val auto = stringResource(R.string.fake_ttl_auto)
+    fun ttlLabel(ttl: Int) = if (ttl == spoof.AUTO) auto else ttl.toString()
+    fun applySpoof(sni: String, ttl: Int) {
+        runCatching { spoof.enable(draft, sni, ttl) }
+            .onSuccess { note = null; onChange(it) }
+            .onFailure { note = it.message }
+    }
+    EditSection(stringResource(R.string.fake_ttl_section)) {
+        EditSwitch(
+            title = stringResource(R.string.fake_ttl_title),
+            subtitle = stringResource(R.string.fake_ttl_subtitle),
+            checked = enabled
+        ) { on ->
+            if (on) applySpoof(sniText, spoof.AUTO) else { note = null; onChange(spoof.disable(draft)) }
+        }
+        if (enabled) {
+            EditField(
+                stringResource(R.string.fake_ttl_decoy_sni), sniText,
+                placeholder = spoof.SUGGESTED_SNIS.first()
+            ) { text ->
+                sniText = text
+                if (text.isNotBlank()) applySpoof(text, spoof.ttl(draft))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                spoof.SUGGESTED_SNIS.take(3).forEach { name ->
+                    val selected = spoof.sni(draft) == name
+                    Text(
+                        name,
+                        color = if (selected) AppTheme.colors.primary else AppTheme.colors.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, if (selected) AppTheme.colors.primary else AppTheme.colors.borderSubtle, RoundedCornerShape(8.dp))
+                            .clickable { sniText = name; applySpoof(name, spoof.ttl(draft)) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            EditDropdown(
+                stringResource(R.string.fake_ttl_ttl), ttlLabel(spoof.ttl(draft)),
+                spoof.TTL_CHOICES.map { ttlLabel(it) }
+            ) { label -> applySpoof(spoof.sni(draft).ifBlank { sniText }, if (label == auto) spoof.AUTO else label.toInt()) }
+            Text(stringResource(R.string.fake_ttl_hint), color = AppTheme.colors.textMuted, fontSize = 11.sp)
+        }
+        (note ?: blocked)?.let {
+            Text(stringResource(R.string.fake_ttl_unavailable, it), color = AppTheme.colors.textMuted, fontSize = 11.sp,
+                modifier = Modifier.testTag("fake_ttl_unavailable"))
+        }
     }
 }
 

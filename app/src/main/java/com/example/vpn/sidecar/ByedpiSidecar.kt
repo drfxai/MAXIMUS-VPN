@@ -29,10 +29,14 @@ object ByedpiSidecar : SidecarEngine {
         require(!FrontedTunnel.publicAddress(p.address).contains(':')) { "Choose a public IPv4 endpoint" }
         require(p.port in 1..65535 && p.finalMask.isBlank()) { "Use a valid port and disable other fragmentation for this test" }
         val e = ProfileExtras.read(p)
-        require(e.optInt("fakeTtl") in 1..32) { "Fake packet TTL must be 1–32" }
+        // 0 = auto (FakeTtlSpoof.resolveTtl), set only by the per-profile fake-TTL SNI spoof option.
+        require(e.optInt("fakeTtl", -1) in 0..32) { "Fake packet TTL must be auto or 1–32" }
         require(!e.has(KEY_MD5SIG) || e.get(KEY_MD5SIG) is Boolean) { "Invalid MD5 signature flag" }
         domain(e.getString("fakeSni"))
     }
+
+    /** The decoy name as ByeDPI gets it (IDN to ASCII, lower case); throws when it is not a valid domain. */
+    fun decoyDomain(s: String): String = domain(s)
 
     private fun domain(s: String): String = IDN.toASCII(s.trim()).lowercase().also {
         require(it.length in 3..253 && it.contains('.') && it.split('.').all { label ->
@@ -57,7 +61,7 @@ object ByedpiSidecar : SidecarEngine {
         val e = ProfileExtras.read(profile)
         return SidecarLaunch(listOf(context.executable.absolutePath, "--ip", "127.0.0.1", "--port", context.socksPort.toString(),
             "--conn-ip", "0.0.0.0", "--no-domain", "--no-udp", "--max-conn", "64", "--timeout", "4",
-            "--fake", "-1", "--ttl", e.getInt("fakeTtl").toString()) +
+            "--fake", "-1", "--ttl", FakeTtlSpoof.resolveTtl(e.getInt("fakeTtl")).toString()) +
             (if (e.optBoolean(KEY_MD5SIG)) listOf("--md5sig") else emptyList()) +
             listOf("--fake-sni", domain(e.getString("fakeSni"))),
             environment = mapOf("MAXIMUS_PEER_IP" to profile.address, "MAXIMUS_PEER_PORT" to profile.port.toString()), socksAuth = false)
