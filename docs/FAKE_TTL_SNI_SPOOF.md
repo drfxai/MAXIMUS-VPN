@@ -28,18 +28,45 @@ so every retransmission carries the real data.
 
 ## How MAXIMUS applies it
 
-The option stores the profile as a ByeDPI-dialled profile (`engine=byedpi`, `fakeSni`, `fakeTtl`
-in the profile extras; `fakeTtl=0` means **auto**). At connect time:
+The option stores the profile as a ByeDPI-dialled profile (`engine=byedpi`, `fakeSni`, `fakeTtl`,
+`fakeTtlSpoof=true` in the profile extras; `fakeTtl=0` means **auto**). At connect time:
+
+- **Server name as address**: the name is resolved at every connect with the same lookup Smart
+  Connect's fake-SNI recovery uses (`RayVpnService.resolveEndpoint`: outside the tunnel, the
+  network's DNS with DoH fallback, or DoH only in the private-lookup modes; A records, public
+  answers only). ByeDPI is locked to that IPv4; the name stays the TLS SNI / Host and the
+  certificate is still checked against it. The saved profile keeps the name, so a reconnect
+  resolves again.
 
 - ByeDPI starts with `--fake -1 --ttl <N> --fake-sni <host>`, restricted to the profile's server
   IP and port (`MAXIMUS_PEER_IP` / `MAXIMUS_PEER_PORT`), no UDP, no domains.
 - Xray keeps doing the real VLESS/VMess/Trojan + TLS and only dials TCP through ByeDPI
   (`sockopt.dialerProxy`).
 - **Auto TTL** = the lowest TTL that carried real traffic on this network in Smart Connect's
-  fake-SNI search (kept 3 days per network), else 8.
+  fake-SNI search (kept 3 days per network, same network key as that search), else 8.
+
+### It never breaks a working profile
+
+The spoof is dropped **for that connect only** (logged as "Fake-TTL SNI spoof skipped … connecting
+without it") and the profile connects as a plain Xray profile when:
+
+- the server name does not resolve, or resolves only to an IPv6 / private / reserved address;
+- the profile no longer passes ByeDPI's checks (e.g. edited to an IPv6 address);
+- ByeDPI is missing from the build, or does not start or bind its local port
+  (event `fake_ttl_spoof.fallback`);
+- the app runs in local-proxy mode (ByeDPI needs VPN mode).
+
+A spoof that starts but whose TTL is wrong (traffic fails) is handled like any failed profile
+(Smart Connect / failover); it is not retried without the spoof automatically.
+
+ByeDPI and its health listener take OS-assigned free loopback ports at each start (as Smart
+Connect and Network Lab do), and the process is stopped on Stop, profile switch and before any
+other engine starts. Lab profiles and Smart Connect's recovery candidates are unchanged: they
+still need a literal address and do not fall back.
 
 Requirements: structured VLESS/VMess/Trojan link, verified TLS (not REALITY, no
-`allowInsecure`), a TCP-based transport, a **literal public IPv4 server address**, no
+`allowInsecure`), a TCP-based transport, a **public IPv4 address or a public server name**
+(not IPv6, private, `localhost` or `.local`), no
 `finalMask`, core AUTO or XRAY, VPN mode (not the local proxy). The editor shows the reason when a
 profile does not qualify. Smart Connect's order and defaults are unchanged.
 
@@ -52,3 +79,14 @@ Not available: `vmsplice`/`splice` are Linux-only. (Windows keeps its separate o
 
 TTL too low: the DPI never sees the fake (no effect). TTL too high: the server gets the fake and
 TLS fails. Test per operator (Irancell, MCI, Rightel, fixed lines) and per decoy.
+
+Iran test plan (before merge):
+
+1. A profile with a literal IPv4 and one with a server name (CDN-fronted name and a direct one),
+   each with Auto TTL, on Irancell, MCI (Hamrah-e-Aval), Rightel and a fixed line.
+2. Check the log: "server name resolved to a public IPv4; ByeDPI is locked to it", ByeDPI's
+   `--ttl` value, and that traffic passes. Repeat with TTL 3/5/8/12 where Auto fails.
+3. Decoys: `chatgpt.com`, `auth.vercel.com`, `www.hcaptcha.com`.
+4. Fallbacks: a name that does not resolve (expect a plain connect and the "skipped" line),
+   Stop/Connect and switching profiles (no ByeDPI process left: `ps`/Engine status), toggling
+   Wi-Fi ↔ mobile data (new lookup, Auto TTL from that network).

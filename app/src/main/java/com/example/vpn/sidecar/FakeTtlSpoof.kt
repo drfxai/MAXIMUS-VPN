@@ -22,12 +22,16 @@ import com.example.vpn.smart.FakeSniMemory
  * the option turns a saved profile into a ByeDPI-dialled profile ([ByedpiSidecar]); libXray (stock
  * XTLS Xray-core) has no equivalent finalmask/sockopt. No code is copied from Hiddify.
  *
- * Stored in the profile's extras exactly like a Lab fake-SNI profile (`engine=byedpi`, `fakeSni`,
- * `fakeTtl`), with `fakeTtl = 0` meaning [automatic][resolveTtl].
+ * Stored in the profile's extras like a Lab fake-SNI profile (`engine=byedpi`, `fakeSni`, `fakeTtl`), with
+ * `fakeTtl = 0` meaning [automatic][resolveTtl], plus [KEY_OPT_IN] marking it as this option. Only a marked profile may
+ * keep a server name as its address (resolved at each connect, [forConnect]) and falls back to a plain connect when the
+ * spoof cannot run; Lab profiles and Smart Connect's recovery candidates keep their strict behaviour.
  */
 object FakeTtlSpoof {
     const val KEY_SNI = "fakeSni"
     const val KEY_TTL = "fakeTtl"
+    /** Set by [enable]: the profile is the user's own per-profile spoof (not a Lab or recovery profile). */
+    const val KEY_OPT_IN = "fakeTtlSpoof"
     /** [KEY_TTL] value for "auto": the lowest TTL that carried traffic on this network, else [DEFAULT_TTL]. */
     const val AUTO = 0
     /** Same default as Hiddify's `spoof_ttl`. */
@@ -43,14 +47,18 @@ object FakeTtlSpoof {
 
     fun isEnabled(profile: VlessProfile): Boolean = ByedpiSidecar.handles(profile)
 
+    /** True for a profile the user turned the option on for ([enable]); see [KEY_OPT_IN]. */
+    fun isOptIn(profile: VlessProfile): Boolean = isEnabled(profile) && ProfileExtras.read(profile).optBoolean(KEY_OPT_IN)
+
     fun sni(profile: VlessProfile): String = ProfileExtras.read(profile).optString(KEY_SNI)
 
     fun ttl(profile: VlessProfile): Int = ProfileExtras.read(profile).optInt(KEY_TTL, AUTO)
 
     /**
      * Why this profile cannot take the spoof, or null when it can. It needs a structured
-     * VLESS/VMess/Trojan profile with verified TLS (not REALITY), a TCP-based transport, a literal
-     * public IPv4 server address, no finalMask and no other engine or core lock.
+     * VLESS/VMess/Trojan profile with verified TLS (not REALITY), a TCP-based transport, a public
+     * IPv4 address or a server name (resolved to a public IPv4 at connect), no finalMask and no other
+     * engine or core lock.
      */
     fun ineligibleReason(profile: VlessProfile): String? {
         val extras = ProfileExtras.read(profile)
@@ -62,8 +70,10 @@ object FakeTtlSpoof {
         if (profile.allowInsecure) return "Verified TLS is required (turn off allowInsecure)"
         if (profile.sni.isBlank()) return "Set the real SNI first"
         if (profile.finalMask.isNotBlank()) return "Clear finalMask first"
-        if (runCatching { com.example.vpn.experimental.FrontedTunnel.publicAddress(profile.address) }
-                .getOrNull()?.contains('.') != true) return "Needs a literal public IPv4 server address"
+        if (isLiteralAddress(profile.address)) {
+            if (runCatching { com.example.vpn.experimental.FrontedTunnel.publicAddress(profile.address) }
+                    .getOrNull()?.contains('.') != true) return "Needs a public IPv4 server address or a server name"
+        } else if (runCatching { serverName(profile.address) }.isFailure) return "Needs a public IPv4 server address or a server name"
         // Remaining checks (protocol, transport, port) are ByeDPI's own.
         val trial = runCatching { enable(disable(profile), SUGGESTED_SNIS.first(), AUTO) }
         return trial.exceptionOrNull()?.let { it.message ?: "Not supported for this profile" }
@@ -80,7 +90,7 @@ object FakeTtlSpoof {
         val extras = ProfileExtras.read(base)
         require(extras.optString("engine").isBlank()) { "Another engine is already selected for this profile" }
         val decoy = ByedpiSidecar.decoyDomain(decoySni)
-        extras.put("engine", ByedpiSidecar.ID).put(KEY_SNI, decoy).put(KEY_TTL, ttl)
+        extras.put("engine", ByedpiSidecar.ID).put(KEY_SNI, decoy).put(KEY_TTL, ttl).put(KEY_OPT_IN, true)
         val enabled = base.copy(extraSettings = extras.toString())
         ByedpiSidecar.problem(enabled)?.let { throw IllegalArgumentException(it) }
         return enabled
@@ -91,6 +101,7 @@ object FakeTtlSpoof {
         val extras = ProfileExtras.read(profile)
         if (extras.optString("engine") != ByedpiSidecar.ID) return profile
         extras.remove("engine"); extras.remove(KEY_SNI); extras.remove(KEY_TTL); extras.remove(ByedpiSidecar.KEY_MD5SIG)
+        extras.remove(KEY_OPT_IN)
         return profile.copy(extraSettings = extras.toString())
     }
 
@@ -109,5 +120,52 @@ object FakeTtlSpoof {
         if (saved in 1..MAX_TTL) return saved
         val network = runCatching { networkIdentity?.invoke() }.getOrNull()
         return resolveTtl(saved, runCatching { FakeSniMemory.state(network) }.getOrDefault(FakeSniMemory.State()))
+    }
+
+    /** True when [address] is written as an IP address (v4 or v6), not a server name. Pure. */
+    fun isLiteralAddress(address: String): Boolean {
+        val a = address.trim().removePrefix("[").removeSuffix("]")
+        return a.matches(Regex("[0-9.]+")) || (a.contains(':') && a.matches(Regex("[0-9a-fA-F:.]+")))
+    }
+
+    /**
+     * [address] as a server name ByeDPI can be locked to once resolved: a public DNS name (IDN to ASCII, lower
+     * case, at least two labels, a non-numeric top label), never localhost or a `.local`/`.lan`/`.internal` name.
+     * Throws when it is not one. Pure.
+     */
+    fun serverName(address: String): String {
+        val name = ByedpiSidecar.decoyDomain(address.trim().trimEnd('.'))
+        val top = name.substringAfterLast('.')
+        require(!top.all { it.isDigit() } && top !in setOf("local", "lan", "internal", "localhost", "home", "arpa")) {
+            "Not a public server name"
+        }
+        return name
+    }
+
+    /**
+     * The profile one connect dials. For the user's own spoof ([isOptIn]) on a server name, the name is looked up
+     * with [resolve] (the service's resolveEndpoint: outside the tunnel, DoH or the private lookup, exactly what Smart
+     * Connect's fake-SNI recovery uses) and ByeDPI is locked to the public IPv4 it gave, the name staying the TLS SNI
+     * and Host. Each connect resolves again. When the name does not resolve or the result cannot take the spoof
+     * (IPv6, private address, anything [ByedpiSidecar.problem] refuses), the spoof is dropped for this connect and the
+     * profile connects plainly (still resolved when it was), with [log] saying why: the option never breaks a profile.
+     * Every other profile is returned as it is. Interruption and cancellation propagate.
+     */
+    fun forConnect(profile: VlessProfile, resolve: (VlessProfile) -> VlessProfile, log: (String) -> Unit = {}): VlessProfile {
+        if (!isOptIn(profile)) return profile
+        val dialled = if (isLiteralAddress(profile.address)) profile else try {
+            resolve(profile)
+        } catch (e: Exception) {
+            if (e is InterruptedException || e is kotlinx.coroutines.CancellationException) throw e
+            log("Fake-TTL SNI spoof skipped for this connect: the server name did not resolve " +
+                "(${e.javaClass.simpleName}); connecting without it.")
+            return disable(profile)
+        }
+        ByedpiSidecar.problem(dialled)?.let { why ->
+            log("Fake-TTL SNI spoof skipped for this connect ($why); connecting without it.")
+            return disable(dialled)
+        }
+        if (dialled.address != profile.address) log("Fake-TTL SNI spoof: server name resolved to a public IPv4; ByeDPI is locked to it.")
+        return dialled
     }
 }

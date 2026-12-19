@@ -26,7 +26,11 @@ object ByedpiSidecar : SidecarEngine {
         require(p.protocolType in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN))
         require(p.security == "tls" && !p.allowInsecure && p.sni.isNotBlank()) { "Verified TLS is required" }
         require(p.transport.lowercase() in setOf("tcp", "raw", "ws", "httpupgrade", "grpc", "h2", "xhttp", "splithttp"))
-        require(!FrontedTunnel.publicAddress(p.address).contains(':')) { "Choose a public IPv4 endpoint" }
+        // The user's own spoof may keep a server name; each connect resolves it first (FakeTtlSpoof.forConnect), and
+        // prepare still needs the literal address ByeDPI is locked to.
+        if (FakeTtlSpoof.isLiteralAddress(p.address) || !ProfileExtras.read(p).optBoolean(FakeTtlSpoof.KEY_OPT_IN))
+            require(!FrontedTunnel.publicAddress(p.address).contains(':')) { "Choose a public IPv4 endpoint" }
+        else FakeTtlSpoof.serverName(p.address)
         require(p.port in 1..65535 && p.finalMask.isBlank()) { "Use a valid port and disable other fragmentation for this test" }
         val e = ProfileExtras.read(p)
         // 0 = auto (FakeTtlSpoof.resolveTtl), set only by the per-profile fake-TTL SNI spoof option.
@@ -57,6 +61,7 @@ object ByedpiSidecar : SidecarEngine {
 
     override fun prepare(profile: VlessProfile, settings: AppSettings, context: SidecarContext): SidecarLaunch {
         validate(profile)
+        require(!FrontedTunnel.publicAddress(profile.address).contains(':')) { "Choose a public IPv4 endpoint" }
         require(context.upstreamSocks == null) { "Fake SNI cannot be nested in another carrier" }
         val e = ProfileExtras.read(profile)
         return SidecarLaunch(listOf(context.executable.absolutePath, "--ip", "127.0.0.1", "--port", context.socksPort.toString(),
@@ -88,7 +93,7 @@ object ByedpiSidecar : SidecarEngine {
     /** Xray still performs encryption/authentication; only its TCP dial goes through ByeDPI. */
     fun wrap(original: VlessProfile, context: SidecarContext): VlessProfile {
         validate(original)
-        val extra = ProfileExtras.read(original).apply { remove("engine"); remove("fakeSni"); remove("fakeTtl"); remove(KEY_MD5SIG) }
+        val extra = ProfileExtras.read(original).apply { remove("engine"); remove("fakeSni"); remove("fakeTtl"); remove(KEY_MD5SIG); remove(FakeTtlSpoof.KEY_OPT_IN) }
         val plain = original.copy(extraSettings = extra.toString())
         val out = JSONObject(XrayConfigBuilder.buildJson(plain, AppSettings())).getJSONArray("outbounds").getJSONObject(0)
         val stream = out.getJSONObject("streamSettings")

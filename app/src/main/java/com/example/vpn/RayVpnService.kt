@@ -1782,6 +1782,19 @@ class RayVpnService : VpnService() {
             failure = com.example.vpn.safety.FailClosedPolicy.Failure.INVALID_PROFILE
             initialResolutionFailed = false
             try {
+                // The user's per-profile fake-TTL SNI spoof: ByeDPI is locked to one IPv4, so a server name is resolved
+                // here with the same lookup Smart Connect's fake-SNI recovery uses. No usable public IPv4 (or the name
+                // does not resolve): this connect drops the spoof and goes on as a plain profile below.
+                if (com.example.vpn.sidecar.FakeTtlSpoof.isOptIn(profile)) {
+                    failure = com.example.vpn.safety.FailClosedPolicy.Failure.UNRESOLVABLE_SERVER
+                    profile = com.example.vpn.sidecar.FakeTtlSpoof.forConnect(profile, { resolveEndpoint(it) }) { XrayLogManager.w("VPN", it) }
+                    // ByeDPI missing from this build (or not downloaded): the profile still connects, without the spoof.
+                    if (com.example.vpn.sidecar.FakeTtlSpoof.isOptIn(profile)) com.example.vpn.engine.RuntimeCapabilities.unsupportedReason(profile)?.let {
+                        XrayLogManager.w("VPN", "Fake-TTL SNI spoof skipped for this connect ($it); connecting without it.")
+                        profile = com.example.vpn.sidecar.FakeTtlSpoof.disable(profile)
+                    }
+                    failure = com.example.vpn.safety.FailClosedPolicy.Failure.INVALID_PROFILE
+                }
                 // Engine programs (Mihomo, Psiphon, the DNS tunnel) look up their own servers privately.
                 if (profile.profileType != ProfileType.XRAY_JSON && !com.example.vpn.sidecar.Sidecars.isEngineProfile(profile) &&
                     !isLiteralIp(profile.address)) {
@@ -2670,6 +2683,27 @@ class RayVpnService : VpnService() {
                     sidecar = null
                     sidecarEngine = null
                     com.example.vpn.sidecar.ForkXraySidecar.stockProfile(profile)
+                }
+            }
+            else if (sidecarEngine === com.example.vpn.sidecar.ByedpiSidecar && com.example.vpn.sidecar.FakeTtlSpoof.isOptIn(profile)) {
+                // A pick that skipped step 3's lookup (Smart Connect's own choice) still has the server name: resolve it
+                // the same way here. A literal address is only re-checked.
+                profile = com.example.vpn.sidecar.FakeTtlSpoof.forConnect(profile, { resolveEndpoint(it) }) { XrayLogManager.w("VPN", it) }
+                profile = if (!com.example.vpn.sidecar.FakeTtlSpoof.isOptIn(profile)) {
+                    sidecarEngine = null
+                    profile
+                } else try {
+                    startSidecar(com.example.vpn.sidecar.ByedpiSidecar, profile, settings)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException || e is InterruptedException) throw e
+                    // The user's fake-TTL SNI spoof never makes a working profile fail: ByeDPI did not start or bind, so
+                    // Xray dials the same (already resolved) server itself, without the spoof.
+                    XrayLogManager.w("VPN", "Fake-TTL SNI spoof: ByeDPI did not start (${e.javaClass.simpleName}); connecting without the spoof.")
+                    com.example.vpn.diagnostics.events.EventLog.event("fake_ttl_spoof.fallback", attributes = mapOf("reason" to e.javaClass.simpleName))
+                    sidecar?.stop()
+                    sidecar = null
+                    sidecarEngine = null
+                    com.example.vpn.sidecar.FakeTtlSpoof.disable(profile)
                 }
             }
             else if (sidecarEngine != null) {

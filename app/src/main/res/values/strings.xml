@@ -2232,6 +2232,6 @@
     <string name="fake_ttl_decoy_sni">Fake SNI (allowed name)</string>
     <string name="fake_ttl_ttl">Fake packet TTL</string>
     <string name="fake_ttl_auto">auto</string>
-    <string name="fake_ttl_hint">Auto uses the lowest TTL that worked on this network in Smart Connect, else 8. Too low and the filter never sees the fake; too high and the server gets it and TLS breaks. Works in VPN mode only, through the bundled ByeDPI engine; the real SNI and certificate check stay unchanged.</string>
+    <string name="fake_ttl_hint">Auto uses the lowest TTL that worked on this network in Smart Connect, else 8. Too low and the filter never sees the fake; too high and the server gets it and TLS breaks. Works in VPN mode only, through the bundled ByeDPI engine; the real SNI and certificate check stay unchanged. A server name is looked up again at each connect; if it gives no public IPv4, or ByeDPI cannot start, the profile connects without the spoof.</string>
     <string name="fake_ttl_unavailable">Not available: %1$s</string>
 </resources>
