@@ -2215,4 +2215,12 @@
     <string name="tor_bootstrap_progress">Tor در حال راه‌اندازی: %1$d%% (Snowflake در شبکهٔ فیلترشده ممکن است چند دقیقه طول بکشد)</string>
     <string name="asc_status_no_data">وصل، اما داده‌ای از خروجی هوش مصنوعی عبور نمی‌کند</string>
     <string name="decoy_partial_hint">حالت Decoy فقط برای برخی سایت‌ها کار می‌کند: برخی دیگر (مثلاً x.com یا تلگرام) ممکن است مسدود بمانند. برای آن‌ها از یک روش VPN استفاده کنید.</string>
+    <string name="fake_ttl_section">ضد DPI</string>
+    <string name="fake_ttl_title">جعل SNI با TTL کم</string>
+    <string name="fake_ttl_subtitle">اول یک ClientHello جعلی با نام مجاز می‌فرستد، با TTL آن‌قدر کم که به سرور نرسد. بدون روت. فقط اندروید؛ به‌طور پیش‌فرض خاموش.</string>
+    <string name="fake_ttl_decoy_sni">SNI جعلی (نام مجاز)</string>
+    <string name="fake_ttl_ttl">TTL بستهٔ جعلی</string>
+    <string name="fake_ttl_auto">خودکار</string>
+    <string name="fake_ttl_hint">«خودکار» کمترین TTL را که در اتصال هوشمند روی همین شبکه جواب داده برمی‌دارد، وگرنه ۸. اگر خیلی کم باشد فیلتر بستهٔ جعلی را نمی‌بیند؛ اگر خیلی زیاد باشد به سرور می‌رسد و TLS خراب می‌شود. فقط در حالت VPN و با موتور داخلی ByeDPI کار می‌کند؛ SNI واقعی و بررسی گواهی تغییر نمی‌کنند. نام سرور در هر اتصال دوباره پیدا می‌شود؛ اگر IPv4 عمومی نداشته باشد یا ByeDPI اجرا نشود، پروفایل بدون جعل وصل می‌شود.</string>
+    <string name="fake_ttl_unavailable">در دسترس نیست: %1$s</string>
 </resources>

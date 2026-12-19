@@ -26,13 +26,21 @@ object ByedpiSidecar : SidecarEngine {
         require(p.protocolType in setOf(ProtocolType.VLESS, ProtocolType.VMESS, ProtocolType.TROJAN))
         require(p.security == "tls" && !p.allowInsecure && p.sni.isNotBlank()) { "Verified TLS is required" }
         require(p.transport.lowercase() in setOf("tcp", "raw", "ws", "httpupgrade", "grpc", "h2", "xhttp", "splithttp"))
-        require(!FrontedTunnel.publicAddress(p.address).contains(':')) { "Choose a public IPv4 endpoint" }
+        // The user's own spoof may keep a server name; each connect resolves it first (FakeTtlSpoof.forConnect), and
+        // prepare still needs the literal address ByeDPI is locked to.
+        if (FakeTtlSpoof.isLiteralAddress(p.address) || !ProfileExtras.read(p).optBoolean(FakeTtlSpoof.KEY_OPT_IN))
+            require(!FrontedTunnel.publicAddress(p.address).contains(':')) { "Choose a public IPv4 endpoint" }
+        else FakeTtlSpoof.serverName(p.address)
         require(p.port in 1..65535 && p.finalMask.isBlank()) { "Use a valid port and disable other fragmentation for this test" }
         val e = ProfileExtras.read(p)
-        require(e.optInt("fakeTtl") in 1..32) { "Fake packet TTL must be 1–32" }
+        // 0 = auto (FakeTtlSpoof.resolveTtl), set only by the per-profile fake-TTL SNI spoof option.
+        require(e.optInt("fakeTtl", -1) in 0..32) { "Fake packet TTL must be auto or 1–32" }
         require(!e.has(KEY_MD5SIG) || e.get(KEY_MD5SIG) is Boolean) { "Invalid MD5 signature flag" }
         domain(e.getString("fakeSni"))
     }
+
+    /** The decoy name as ByeDPI gets it (IDN to ASCII, lower case); throws when it is not a valid domain. */
+    fun decoyDomain(s: String): String = domain(s)
 
     private fun domain(s: String): String = IDN.toASCII(s.trim()).lowercase().also {
         require(it.length in 3..253 && it.contains('.') && it.split('.').all { label ->
@@ -53,11 +61,12 @@ object ByedpiSidecar : SidecarEngine {
 
     override fun prepare(profile: VlessProfile, settings: AppSettings, context: SidecarContext): SidecarLaunch {
         validate(profile)
+        require(!FrontedTunnel.publicAddress(profile.address).contains(':')) { "Choose a public IPv4 endpoint" }
         require(context.upstreamSocks == null) { "Fake SNI cannot be nested in another carrier" }
         val e = ProfileExtras.read(profile)
         return SidecarLaunch(listOf(context.executable.absolutePath, "--ip", "127.0.0.1", "--port", context.socksPort.toString(),
             "--conn-ip", "0.0.0.0", "--no-domain", "--no-udp", "--max-conn", "64", "--timeout", "4",
-            "--fake", "-1", "--ttl", e.getInt("fakeTtl").toString()) +
+            "--fake", "-1", "--ttl", FakeTtlSpoof.resolveTtl(e.getInt("fakeTtl")).toString()) +
             (if (e.optBoolean(KEY_MD5SIG)) listOf("--md5sig") else emptyList()) +
             listOf("--fake-sni", domain(e.getString("fakeSni"))),
             environment = mapOf("MAXIMUS_PEER_IP" to profile.address, "MAXIMUS_PEER_PORT" to profile.port.toString()), socksAuth = false)
@@ -84,7 +93,7 @@ object ByedpiSidecar : SidecarEngine {
     /** Xray still performs encryption/authentication; only its TCP dial goes through ByeDPI. */
     fun wrap(original: VlessProfile, context: SidecarContext): VlessProfile {
         validate(original)
-        val extra = ProfileExtras.read(original).apply { remove("engine"); remove("fakeSni"); remove("fakeTtl"); remove(KEY_MD5SIG) }
+        val extra = ProfileExtras.read(original).apply { remove("engine"); remove("fakeSni"); remove("fakeTtl"); remove(KEY_MD5SIG); remove(FakeTtlSpoof.KEY_OPT_IN) }
         val plain = original.copy(extraSettings = extra.toString())
         val out = JSONObject(XrayConfigBuilder.buildJson(plain, AppSettings())).getJSONArray("outbounds").getJSONObject(0)
         val stream = out.getJSONObject("streamSettings")

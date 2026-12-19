@@ -2226,4 +2226,12 @@
     <string name="tor_bootstrap_progress">Tor is starting: %1$d%% (Snowflake can take a few minutes on a filtered network)</string>
     <string name="asc_status_no_data">Connected, but no data passes through the AI exit</string>
     <string name="decoy_partial_hint">Decoy mode helps only some sites: others (for example x.com or Telegram) may stay blocked. For those, use a VPN method.</string>
+    <string name="fake_ttl_section">Anti-DPI</string>
+    <string name="fake_ttl_title">Fake-TTL SNI spoof</string>
+    <string name="fake_ttl_subtitle">Sends a fake ClientHello with an allowed name first, with a TTL too small to reach the server. No root. Android only; off by default.</string>
+    <string name="fake_ttl_decoy_sni">Fake SNI (allowed name)</string>
+    <string name="fake_ttl_ttl">Fake packet TTL</string>
+    <string name="fake_ttl_auto">auto</string>
+    <string name="fake_ttl_hint">Auto uses the lowest TTL that worked on this network in Smart Connect, else 8. Too low and the filter never sees the fake; too high and the server gets it and TLS breaks. Works in VPN mode only, through the bundled ByeDPI engine; the real SNI and certificate check stay unchanged. A server name is looked up again at each connect; if it gives no public IPv4, or ByeDPI cannot start, the profile connects without the spoof.</string>
+    <string name="fake_ttl_unavailable">Not available: %1$s</string>
 </resources>

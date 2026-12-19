@@ -2233,4 +2233,12 @@
     <string name="tor_bootstrap_progress">Tor запускается: %1$d%% (Snowflake в фильтруемой сети может занять несколько минут)</string>
     <string name="asc_status_no_data">Подключено, но данные через выход для ИИ не проходят</string>
     <string name="decoy_partial_hint">Режим Decoy помогает лишь части сайтов: другие (например, x.com или Telegram) могут остаться заблокированными. Для них используйте VPN-метод.</string>
+    <string name="fake_ttl_section">Обход DPI</string>
+    <string name="fake_ttl_title">Подмена SNI с малым TTL</string>
+    <string name="fake_ttl_subtitle">Сначала отправляет поддельный ClientHello с разрешённым именем и TTL, слишком малым, чтобы дойти до сервера. Без root. Только Android; по умолчанию выключено.</string>
+    <string name="fake_ttl_decoy_sni">Поддельный SNI (разрешённое имя)</string>
+    <string name="fake_ttl_ttl">TTL поддельного пакета</string>
+    <string name="fake_ttl_auto">авто</string>
+    <string name="fake_ttl_hint">«Авто» берёт наименьший TTL, сработавший в этой сети в Smart Connect, иначе 8. Слишком малый — фильтр не увидит подделку; слишком большой — её получит сервер и TLS сломается. Работает только в режиме VPN, через встроенный движок ByeDPI; настоящий SNI и проверка сертификата не меняются. Имя сервера заново определяется при каждом подключении; если оно не даёт публичный IPv4 или ByeDPI не запускается, профиль подключается без подмены.</string>
+    <string name="fake_ttl_unavailable">Недоступно: %1$s</string>
 </resources>

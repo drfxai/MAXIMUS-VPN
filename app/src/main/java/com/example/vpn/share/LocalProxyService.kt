@@ -73,6 +73,8 @@ class LocalProxyService : Service() {
                 }
                 var profile = app.serverRepository.getAllProfilesOnce().firstOrNull { it.id == settings.selectedProfileId }
                     ?: error("Select a server first.")
+                // The per-profile fake-TTL SNI spoof runs in VPN mode only; here the server runs as it would without it.
+                if (FakeTtlSpoof.isOptIn(profile)) profile = FakeTtlSpoof.disable(profile)
                 if (Sidecars.forProfile(profile) == null && SingBoxSidecar.conversionProblem(profile) == null)
                     profile = SingBoxSidecar.select(profile)
                 val adapter = Sidecars.forProfile(profile) ?: error("Select Psiphon, Tor, SSH, a DNS tunnel or a sing-box-compatible server.")
