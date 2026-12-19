@@ -28,7 +28,7 @@ class FakeTtlSpoofTest {
 
     @Test fun offByDefaultAndPlainConfigUnchanged() {
         assertFalse(FakeTtlSpoof.isEnabled(original))
-        assertFalse(FakeTtlSpoof.isEnabled(VlessProfile()))
+        assertFalse(FakeTtlSpoof.isEnabled(VlessProfile(name = "n", address = "1.1.1.1", port = 443, uuid = "u")))
         assertNull(Sidecars.forProfile(original))
         val config = XrayConfigBuilder.buildJson(original, AppSettings())
         assertFalse(config.contains("fake-sni-dialer"))
