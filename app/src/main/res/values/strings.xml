@@ -2232,4 +2232,29 @@
     <string name="asc_setup_cta">Set up in 3 steps →</string>
     <string name="asc_setup_continue">Continue setup (step %1$d of 3) →</string>
     <string name="asc_setup_progress">Setup: %1$d of 3 steps done</string>
+    <!-- Home: active connection card, design G -->
+    <string name="home_conn_status">Connected · %1$s</string>
+    <string name="home_conn_pq">PQ</string>
+    <string name="home_conn_details_show">Show connection path</string>
+    <string name="home_conn_details_hide">Hide connection path</string>
+    <string name="home_conn_mode_pick">Your pick</string>
+    <string name="home_conn_exit_tor">Tor network</string>
+    <string name="home_conn_exit_warp_iran">WARP exit (seen as Iran)</string>
+    <string name="home_conn_exit_checking">Checking exit…</string>
+    <string name="home_conn_exit_unknown">Unknown country</string>
+    <string name="home_conn_exit_varies">(exit varies)</string>
+    <string name="home_conn_stat_ping">PING</string>
+    <string name="home_conn_stat_down">DOWN</string>
+    <string name="home_conn_stat_up">UP</string>
+    <string name="home_conn_unit_ms">ms</string>
+    <string name="home_conn_unit_mbps">Mbps</string>
+    <string name="home_conn_chip_verified">Traffic verified</string>
+    <string name="home_conn_chip_checking">Checking app traffic</string>
+    <string name="home_conn_chip_leak_on">Leak protection on</string>
+    <string name="home_conn_chip_leak_off">Leak protection off</string>
+    <string name="home_conn_leak_on_detail">Always-on VPN and “Block connections without VPN” are on for Maximus: apps cannot reach the internet outside the tunnel, even while it restarts.</string>
+    <string name="home_conn_chip_partial">Some sites partial</string>
+    <string name="home_conn_chip_bulk">Large downloads stalling</string>
+    <string name="home_conn_chip_decoy">Decoy: some sites only</string>
+    <string name="home_conn_chip_exit_mismatch">Exit differs from name</string>
 </resources>
