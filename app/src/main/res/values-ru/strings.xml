@@ -2260,6 +2260,8 @@
     <string name="home_conn_chip_leak_on">Защита от утечек вкл.</string>
     <string name="home_conn_chip_leak_off">Защита от утечек выкл.</string>
     <string name="home_conn_leak_on_detail">Для Maximus включены «Постоянная VPN» и «Блокировать подключения без VPN»: приложения не выходят в интернет мимо туннеля, даже пока он перезапускается.</string>
+    <string name="leak_advice_always_on_only">Постоянная VPN включена, но при перезапуске туннеля трафик идёт напрямую. Включите «Блокировать подключения без VPN» для Maximus.</string>
+    <string name="leak_advice_off">Если Android остановит Maximus или сменится сеть, приложения могут ненадолго выйти в интернет без VPN. Включите «Постоянную VPN» и «Блокировать подключения без VPN» для Maximus.</string>
     <string name="home_conn_chip_partial">Часть сайтов недоступна</string>
     <string name="home_conn_chip_bulk">Крупные загрузки зависают</string>
     <string name="home_conn_chip_decoy">Decoy: только часть сайтов</string>

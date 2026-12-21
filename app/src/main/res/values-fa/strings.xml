@@ -2242,6 +2242,8 @@
     <string name="home_conn_chip_leak_on">محافظت از نشت روشن</string>
     <string name="home_conn_chip_leak_off">محافظت از نشت خاموش</string>
     <string name="home_conn_leak_on_detail">«VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» برای Maximus روشن است: برنامه‌ها حتی هنگام راه‌اندازی دوباره تونل، بیرون از آن به اینترنت دسترسی ندارند.</string>
+    <string name="leak_advice_always_on_only">«VPN همیشه روشن» تنظیم شده، اما وقتی تونل دوباره راه‌اندازی می‌شود ترافیک هنوز مستقیم و بدون VPN می‌رود. گزینه «مسدود کردن اتصال‌های بدون VPN» را برای Maximus روشن کنید.</string>
+    <string name="leak_advice_off">اگر Android برنامه Maximus را متوقف کند یا شبکه عوض شود، برنامه‌ها ممکن است چند لحظه بدون VPN به اینترنت وصل شوند. «VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» را برای Maximus روشن کنید.</string>
     <string name="home_conn_chip_partial">برخی سایت‌ها ناقص</string>
     <string name="home_conn_chip_bulk">دانلودهای حجیم متوقف می‌شوند</string>
     <string name="home_conn_chip_decoy">Decoy: فقط برخی سایت‌ها</string>

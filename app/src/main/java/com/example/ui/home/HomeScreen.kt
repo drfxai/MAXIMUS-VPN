@@ -529,7 +529,8 @@ fun HomeScreen(
                 fontSize = 13.sp
             )
         } else if (earthMode == EarthMode.ON) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The hero card below shows uptime and ping; the headline repeats them only where the card is hidden.
+            if (ActiveHeroPolicy.headlineShowsStats(connectionState.isConnected, unlockMode)) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = formatDuration(connectionState.connectedDurationSeconds),
                     color = AppTheme.colors.textSecondary,
@@ -586,7 +587,7 @@ fun HomeScreen(
         val directRoute = connectedProfile?.let { com.example.vpn.sidecar.ServerlessSidecar.handles(it) &&
             com.example.vpn.engine.ProfileExtras.read(it).optString("exitNode").isBlank() } == true
         // Design G (December 2026): the active connection as a hero card; its own composable keeps HomeScreen's method small.
-        if (connectionState.isConnected && !unlockMode) {
+        if (ActiveHeroPolicy.shown(connectionState.isConnected, unlockMode)) {
             ActiveConnectionSection(connectionState, connectedProfile, exitCode, directRoute, settings.operationalMode, onOpenAnalytics)
         }
         // One panel: Global / Iran mode (stored as the routing mode; a live tunnel reconnects to apply it) and
@@ -1851,7 +1852,7 @@ private fun ActiveConnectionSection(
             ActiveHeroPolicy.Leak.ON -> add(HeroChip(HeroChipKind.LEAK_ON, stringResource(R.string.home_conn_chip_leak_on),
                 stringResource(R.string.home_conn_leak_on_detail), "home_chip_leak_on"))
             ActiveHeroPolicy.Leak.OFF -> add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_leak_off),
-                LeakProtectionAdvice.message(lockdown), "home_chip_leak_off", stringResource(R.string.ui_open_vpn_settings)) {
+                stringResource(LeakProtectionAdvice.messageRes(lockdown)), "home_chip_leak_off", stringResource(R.string.ui_open_vpn_settings)) {
                 runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             })

@@ -1,5 +1,6 @@
 package com.example.ui.home
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import com.example.R
 import android.content.Context
@@ -39,11 +40,11 @@ object LeakProtectionAdvice {
     fun shouldShow(lockdown: Lockdown, connected: Boolean, snoozedUntil: Long, now: Long): Boolean =
         connected && (lockdown == Lockdown.OFF || lockdown == Lockdown.ALWAYS_ON_ONLY) && now >= snoozedUntil
 
-    fun message(lockdown: Lockdown): String = when (lockdown) {
-        Lockdown.ALWAYS_ON_ONLY -> "Always-on is set, but traffic still goes direct while the tunnel restarts. " +
-            "Turn on \u201cBlock connections without VPN\u201d for Maximus."
-        else -> "If Android stops Maximus or the network switches, apps could briefly reach the internet without the VPN. " +
-            "Turn on Always-on VPN and \u201cBlock connections without VPN\u201d for Maximus."
+    /** The advice as a string resource (EN/FA/RU), so the card and Home's "Leak protection off" chip read in the app's language. */
+    @StringRes
+    fun messageRes(lockdown: Lockdown): Int = when (lockdown) {
+        Lockdown.ALWAYS_ON_ONLY -> R.string.leak_advice_always_on_only
+        else -> R.string.leak_advice_off
     }
 }
 
@@ -70,7 +71,7 @@ fun LeakProtectionCard(connected: Boolean, modifier: Modifier = Modifier) {
                 }
                 Text(stringResource(R.string.ui_close_the_last_leak), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             }
-            Text(LeakProtectionAdvice.message(lockdown), fontSize = 12.sp, color = colors.textSecondary, lineHeight = 17.sp)
+            Text(stringResource(LeakProtectionAdvice.messageRes(lockdown)), fontSize = 12.sp, color = colors.textSecondary, lineHeight = 17.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     val until = System.currentTimeMillis() + LeakProtectionAdvice.SNOOZE_MS

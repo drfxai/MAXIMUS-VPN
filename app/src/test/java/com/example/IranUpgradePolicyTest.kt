@@ -29,7 +29,9 @@ class IranUpgradePolicyTest {
         assertFalse("Android 9 cannot tell; never nag on a guess", LeakProtectionAdvice.shouldShow(Lockdown.UNKNOWN, true, 0, 10))
         assertFalse(LeakProtectionAdvice.shouldShow(Lockdown.OFF, connected = false, snoozedUntil = 0, now = 10))
         assertFalse(LeakProtectionAdvice.shouldShow(Lockdown.OFF, connected = true, snoozedUntil = 20, now = 10))
-        assertTrue(LeakProtectionAdvice.message(Lockdown.ALWAYS_ON_ONLY).contains("Block connections without VPN"))
+        // The advice is a string resource (EN/FA/RU); its English text is checked in LeakAdviceLocalizationTest.
+        assertEquals(R.string.leak_advice_always_on_only, LeakProtectionAdvice.messageRes(Lockdown.ALWAYS_ON_ONLY))
+        assertEquals(R.string.leak_advice_off, LeakProtectionAdvice.messageRes(Lockdown.OFF))
     }
 
     @Test fun pingAllBatchesAndCleansOnlyProvenDeadSubscriptionNodes() {
