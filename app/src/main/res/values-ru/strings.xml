@@ -2233,8 +2233,8 @@
     <string name="fake_ttl_unavailable">Недоступно: %1$s</string>
     <string name="home_routing_tap_to_switch">нажмите для смены</string>
     <string name="home_routing_global_sub">Всё через VPN</string>
-    <string name="home_routing_iran_sub">напрямую · остальное VPN</string>
-    <string name="asc_panel_sub">ИИ-приложения через чистый выход</string>
+    <string name="home_routing_iran_sub">прямо · прочее VPN</string>
+    <string name="asc_panel_sub">ИИ через чистый выход</string>
     <string name="asc_others_untouched">Остальное без изменений</string>
     <string name="asc_setup_cta">Настроить за 3 шага →</string>
     <string name="asc_setup_continue">Продолжить (шаг %1$d из 3) →</string>
