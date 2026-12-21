@@ -45,7 +45,8 @@ import kotlinx.coroutines.withContext
  * user's own FreeSocks key). Its Home controls live in [HomeControlPanel]; this file holds the status line and the
  * short setup wizard.
  */
-internal fun antiSanctionStatusLine(context: Context, configured: Boolean, active: Boolean, state: ConnectionState, s: AntiSanctionChain.Status): String {
+internal fun antiSanctionStatusLine(context: Context, configured: Boolean, active: Boolean, state: ConnectionState,
+    s: AntiSanctionChain.Status, withMarks: Boolean = true): String {
     if (!configured) return context.getString(R.string.asc_status_setup)
     if (active && !state.isConnected) return context.getString(R.string.asc_status_connecting)
     if (active || s.phase == AntiSanctionChain.Phase.CONNECTED) {
@@ -63,7 +64,9 @@ internal fun antiSanctionStatusLine(context: Context, configured: Boolean, activ
             active -> R.string.asc_status_connected
             else -> R.string.asc_status_last
         })
-        return "● $prefix · $path · $country · ${AntiSanctionChain.marks(s)}"
+        // Home's panel shows the per-service marks as chips, so it asks for the line without them.
+        return listOf("● $prefix", path, country, if (withMarks) AntiSanctionChain.marks(s) else "")
+            .filter { it.isNotEmpty() }.joinToString(" · ")
     }
     if (s.phase == AntiSanctionChain.Phase.FAILED) return context.getString(R.string.asc_status_failed) +
         (s.reason?.let { " (${reasonText(context, it)})" } ?: "")
@@ -79,10 +82,13 @@ private fun reasonText(context: Context, reason: String): String = when (reason)
 }
 
 @Composable
-internal fun AntiSanctionWizard(store: AntiSanctionStore, onDismiss: () -> Unit, onReady: (connectNow: Boolean) -> Unit) {
+internal fun AntiSanctionWizard(store: AntiSanctionStore, onDismiss: () -> Unit, onReady: (connectNow: Boolean) -> Unit,
+    startStep: Int? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf(if (store.subscriptionUrl == null) 0 else 1) }
+    // [startStep]: Home's "Continue setup" opens where the user left off (0 intro, 1 key, 2 connect and test).
+    var step by remember { mutableStateOf((startStep ?: if (store.subscriptionUrl == null) 0 else 1).coerceIn(0, 2)) }
+    androidx.compose.runtime.LaunchedEffect(step) { if (step >= 1) store.setupStep = 1 }
     var input by remember { mutableStateOf(store.subscriptionUrl.orEmpty()) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }

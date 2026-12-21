@@ -21,6 +21,19 @@ class AntiSanctionStore(context: Context) {
         set(value) { prefs.edit().putBoolean(KEY_REST_DIRECT, value).apply() }
 
     /**
+     * How far the setup wizard got before a key was saved: 0 never opened, 1 reached "get your free key". Home's
+     * progress ring reads it (the saved key itself is step 2, a successful connect step 3).
+     */
+    var setupStep: Int
+        get() = prefs.getInt(KEY_SETUP_STEP, 0)
+        set(value) { if (value > setupStep) prefs.edit().putInt(KEY_SETUP_STEP, value).apply() }
+
+    /** True once a session through the anti-sanction exit came up (setup step 3 done). */
+    var verified: Boolean
+        get() = prefs.getBoolean(KEY_VERIFIED, false)
+        set(value) { prefs.edit().putBoolean(KEY_VERIFIED, value).apply() }
+
+    /**
      * The node that passed here last; else the newest one that passed on any network. Iran rig, PR #385: right after
      * the tunnel comes up the network key can differ from the one the AI check saved under, so a repeat connect found
      * nothing. It only decides which node is asked first, so another network's record is a fair first guess.
@@ -62,6 +75,8 @@ class AntiSanctionStore(context: Context) {
         private const val KEY_SUB = "subscriptionUrl"
         private const val KEY_REST_DIRECT = "restDirect"
         private const val KEY_LAST = "lastGood#"
+        private const val KEY_SETUP_STEP = "setupStep"
+        private const val KEY_VERIFIED = "verified"
         const val TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 }
