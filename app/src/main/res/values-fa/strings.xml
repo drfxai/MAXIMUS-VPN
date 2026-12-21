@@ -2140,10 +2140,6 @@
     <string name="home_routing_global_hint">همه برنامه‌ها و سایت‌ها از VPN عبور می‌کنند.</string>
     <string name="home_routing_iran_hint">سایت‌ها و آی‌پی‌های ایرانی (‎.ir، geosite:category-ir، geoip:ir) مستقیم می‌روند؛ بقیه از VPN. حالت بدون سرور مستقیم همیشه مستقیم است.</string>
     <string name="home_routing_forced">این حالت همه چیز را از VPN عبور می‌دهد (سراسری).</string>
-    <string name="home_routing_vpn">VPN</string>
-    <string name="home_routing_direct">مستقیم</string>
-    <string name="home_routing_traffic_all">۱۰۰٪ ترافیک</string>
-    <string name="home_routing_iran_split">سایت‌های ایرانی مستقیم · بقیه از VPN</string>
     <string name="home_post_quantum_badge">محافظت‌شده با رمزنگاری پساکوانتومی</string>
     <string name="ui_tunnel_link_section">لینک</string>
     <string name="ui_tunnel_tuning">بهینه‌سازی لینک</string>
@@ -2198,16 +2194,10 @@
     <string name="asc_connect_test">اتصال و تست</string>
     <string name="asc_later">بعداً</string>
     <string name="asc_cancel">لغو</string>
-    <string name="asc_panel_desc">ChatGPT، Claude و Gemini از یک خروجی تمیز. بقیه اپ‌ها دست‌نخورده می‌مانند.</string>
     <string name="asc_chip_setup">راه‌اندازی</string>
     <string name="asc_chip_ready">آماده</string>
     <string name="asc_chip_connecting">در حال اتصال</string>
     <string name="asc_chip_on">روشن</string>
-    <string name="asc_step_label">مرحله %1$d</string>
-    <string name="asc_step_key">کلید رایگان</string>
-    <string name="asc_step_paste">چسباندن لینک</string>
-    <string name="asc_step_connect">اتصال</string>
-    <string name="asc_start_setup">شروع راه‌اندازی</string>
     <string name="bc_aether_opener">بازکنندهٔ HTTP/3</string>
     <string name="bc_aether_handshake_via">دست‌دهی HTTP/3 از راه سایفون</string>
     <string name="bc_aether_nat64">خروجی WireGuard روی MASQUE (NAT64)</string>
@@ -2223,4 +2213,12 @@
     <string name="fake_ttl_auto">خودکار</string>
     <string name="fake_ttl_hint">«خودکار» کمترین TTL را که در اتصال هوشمند روی همین شبکه جواب داده برمی‌دارد، وگرنه ۸. اگر خیلی کم باشد فیلتر بستهٔ جعلی را نمی‌بیند؛ اگر خیلی زیاد باشد به سرور می‌رسد و TLS خراب می‌شود. فقط در حالت VPN و با موتور داخلی ByeDPI کار می‌کند؛ SNI واقعی و بررسی گواهی تغییر نمی‌کنند. نام سرور در هر اتصال دوباره پیدا می‌شود؛ اگر IPv4 عمومی نداشته باشد یا ByeDPI اجرا نشود، پروفایل بدون جعل وصل می‌شود.</string>
     <string name="fake_ttl_unavailable">در دسترس نیست: %1$s</string>
+    <string name="home_routing_tap_to_switch">برای تغییر بزنید</string>
+    <string name="home_routing_global_sub">همه چیز از VPN</string>
+    <string name="home_routing_iran_sub">مستقیم · بقیه از VPN</string>
+    <string name="asc_panel_sub">اپ‌های هوش مصنوعی از یک خروجی تمیز</string>
+    <string name="asc_others_untouched">بقیه اپ‌ها دست‌نخورده</string>
+    <string name="asc_setup_cta">راه‌اندازی در ۳ مرحله ←</string>
+    <string name="asc_setup_continue">ادامه راه‌اندازی (مرحله %1$d از ۳) ←</string>
+    <string name="asc_setup_progress">راه‌اندازی: %1$d از ۳ مرحله انجام شد</string>
 </resources>
