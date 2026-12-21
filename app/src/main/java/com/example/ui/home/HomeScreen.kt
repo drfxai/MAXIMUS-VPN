@@ -66,6 +66,7 @@ import com.example.vpn.engine.RuntimeCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -539,11 +540,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 LatencyPill(latencyMs = connectionState.pingMs ?: activeProfile?.lastLatencyMs)
             }
-            // Only when the running MASQUE handshake negotiated a hybrid post-quantum group (never from settings alone).
-            val pqNegotiated by com.example.vpn.sidecar.PostQuantumStatus.negotiatedHybrid.collectAsStateWithLifecycle()
-            if (com.example.vpn.sidecar.PostQuantumStatus.badgeVisible(connectionState.isConnected,
-                    connectionState.activeProfile?.let(com.example.vpn.sidecar.PostQuantumStatus::reportsKeyExchange) == true, pqNegotiated))
-                PostQuantumBadge()
+            // The post-quantum badge now sits in the active connection card's status row (design G).
         } else if (earthMode == EarthMode.OFF && failureReason != null) {
             // B7: the specific reason right under the headline (the full text stays in the error card below).
             Text(
@@ -588,69 +585,9 @@ fun HomeScreen(
         val connectedProfile = connectionState.activeProfile ?: activeProfile
         val directRoute = connectedProfile?.let { com.example.vpn.sidecar.ServerlessSidecar.handles(it) &&
             com.example.vpn.engine.ProfileExtras.read(it).optString("exitNode").isBlank() } == true
+        // Design G (December 2026): the active connection as a hero card; its own composable keeps HomeScreen's method small.
         if (connectionState.isConnected && !unlockMode) {
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = AppTheme.colors.surfaceCard)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.ui_active_connection_path), color = AppTheme.colors.textSecondary, fontSize = 11.sp)
-                    Text(com.example.data.model.ConnectionRoute.withExitCountry(
-                        connectionState.activeRoute ?: "Route not reported", exitCode, connectionState.exitCountriesSeen,
-                        pending = exitCode == null && com.example.vpn.diagnostics.ExitTrace.pending(connectionState.lastConnectedTime,
-                            System.currentTimeMillis())), color = AppTheme.colors.primary,
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (directRoute) stringResource(R.string.ui_device_direct_dpi_bypass_internet)
-                        else stringResource(R.string.ui_device_android_vpn_internet, connectionState.activeRoute ?: "selected route"),
-                        color = AppTheme.colors.textPrimary, fontSize = 12.sp)
-                    // Exit truth: the country the config's name claims next to the one measured through the tunnel.
-                    // Only an exit measured through the live tunnel counts; a stale code from an earlier attempt shows as unknown.
-                    ExitTruthRow(connectionState.exitCountryCode?.takeIf { connectionState.isTunnelUp }, connectedProfile?.name)
-                    // Build 201: Decoy SNI passes some filtered sites but not all (Iran rig: x.com and Telegram stayed blocked).
-                    if (directRoute && connectedProfile?.let { com.example.vpn.engine.ProfileExtras.read(it).optString("variant") } == "decoy")
-                        Text(stringResource(R.string.decoy_partial_hint), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
-                            modifier = Modifier.testTag("home_decoy_hint"))
-                    connectionState.connectedVia?.let { via ->
-                        val shown = if (via == com.example.vpn.smart.ConnectedVia.AS_SAVED) stringResource(R.string.connected_via_as_saved) else via
-                        Text(stringResource(R.string.connected_via, shown), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
-                            modifier = Modifier.testTag("home_connected_via"))
-                    }
-                    Text(when (connectionState.verification) {
-                            com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED -> stringResource(R.string.route_engine_proxy_unconfirmed)
-                            com.example.vpn.verify.RouteVerification.DEVICE_TRAFFIC_VERIFIED -> stringResource(R.string.route_device_traffic_verified)
-                            else -> connectionState.verification.title
-                        },
-                        color = AppTheme.colors.textSecondary, fontSize = 12.sp)
-                    if (connectionState.isConnected && connectionState.filteredSitesPartial) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFFB74D),
-                                modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.filtered_sites_partial), color = AppTheme.colors.textPrimary,
-                                fontSize = 12.sp, modifier = Modifier.weight(1f).testTag("filtered_sites_partial"))
-                        }
-                    }
-                    if (connectionState.bulkLimited) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFFB74D),
-                                modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.connection_limited_bulk), color = AppTheme.colors.textPrimary,
-                                fontSize = 12.sp, modifier = Modifier.weight(1f).testTag("connection_limited_bulk"))
-                            TextButton(onClick = { com.example.vpn.VpnController.tryAnotherServer(context) }) {
-                                Text(stringResource(R.string.connection_try_another_server), fontSize = 12.sp)
-                            }
-                        }
-                        // A pinned session (power button) never moves by itself; say what the button does there.
-                        if (!connectionState.smartSession) {
-                            Text(stringResource(R.string.connection_limited_bulk_pinned_hint),
-                                color = AppTheme.colors.textSecondary, fontSize = 11.sp,
-                                modifier = Modifier.testTag("connection_limited_bulk_pinned_hint"))
-                        }
-                    }
-                }
-            }
+            ActiveConnectionSection(connectionState, connectedProfile, exitCode, directRoute, settings.operationalMode, onOpenAnalytics)
         }
         // One panel: Global / Iran mode (stored as the routing mode; a live tunnel reconnects to apply it) and
         // "رفع تحریم سریع": only AI apps and sites through the user's own clean FreeSocks exit (AntiSanctionChain).
@@ -670,7 +607,8 @@ fun HomeScreen(
             },
             onStop = { com.example.vpn.VpnController.stopVpn(context, com.example.vpn.StopOrigin.CONFIG_FREE_BUTTON) }
         )
-        TextButton(onClick = onOpenAnalytics, modifier = Modifier.fillMaxWidth().padding(top = 5.dp)) {
+        // While connected, the active connection card ends with this row (design G).
+        if (!(connectionState.isConnected && !unlockMode)) TextButton(onClick = onOpenAnalytics, modifier = Modifier.fillMaxWidth().padding(top = 5.dp)) {
             Icon(Icons.Filled.BarChart, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.ui_connection_analytics))
@@ -1855,21 +1793,110 @@ private fun ExitTruthRow(measured: String?, configName: String?) {
     }
 }
 
-/** Gold badge under the status: the active MASQUE tunnel negotiated a hybrid post-quantum key exchange. */
+/**
+ * The active connection card (design G) bound to the live state: every line and action the old "Active connection path"
+ * card had is still here, as the hero, a chip (warnings open their full text and action) or the path details under the hero.
+ */
 @Composable
-private fun PostQuantumBadge() {
-    val gold = Color(0xFFD4A843)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .padding(top = 6.dp)
-            .background(gold.copy(alpha = 0.14f), RoundedCornerShape(50))
-            .border(1.dp, gold.copy(alpha = 0.7f), RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 5.dp)
-            .testTag("home_post_quantum_badge")
-    ) {
-        Icon(Icons.Filled.Lock, null, tint = gold, modifier = Modifier.size(14.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(stringResource(R.string.home_post_quantum_badge), color = gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+private fun ActiveConnectionSection(
+    state: com.example.data.model.ConnectionState,
+    profile: VlessProfile?,
+    exitCode: String?,
+    directRoute: Boolean,
+    operationalMode: com.example.data.model.OperationalMode,
+    onOpenAnalytics: () -> Unit
+) {
+    val context = LocalContext.current
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    fun country(code: String?): String = code?.let { Locale("", it).getDisplayCountry(locale).takeIf { n -> n.isNotBlank() } ?: it } ?: ""
+    // Only when the running MASQUE handshake negotiated a hybrid post-quantum group (never from settings alone).
+    val pqNegotiated by com.example.vpn.sidecar.PostQuantumStatus.negotiatedHybrid.collectAsStateWithLifecycle()
+    val pq = com.example.vpn.sidecar.PostQuantumStatus.badgeVisible(state.isConnected,
+        state.activeProfile?.let(com.example.vpn.sidecar.PostQuantumStatus::reportsKeyExchange) == true, pqNegotiated)
+    val lockdown by com.example.vpn.RayVpnService.lockdown.collectAsState()
+    val route = state.activeRoute ?: "Route not reported"
+    val pending = exitCode == null && com.example.vpn.diagnostics.ExitTrace.pending(state.lastConnectedTime, System.currentTimeMillis())
+    val exit = ActiveHeroPolicy.exit(route, exitCode, state.exitCountriesSeen, pending)
+    val exitTitle = when (exit) {
+        is ActiveHeroPolicy.Exit.Countries -> exit.codes.joinToString(" / ") { country(it) } +
+            (if (exit.codes.size > 1) " " + stringResource(R.string.home_conn_exit_varies) else "")
+        ActiveHeroPolicy.Exit.Tor -> stringResource(R.string.home_conn_exit_tor)
+        ActiveHeroPolicy.Exit.WarpIran -> stringResource(R.string.home_conn_exit_warp_iran)
+        ActiveHeroPolicy.Exit.Checking -> stringResource(R.string.home_conn_exit_checking)
+        ActiveHeroPolicy.Exit.Unknown -> stringResource(R.string.home_conn_exit_unknown)
+    }
+    val flag = ActiveCardModel.flag((exit as? ActiveHeroPolicy.Exit.Countries)?.codes?.first() ?: (if (exit == ActiveHeroPolicy.Exit.WarpIran) "IR" else null))
+    val mode = stringResource(when (ActiveHeroPolicy.mode(state.smartSession, operationalMode)) {
+        ActiveHeroPolicy.Mode.SMART -> R.string.ui_smart_connect
+        ActiveHeroPolicy.Mode.PICK -> R.string.home_conn_mode_pick
+        ActiveHeroPolicy.Mode.GOD -> R.string.mode_god_title
+        ActiveHeroPolicy.Mode.TRADE -> R.string.mode_trade_title
+        ActiveHeroPolicy.Mode.GHOST -> R.string.mode_ghost_title
+    })
+    val verification = state.verification
+    val verificationText = when (verification) {
+        com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED -> stringResource(R.string.route_engine_proxy_unconfirmed)
+        com.example.vpn.verify.RouteVerification.DEVICE_TRAFFIC_VERIFIED -> stringResource(R.string.route_device_traffic_verified)
+        else -> verification.title
+    }
+    val truth = com.example.vpn.verify.ExitTruth.of(state.exitCountryCode?.takeIf { state.isTunnelUp }, profile?.name)
+    val decoy = directRoute && profile?.let { com.example.vpn.engine.ProfileExtras.read(it).optString("variant") } == "decoy"
+    val chips = buildList {
+        when (ActiveHeroPolicy.verify(verification)) {
+            ActiveHeroPolicy.Verify.VERIFIED -> add(HeroChip(HeroChipKind.VERIFIED, stringResource(R.string.home_conn_chip_verified), verificationText, "home_chip_verified"))
+            ActiveHeroPolicy.Verify.CHECKING -> add(HeroChip(HeroChipKind.CHECKING, stringResource(R.string.home_conn_chip_checking), verificationText, "home_chip_checking"))
+            ActiveHeroPolicy.Verify.NONE -> Unit
+        }
+        when (ActiveHeroPolicy.leak(lockdown)) {
+            ActiveHeroPolicy.Leak.ON -> add(HeroChip(HeroChipKind.LEAK_ON, stringResource(R.string.home_conn_chip_leak_on),
+                stringResource(R.string.home_conn_leak_on_detail), "home_chip_leak_on"))
+            ActiveHeroPolicy.Leak.OFF -> add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_leak_off),
+                LeakProtectionAdvice.message(lockdown), "home_chip_leak_off", stringResource(R.string.ui_open_vpn_settings)) {
+                runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            })
+            ActiveHeroPolicy.Leak.UNKNOWN -> Unit
+        }
+        if (state.filteredSitesPartial) add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_partial),
+            stringResource(R.string.filtered_sites_partial), "filtered_sites_partial"))
+        if (state.bulkLimited) {
+            // A pinned session (power button) never moves by itself; the detail says what the button does there.
+            val detail = stringResource(R.string.connection_limited_bulk) +
+                (if (!state.smartSession) "\n\n" + stringResource(R.string.connection_limited_bulk_pinned_hint) else "")
+            add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_bulk), detail, "connection_limited_bulk",
+                stringResource(R.string.connection_try_another_server)) { com.example.vpn.VpnController.tryAnotherServer(context) })
+        }
+        if (decoy) add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_decoy),
+            stringResource(R.string.decoy_partial_hint), "home_decoy_hint"))
+        if (truth.warn) add(HeroChip(HeroChipKind.WARNING, stringResource(R.string.home_conn_chip_exit_mismatch),
+            stringResource(R.string.exit_truth_mismatch, country(truth.measured), country(truth.claimed)), "home_chip_exit_mismatch"))
+    }
+    val ui = ActiveHeroUi(
+        uptime = ActiveHeroPolicy.uptime(state.connectedDurationSeconds),
+        pq = pq,
+        flag = flag,
+        exitTitle = exitTitle,
+        subtitle = state.activeRoute?.let { "$mode · $it" } ?: mode,
+        ping = ActiveHeroPolicy.ping(state.pingMs),
+        // CONNECTED means traffic was verified, so the live counters are measurements (0 is a real idle reading).
+        down = ActiveHeroPolicy.mbps(state.downloadSpeedBps),
+        up = ActiveHeroPolicy.mbps(state.uploadSpeedBps),
+        chips = chips
+    )
+    ActiveConnectionHero(ui, onOpenAnalytics) {
+        Text(stringResource(R.string.ui_active_connection_path), color = AppTheme.colors.textSecondary, fontSize = 11.sp)
+        Text(com.example.data.model.ConnectionRoute.withExitCountry(route, exitCode, state.exitCountriesSeen, pending = pending),
+            color = AppTheme.colors.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (directRoute) stringResource(R.string.ui_device_direct_dpi_bypass_internet)
+            else stringResource(R.string.ui_device_android_vpn_internet, state.activeRoute ?: "selected route"),
+            color = AppTheme.colors.textPrimary, fontSize = 12.sp)
+        // Exit truth: the country the config's name claims next to the one measured through the tunnel.
+        ExitTruthRow(state.exitCountryCode?.takeIf { state.isTunnelUp }, profile?.name)
+        state.connectedVia?.let { via ->
+            val shown = if (via == com.example.vpn.smart.ConnectedVia.AS_SAVED) stringResource(R.string.connected_via_as_saved) else via
+            Text(stringResource(R.string.connected_via, shown), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
+                modifier = Modifier.testTag("home_connected_via"))
+        }
+        Text(verificationText, color = AppTheme.colors.textSecondary, fontSize = 12.sp)
     }
 }
