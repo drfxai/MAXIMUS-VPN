@@ -144,7 +144,8 @@ object ActiveHeroPolicy {
         if (code == ConnectionRoute.TOR_EXIT_CODE) return Exit.Tor
         ConnectionRoute.exitName(code) ?: return if (pending) Exit.Checking else Exit.Unknown
         if (code == "IR" && ConnectionRoute.exitsThroughWarp(route)) return Exit.WarpIran
-        val codes = (seen.map { it.trim().uppercase(Locale.US) } + code!!).distinct().filter { ConnectionRoute.exitName(it) != null }
+        val codes = (seen.map { it.trim().uppercase(Locale.US) } + code!!).distinct()
+            .filter { it != ConnectionRoute.TOR_EXIT_CODE && ConnectionRoute.exitName(it) != null }
         // The measured exit first: it is the one the flag shows.
         return Exit.Countries(listOf(code) + codes.filter { it != code })
     }
