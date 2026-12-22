@@ -231,7 +231,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.json)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
+  testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
   // Maximus Manager: a real SSH server inside the unit tests (Apache-2.0, CC0).
   testImplementation("org.apache.sshd:sshd-core:2.16.0")
   testImplementation("net.i2p.crypto:eddsa:0.3.0")
