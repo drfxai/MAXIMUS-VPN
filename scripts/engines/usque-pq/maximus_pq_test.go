@@ -159,3 +159,28 @@ func TestMaximusH3FallsBackToX25519(t *testing.T) {
 		t.Fatalf("h3 report = %q, want X25519 (29)", got)
 	}
 }
+
+// Backport of upstream fe515ae4d64d: the endpoint key pin fails closed when no certificate is sent.
+func TestMaximusPinFailsClosedWithoutCertificate(t *testing.T) {
+	key, cert := maximusCert(t)
+	cfg, err := PrepareTlsConfig(key, &key.PublicKey, cert, "localhost", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.VerifyPeerCertificate == nil {
+		t.Fatal("pinned config has no VerifyPeerCertificate")
+	}
+	if err := cfg.VerifyPeerCertificate(nil, nil); err == nil {
+		t.Fatal("nil certificate list was accepted")
+	}
+	if err := cfg.VerifyPeerCertificate([][]byte{}, nil); err == nil {
+		t.Fatal("empty certificate list was accepted")
+	}
+	if err := cfg.VerifyPeerCertificate(cert, nil); err != nil {
+		t.Fatalf("pinned endpoint key was refused: %v", err)
+	}
+	_, other := maximusCert(t)
+	if err := cfg.VerifyPeerCertificate(other, nil); err == nil {
+		t.Fatal("a different endpoint key was accepted")
+	}
+}

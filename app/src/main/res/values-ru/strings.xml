@@ -2266,4 +2266,7 @@
     <string name="home_conn_chip_bulk">Крупные загрузки зависают</string>
     <string name="home_conn_chip_decoy">Decoy: только часть сайтов</string>
     <string name="home_conn_chip_exit_mismatch">Выход не совпадает с названием</string>
+    <string name="lab_developer_group">Разработчик</string>
+    <string name="lab_secret_chat_on_home">Секретный чат на главном экране</string>
+    <string name="lab_secret_chat_on_home_detail">Показывает превью секретного чата на главном экране. Он не использует сквозное шифрование; по умолчанию выключено.</string>
 </resources>

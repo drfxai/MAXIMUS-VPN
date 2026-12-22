@@ -47,7 +47,7 @@ object EngineRegistry {
     val RADIANCE = EngineDescriptor("radiance", "Lantern / Radiance",
         com.example.vpn.sidecar.RadianceSidecar.REVISION, "GPL-3.0-only", bundled = true, runtime = null)
     val TOR = EngineDescriptor("tor", "Tor (in app) with lyrebird bridges (separate program)",
-        "tor-android 0.4.9.6, lyrebird 0.10.0 (59ac7e400c38)", "BSD-3-Clause (Tor, lyrebird), GPL-3.0 parts of lyrebird",
+        "tor-android 0.4.9.6, lyrebird 0.10.2 (0b5d00a0abb2)", "BSD-3-Clause (Tor, lyrebird), GPL-3.0 parts of lyrebird",
         bundled = true, runtime = null)
     val NAIVE = EngineDescriptor("naive", "NaiveProxy", null, "BSD-3-Clause", bundled = false, runtime = null)
     val DNS_TUNNEL = EngineDescriptor("dns-tunnel", "DNS tunnel (dnstt, separate program)", "v1.20260501.0", "CC0-1.0",

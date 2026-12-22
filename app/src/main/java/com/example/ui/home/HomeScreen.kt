@@ -125,6 +125,8 @@ fun HomeScreen(
     onOpenCloudflareRelay: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    // Secret Chat is not end-to-end encrypted; Home offers it only when switched on in LAB → Developer (off by default).
+    val secretChatOnHome by com.example.vpn.lab.LabFlags.secretChatOnHome(context).collectAsStateWithLifecycle()
     val connectionState by vpnViewModel.connectionState.collectAsStateWithLifecycle()
     // Build 181 Phase 7: once, after the first verified connection, users without a server of their own and without a
     // relay are offered their own free Cloudflare relay (bottom sheet; also reachable from Panels → Cloudflare).
@@ -440,16 +442,18 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = onNavigateToSecretChat,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7B1FA2)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.god_secret_chat_preview), fontSize = 11.sp)
+                        if (secretChatOnHome) {
+                            Button(
+                                onClick = onNavigateToSecretChat,
+                                modifier = Modifier.weight(1f).testTag("home_secret_chat"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7B1FA2)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.god_secret_chat_preview), fontSize = 11.sp)
+                            }
                         }
 
                         Button(

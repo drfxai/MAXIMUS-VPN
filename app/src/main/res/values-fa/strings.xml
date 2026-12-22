@@ -2248,4 +2248,7 @@
     <string name="home_conn_chip_bulk">دانلودهای حجیم متوقف می‌شوند</string>
     <string name="home_conn_chip_decoy">Decoy: فقط برخی سایت‌ها</string>
     <string name="home_conn_chip_exit_mismatch">خروجی با نام فرق دارد</string>
+    <string name="lab_developer_group">توسعه‌دهنده</string>
+    <string name="lab_secret_chat_on_home">چت مخفی در صفحهٔ اصلی</string>
+    <string name="lab_secret_chat_on_home_detail">پیش‌نمایش چت مخفی را در صفحهٔ اصلی نشان می‌دهد. این چت رمزگذاری سرتاسری ندارد؛ به‌طور پیش‌فرض خاموش است.</string>
 </resources>

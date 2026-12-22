@@ -213,7 +213,7 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  implementation("com.github.mwiede:jsch:2.28.7")
+  implementation("com.github.mwiede:jsch:2.28.9")
   // Ed25519 SSH keys for Maximus Manager (JSch bc.* classes). MIT licence.
   implementation("org.bouncycastle:bcprov-jdk18on:1.81")
   implementation(libs.snakeyaml)

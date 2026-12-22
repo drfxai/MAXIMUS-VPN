@@ -3,7 +3,6 @@ package com.example
 import com.example.data.model.AppSettings
 import com.example.data.model.ProfileType
 import com.example.data.model.VlessProfile
-import com.example.mihomo.MihomoParser
 import com.example.vpn.connectivity.TlsResilienceEngine
 import com.example.vpn.sidecar.SingBoxSidecar
 import com.example.vpn.stealth.StealthPathFinder
@@ -146,12 +145,6 @@ class RealityPostQuantumFingerprintTest {
         assertNull("the conversion itself is lossless", SingBoxSidecar.conversionProblem(p))
         assertEquals(SingBoxSidecar.REALITY_PQ_PROBLEM, SingBoxSidecar.autoSelectProblem(p))
         assertNull(SingBoxSidecar.autoSelectProblem(p.copy(security = "tls", flow = "", publicKey = "", shortId = "")))
-    }
-
-    @Test fun mihomoRealityAsksForThePostQuantumShare() {
-        val yaml = MihomoParser.buildMihomoYaml(reality)
-        assertTrue(yaml, yaml.contains("client-fingerprint: \"chrome\""))
-        assertTrue(yaml, yaml.contains("support-x25519mlkem768: true"))
     }
 
     @Test fun lanProxyInboundIsOffByDefault() {

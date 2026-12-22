@@ -7,13 +7,13 @@
 # License: BSD-3-Clause, with GPL-3.0 parts (see THIRD_PARTY_NOTICES.md). It runs as its own process,
 # started by Tor. Source: https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
 set -euo pipefail
-# lyrebird 0.10.0 needs go >= 1.26.10 (its go.mod); common.sh's default (go1.26.11) is newer.
+# lyrebird 0.10.2 needs go >= 1.26.10 (its go.mod); common.sh's default (go1.26.11) is newer.
 export GOTOOLCHAIN=go1.26.10
 . "$(dirname "$0")/common.sh"
 
 MODULE=gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
-VERSION=v0.0.0-20261104192811-59ac7e400c38   # tag 0.10.0, commit 59ac7e400c38 (2026-11-04)
-SUM="h1:h9X9Tz+tNRIp4zjLqPR2KCkVZKZGFIQnQzmIlfEsRBI="
+VERSION=v0.0.0-20261217175654-0b5d00a0abb2   # tag 0.10.2, commit 0b5d00a0abb2 (2026-12-17)
+SUM="h1:LQ0pTVc/fiew9r4Q4QQ/VJFp3ltScfU9Nw30ZijAluE="
 
 SRC="$(fetch_module "$MODULE" "$VERSION" "$SUM")"
 trap 'rm -rf "$SRC"' EXIT

@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -125,7 +126,9 @@ data class NetworkLabUiState(
     val services: ServicesUi = ServicesUi(),
     val shadowLink: ShadowLinkUi = ShadowLinkUi(),
     val chain: ChainUi = ChainUi(),
-    val transportTools: TransportToolsUi = TransportToolsUi()
+    val transportTools: TransportToolsUi = TransportToolsUi(),
+    /** LAB → Developer: whether Home offers the Secret Chat preview (vpn/lab/LabFlags.kt, off by default). */
+    val secretChatOnHome: Boolean = false
 )
 
 /** Everything the LAB screens can ask for; the screens hold no state of their own beyond expanded cards. */
@@ -164,7 +167,8 @@ class NetworkLabActions(
     val onSaveFronted: (String, String, String, String, Boolean, String, Int) -> Unit = { _, _, _, _, _, _, _ -> },
     val onWarpSplit: (Boolean) -> Unit = {},
     val onPsiphonSettings: (String) -> Unit = {},
-    val onBuiltinConnection: (Boolean) -> Unit = {}
+    val onBuiltinConnection: (Boolean) -> Unit = {},
+    val onSecretChatOnHome: (Boolean) -> Unit = {}
 )
 
 @Composable
@@ -490,9 +494,33 @@ private fun LabHome(c: LabColors, state: NetworkLabUiState, actions: NetworkLabA
                 }
             }
         }
+        item { GroupLabel(c, stringResource(R.string.lab_developer_group)) }
+        item {
+            Panel(c) {
+                DeveloperSwitch(c, stringResource(R.string.lab_secret_chat_on_home), stringResource(R.string.lab_secret_chat_on_home_detail),
+                    state.secretChatOnHome, actions.onSecretChatOnHome, Modifier.testTag("lab_secret_chat_on_home"))
+            }
+        }
         item {
             Footnote(c, stringResource(R.string.ui_lab_never_changes_saved_configs))
         }
+    }
+}
+
+/** A developer switch row (LAB → Developer): title, a short warning, and the switch. */
+@Composable
+private fun DeveloperSwitch(c: LabColors, title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val colors = com.example.ui.theme.AppTheme.colors
+    Row(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            LabText(title, c.text, 14.sp, FontWeight.Medium)
+            LabText(detail, c.text3, 12.sp, maxLines = 3)
+        }
+        Spacer(Modifier.width(10.dp))
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = colors.onPrimary, checkedTrackColor = colors.primary, checkedBorderColor = colors.primary,
+                uncheckedThumbColor = colors.textMuted, uncheckedTrackColor = colors.surfaceElevated, uncheckedBorderColor = colors.borderMedium))
     }
 }
 

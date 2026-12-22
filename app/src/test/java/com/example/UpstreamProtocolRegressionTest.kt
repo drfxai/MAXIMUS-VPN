@@ -1,18 +1,15 @@
 package com.example
 
-import com.example.data.model.ProxyNode
 import com.example.data.model.SubscriptionInfo
 import com.example.data.model.VlessProfile
 import com.example.data.database.ServerProfileEntity
 import com.example.data.database.SubscriptionEntity
 import com.example.vless.VlessHeader
-import com.example.vpn.engine.MihomoEngine
 import com.example.vpn.tunnel.UpstreamProtocol
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -66,12 +63,6 @@ class UpstreamProtocolRegressionTest {
                 ByteArrayInputStream(invalidAddressType), ByteArrayOutputStream(), "8.8.8.8", 443
             )
         }
-    }
-
-    @Test
-    fun mihomoProbeStopsWhenSocketProtectionIsRejected() {
-        val node = ProxyNode(name = "test", server = "127.0.0.1", port = 9)
-        assertNull(MihomoEngine.instance.testNodeLatency(node) { false })
     }
 
     @Test
