@@ -278,8 +278,15 @@ private fun LandingStatPill(
     }
 }
 
+/** The promo card that opens Secret Chat; shown only with the LAB → Developer switch on (LabFlags). */
+internal const val SECRET_CHAT_PROMO_ID = "hardened_tools"
+
+/** Whether the promo card [id] is shown: the Secret Chat card only when [showSecretChat], every other card always. */
+internal fun showsPromo(id: String, showSecretChat: Boolean): Boolean = showSecretChat || id != SECRET_CHAT_PROMO_ID
+
 /**
  * Interactive Promotional Carousel displaying the app's flagship interfaces and features.
+ * The Secret Chat card is left out unless [showSecretChat] (LAB → Developer, off by default).
  */
 @Composable
 fun PromotionalFeatureShowcase(
@@ -287,9 +294,10 @@ fun PromotionalFeatureShowcase(
     onNavigateToSecretChat: () -> Unit,
     onNavigateToGodBrowser: () -> Unit,
     onNavigateToAiAgent: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSecretChat: Boolean = false
 ) {
-    val items = remember {
+    val items = remember(showSecretChat) {
         listOf(
             PromoFeatureItem(
                 id = "vless_reality",
@@ -328,7 +336,7 @@ fun PromotionalFeatureShowcase(
                 metricsList = listOf("Providers" to "Your choice", "Access" to "Read-only", "Privacy" to "Filtered")
             ),
             PromoFeatureItem(
-                id = "hardened_tools",
+                id = SECRET_CHAT_PROMO_ID,
                 title = "ZERO-KNOWLEDGE VAULT",
                 tag = "END-TO-END",
                 tagColor = Color(0xFF00E676),
@@ -339,7 +347,7 @@ fun PromotionalFeatureShowcase(
                 actionLabel = "Secret Chat",
                 metricsList = listOf("Cipher" to "AES-256-GCM", "Trackers" to "Blocked", "History" to "RAM Only")
             )
-        )
+        ).filter { showsPromo(it.id, showSecretChat) }
     }
 
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -399,7 +407,7 @@ fun PromotionalFeatureShowcase(
                             "vless_reality" -> onNavigateToServers()
                             "god_mode" -> onNavigateToGodBrowser()
                             "ai_agent" -> onNavigateToAiAgent()
-                            "hardened_tools" -> onNavigateToSecretChat()
+                            SECRET_CHAT_PROMO_ID -> if (showSecretChat) onNavigateToSecretChat()
                         }
                     }
                 )

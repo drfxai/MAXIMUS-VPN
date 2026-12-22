@@ -9,6 +9,10 @@ crypto/tls config. This patch
     per handshake: MAXIMUS_USQUE_TLS_GROUP:<h2|h3>:<IANA id>. The app shows its post-quantum badge only from that line.
 The proxy's own TLS (HTTP/2 through an HTTPS proxy from the environment) is not the MASQUE handshake and is not reported.
 
+It also carries one upstream security fix, backported to v4.2.1:
+  - usque fe515ae4d64d ("api: fix: Fail closed when endpoint sends no certificate", released in v5.0.0): the endpoint
+    public-key pin refuses a handshake whose certificate list is empty instead of accepting it unchecked.
+
 Usage: usque-pq.py <usque source dir> [--with-tests]
 Every anchor must match exactly once, so a changed upstream fails the build instead of silently shipping unpatched.
 """
@@ -80,6 +84,16 @@ PATCHES: list[tuple[str, str]] = [
 				maximusReportTLSGroup("h2", tlsConn.ConnectionState())
 			}
 			return tlsConn, nil'''),
+    # 5. Security backport of upstream fe515ae4d64d (usque v5.0.0): the endpoint key pin fails closed when the
+    #    endpoint sends no certificate, instead of returning nil and skipping the pin check.
+    ('''		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
+			if len(rawCerts) == 0 {
+				return nil
+			}''', '''		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
+			if len(rawCerts) == 0 {
+				// MAXIMUS: backport of usque fe515ae4d64d, fail closed without a certificate.
+				return errors.New("endpoint sent no certificate")
+			}'''),
 ]
 
 
@@ -90,7 +104,8 @@ def patch(src: Path, with_tests: bool = False) -> None:
     shutil.copyfile(HERE / 'maximus_pq.go', src / 'api' / 'maximus_pq.go')
     if with_tests:
         shutil.copyfile(HERE / 'maximus_pq_test.go', src / 'api' / 'maximus_pq_test.go')
-    print('usque post-quantum key exchange patch applied (X25519MLKEM768 first, X25519 fallback; negotiated group reported)')
+    print('usque post-quantum key exchange patch applied (X25519MLKEM768 first, X25519 fallback; negotiated group reported; '
+          'endpoint pin fails closed without a certificate, upstream fe515ae)')
 
 
 if __name__ == '__main__':

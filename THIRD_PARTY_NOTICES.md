@@ -44,13 +44,14 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   (WireGuard inside HTTP/3). Runs as a separate program (`libusque.so`) reached over a local SOCKS port;
   source https://github.com/Diniboy1123/usque/tree/v4.2.1, built by `scripts/engines/usque.sh` with one MAXIMUS patch
   (`scripts/engines/usque-pq.py`: post-quantum hybrid key exchange X25519MLKEM768 first, X25519 fallback, and a report of
-  the negotiated group).
+  the negotiated group; plus a backport of upstream commit `fe515ae4d64d` from v5.0.0, so the endpoint key pin fails
+  closed when the endpoint sends no certificate).
 - Tor, from the Guardian Project's tor-android `0.4.9.6` (AAR sha256 `45dfecd0ef3acd82bbab41ff733db3e3853e5fe417266cb578d2d46e2274a0bc`) (`info.guardianproject:tor-android`, with
   `jtorctl 0.4.5.7`), BSD 3-Clause License; source https://github.com/guardianproject/tor-android and
   https://gitlab.torproject.org/tpo/core/tor.
-- lyrebird (The Tor Project), tag 0.10.0, commit `59ac7e400c38` (Go module
-  `gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird@v0.0.0-20261104192811-59ac7e400c38`,
-  checksum `h1:h9X9Tz+tNRIp4zjLqPR2KCkVZKZGFIQnQzmIlfEsRBI=`), BSD 3-Clause License, with parts under the
+- lyrebird (The Tor Project), tag 0.10.2, commit `0b5d00a0abb2` (Go module
+  `gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird@v0.0.0-20261217175654-0b5d00a0abb2`,
+  checksum `h1:LQ0pTVc/fiew9r4Q4QQ/VJFp3ltScfU9Nw30ZijAluE=`), BSD 3-Clause License, with parts under the
   GNU General Public License v3.0 (see its LICENSE-GPL3.txt). Runs as a separate program
   (`liblyrebird.so`) started by Tor; built by `scripts/engines/lyrebird.sh`. Its built-in Snowflake bridge
   lines come from Snowflake v2.11.0. The same source offer as for Mihomo applies.
@@ -914,7 +915,7 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   `MAXIMUS-VPN-Windows-engine-<id>-<version>-<sha12>.zip`, checked against the manifest pinned in the app, built by
   `scripts/windows/build-downloadable-engines.sh`): the **Tor Expert Bundle 16.0.4** for windows-x86_64 (tor, BSD-3-Clause;
   lyrebird, BSD-3-Clause with GPL-3.0 parts; licences in its `docs/`), unmodified, SHA-256 pinned in
-  `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` by `scripts/engines/usque.sh`);
+  `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` with the MAXIMUS patch, including the `fe515ae` fail-closed pin backport, by `scripts/engines/usque.sh`);
   **Xray-core v26.11.9** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
   `1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d`; its `LICENSE` ships in the ZIP); patterniha's
   **Xray fork v26.12.15** ("Serverless", MPL-2.0, commit `be084ade`, `scripts/engines/serverless.sh`; corresponding source as
@@ -971,7 +972,7 @@ https://github.com/NDISCOVER/Cinzel) sets the "MAXIMUS VPN" wordmark in the Wind
 
 ## Maximus Manager (Android, `app/src/main/java/com/example/manager/`)
 
-- SSH uses JSch (mwiede fork) `2.28.7`, BSD 3-Clause License, https://github.com/mwiede/jsch.
+- SSH uses JSch (mwiede fork) `2.28.9`, BSD 3-Clause License, https://github.com/mwiede/jsch.
 - Ed25519 SSH keys (generating, loading and signing) use Bouncy Castle `bcprov-jdk18on` `1.81`, MIT License
   (https://www.bouncycastle.org/licence.html), through JSch's own `com.jcraft.jsch.bc` classes.
 - The manager's installers are MAXIMUS's own scripts. Upstream projects (3X-UI, Marzban, Hiddify Manager, sing-box,
