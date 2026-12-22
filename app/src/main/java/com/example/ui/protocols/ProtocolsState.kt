@@ -15,7 +15,7 @@ data class ProtocolsUiState(
     val panels: List<ManagedPanel> = emptyList(),
     val panel: ManagedPanel? = null,
     val priority: LabPriority = LabPriority.BALANCED,
-    val families: Set<LabFamily> = LabFamily.serverFamilies.toSet(),
+    val families: Set<LabFamily> = LabFamily.defaultServerFamilies.toSet(),
     val savedFamilyCounts: Map<LabFamily, Int> = emptyMap(),
     val phase: LabPhase = LabPhase.Idle,
     val results: List<LabResult> = emptyList(),

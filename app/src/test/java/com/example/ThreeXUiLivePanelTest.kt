@@ -50,11 +50,11 @@ class ThreeXUiLivePanelTest {
         assumeTrue("XUI_LIVE_URL not set", url.isNotBlank())
         val p = panel()
         assertImportable(generator.generateRecommended(p).clientUri)
-        assertImportable(generator.generateRapidVlessTcp(p).clientUri)
+        assertImportable(generator.generateRapidVlessTcp(p, allowVlessEncryptionWithoutTls = true).clientUri)
         for (protocol in ThreeXUiProtocol.values()) {
             for (security in listOf(ThreeXUiSecurity.NONE, ThreeXUiSecurity.REALITY)) {
                 if (protocol == ThreeXUiProtocol.WEBSOCKET && security == ThreeXUiSecurity.REALITY) continue
-                assertImportable(generator.generateInbound(p, protocol, security).clientUri)
+                assertImportable(generator.generateInbound(p, protocol, security, allowVlessEncryptionWithoutTls = true).clientUri)
             }
         }
         assertImportable(generator.generateInbound(p, ThreeXUiProtocol.WEBSOCKET, ThreeXUiSecurity.TLS).clientUri)

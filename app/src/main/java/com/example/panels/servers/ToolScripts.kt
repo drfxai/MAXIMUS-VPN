@@ -7,16 +7,16 @@ package com.example.panels.servers
  * refuses any file whose hash differs, wherever it came from.
  */
 object ServerBinaries {
-    const val RELEASE_TAG = "server-tools-v4"
+    const val RELEASE_TAG = "server-tools-v5"
     const val BASE_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$RELEASE_TAG"
 
     val SHA256: Map<String, String> = mapOf(
-        "dnstt-server-linux-amd64" to "528439fc4a751ced0b3c27840cded3b501ca6298ce0902efaf19a7f6549cae91",
-        "dnstt-server-linux-arm64" to "163b6a94faafc38d4cbdd56b73d04028db25906812ddaaa8ad5cf5d29748709d",
-        "hysteria-linux-amd64" to "17d92c287c49f3eeffb0cfdbecc610e03164482fa8518d3b791a5d1df4dbc7c2",
-        "hysteria-linux-arm64" to "c0788f9ae2ae91f05fc90265e4793963811c9d325ff5276eed9a3fe1b0e16534",
-        "maximus-socks-linux-amd64" to "7628ca100349b4a2d7739a3c6427e6638443f73db4073118f3a460084458d19d",
-        "maximus-socks-linux-arm64" to "5a42edbbc9c06017de567e91351b822c70749f4f66559ff774b7aa5bfcea21ab",
+        "dnstt-server-linux-amd64" to "6e86ffb10476bcba5a06a8a33fa2f59c25e697c948b6ed71ce3db4e3f112f195",
+        "dnstt-server-linux-arm64" to "7eb2427ad6eeec57e181c206e379eabdc2881d88a34700ed90508ce154c28f2e",
+        "hysteria-linux-amd64" to "443fee54255e6dfd0aa3be60806f25c9c3bcc98355a7d4fba3984b48bdbe2424",
+        "hysteria-linux-arm64" to "ed123a50dbfc937bfc91c27099bc449bc4be71c95ca18dc1705882257c9e101a",
+        "maximus-socks-linux-amd64" to "0d4a324e10464a78b6a34301dfcd0ad860e23df630005665044d5ecae50e2f96",
+        "maximus-socks-linux-arm64" to "2eb6e16ae55e4b6089455b8ba0866fce0426114b786611347463a2ba95590c88",
         "xray-linux-amd64" to "92407aa48cb4b8aa1799995be878d0beb1cc8a9ddf4d9c2e964dd1cdb032b59d",
         "xray-linux-arm64" to "6e26e727b5b04e064dbf331b4a53043f894d357054273a107ba76b090490c2d3"
     )

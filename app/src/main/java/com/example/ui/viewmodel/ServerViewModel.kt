@@ -223,9 +223,11 @@ class ServerViewModel(
     fun rapidCreateVlessTcpConfig(
         panel: ManagedPanel? = _selected3xuiPanel.value,
         targetPort: Int? = null,
+        allowVlessEncryptionWithoutTls: Boolean = false,
         onComplete: (InboundGenerationResult) -> Unit = {}
     ) = runGeneration(panel, "a VLESS TCP configuration", onComplete) { target ->
-        threeXUiGenerator.generateRapidVlessTcp(panel = target, targetPort = targetPort)
+        threeXUiGenerator.generateRapidVlessTcp(panel = target, targetPort = targetPort,
+            allowVlessEncryptionWithoutTls = allowVlessEncryptionWithoutTls)
     }
 
     fun generateAndAdd3xuiConfig(
@@ -235,6 +237,8 @@ class ServerViewModel(
         customPort: Int? = null,
         customHostOrSni: String? = null,
         customPath: String? = null,
+        /** The user's explicit opt-in to VLESS Encryption without TLS after the Xray #7508 warning. */
+        allowVlessEncryptionWithoutTls: Boolean = false,
         onComplete: (InboundGenerationResult) -> Unit = {}
     ) = runGeneration(panel, "${protocol.displayName} + ${security.displayName} inbound", onComplete) { target ->
         threeXUiGenerator.generateInbound(
@@ -243,7 +247,8 @@ class ServerViewModel(
             security = security,
             customPort = customPort,
             customHostOrSni = customHostOrSni,
-            customPath = customPath
+            customPath = customPath,
+            allowVlessEncryptionWithoutTls = allowVlessEncryptionWithoutTls
         )
     }
 

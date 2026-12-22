@@ -2,6 +2,7 @@ package com.example.ui.servers
 
 import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.panels.ThreeXUiConfigGenerator
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,6 +127,8 @@ fun ThreeXUiGeneratorCard(
     var isMenuExpanded by remember { mutableStateOf(false) }
     var selectedProtocol by remember { mutableStateOf(ThreeXUiProtocol.REALITY) }
     var selectedSecurity by remember { mutableStateOf(ThreeXUiSecurity.REALITY) }
+    // Opt-in to VLESS Encryption without TLS (Xray #7508); reset whenever the choice changes.
+    var vlessEncOptIn by remember { mutableStateOf(false) }
     var customPortText by remember { mutableStateOf("") }
     var showPanelSelectorDropdown by remember { mutableStateOf(false) }
 
@@ -585,6 +589,7 @@ fun ThreeXUiGeneratorCard(
                                 },
                                 onClick = {
                                     selectedProtocol = proto
+                                    vlessEncOptIn = false
                                     if (selectedSecurity !in proto.allowedSecurities) {
                                         selectedSecurity = proto.fixedSecurity ?: ThreeXUiSecurity.NONE
                                     }
@@ -646,6 +651,7 @@ fun ThreeXUiGeneratorCard(
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     selectedSecurity = sec
+                                    vlessEncOptIn = false
                                     if (sec !in selectedProtocol.allowedSecurities) {
                                         // Reality only runs on RAW (TCP) or xHTTP; Hysteria2 and WireGuard bring their own security.
                                         selectedProtocol = if (sec == ThreeXUiSecurity.REALITY) ThreeXUiProtocol.REALITY else ThreeXUiProtocol.RAW
@@ -662,6 +668,41 @@ fun ThreeXUiGeneratorCard(
                         color = AppTheme.colors.textMuted,
                         fontSize = 11.sp
                     )
+
+                    val needsVlessEncOptIn = ThreeXUiConfigGenerator.needsVlessEncryptionOptIn(selectedProtocol, selectedSecurity)
+                    if (needsVlessEncOptIn) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("vless_encryption_warning"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = AppTheme.colors.surfaceCard,
+                            border = BorderStroke(1.dp, AppTheme.colors.statusWarning)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.ui_vless_enc_no_tls_warning),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppTheme.colors.textPrimary,
+                                    fontSize = 11.sp
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { vlessEncOptIn = !vlessEncOptIn }
+                                        .testTag("vless_encryption_opt_in"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(checked = vlessEncOptIn, onCheckedChange = { vlessEncOptIn = it })
+                                    Text(
+                                        text = stringResource(R.string.ui_vless_enc_no_tls_opt_in),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AppTheme.colors.textSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -698,6 +739,8 @@ fun ThreeXUiGeneratorCard(
                                 protocol = selectedProtocol,
                                 security = selectedSecurity,
                                 customPort = parsedPort,
+                                allowVlessEncryptionWithoutTls = vlessEncOptIn &&
+                                    ThreeXUiConfigGenerator.needsVlessEncryptionOptIn(selectedProtocol, selectedSecurity),
                                 onComplete = {
                                     isMenuExpanded = false
                                     Toast.makeText(
@@ -708,7 +751,8 @@ fun ThreeXUiGeneratorCard(
                                 }
                             )
                         },
-                        enabled = !isGenerating,
+                        enabled = !isGenerating &&
+                            (vlessEncOptIn || !ThreeXUiConfigGenerator.needsVlessEncryptionOptIn(selectedProtocol, selectedSecurity)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)

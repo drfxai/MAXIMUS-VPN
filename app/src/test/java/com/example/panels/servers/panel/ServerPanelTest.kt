@@ -54,7 +54,7 @@ class ServerPanelTest {
         assertNotNull(xui.installBlocker(server.withTool(InstalledTool(ServerToolCatalog.HIDDIFY)), facts()))
         assertNotNull(xui.installBlocker(server, facts(extra = "HIDDIFY=1\n")))
         assertFalse(PanelOperation.UPDATE in xui.operations)
-        assertEquals("v3.8.5", xui.pinnedVersion)
+        assertEquals("v3.12.0", xui.pinnedVersion)
     }
 
     @Test fun factsFindPanelsInstalledFromElsewhere() {

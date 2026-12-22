@@ -919,9 +919,9 @@ class PanelProvisioner(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
-        internal const val XUI_VERSION = "v3.8.5"
-        private const val XUI_INSTALLER_URL =
-            "https://raw.githubusercontent.com/MHSanaei/3x-ui/7ef22f94c950ff09f0870e2295fa65ad5968742c/install.sh"
+        /** Shared with Maximus Manager, see [ThreeXUiRelease]. */
+        internal const val XUI_VERSION = ThreeXUiRelease.VERSION
+        private const val XUI_INSTALLER_URL = ThreeXUiRelease.INSTALLER_URL
         private const val RESULT_MARKER = "---MAXIMUS-RESULT---"
         private const val PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
         private val SECRET_LINE = Regex("(pass(word)?|user(name)?|token|secret|credential)", RegexOption.IGNORE_CASE)

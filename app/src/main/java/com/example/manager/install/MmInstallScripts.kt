@@ -1,6 +1,7 @@
 package com.example.manager.install
 
 import com.example.manager.core.MmCommands
+import com.example.panels.ThreeXUiRelease
 
 /**
  * The installers' shell scripts. They report progress with `##STEP n` lines and results with
@@ -43,11 +44,9 @@ object MmInstallScripts {
         SINGBOX.getValue(a)
     )
 
-    const val XUI_VERSION = "v3.12.0"
-    private val XUI = mapOf(
-        "amd64" to "1ec662ba9339c97e827e8f6ddf6f3487421203dc95151bb587f68399416bafd2",
-        "arm64" to "0c86dbb958849a92f0c80203267b74055cb1783066fba5570784ab30b82d10c3"
-    )
+    /** Shared with Panels, see [ThreeXUiRelease]. */
+    const val XUI_VERSION = ThreeXUiRelease.VERSION
+    private val XUI = ThreeXUiRelease.ARCHIVE_SHA256
     fun xuiRelease(a: String) = Pinned("https://github.com/MHSanaei/3x-ui/releases/download/$XUI_VERSION/x-ui-linux-${arch(a)}.tar.gz", XUI.getValue(a))
 
     const val DNSPROXY_VERSION = "v0.86.0"

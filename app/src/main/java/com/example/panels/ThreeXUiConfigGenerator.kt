@@ -112,7 +112,9 @@ class ThreeXUiConfigGenerator(
     fun generateRapidVlessTcp(
         panel: ManagedPanel,
         targetPort: Int? = null,
-        targetUuid: String? = null
+        targetUuid: String? = null,
+        /** See [generateInbound]: VLESS without TLS needs VLESS Encryption, which is opt-in until Xray #7508 is fixed. */
+        allowVlessEncryptionWithoutTls: Boolean = false
     ): InboundGenerationResult {
         require(panel.host.isNotBlank() && (panel.password.isNotBlank() || panel.apiToken.isNotBlank())) {
             "A configured 3X-UI panel with server host and access details is required."
@@ -123,7 +125,8 @@ class ThreeXUiConfigGenerator(
             security = ThreeXUiSecurity.NONE,
             customPort = targetPort,
             customUuid = targetUuid,
-            customRemark = generate3xuiRemark()
+            customRemark = generate3xuiRemark(),
+            allowVlessEncryptionWithoutTls = allowVlessEncryptionWithoutTls
         )
     }
 
@@ -152,7 +155,15 @@ class ThreeXUiConfigGenerator(
          * Build 181 Phase 6: a TLS inbound may use the self-signed panel certificate when clients pin it (its SHA-256 is
          * recorded at install time). Verified TLS by pinning, the same as Hysteria2; no certificate check is skipped.
          */
-        allowPinnedPanelCert: Boolean = false
+        allowPinnedPanelCert: Boolean = false,
+        /**
+         * A VLESS inbound without TLS or Reality needs VLESS Encryption (Xray clients refuse plain VLESS to a public
+         * address), and upstream Xray's VLESS Encryption server is exposed to XTLS/Xray-core#7508 (an unauthenticated
+         * socket skips the handshake timeout, so idle connections pile up until the server runs out of file
+         * descriptors) until #7510 ships in a release 3X-UI bundles. Such an inbound is only made when the user has
+         * opted in after the warning; otherwise [VlessEncryptionOptInRequired] is thrown before the panel is touched.
+         */
+        allowVlessEncryptionWithoutTls: Boolean = false
     ): InboundGenerationResult {
         require(panel.host.isNotBlank() && (panel.password.isNotBlank() || panel.apiToken.isNotBlank())) {
             "A configured 3X-UI server panel with valid access details is required."
@@ -165,6 +176,9 @@ class ThreeXUiConfigGenerator(
         require(effectiveSecurity in protocol.allowedSecurities) {
             "Reality works with RAW (TCP) or xHTTP, not ${protocol.displayName}. " +
                 "Pick ${protocol.allowedSecurities.joinToString(" or ") { it.displayName }} for ${protocol.displayName}."
+        }
+        if (needsVlessEncryptionOptIn(protocol, security) && !allowVlessEncryptionWithoutTls) {
+            throw VlessEncryptionOptInRequired()
         }
 
         val api = XuiApiClient(
@@ -217,7 +231,8 @@ class ThreeXUiConfigGenerator(
 
         // Xray clients refuse VLESS without TLS to a public address, so an inbound without
         // transport security gets VLESS Encryption instead. It also keeps the traffic private
-        // from a CDN in front of the server.
+        // from a CDN in front of the server. Only reached after the explicit opt-in checked above
+        // (allowVlessEncryptionWithoutTls), because of Xray #7508.
         val vlessEncryption: Pair<String, String>? =
             if (effectiveSecurity == ThreeXUiSecurity.NONE) api.newVlessEncryption() else null
 
@@ -745,6 +760,20 @@ class ThreeXUiConfigGenerator(
 
     companion object {
         /**
+         * Upstream Xray-core's VLESS Encryption server has no fix for XTLS/Xray-core#7508 in any release yet (checked
+         * against v26.12.22; the fix is PR #7510). Flip this, and drop the opt-in, once 3X-UI ships an Xray with it.
+         */
+        const val UPSTREAM_XRAY_7508_FIXED = false
+
+        /**
+         * True when [protocol] with [security] would make a VLESS inbound without TLS or Reality, i.e. one that only
+         * works with VLESS Encryption and so needs the user's opt-in while [UPSTREAM_XRAY_7508_FIXED] is false.
+         * Hysteria2 and WireGuard are not VLESS and bring their own security.
+         */
+        fun needsVlessEncryptionOptIn(protocol: ThreeXUiProtocol, security: ThreeXUiSecurity): Boolean =
+            !UPSTREAM_XRAY_7508_FIXED && !protocol.isUdp && (protocol.fixedSecurity ?: security) == ThreeXUiSecurity.NONE
+
+        /**
          * Xray prints X25519 keys as unpadded URL-safe base64; WireGuard configs use standard
          * padded base64 of the same 32 bytes.
          */
@@ -779,3 +808,13 @@ class ThreeXUiConfigGenerator(
         }
     }
 }
+
+/**
+ * Thrown before anything reaches the panel when a VLESS inbound without TLS or Reality is requested without the
+ * user's opt-in (see [ThreeXUiConfigGenerator.needsVlessEncryptionOptIn]).
+ */
+class VlessEncryptionOptInRequired : IllegalArgumentException(
+    "VLESS without TLS or Reality needs VLESS Encryption, and the Xray on 3X-UI servers has a known flaw there " +
+        "(XTLS/Xray-core#7508: idle connections are never timed out, so anyone can tie up the server). " +
+        "Use Reality (recommended) or TLS, or turn on the VLESS Encryption option after reading its warning."
+)

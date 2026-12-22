@@ -1351,6 +1351,8 @@
     <string name="ui_pick_a_transport_and_security">Pick a transport and security, then create it and add it to Maximus VPN.</string>
     <string name="ui_transmission_protocol">TRANSMISSION PROTOCOL</string>
     <string name="ui_security_type">SECURITY TYPE</string>
+    <string name="ui_vless_enc_no_tls_warning">This inbound has no TLS or Reality, so it needs VLESS Encryption. The Xray inside 3X-UI has an unfixed flaw there (Xray-core #7508): connections that never finish the handshake are not timed out, so anyone who finds the port can tie up the server. Use Reality (recommended) or TLS unless you need this.</string>
+    <string name="ui_vless_enc_no_tls_opt_in">I understand the risk, use VLESS Encryption without TLS</string>
     <string name="ui_listening_port_optional_auto_if">Listening Port (Optional, auto if blank)</string>
     <string name="ui_e_g_24890">e.g. 24890</string>
     <string name="ui_configuration_created_and_added_to">Configuration created and added to Maximus VPN!</string>

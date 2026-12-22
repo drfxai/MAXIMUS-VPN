@@ -1004,7 +1004,7 @@ The server programs for Maximus Tunnel (`scripts/server-tools/build.sh`, release
 v3's dnstt-server with the custom query-name alphabet) now build
 Xray-core `v26.11.9` (commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, Mozilla Public License 2.0, above) instead
 of `v26.9.9`, the same release as the bundled libXray, so the phone and both servers run one Xray version.
-Hysteria `v2.13.0` (MIT), dnstt-server (as patched in v3) and the SOCKS helper are unchanged. No code was copied; the hardened link only uses
+Hysteria (MIT), dnstt-server (as patched in v3) and the SOCKS helper were unchanged in v4 (see the 2026-12-22 update below). No code was copied; the hardened link only uses
 Xray's own features: the observatory (10 s probes) with the leastPing balancer and Hysteria2 as fallback, XHTTP `xmux` connection recycling and
 `xPaddingBytes`, and per-way REALITY camouflage sites that rotate with the existing port rotation. MPL-2.0 is
 compatible with this project's AGPL-3.0-only licence (MPL-2.0 section 3.3, the program is used unmodified as a
@@ -1026,3 +1026,18 @@ block classification (`BlockSignature`); no address is sent to any lookup servic
   RIPEstat Data.
 - The per-ISP block patterns (`BlockSignature`, `BlockAwareOrder`) follow the findings MahsaNet published in its IRGFW
   reports (https://github.com/net4people/bbs/issues/692); only the observations are used, no code or data was copied.
+
+## Server tools security update (2026-12-22)
+
+Release `server-tools-v5` of the Install Center server programs (`scripts/server-tools/build.sh`) builds dnstt-server,
+Hysteria and the SOCKS helper with Go `go1.26.12` (BSD 3-Clause, https://go.dev/LICENSE) instead of `go1.26.8`, for
+GO-2026-6607 / CVE-2026-97031 (crypto/tls ECH memory exhaustion reachable through the Hysteria2 server's QUIC handshake),
+and moves the Hysteria2 server from `v2.13.0` to `v2.14.1` (MIT License, https://github.com/apernet/hysteria, modules
+`app/v2`, `core/v2` and `extras/v2`, checked against the Go checksum database and the `h1:` hashes pinned in the
+script). Xray-core stays `v26.11.9` built with Go `go1.27.2`, byte for byte the same files as in v4. No code was
+copied; the programs are used unmodified (dnstt-server keeps this project's two patches) as separate executables.
+
+Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.12.0` (GPL-3.0, https://github.com/MHSanaei/3x-ui,
+installer pinned to the release commit `0ed4e0355cf1fe94a396d60cb637745a2ded28ec`), the same release Maximus Manager
+installs, instead of `v3.8.5`. 3X-UI is downloaded and run on the user's own server only; none of its code is in this
+repository.

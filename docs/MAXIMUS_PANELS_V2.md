@@ -41,13 +41,14 @@ moved to a new port or given new keys where that makes sense, and removed.
 ## Server programs
 
 dnstt-server, Hysteria2, Xray and a small loopback-only SOCKS5 server (`tools/server-tools/socks`) are
-built reproducibly by `scripts/server-tools/build.sh` (Go 1.26.8; Xray v26.11.9 with Go 1.27.2, `-trimpath`, empty build id)
-and published by `.github/workflows/server-tools.yml` to the prerelease `server-tools-v4` (`server-tools-v1` to
-`-v3` stay for older app builds; v2's dnstt-server answers several tunnel domains, for backup domains; v3's also
+built reproducibly by `scripts/server-tools/build.sh` (Go 1.26.12, Hysteria v2.14.1; Xray v26.11.9 with Go 1.27.2, `-trimpath`, empty build id)
+and published by `.github/workflows/server-tools.yml` to the prerelease `server-tools-v5` (`server-tools-v1` to
+`-v4` stay for older app builds; v2's dnstt-server answers several tunnel domains, for backup domains; v3's also
 answers query names in a custom alphabet next to base32, and each install gets its own random alphabet in
 `/etc/maximus/dnstt/alphabet`, reported to the app and put in the `dnstt://` link as `alphabet=`; v4 keeps v3's
 dnstt-server and moves Maximus Tunnel's Xray from v26.9.9 to v26.11.9, the release in the app's libXray, so phone
-and both servers match).
+and both servers match; v5 rebuilds dnstt-server, Hysteria and the SOCKS helper with Go 1.26.12 for GO-2026-6607 and
+moves Hysteria to v2.14.1, with Xray unchanged).
 The app pins the SHA-256 of every file (`tools/server-tools/SHA256SUMS`), and the install
 scripts refuse a download whose hash differs. Nothing is piped into a shell.
 
