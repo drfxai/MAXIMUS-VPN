@@ -235,7 +235,7 @@ dependencies {
   // Maximus Manager: a real SSH server inside the unit tests (Apache-2.0, CC0).
   testImplementation("org.apache.sshd:sshd-core:2.16.0")
   testImplementation("net.i2p.crypto:eddsa:0.3.0")
-  testImplementation("com.squareup.okhttp3:okhttp-tls:4.10.0")
+  testImplementation("com.squareup.okhttp3:okhttp-tls:5.5.1")
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.work.testing)
   testImplementation(libs.roborazzi)
