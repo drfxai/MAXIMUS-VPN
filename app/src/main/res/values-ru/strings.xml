@@ -1354,6 +1354,8 @@
     <string name="ui_pick_a_transport_and_security">Выберите транспорт и защиту, затем создайте подключение и добавьте его в Maximus VPN.</string>
     <string name="ui_transmission_protocol">ПРОТОКОЛ ПЕРЕДАЧИ</string>
     <string name="ui_security_type">ТИП ЗАЩИТЫ</string>
+    <string name="ui_vless_enc_no_tls_warning">У этого входящего нет TLS или Reality, поэтому ему нужно шифрование VLESS. В Xray внутри 3X-UI здесь есть неисправленная уязвимость (Xray-core #7508): соединения, которые не завершили рукопожатие, не закрываются по тайм-ауту, и любой, кто найдёт порт, может перегрузить сервер. Используйте Reality (рекомендуется) или TLS, если вам не нужен именно этот вариант.</string>
+    <string name="ui_vless_enc_no_tls_opt_in">Я понимаю риск, использовать шифрование VLESS без TLS</string>
     <string name="ui_listening_port_optional_auto_if">Порт прослушивания (необязательно, пусто — автоматически)</string>
     <string name="ui_e_g_24890">напр. 24890</string>
     <string name="ui_configuration_created_and_added_to">Конфигурация создана и добавлена в Maximus VPN!</string>

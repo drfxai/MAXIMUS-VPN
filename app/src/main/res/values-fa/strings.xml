@@ -1343,6 +1343,8 @@
     <string name="ui_pick_a_transport_and_security">یک لایه انتقال و امنیت انتخاب کنید، سپس آن را ایجاد کرده و به Maximus VPN اضافه کنید.</string>
     <string name="ui_transmission_protocol">پروتکل انتقال</string>
     <string name="ui_security_type">نوع امنیت</string>
+    <string name="ui_vless_enc_no_tls_warning">این ورودی TLS یا Reality ندارد، پس به رمزنگاری VLESS نیاز دارد. Xray داخل 3X-UI در این بخش یک ایراد رفع‌نشده دارد (Xray-core #7508): اتصال‌هایی که دست‌دهی را تمام نمی‌کنند هیچ‌وقت بسته نمی‌شوند، و هر کسی که پورت را پیدا کند می‌تواند سرور را از کار بیندازد. اگر به این حالت نیاز ندارید از Reality (پیشنهادی) یا TLS استفاده کنید.</string>
+    <string name="ui_vless_enc_no_tls_opt_in">خطر را می‌پذیرم، از رمزنگاری VLESS بدون TLS استفاده شود</string>
     <string name="ui_listening_port_optional_auto_if">درگاه شنود (اختیاری، خالی باشد خودکار است)</string>
     <string name="ui_e_g_24890">مثال: 24890</string>
     <string name="ui_configuration_created_and_added_to">پیکربندی ایجاد و به Maximus VPN اضافه شد!</string>

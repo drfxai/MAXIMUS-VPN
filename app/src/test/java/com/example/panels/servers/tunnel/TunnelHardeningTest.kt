@@ -190,7 +190,7 @@ class TunnelHardeningTest {
 
     /** The server Xray is the release in the app's libXray, so phone, Iran server and server abroad speak one version. */
     @Test fun serverXrayIsTheAppsXrayRelease() {
-        assertEquals("server-tools-v4", ServerBinaries.RELEASE_TAG)
+        assertEquals("server-tools-v5", ServerBinaries.RELEASE_TAG)
         assertNotEquals("21bcb66e8740022fb4e27d5a4fc0af95ee5462ce1cfb4637a5d1551b91772fdf", ServerBinaries.SHA256["xray-linux-amd64"])
     }
 }
