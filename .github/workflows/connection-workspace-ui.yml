@@ -74,7 +74,8 @@ jobs:
 
       - name: Report a failed capture without blocking the pull request
         if: steps.capture.outcome == 'failure'
-        run: echo "::warning title=Connection workspace capture failed (non-blocking)::See the connection-workspace-screenshots artifact (failure.png, failure.xml, logcat.txt). The script still expects the Home layout from before #406/#407."
+        run: |
+          echo "::warning title=Connection workspace capture failed (non-blocking)::See the connection-workspace-screenshots artifact (failure.png, failure.xml, logcat.txt). The script still expects the Home layout from before PR 406/407."
 
       - name: Save raw screenshots as downloadable run artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
