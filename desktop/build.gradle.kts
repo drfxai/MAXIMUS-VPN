@@ -2,10 +2,10 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-  kotlin("jvm") version "2.4.21"
-  kotlin("plugin.serialization") version "2.4.21"
-  id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
-  id("org.jetbrains.compose") version "1.12.2"
+  kotlin("jvm") version "2.5.0"
+  kotlin("plugin.serialization") version "2.5.0"
+  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
+  id("org.jetbrains.compose") version "1.13.0"
 }
 
 /** The desktop version, X.Y.Z (desktop/version.txt); shown as "V" + version (V1.0.1). The MSI and setup.exe use it as is. */
@@ -30,11 +30,11 @@ java {
 dependencies {
   implementation("com.drfxai.maximus:maximus-core")
   implementation(compose.desktop.currentOs)
-  implementation("org.jetbrains.compose.material3:material3:1.9.0")
-  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+  implementation("org.jetbrains.compose.material3:material3:1.13.0")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
   implementation("net.java.dev.jna:jna-platform:5.19.1")
   // QR codes in image files (Personal configs > Import > QR image); the same library and version as the Android app.
-  implementation("com.google.zxing:core:3.5.3")
+  implementation("com.google.zxing:core:3.5.4")
   testImplementation("junit:junit:4.13.2")
   testImplementation(kotlin("test-junit"))
 }

@@ -215,7 +215,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation("com.github.mwiede:jsch:2.28.9")
   // Ed25519 SSH keys for Maximus Manager (JSch bc.* classes). MIT licence.
-  implementation("org.bouncycastle:bcprov-jdk18on:1.81")
+  implementation("org.bouncycastle:bcprov-jdk18on:1.87")
   implementation(libs.snakeyaml)
   // Tor for the Tor engine (BSD-3-Clause); its bridges run in lyrebird, built by scripts/engines/lyrebird.sh.
   // 0.4.9.6 is the newest release whose AAR still declares minCompileSdk=36 (0.4.9.6.2 and later need 37;
@@ -233,7 +233,7 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
   // Maximus Manager: a real SSH server inside the unit tests (Apache-2.0, CC0).
-  testImplementation("org.apache.sshd:sshd-core:2.16.0")
+  testImplementation("org.apache.sshd:sshd-core:2.21.0")
   testImplementation("net.i2p.crypto:eddsa:0.3.0")
   testImplementation("com.squareup.okhttp3:okhttp-tls:4.10.0")
   testImplementation(libs.robolectric)

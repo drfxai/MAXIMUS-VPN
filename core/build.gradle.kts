@@ -1,8 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-  kotlin("jvm") version "2.4.21"
-  kotlin("plugin.serialization") version "2.4.21"
+  kotlin("jvm") version "2.5.0"
+  kotlin("plugin.serialization") version "2.5.0"
 }
 
 group = "com.drfxai.maximus"
@@ -85,7 +85,7 @@ java {
 }
 
 dependencies {
-  api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+  api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
   testImplementation("junit:junit:4.13.2")
   testImplementation(kotlin("test-junit"))
 }
