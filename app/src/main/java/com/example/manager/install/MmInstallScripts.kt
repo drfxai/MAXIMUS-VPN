@@ -203,8 +203,49 @@ object MmInstallScripts {
 
     const val XRAY_UNIT = "maximus-mm-xray"
 
+    private val SED_SAFE = Regex("^[A-Za-z0-9_.-]+$")
+
+    /**
+     * Fills the post-quantum slots of an Xray config at [config] with keys made by the Xray at [bin]
+     * (`xray vlessenc`, `xray mldsa65`) and reports the client halves as `VLESS_ENCRYPTION` and `MLDSA65_VERIFY`.
+     * VLESS Encryption uses the X25519-authenticated pair (the key exchange is the ML-KEM-768 + X25519 hybrid
+     * either way; the ML-KEM-768-authenticated client key would add 1.5 KB to every link). The server halves
+     * stay in the root-owned config. Values are checked against base64url/dot patterns before `sed` sees them.
+     */
+    fun xrayPqFill(bin: String, config: String, sni: String, pq: MmPq): String {
+        require(SAFE.matches(bin) && SAFE.matches(config) && DOMAIN.matches(sni))
+        require(SED_SAFE.matches(MmPq.DECRYPTION_SLOT) && SED_SAFE.matches(MmPq.MLDSA65_SEED_SLOT))
+        if (!pq.any) return ""
+        val enc = if (!pq.vlessEncryption) "" else """
+            pq_out=§(§SUDO $bin vlessenc 2>/dev/null) || die 45 'This Xray cannot make VLESS Encryption keys (Xray ${MmPq.MIN_XRAY} or newer is needed)'
+            pq_x=§(printf '%s\n' "§pq_out" | sed -n '/^Authentication: X25519/,/^Authentication: ML-KEM/p')
+            pq_dec=§(printf '%s\n' "§pq_x" | sed -n 's/^"decryption": "\(mlkem768x25519plus\.[A-Za-z0-9_.-]*\)"§/\1/p' | head -n 1)
+            pq_enc=§(printf '%s\n' "§pq_x" | sed -n 's/^"encryption": "\(mlkem768x25519plus\.[A-Za-z0-9_.-]*\)"§/\1/p' | head -n 1)
+            [ -n "§pq_dec" ] && [ -n "§pq_enc" ] || die 45 'Xray printed no VLESS Encryption keys'
+            §SUDO sed -i "s|${MmPq.DECRYPTION_SLOT}|§pq_dec|" $config || die 22 'Could not write the VLESS Encryption key'
+            result ${MmPq.RESULT_ENCRYPTION} "§pq_enc"
+        """.trimIndent()
+        val dsa = if (!pq.mldsa65) "" else """
+            pq_out=§(§SUDO $bin mldsa65 2>/dev/null) || die 45 'This Xray cannot make ML-DSA-65 keys (Xray 25.7.26 or newer is needed)'
+            pq_seed=§(printf '%s\n' "§pq_out" | sed -n 's/^Seed: \([A-Za-z0-9_-]*\)§/\1/p' | head -n 1)
+            pq_verify=§(printf '%s\n' "§pq_out" | sed -n 's/^Verify: \([A-Za-z0-9_-]*\)§/\1/p' | head -n 1)
+            [ -n "§pq_seed" ] && [ -n "§pq_verify" ] || die 45 'Xray printed no ML-DSA-65 keys'
+            §SUDO sed -i "s|${MmPq.MLDSA65_SEED_SLOT}|§pq_seed|" $config || die 22 'Could not write the ML-DSA-65 key'
+            result ${MmPq.RESULT_MLDSA65_VERIFY} "§pq_verify"
+            # Xray recommends a REALITY site whose certificate chain is 3500+ bytes with ML-DSA-65 (the signature
+            # makes REALITY's reply longer than a short real chain). It still works; say so instead of failing.
+            if command -v openssl >/dev/null 2>&1; then
+              pq_chain=§(echo | timeout 10 openssl s_client -connect $sni:443 -servername $sni -tls1_3 -showcerts 2>/dev/null | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | grep -v CERTIFICATE | tr -d '\n' | wc -c)
+              pq_chain=§(( §{pq_chain:-0} * 3 / 4 ))
+              if [ "§pq_chain" -lt 3500 ]; then echo "Note: $sni sends a short certificate chain (about §pq_chain bytes); with ML-DSA-65 Xray recommends a site whose chain is 3500+ bytes."; fi
+            fi
+        """.trimIndent()
+        return listOf(enc, dsa).filter { it.isNotEmpty() }.joinToString("\n") +
+            "\nif §SUDO grep -q MM_PQ_ $config; then die 45 'A post-quantum key slot was left empty'; fi"
+    }
+
     /** The Xray build the app's Install Center already pins (reproducible, MAXIMUS server-tools release). */
-    fun xrayInstall(arch: String, port: Int, sni: String, configJson: String, binary: Pinned): String {
+    fun xrayInstall(arch: String, port: Int, sni: String, configJson: String, binary: Pinned, pq: MmPq = MmPq.OFF): String {
         val dir = MmServerConfigs.XRAY_DIR
         val unit = unit("Maximus Manager Xray server", "/usr/local/bin/maximus-mm-xray run -c $dir/config.json", bindLowPorts = true)
         arch(arch)
@@ -221,6 +262,7 @@ object MmInstallScripts {
             ensure_user
             §SUDO install -d -m 0750 -o root -g $USER $dir
             @@CONFIG@@
+            @@PQ@@
             §SUDO chgrp $USER $dir/config.json
             §SUDO /usr/local/bin/maximus-mm-xray run -test -c $dir/config.json >/dev/null || die 41 'Xray rejected the configuration'
             step 4
@@ -235,6 +277,7 @@ object MmInstallScripts {
             mapOf(
                 "REALITY" to realityTargetCheck(sni),
                 "CONFIG" to heredoc("$dir/config.json", "0640", configJson),
+                "PQ" to xrayPqFill("/usr/local/bin/maximus-mm-xray", "$dir/config.json", sni, pq),
                 "UNIT" to heredoc("/etc/systemd/system/$XRAY_UNIT.service", "0644", unit)
             )
         )

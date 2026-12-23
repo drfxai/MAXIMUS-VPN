@@ -44,9 +44,12 @@ jobs:
         env:
           MAXIMUS_SERVERLESS_FIXTURES: ${{ github.workspace }}/app/build/serverless-fixtures
           MAXIMUS_SINGBOX_FIXTURES: ${{ github.workspace }}/app/build/singbox-fixtures
+          MAXIMUS_XRAY_PQ_FIXTURES: ${{ github.workspace }}/app/build/xray-pq-fixtures
         run: bash gradlew --no-daemon :app:testDebugUnitTest
       - name: Real sing-box traffic and certificate rejection
         run: python3 tools/singbox-validation/check.py --fixtures app/build/singbox-fixtures
+      - name: Real Xray post-quantum install (VLESS Encryption + ML-DSA-65 with the pinned server build)
+        run: python3 tools/xray-pq-validation/check.py --fixtures app/build/xray-pq-fixtures
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.0'

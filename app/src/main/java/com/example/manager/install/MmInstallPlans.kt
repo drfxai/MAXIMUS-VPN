@@ -53,12 +53,16 @@ object MmInstallPlans {
             }
             MmRecipe.XRAY -> {
                 val uuid = MmSecrets.uuid(); val keys = MmSecrets.realityKeys(); val sid = MmSecrets.hex(8)
-                val config = MmServerConfigs.xrayReality(o.realityPort, uuid, keys, sid, o.realitySni).toString()
+                val pq = o.pq(recipe)
+                val config = MmServerConfigs.xrayReality(o.realityPort, uuid, keys, sid, o.realitySni, pq).toString()
                 val binary = MmInstallScripts.Pinned("${ServerBinaries.BASE_URL}/xray-linux-$arch", ServerBinaries.sha("xray", arch))
-                MmPlan(recipe, MmInstallScripts.xrayInstall(arch, o.realityPort, o.realitySni, config, binary), listOf(uuid, keys.privateKey), 10 * 60_000L) { r, _ ->
+                MmPlan(recipe, MmInstallScripts.xrayInstall(arch, o.realityPort, o.realitySni, config, binary, pq), listOf(uuid, keys.privateKey), 10 * 60_000L) { r, _ ->
+                    val (encryption, verify) = pqResults(pq, r)
                     MmInstall(kind = recipe.name, title = "Xray ${r["VERSION"].orEmpty()}".trim(), units = recipe.units, ports = listOf("${o.realityPort}/tcp"),
-                        secrets = mapOf("uuid" to uuid, "realityPrivateKey" to keys.privateKey, "realityPublicKey" to keys.publicKey, "shortId" to sid),
-                        links = listOf(MmClientLinks.vlessReality(host, o.realityPort, uuid, keys.publicKey, sid, o.realitySni, "$label · Xray REALITY")))
+                        secrets = mapOf("uuid" to uuid, "realityPrivateKey" to keys.privateKey, "realityPublicKey" to keys.publicKey, "shortId" to sid) +
+                            pqSecrets(encryption, verify),
+                        links = listOf(MmClientLinks.vlessReality(host, o.realityPort, uuid, keys.publicKey, sid, o.realitySni, "$label · Xray REALITY",
+                            encryption = encryption, mldsa65Verify = verify)))
                 }
             }
             MmRecipe.XUI -> {
@@ -105,6 +109,27 @@ object MmInstallPlans {
                 }
             }
         }
+    }
+
+    /**
+     * The client halves the installer reported for [pq]: (encryption, mldsa65Verify). A server that was given a
+     * key slot but reported no matching key has a config no link can reach, so that is an error, not a silent
+     * fallback to a link without the key.
+     */
+    fun pqResults(pq: MmPq, results: Map<String, String>): Pair<String, String> {
+        val encryption = if (!pq.vlessEncryption) "none" else results[MmPq.RESULT_ENCRYPTION].orEmpty().also {
+            check(MmPq.ENCRYPTION.matches(it)) { "The server reported no VLESS Encryption key" }
+        }
+        val verify = if (!pq.mldsa65) "" else results[MmPq.RESULT_MLDSA65_VERIFY].orEmpty().also {
+            check(MmPq.MLDSA65_VERIFY.matches(it)) { "The server reported no ML-DSA-65 key" }
+        }
+        return encryption to verify
+    }
+
+    /** What an install keeps of its post-quantum keys: only the client halves (the server halves stay on the server). */
+    fun pqSecrets(encryption: String, mldsa65Verify: String): Map<String, String> = buildMap {
+        if (encryption != "none") put("vlessEncryption", encryption)
+        if (mldsa65Verify.isNotEmpty()) put("mldsa65Verify", mldsa65Verify)
     }
 
     fun uninstall(install: MmInstall): String? = when (MmRecipe.of(install.kind)) {

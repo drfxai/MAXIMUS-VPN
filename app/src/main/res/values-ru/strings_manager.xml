@@ -152,6 +152,14 @@
     <string name="mm_field_doh_domain">Домен резолвера (например, dns.example.com)</string>
     <string name="mm_doh_hint">A-запись домена должна указывать на этот сервер, а порт 80 должен быть свободен для проверки сертификата.</string>
     <string name="mm_field_reality_sni">Целевой сайт REALITY (SNI)</string>
+    <string name="mm_pq_vless_enc">Постквантовое шифрование VLESS (ML-KEM-768 + X25519)</string>
+    <string name="mm_pq_vless_enc_on">Вкл.: клиенты без VLESS Encryption не подключатся, например Xray старше 25.9.5, старые v2rayNG/NekoBox и приложения на sing-box (включая MAXIMUS для Windows). Выключите, если сервер должен обслуживать их.</string>
+    <string name="mm_pq_vless_enc_off">Выкл.: обычный VLESS внутри REALITY, для старых клиентов.</string>
+    <string name="mm_pq_mldsa">Подпись REALITY ML-DSA-65</string>
+    <string name="mm_pq_mldsa_hint">Клиенты, читающие pqv из ссылки, проверяют постквантовую подпись сервера; остальные подключаются без этой проверки. Добавляет к ссылке около 2,6 КБ, поэтому её сложнее передать QR-кодом.</string>
+    <string name="mm_pq_marzban">Marzban сам строит ссылки без VLESS Encryption и ML-DSA-65, поэтому постквантовые параметры для него недоступны.</string>
+    <string name="mm_pq_result_enc">VLESS Encryption включено: эти ссылки работают только в клиентах с его поддержкой (Xray 25.9.5+, Mihomo 1.19.13+).</string>
+    <string name="mm_pq_result_mldsa">Ссылки содержат ключ ML-DSA-65 (pqv) для постквантовой подписи REALITY.</string>
     <string name="mm_preflight">Предварительная проверка</string>
     <string name="mm_preflight_hint">«Проверить» заново читает сервер и показывает, что произойдёт, до любых изменений.</string>
     <string name="mm_check">Проверить</string>

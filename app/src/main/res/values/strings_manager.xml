@@ -152,6 +152,14 @@
     <string name="mm_field_doh_domain">Resolver domain (e.g. dns.example.com)</string>
     <string name="mm_doh_hint">The domain\'s A record must point at this server, and port 80 must be free for the certificate check.</string>
     <string name="mm_field_reality_sni">REALITY target site (SNI)</string>
+    <string name="mm_pq_vless_enc">Post-quantum VLESS Encryption (ML-KEM-768 + X25519)</string>
+    <string name="mm_pq_vless_enc_on">On: clients without VLESS Encryption cannot connect, for example Xray older than 25.9.5, older v2rayNG/NekoBox and sing-box based apps (including MAXIMUS for Windows). Turn it off if this server must serve them.</string>
+    <string name="mm_pq_vless_enc_off">Off: plain VLESS inside REALITY, for older clients.</string>
+    <string name="mm_pq_mldsa">ML-DSA-65 REALITY signature</string>
+    <string name="mm_pq_mldsa_hint">Clients that read the link’s pqv check a post-quantum signature from the server; others still connect without that check. Adds about 2.6 KB to the link, so it is harder to share as a QR code.</string>
+    <string name="mm_pq_marzban">Marzban builds its own links without VLESS Encryption or ML-DSA-65, so the post-quantum options are not offered for it.</string>
+    <string name="mm_pq_result_enc">VLESS Encryption is on: only clients that support it (Xray 25.9.5+, Mihomo 1.19.13+) can use these links.</string>
+    <string name="mm_pq_result_mldsa">The links carry the ML-DSA-65 key (pqv) for REALITY’s post-quantum signature.</string>
     <string name="mm_preflight">Preflight check</string>
     <string name="mm_preflight_hint">Check reads the server again and tells you what will happen before anything changes.</string>
     <string name="mm_check">Check</string>

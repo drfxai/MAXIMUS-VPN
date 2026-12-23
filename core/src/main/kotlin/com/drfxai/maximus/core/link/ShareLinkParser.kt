@@ -22,6 +22,10 @@ import java.util.UUID
  * Errors never echo the link, because links carry credentials.
  */
 object ShareLinkParser {
+    /** Why a VLESS Encryption (post-quantum, mlkem768x25519plus) link cannot run here; shown on import. */
+    const val VLESS_ENCRYPTION_UNSUPPORTED = "VLESS Encryption (post-quantum mlkem768x25519plus) needs an Xray-based client; " +
+        "sing-box, which this app runs, does not implement it. Use the MAXIMUS Android app, or ask for a link with encryption=none."
+
     val SCHEMES = listOf("vless", "vmess", "trojan", "ss", "hysteria2", "hy2", "tuic", "wireguard", "wg")
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -59,8 +63,12 @@ object ShareLinkParser {
         val port = u.port()
         val id = u.userInfo?.takeIf { it.isNotBlank() } ?: throw LinkParseException("missing VLESS id")
         val security = u.q("security")?.lowercase() ?: "none"
-        val encryption = u.q("encryption")?.lowercase() ?: "none"
-        if (encryption != "none") throw LinkParseException("VLESS encryption '$encryption' is not supported by sing-box")
+        val encryption = u.q("encryption")?.trim()?.ifEmpty { null } ?: "none"
+        // VLESS Encryption (Xray-core#5067) is an Xray protocol layer that sing-box does not implement. Refuse it by
+        // name: the server rejects plain VLESS, so dropping the key would only produce a config that never connects.
+        if (encryption.lowercase().startsWith("mlkem768x25519plus"))
+            throw LinkParseException(VLESS_ENCRYPTION_UNSUPPORTED)
+        if (!encryption.equals("none", ignoreCase = true)) throw LinkParseException("VLESS encryption '${encryption.take(40)}' is not supported by sing-box")
         val tls = tls(security, u, host)
         val transport = transport(u.q("type") ?: "tcp", u, host)
         val flow = u.q("flow")?.takeIf { it.isNotBlank() }

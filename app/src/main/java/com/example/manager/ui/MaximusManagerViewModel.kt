@@ -366,12 +366,19 @@ class MaximusManagerViewModel(app: Application) : AndroidViewModel(app) {
                 val api = com.example.panels.XuiApiClient("http://127.0.0.1:$local/$path/", username = installed.secrets["username"].orEmpty(),
                     password = installed.secrets["password"].orEmpty())
                 api.requireAccess()
-                val (settings, stream, sniffing) = MmServerConfigs.xuiRealityInbound(uuid, keys, sid, o.realitySni)
+                // Post-quantum keys come from the panel's own Xray, like the REALITY keys 3X-UI makes for itself.
+                val pq = o.pq(MmRecipe.XUI)
+                val vlessEnc = if (pq.vlessEncryption) api.newVlessEncryption() else null
+                val mldsa = if (pq.mldsa65) api.newMldsa65() else null
+                val (settings, stream, sniffing) = MmServerConfigs.xuiRealityInbound(uuid, keys, sid, o.realitySni, vlessEnc, mldsa)
                 api.addInbound("maximus-reality", o.realityPort, "vless", settings, stream, sniffing)
                 s.run(MmCommands.ufwRule(true, o.realityPort, MmCommands.Proto.TCP), 30_000)
+                val encryption = vlessEnc?.second ?: "none"; val verify = mldsa?.second.orEmpty()
                 installed.copy(ports = listOf("${o.realityPort}/tcp"),
-                    secrets = installed.secrets + mapOf("uuid" to uuid, "realityPrivateKey" to keys.privateKey, "realityPublicKey" to keys.publicKey, "shortId" to sid),
-                    links = listOf(MmClientLinks.vlessReality(server.host, o.realityPort, uuid, keys.publicKey, sid, o.realitySni, "${MmInstallPlans.label(server)} · 3X-UI REALITY")))
+                    secrets = installed.secrets + mapOf("uuid" to uuid, "realityPrivateKey" to keys.privateKey, "realityPublicKey" to keys.publicKey, "shortId" to sid) +
+                        MmInstallPlans.pqSecrets(encryption, verify),
+                    links = listOf(MmClientLinks.vlessReality(server.host, o.realityPort, uuid, keys.publicKey, sid, o.realitySni, "${MmInstallPlans.label(server)} · 3X-UI REALITY",
+                        encryption = encryption, mldsa65Verify = verify)))
             } catch (e: Exception) {
                 appendInstall(t(R.string.mm_log_xui_inbound_failed, e.message.orEmpty()))
                 installed
