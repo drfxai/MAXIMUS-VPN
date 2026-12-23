@@ -207,11 +207,9 @@ dependencies {
   implementation(libs.androidx.startup.runtime)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // OkHttp 5 (Android artifact via Gradle metadata). Retrofit, Moshi and logging-interceptor were never imported and are gone.
   implementation(libs.okhttp)
   implementation("com.github.mwiede:jsch:2.28.9")
   // Ed25519 SSH keys for Maximus Manager (JSch bc.* classes). MIT licence.
@@ -224,18 +222,17 @@ dependencies {
   implementation("info.guardianproject:tor-android:0.4.9.17") { exclude(group = "org.jetbrains.kotlin") }
   implementation("info.guardianproject:jtorctl:0.4.5.7")
   implementation(libs.zxing.core)
-  implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.json)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
+  testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
   // Maximus Manager: a real SSH server inside the unit tests (Apache-2.0, CC0).
   testImplementation("org.apache.sshd:sshd-core:2.16.0")
   testImplementation("net.i2p.crypto:eddsa:0.3.0")
-  testImplementation("com.squareup.okhttp3:okhttp-tls:4.10.0")
+  testImplementation("com.squareup.okhttp3:okhttp-tls:5.5.1")
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.work.testing)
   testImplementation(libs.roborazzi)
