@@ -239,6 +239,13 @@ def check_home(theme, captures, seen_text):
 
     # Routing chips (#406): both present, exactly one on; switching flips them, then the original is restored.
     scroll_to('ROUTING')
+    # Bring the panel to mid-screen so the chips below the heading are clear of the bottom navigation bar.
+    for _ in range(3):
+        root = hierarchy()
+        heading = find('ROUTING', root=root)
+        if heading is not None and center(heading)[1] < screen_size(root)[1] * .5:
+            break
+        swipe(root, fraction=.25)
     wait_for('tap to switch')
     chips = routing_chips()
     on = [k for k, n in chips.items() if is_on(n)]
