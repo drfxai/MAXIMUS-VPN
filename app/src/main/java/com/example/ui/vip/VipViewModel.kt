@@ -7,6 +7,7 @@ import com.example.RayApplication
 import com.example.data.model.VlessProfile
 import com.example.ui.freeconfigs.FreeNode
 import com.example.ui.freeconfigs.NodeHealth
+import com.example.vpn.StopOrigin
 import com.example.vpn.VpnController
 import com.example.vpn.hub.FreeConfigList
 import com.example.R
@@ -46,12 +47,23 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private var accountJob: Job? = null
 
     init {
+        _state.update { it.copy(userCountry = phoneCountry(app)) }
         viewModelScope.launch {
             serverRepository.getProfilesBySubscription(VipSubscription.URL).collect { profiles -> publish(profiles) }
         }
         viewModelScope.launch {
             VpnController.connectionState.collect { s ->
-                _state.update { it.copy(connectedHere = s.isConnected && s.activeProfile?.subscriptionUrl == VipSubscription.URL) }
+                val vip = s.activeProfile?.subscriptionUrl == VipSubscription.URL
+                val here = s.isConnected && vip
+                _state.update {
+                    it.copy(
+                        connectedHere = here,
+                        connectedId = if (here) s.activeProfile?.id else null,
+                        connectedSeconds = if (here) s.connectedDurationSeconds else 0L,
+                        connectedPingMs = if (here) s.pingMs else null,
+                        connectingHere = vip && s.isBusy
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -117,10 +129,16 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     /** An activation code (not available until codes are sold) or a recovery code (MXR-…) typed on the card. */
     fun submitCode(code: String) {
         if (code.isBlank() || _state.value.account.codeBusy) return
-        _state.update { it.copy(account = it.account.copy(codeBusy = true, codeMessage = null)) }
+        _state.update { it.copy(account = it.account.copy(codeBusy = true, codeMessage = null, codeOk = null)) }
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val message = when (val r = accounts.submitCode(code)) {
+            val r = accounts.submitCode(code)
+            val ok = when (r) {
+                VipAccounts.CodeResult.NotAvailableYet -> null
+                VipAccounts.CodeResult.Recovered -> true
+                is VipAccounts.CodeResult.Failed -> false
+            }
+            val message = when (r) {
                 VipAccounts.CodeResult.NotAvailableYet -> app.getString(R.string.vip_account_code_not_available)
                 VipAccounts.CodeResult.Recovered -> app.getString(R.string.vip_account_recovered).also { refresh() }
                 is VipAccounts.CodeResult.Failed -> when (r.error) {
@@ -130,7 +148,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                     else -> app.getString(R.string.vip_account_code_failed, r.message.ifBlank { r.error })
                 }
             }
-            _state.update { it.copy(account = it.account.copy(codeBusy = false, codeMessage = message)) }
+            _state.update { it.copy(account = it.account.copy(codeBusy = false, codeMessage = message, codeOk = ok)) }
         }
     }
 
@@ -166,20 +184,25 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         }
         val profiles = _state.value.nodes.map { it.profile }
         if (profiles.isEmpty()) return
-        _state.update { it.copy(testing = true, message = null) }
+        _state.update { it.copy(testing = true, message = null, testDone = 0, testTotal = profiles.size, testingId = null) }
         testJob = viewModelScope.launch {
             try {
                 for (p in profiles) {
+                    _state.update { it.copy(testingId = p.id) }
                     val outcome = withContext(Dispatchers.IO) { RealDelayProbe.measure(p, TIMEOUT_SEC) }
-                    if (outcome is RealDelayProbe.Outcome.NotRun) continue
+                    if (outcome is RealDelayProbe.Outcome.NotRun) {
+                        _state.update { it.copy(testDone = it.testDone + 1) }
+                        continue
+                    }
                     val ms = (outcome as? RealDelayProbe.Outcome.Delay)?.latencyMs
                     latency[p.id] = ms
                     tested += p.id
                     withContext(Dispatchers.IO) { runCatching { serverRepository.updateLatency(p.id, ms) } }
                     publish(_state.value.nodes.map { it.profile })
+                    _state.update { it.copy(testDone = it.testDone + 1) }
                 }
             } finally {
-                _state.update { it.copy(testing = false) }
+                _state.update { it.copy(testing = false, testingId = null) }
             }
         }
     }
@@ -187,6 +210,11 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     /** Stops a test run; servers already tested keep their result. */
     fun stopTest() {
         testJob?.cancel()
+    }
+
+    /** The labelled "Disconnect" next to "Protection on": stops the VPN the way the power button does. */
+    fun disconnect() {
+        VpnController.stopVpn(getApplication(), StopOrigin.POWER_BUTTON)
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
@@ -198,5 +226,12 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TIMEOUT_SEC = 6
+
+        /** The country of the mobile network (or SIM) this phone uses, without any permission; null on Wi-Fi-only devices. */
+        private fun phoneCountry(app: Application): String? = runCatching {
+            val tm = app.getSystemService(android.content.Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+            listOfNotNull(tm?.networkCountryIso, tm?.simCountryIso).map { it.trim().uppercase(java.util.Locale.ROOT) }
+                .firstOrNull { it.length == 2 }
+        }.getOrNull()
     }
 }

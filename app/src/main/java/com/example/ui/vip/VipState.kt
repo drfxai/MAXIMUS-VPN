@@ -27,7 +27,9 @@ data class VipAccountUi(
     val deviceLimit: Int = 3,
     val recoveryCode: String? = null,
     val codeBusy: Boolean = false,
-    val codeMessage: String? = null
+    val codeMessage: String? = null,
+    /** How [codeMessage] reads: true for a success, false for an error, null for a neutral note. */
+    val codeOk: Boolean? = null
 ) {
     companion object {
         fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {
@@ -57,7 +59,20 @@ data class VipUiState(
     /** The VPN is connected through one of these servers right now. */
     val connectedHere: Boolean = false,
     val message: String? = null,
-    val account: VipAccountUi = VipAccountUi()
+    val account: VipAccountUi = VipAccountUi(),
+    /** The VIP server the VPN runs through right now, when [connectedHere]. */
+    val connectedId: String? = null,
+    val connectedSeconds: Long = 0L,
+    /** The tunnel's own ping, when measured. */
+    val connectedPingMs: Long? = null,
+    /** A connection to a VIP server is being set up (or switched, or stopped). */
+    val connectingHere: Boolean = false,
+    /** The server "Test all" is measuring now, and how far the run is. */
+    val testingId: String? = null,
+    val testDone: Int = 0,
+    val testTotal: Int = 0,
+    /** Where this phone is (ISO code from the mobile network or SIM), for the "you" dot on the map; null when unknown. */
+    val userCountry: String? = null
 ) {
     val total: Int get() = nodes.size
     val online: List<FreeNode> get() = nodes.filter { it.online }
@@ -71,6 +86,8 @@ data class VipUiState(
                 when (it.health) { NodeHealth.FAST, NodeHealth.SLOW -> 0; NodeHealth.QUEUED -> 1; NodeHealth.OFFLINE -> 2 }
             }.thenBy { it.latencyMs ?: Long.MAX_VALUE }
         )
+
+    val connectedNode: FreeNode? get() = connectedId?.let { id -> nodes.firstOrNull { it.profile.id == id } }
 
     /** The server "Connect VIP" uses: the fastest online one. */
     val best: FreeNode? get() = online.minByOrNull { it.latencyMs ?: Long.MAX_VALUE }

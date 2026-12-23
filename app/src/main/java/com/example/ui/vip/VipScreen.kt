@@ -21,13 +21,15 @@ fun VipScreen(
 
     VipContent(
         state = state,
-        c = if (AppTheme.colors.isDark) DarkVipColors else LightVipColors,
+        c = if (AppTheme.colors.isDark) VipPalette.Dark else VipPalette.Light,
         actions = remember(viewModel) {
             VipActions(
                 onBack = onNavigateBack,
                 onRefresh = viewModel::refresh,
                 onTestAll = viewModel::testAll,
+                onStopTest = viewModel::stopTest,
                 onConnect = { onConnect(it.profile) },
+                onDisconnect = viewModel::disconnect,
                 onDismissMessage = viewModel::dismissMessage,
                 onSubmitCode = viewModel::submitCode
             )
