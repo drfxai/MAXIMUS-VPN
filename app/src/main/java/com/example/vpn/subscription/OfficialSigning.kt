@@ -25,7 +25,30 @@ object OfficialSigning {
     private const val MAX_FUTURE_MS = 2 * 24 * 3_600_000L
 
     class Refused(message: String) : Exception(message)
-    data class Verified(val payload: String, val sequence: Long, val expires: Long)
+    data class Verified(val payload: String, val sequence: Long, val expires: Long, val account: AccountInfo? = null)
+
+    /**
+     * The account a personal VIP manifest (`official-vip:<account_id>`) is bound to, as signed by the Worker.
+     * [planExpires] is informational while [mode] is "free"; nothing here measures traffic (phase 1).
+     */
+    data class AccountInfo(
+        val id: String,
+        val tokenSha256: String,
+        val device: String,
+        val plan: String,
+        val status: String,
+        val mode: String,
+        val planStarted: Long,
+        val planExpires: Long,
+        val devices: Int,
+        val deviceLimit: Int
+    )
+
+    /** The prefix of a personal VIP manifest id; the account id follows it. */
+    const val PERSONAL_VIP_PREFIX = "official-vip:"
+
+    /** The id a personal VIP manifest must carry for [accountId]. */
+    fun personalId(accountId: String): String = PERSONAL_VIP_PREFIX + accountId
 
     fun enforced(key: String = PUBLIC_KEY): Boolean = key.isNotBlank()
 
@@ -64,7 +87,33 @@ object OfficialSigning {
         if (expires <= now) throw Refused("The signed copy expired")
         if (sequence < 0 || sequence > now + MAX_FUTURE_MS) throw Refused("The signed copy has an invalid sequence")
         if (sequence < minSequence) throw Refused("The copy is older than one already accepted")
-        return Verified(payload, sequence, expires)
+        return Verified(payload, sequence, expires, accountBinding(manifest, expectedId))
+    }
+
+    /**
+     * A personal VIP manifest must name the same account in its signed `account` block as in its id, so a
+     * validly signed list for another account (or the shared list) is never taken as this account's.
+     * Returns null for the shared official subscriptions, whose manifests carry no account.
+     */
+    internal fun accountBinding(manifest: JSONObject, expectedId: String): AccountInfo? {
+        if (!expectedId.startsWith(PERSONAL_VIP_PREFIX)) return null
+        val accountId = expectedId.removePrefix(PERSONAL_VIP_PREFIX)
+        val account = manifest.optJSONObject("account") ?: throw Refused("The personal VIP list names no account")
+        if (accountId.isEmpty() || account.optString("id") != accountId) {
+            throw Refused("The personal VIP list belongs to another account")
+        }
+        return AccountInfo(
+            id = accountId,
+            tokenSha256 = account.optString("token_sha256"),
+            device = account.optString("device"),
+            plan = account.optString("plan"),
+            status = account.optString("status", "active"),
+            mode = account.optString("mode", "free"),
+            planStarted = account.optLong("plan_started", 0L),
+            planExpires = account.optLong("plan_expires", 0L),
+            devices = account.optInt("devices", 0),
+            deviceLimit = account.optInt("device_limit", 0)
+        )
     }
 
     private fun signatureValid(data: ByteArray, signatureBase64: String, key: String): Boolean = runCatching {

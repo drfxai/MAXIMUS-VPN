@@ -7,6 +7,8 @@ compatibility_date = "2026-09-01"
 SUB_URLS = ""
 APP_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/latest"
 MAX_CONFIGS = "20"
+# VIP accounts: "free" (launch period, plan expiry ignored) or "paid" (expired plans get no list).
+VIP_MODE = "free"
 # BOT_TOKEN, WEBHOOK_SECRET and ADMIN_ID (your numeric Telegram ID) are secrets, never written here:
 # wrangler secret put BOT_TOKEN / WEBHOOK_SECRET / ADMIN_ID
 # Optional secrets: KEY_ENCRYPTION_SECRET (encrypts the saved Gemini key), GH_TOKEN (lets /refreshfree
@@ -17,3 +19,14 @@ MAX_CONFIGS = "20"
 # [[kv_namespaces]]
 # binding = "STORE"
 # id = ""
+
+# Personal VIP accounts (accounts, devices, tokens, codes, counters) live in D1, not KV.
+# Create it with: npx wrangler d1 create maximus-vip
+# paste the database_id it prints below, remove the leading # signs, then apply the schema:
+#   npx wrangler d1 migrations apply maximus-vip --remote
+# Without this binding the /vip/* account routes answer 503 and the old /vip keeps working.
+# [[d1_databases]]
+# binding = "VIP_DB"
+# database_name = "maximus-vip"
+# database_id = "00000000-0000-0000-0000-000000000000"
+# migrations_dir = "migrations"

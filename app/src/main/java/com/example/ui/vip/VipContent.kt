@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -38,7 +39,21 @@ import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.example.vpn.subscription.VipAccounts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +98,9 @@ class VipActions(
     val onRefresh: () -> Unit = {},
     val onTestAll: () -> Unit = {},
     val onConnect: (FreeNode) -> Unit = {},
-    val onDismissMessage: () -> Unit = {}
+    val onDismissMessage: () -> Unit = {},
+    /** An activation code, or a recovery code (MXR-…) that moves an account to this phone. */
+    val onSubmitCode: (String) -> Unit = {}
 )
 
 @Composable
@@ -100,6 +117,7 @@ fun VipContent(state: VipUiState, c: LabColors, actions: VipActions) {
         ) {
             item { AppBar(c, state, actions) }
             item { Header(c) }
+            item { AccountCard(c, state.account, actions) }
             when {
                 state.total == 0 && (state.syncing || state.loading) -> item { EmptyCard(c, stringResource(R.string.ui_opening_vip), stringResource(R.string.ui_getting_the_vip_servers), busy = true) }
                 state.total == 0 -> item {
@@ -125,6 +143,91 @@ fun VipContent(state: VipUiState, c: LabColors, actions: VipActions) {
 }
 
 // ---------------------------------------------------------------- parts
+
+/** The anonymous account: free-launch badge, plan, devices, the recovery code and the code field. */
+@Composable
+private fun AccountCard(c: LabColors, a: VipAccountUi, actions: VipActions) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var reveal by rememberSaveable { mutableStateOf(false) }
+    var code by rememberSaveable { mutableStateOf("") }
+    Column(
+        Modifier.padding(bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(c.cardAlt, c.card)))
+            .border(1.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Key, null, tint = c.accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            LabText(stringResource(R.string.vip_account_title), c.text, 15.sp, FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            if (a.freeMode) Box(Modifier.clip(RoundedCornerShape(8.dp)).background(gold(c)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                LabText(stringResource(R.string.vip_account_free_badge), c.onAccent, 10.5.sp, FontWeight.ExtraBold, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        when (a.status) {
+            VipAccounts.Status.READY -> Row {
+                LabText(if (a.plan == "launch_free") stringResource(R.string.vip_account_plan_launch_free) else a.plan, c.text2, 12.5.sp, maxLines = 1,
+                    modifier = Modifier.weight(1f))
+                LabText(stringResource(R.string.vip_account_devices, a.devices, a.deviceLimit), c.text2, 12.5.sp, FontWeight.SemiBold, maxLines = 1)
+            }
+            VipAccounts.Status.OFFLINE -> LabText(stringResource(R.string.vip_account_offline), c.text2, 12.5.sp, maxLines = 3, lineHeight = 18.sp)
+            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(12.dp), color = c.accent, strokeWidth = 1.5.dp)
+                Spacer(Modifier.width(8.dp))
+                LabText(stringResource(R.string.vip_account_setting_up), c.text2, 12.5.sp, maxLines = 1)
+            }
+        }
+        a.recoveryCode?.let { recovery ->
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    LabText(stringResource(R.string.vip_account_recovery), c.text2, 11.5.sp, FontWeight.SemiBold, maxLines = 1)
+                    LabText(if (reveal) recovery else recovery.take(4) + "•••••-•••••-•••••-•••••", c.text, 13.5.sp, FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp, maxLines = 1)
+                }
+                LabText(stringResource(if (reveal) R.string.vip_account_hide else R.string.vip_account_show), c.accent, 12.5.sp, FontWeight.SemiBold,
+                    maxLines = 1, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { reveal = !reveal }.padding(6.dp))
+                LabText(stringResource(R.string.vip_account_copy), c.accent, 12.5.sp, FontWeight.SemiBold, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                        clipboard.setText(AnnotatedString(recovery))
+                        android.widget.Toast.makeText(context, context.getString(R.string.vip_account_copied), android.widget.Toast.LENGTH_SHORT).show()
+                    }.padding(6.dp))
+            }
+            LabText(stringResource(R.string.vip_account_recovery_hint), c.text3, 11.sp, maxLines = 2)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(10.dp)).background(c.card).border(1.dp, c.stroke, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (code.isEmpty()) LabText(stringResource(R.string.vip_account_code_hint), c.text3, 12.5.sp, maxLines = 1)
+                BasicTextField(
+                    code, { code = it.take(64) }, singleLine = true, cursorBrush = SolidColor(c.accent),
+                    textStyle = TextStyle(color = c.text, fontSize = 13.sp, fontFamily = InterFamily),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { actions.onSubmitCode(code) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.height(42.dp).clip(RoundedCornerShape(10.dp)).background(gold(c))
+                    .clickable(enabled = !a.codeBusy && code.isNotBlank()) { actions.onSubmitCode(code) }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (a.codeBusy) CircularProgressIndicator(Modifier.size(16.dp), color = c.onAccent, strokeWidth = 2.dp)
+                else LabText(stringResource(R.string.vip_account_activate), c.onAccent, 13.sp, FontWeight.Bold, maxLines = 1)
+            }
+        }
+        a.codeMessage?.let {
+            Spacer(Modifier.height(8.dp))
+            LabText(it, c.text2, 12.sp, maxLines = 3, lineHeight = 17.sp)
+        }
+    }
+}
 
 @Composable
 private fun SquareButton(c: LabColors, icon: ImageVector, busy: Boolean = false, onClick: () -> Unit) {

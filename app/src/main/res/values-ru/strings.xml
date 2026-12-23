@@ -2269,4 +2269,24 @@
     <string name="lab_developer_group">Разработчик</string>
     <string name="lab_secret_chat_on_home">Секретный чат на главном экране</string>
     <string name="lab_secret_chat_on_home_detail">Показывает превью секретного чата на главном экране. Он не использует сквозное шифрование; по умолчанию выключено.</string>
+    <string name="vip_account_title">Ваш VIP-аккаунт</string>
+    <string name="vip_account_free_badge">Бесплатно на запуске</string>
+    <string name="vip_account_plan_launch_free">Стартовый тариф</string>
+    <string name="vip_account_devices">Устройства %1$d / %2$d</string>
+    <string name="vip_account_setting_up">Создаём вашу личную VIP-ссылку…</string>
+    <string name="vip_account_offline">Пока используется общий VIP-список. Личная ссылка создастся автоматически, когда сервер ответит.</string>
+    <string name="vip_account_recovery">Код восстановления</string>
+    <string name="vip_account_recovery_hint">Храните его в тайне: с ним аккаунт переносится на новый телефон.</string>
+    <string name="vip_account_show">Показать</string>
+    <string name="vip_account_hide">Скрыть</string>
+    <string name="vip_account_copy">Копировать</string>
+    <string name="vip_account_copied">Код восстановления скопирован</string>
+    <string name="vip_account_code_hint">Код активации или восстановления</string>
+    <string name="vip_account_activate">Активировать</string>
+    <string name="vip_account_code_not_available">Коды активации пока недоступны. VIP бесплатен в период запуска.</string>
+    <string name="vip_account_recovered">Аккаунт восстановлен на этом телефоне.</string>
+    <string name="vip_account_device_limit">На этом аккаунте уже максимум устройств. Сначала удалите одно с другого телефона.</string>
+    <string name="vip_account_unknown_recovery">Нет аккаунта с таким кодом восстановления.</string>
+    <string name="vip_account_no_account">VIP-аккаунт ещё не создан. Попробуйте чуть позже.</string>
+    <string name="vip_account_code_failed">Код не подошёл: %1$s</string>
 </resources>

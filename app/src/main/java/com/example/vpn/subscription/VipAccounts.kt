@@ -1,0 +1,314 @@
+package com.example.vpn.subscription
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.example.data.security.SecureStorage
+import com.example.xray.XrayLogManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.TimeUnit
+
+/** Downloads this install's personal signed VIP list; null when the install has no VIP account. */
+interface VipPersonalSource {
+    /** The account id and the signed envelope, or null without an account; throws on a network or server error. */
+    fun fetch(): Pair<String, String>?
+
+    /** The account as the verified manifest describes it (plan, devices). */
+    fun verified(info: OfficialSigning.AccountInfo)
+}
+
+/**
+ * This install's anonymous VIP account (phase 1, free during launch): no email or phone, only a device key made
+ * in the Android Keystore. On the first VIP open the app gets a proof-of-work challenge, solves it off the main
+ * thread, registers the key and keeps the account id, the personal token and the recovery code encrypted with
+ * the Keystore-backed [SecureStorage]. Every personal request is signed by the device key.
+ *
+ * Nothing here can lock the user out: when registering fails (no network, server not set up yet) the VIP list
+ * keeps coming from the shared `/vip.signed` and the next VIP open tries again.
+ */
+class VipAccounts private constructor(context: Context) : VipPersonalSource {
+
+    data class Record(
+        val accountId: String,
+        val deviceId: String,
+        val token: String,
+        val recoveryCode: String?,
+        val keyAlias: String,
+        val plan: String,
+        val mode: String,
+        val planExpires: Long,
+        val devices: Int,
+        val deviceLimit: Int
+    ) {
+        fun toJson(): String = JSONObject().put("account_id", accountId).put("device_id", deviceId).put("token", token)
+            .put("recovery_code", recoveryCode ?: "").put("key_alias", keyAlias).put("plan", plan).put("mode", mode)
+            .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit).toString()
+
+        companion object {
+            fun fromJson(text: String): Record? = runCatching {
+                val o = JSONObject(text)
+                Record(o.getString("account_id"), o.getString("device_id"), o.getString("token"),
+                    o.optString("recovery_code").takeIf { it.isNotBlank() }, o.getString("key_alias"),
+                    o.optString("plan", "launch_free"), o.optString("mode", "free"), o.optLong("plan_expires", 0L),
+                    o.optInt("devices", 1), o.optInt("device_limit", 3))
+            }.getOrNull()
+        }
+    }
+
+    enum class Status { NONE, REGISTERING, READY, OFFLINE }
+
+    data class State(val status: Status = Status.NONE, val record: Record? = null, val error: String? = null)
+
+    /** The outcome of an activation or recovery code typed on the VIP screen. */
+    sealed class CodeResult {
+        object NotAvailableYet : CodeResult()
+        object Recovered : CodeResult()
+        data class Failed(val error: String, val message: String) : CodeResult()
+    }
+
+    private val app = context.applicationContext
+    private val secure = SecureStorage(app)
+    private val lock = Mutex()
+    private val _state = MutableStateFlow(State(record = load()).let { if (it.record != null) it.copy(status = Status.READY) else it })
+    val state: StateFlow<State> = _state.asStateFlow()
+    @Volatile private var lastFailedAt = 0L
+    /** Server time minus this phone's clock, learned from a "stale timestamp" answer. */
+    @Volatile private var clockOffsetMs = 0L
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .apply { runCatching { com.example.RayApplication.instance.subscriptionManager.managedPanelDns() }.getOrNull()?.let { dns(it) } }
+            .build()
+    }
+
+    private fun load(): Record? = Record.fromJson(secure.getAndDecrypt(STORE_KEY))
+
+    private fun save(record: Record?) {
+        secure.encryptAndSave(STORE_KEY, record?.toJson().orEmpty())
+        _state.value = State(if (record != null) Status.READY else Status.NONE, record)
+    }
+
+    /**
+     * Registers this install once. Safe to call on every VIP open: it returns at once when the account exists,
+     * and waits [RETRY_AFTER_MS] after a failure before trying the network again.
+     */
+    suspend fun ensureRegistered(now: Long = System.currentTimeMillis()): Record? = lock.withLock {
+        _state.value.record?.let { return@withLock it }
+        if (now - lastFailedAt < RETRY_AFTER_MS) return@withLock null
+        _state.value = _state.value.copy(status = Status.REGISTERING, error = null)
+        val alias = newAlias()
+        try {
+            val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject()) }
+            val record = Record(issued.accountId, issued.deviceId, issued.token, issued.recoveryCode, alias, issued.plan,
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit)
+            save(record)
+            XrayLogManager.i("VIP", "VIP account ready; the VIP list now comes from this device's personal signed link.")
+            record
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            deleteKey(alias)
+            _state.value = _state.value.copy(status = Status.NONE)
+            throw e
+        } catch (e: Exception) {
+            deleteKey(alias)
+            lastFailedAt = now
+            XrayLogManager.w("VIP", "VIP account not set up yet (${e.message}); the shared VIP list stays in use.")
+            _state.value = State(Status.OFFLINE, null, e.message)
+            null
+        }
+    }
+
+    /**
+     * An activation code (phase 2: the server answers "not available yet") or, for a code that looks like
+     * MXR-…, a recovery: this phone joins the account the code belongs to, with a new device key.
+     */
+    suspend fun submitCode(code: String): CodeResult = lock.withLock {
+        val text = code.trim()
+        if (VipAccountProtocol.looksLikeRecoveryCode(text)) return@withLock recover(text)
+        val record = _state.value.record ?: return@withLock CodeResult.Failed("no_account", "")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (code2, body) = signedCall(record, "POST", "/vip/redeem", JSONObject().put("code", text).toString())
+                val err = VipAccountProtocol.errorOf(body)
+                when {
+                    code2 == 501 || err?.first == "codes_not_available" -> CodeResult.NotAvailableYet
+                    err != null -> CodeResult.Failed(err.first, err.second)
+                    else -> CodeResult.Failed("unexpected", "HTTP $code2")
+                }
+            }.getOrElse { CodeResult.Failed("network", it.message.orEmpty()) }
+        }
+    }
+
+    private suspend fun recover(code: String): CodeResult {
+        val alias = newAlias()
+        return try {
+            val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, JSONObject().put("recovery_code", code)) }
+            val previous = _state.value.record
+            save(Record(issued.accountId, issued.deviceId, issued.token, code.trim().uppercase(), alias, issued.plan,
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit))
+            previous?.let { if (it.keyAlias != alias) deleteKey(it.keyAlias) }
+            CodeResult.Recovered
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            deleteKey(alias)
+            throw e
+        } catch (e: ServerRefused) {
+            deleteKey(alias)
+            CodeResult.Failed(e.error, e.serverMessage)
+        } catch (e: Exception) {
+            deleteKey(alias)
+            CodeResult.Failed("network", e.message.orEmpty())
+        }
+    }
+
+    // ---- VipPersonalSource (called by SubscriptionManager on the IO thread)
+
+    override fun fetch(): Pair<String, String>? {
+        val record = _state.value.record ?: return null
+        val (code, body) = signedCall(record, "GET", VipSubscription.personalPath(record.token), null)
+        if (code == 200) return record.accountId to body
+        val err = VipAccountProtocol.errorOf(body)
+        // This device was removed or its link revoked: forget the account so the next VIP open starts over.
+        if (code == 401 && err != null && err.first in setOf("unknown_device", "bad_token")) {
+            XrayLogManager.w("VIP", "This device's VIP account is no longer valid (${err.first}); it is set up again on the next VIP open.")
+            deleteKey(record.keyAlias)
+            save(null)
+        }
+        throw java.io.IOException("HTTP $code${err?.let { ": ${it.first}" }.orEmpty()}")
+    }
+
+    override fun verified(info: OfficialSigning.AccountInfo) {
+        val record = _state.value.record ?: return
+        if (record.accountId != info.id) return
+        val next = record.copy(plan = info.plan.ifBlank { record.plan }, mode = info.mode, planExpires = info.planExpires,
+            devices = info.devices, deviceLimit = info.deviceLimit)
+        if (next != record) save(next)
+    }
+
+    // ---- network
+
+    private class ServerRefused(val error: String, val serverMessage: String, val code: Int) :
+        java.io.IOException("HTTP $code: $error")
+
+    /** Challenge, proof of work and register/recover with a new Keystore key under [alias]. */
+    private suspend fun issue(path: String, alias: String, body: JSONObject): VipAccountProtocol.Issued {
+        val spki = createKey(alias)
+        val deviceId = VipAccountProtocol.deviceId(spki)
+        val (code, text) = call(Request.Builder().url(VipSubscription.BASE + "/vip/challenge").get())
+        if (code != 200) throw refused(code, text)
+        val challenge = JSONObject(text)
+        val bits = challenge.getInt("bits")
+        val ctx = currentCoroutineContext()
+        val solution = withContext(Dispatchers.Default) {
+            VipAccountProtocol.solvePow(challenge.getString("challenge"), deviceId, bits) { ctx.isActive }
+        } ?: throw java.io.IOException("proof of work refused (difficulty $bits)")
+        body.put("public_key", java.util.Base64.getEncoder().encodeToString(spki))
+            .put("challenge", challenge.getString("challenge")).put("solution", solution)
+        val (code2, text2) = call(Request.Builder().url(VipSubscription.BASE + path).post(body.toString().toRequestBody(JSON)))
+        if (code2 !in 200..299) throw refused(code2, text2)
+        return VipAccountProtocol.parseIssued(text2)
+    }
+
+    private fun refused(code: Int, body: String): java.io.IOException =
+        VipAccountProtocol.errorOf(body)?.let { ServerRefused(it.first, it.second, code) } ?: java.io.IOException("HTTP $code")
+
+    /** A device-signed request; retried once with the server's clock when this phone's clock is off. */
+    private fun signedCall(record: Record, method: String, path: String, json: String?): Pair<Int, String> {
+        val key = privateKey(record.keyAlias) ?: throw java.io.IOException("the VIP device key is missing")
+        fun attempt(): Pair<Int, String> {
+            val headers = VipAccountProtocol.signedHeaders(record.deviceId, method, path, { data ->
+                Signature.getInstance("SHA256withECDSA").run { initSign(key); update(data); sign() }
+            }, timestamp = System.currentTimeMillis() + clockOffsetMs)
+            val builder = Request.Builder().url(VipSubscription.BASE + path).header("Accept", "application/json")
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            builder.method(method, json?.toRequestBody(JSON))
+            return call(builder)
+        }
+        val first = attempt()
+        val err = VipAccountProtocol.errorOf(first.second)
+        if (first.first == 401 && err?.first == "stale_timestamp") {
+            val serverTime = runCatching { JSONObject(first.second).getLong("server_time") }.getOrNull() ?: return first
+            clockOffsetMs = serverTime - System.currentTimeMillis()
+            return attempt()
+        }
+        return first
+    }
+
+    private fun call(builder: Request.Builder): Pair<Int, String> {
+        builder.header("User-Agent", SubscriptionManager.APP_USER_AGENT)
+        client.newCall(builder.build()).execute().use { res ->
+            val body = res.body ?: return res.code to ""
+            if (body.contentLength() > MAX_BODY) throw java.io.IOException("answer too large")
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            val stream = body.byteStream()
+            var total = 0L
+            while (true) {
+                val read = stream.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > MAX_BODY) throw java.io.IOException("answer too large")
+                out.write(buffer, 0, read)
+            }
+            return res.code to out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    // ---- Android Keystore
+
+    private fun newAlias(): String = KEY_PREFIX + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+
+    /** A new non-exportable P-256 signing key; returns its public key as SPKI bytes. */
+    private fun createKey(alias: String): ByteArray {
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+        generator.initialize(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .build()
+        )
+        return generator.generateKeyPair().public.encoded
+    }
+
+    private fun privateKey(alias: String): PrivateKey? = runCatching {
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(alias, null) as? PrivateKey
+    }.getOrNull()
+
+    private fun deleteKey(alias: String) {
+        runCatching { KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(alias) }
+    }
+
+    companion object {
+        private const val STORE_KEY = "vip_account_v1"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val KEY_PREFIX = "maximus_vip_device_"
+        private const val RETRY_AFTER_MS = 5 * 60_000L
+        private const val MAX_BODY = 5L * 1024 * 1024
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        @Volatile private var instance: VipAccounts? = null
+
+        fun get(context: Context): VipAccounts =
+            instance ?: synchronized(this) { instance ?: VipAccounts(context).also { instance = it } }
+    }
+}

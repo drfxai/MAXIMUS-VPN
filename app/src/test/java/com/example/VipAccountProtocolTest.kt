@@ -1,0 +1,140 @@
+package com.example
+
+import com.example.vpn.subscription.OfficialSigning
+import com.example.vpn.subscription.VipAccountProtocol
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+
+/**
+ * VIP accounts, phase 1: the device-signed request headers, the proof of work and the personal manifest's
+ * account binding, in the exact format the Worker (tools/telegram-bot) checks.
+ */
+class VipAccountProtocolTest {
+    private fun ecKeys() = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    private val official = ecKeys()
+    private val officialKey = java.util.Base64.getEncoder().encodeToString(official.public.encoded)
+    private val now = System.currentTimeMillis()
+    private val account = "0123456789abcdef0123456789abcdef"
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+
+    @Test fun deviceIdIsTheFirst32HexDigitsOfTheSpkiHash() {
+        val device = ecKeys()
+        val id = VipAccountProtocol.deviceId(device.public.encoded)
+        assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(device.public.encoded)).take(32), id)
+        assertTrue(Regex("[0-9a-f]{32}").matches(id))
+    }
+
+    @Test fun signedHeadersVerifyWithTheDeviceKeyOverMethodPathTimeNonce() {
+        val device = ecKeys()
+        val path = "/vip/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.signed"
+        val headers = VipAccountProtocol.signedHeaders("d".repeat(32), "get", path, { data ->
+            Signature.getInstance("SHA256withECDSA").run { initSign(device.private); update(data); sign() }
+        }, timestamp = 1_800_000_000_000L, nonce = "nonce-000000000001")
+        assertEquals(setOf("X-Vip-Device", "X-Vip-Timestamp", "X-Vip-Nonce", "X-Vip-Signature"), headers.keys)
+        assertEquals("1800000000000", headers["X-Vip-Timestamp"])
+        val message = "GET\n$path\n1800000000000\nnonce-000000000001"
+        assertEquals(message, VipAccountProtocol.signingString("get", path, 1_800_000_000_000L, "nonce-000000000001"))
+        val sig = java.util.Base64.getDecoder().decode(headers["X-Vip-Signature"])
+        assertTrue(Signature.getInstance("SHA256withECDSA").run { initVerify(device.public); update(message.toByteArray()); verify(sig) })
+        // Another path (or method) does not verify with the same signature.
+        assertFalse(Signature.getInstance("SHA256withECDSA").run { initVerify(device.public); update(message.replace("GET", "DELETE").toByteArray()); verify(sig) })
+    }
+
+    @Test fun noncesAreFreshAndInTheServersFormat() {
+        val a = VipAccountProtocol.newNonce()
+        val b = VipAccountProtocol.newNonce()
+        assertTrue(a != b)
+        assertTrue(Regex("[A-Za-z0-9_-]{16,64}").matches(a))
+    }
+
+    @Test fun proofOfWorkMatchesTheWorkersHash() {
+        // Same vector as computed with Node's crypto for the Worker's powHash().
+        val challenge = "v1.1800000600000.8.00112233445566778899aabb.0123456789abcdef0123456789abcdef"
+        assertEquals("3cb768fd5cd714a4d6990a30ab080116b628ae05daed945a8357b23bfe3d50f8",
+            hex(VipAccountProtocol.powHash(challenge, "0123456789abcdef0123456789abcdef", "42")))
+        val solution = VipAccountProtocol.solvePow(challenge, "0123456789abcdef0123456789abcdef", 10)!!
+        assertTrue(VipAccountProtocol.leadingZeroBits(VipAccountProtocol.powHash(challenge, "0123456789abcdef0123456789abcdef", solution)) >= 10)
+        assertNull(VipAccountProtocol.solvePow(challenge, "x", VipAccountProtocol.MAX_POW_BITS + 1))
+        assertNull(VipAccountProtocol.solvePow(challenge, "x", 30))
+        assertNull(VipAccountProtocol.solvePow(challenge, "x", 24) { false })
+        assertEquals(8, VipAccountProtocol.leadingZeroBits(byteArrayOf(0, 0x80.toByte())))
+        assertEquals(15, VipAccountProtocol.leadingZeroBits(byteArrayOf(0, 1)))
+    }
+
+    @Test fun registerAnswersParseAndRecoveryCodesAreRecognised() {
+        val issued = VipAccountProtocol.parseIssued(JSONObject().put("account_id", account).put("device_id", "d".repeat(32))
+            .put("token", "A".repeat(43)).put("recovery_code", "MXR-ABCDE-FGHJK-MNPQR-STVWX").put("plan", "launch_free")
+            .put("mode", "free").put("plan_expires", 5L).put("devices", 1).put("device_limit", 3).toString())
+        assertEquals(account, issued.accountId)
+        assertEquals("MXR-ABCDE-FGHJK-MNPQR-STVWX", issued.recoveryCode)
+        assertEquals(3, issued.deviceLimit)
+        assertThrows(Exception::class.java) { VipAccountProtocol.parseIssued("""{"account_id":"x","device_id":"d","token":"short"}""") }
+        assertTrue(VipAccountProtocol.looksLikeRecoveryCode("mxr-abcde-fghjk-mnpqr-stvwx"))
+        assertFalse(VipAccountProtocol.looksLikeRecoveryCode("VIP-1M-1234"))
+        assertEquals("codes_not_available" to "Activation codes are not available yet.",
+            VipAccountProtocol.errorOf("""{"error":"codes_not_available","message":"Activation codes are not available yet."}"""))
+        assertNull(VipAccountProtocol.errorOf("not json"))
+    }
+
+    // ---- the personal manifest's account binding
+
+    private fun envelope(id: String, accountBlock: JSONObject?, sequence: Long = now): String {
+        val payload = java.util.Base64.getEncoder().encodeToString("vless://u@198.51.100.1:443?security=reality#a".toByteArray())
+        val manifest = JSONObject().put("version", 1).put("id", id).put("sequence", sequence).put("expires", now + 86_400_000L)
+            .put("sha256", OfficialSigning.sha256(payload)).apply { accountBlock?.let { put("account", it) } }.toString()
+        val sig = java.util.Base64.getEncoder().encodeToString(
+            Signature.getInstance("SHA256withECDSA").run { initSign(official.private); update(manifest.toByteArray()); sign() })
+        return JSONObject().put("manifest", manifest).put("signature", sig).put("payload", payload).toString()
+    }
+
+    private fun block(id: String = account) = JSONObject().put("id", id).put("token_sha256", "ab".repeat(32)).put("device", "d".repeat(32))
+        .put("plan", "launch_free").put("status", "active").put("mode", "free").put("plan_started", 1L).put("plan_expires", 2L)
+        .put("devices", 2).put("device_limit", 3)
+
+    @Test fun aPersonalManifestMustNameThisAccount() {
+        val id = OfficialSigning.personalId(account)
+        assertEquals("official-vip:$account", id)
+        val ok = OfficialSigning.verify(envelope(id, block()), id, 0, officialKey, now)
+        val info = ok.account!!
+        assertEquals(account, info.id)
+        assertEquals("launch_free", info.plan)
+        assertEquals("free", info.mode)
+        assertEquals(2, info.devices)
+        assertEquals(3, info.deviceLimit)
+        assertEquals(2L, info.planExpires)
+
+        // Signed for another account: the id does not match.
+        val other = "f".repeat(32)
+        assertThrows(OfficialSigning.Refused::class.java) {
+            OfficialSigning.verify(envelope(OfficialSigning.personalId(other), block(other)), id, 0, officialKey, now)
+        }
+        // The id names this account but the signed account block names another: refused.
+        assertThrows(OfficialSigning.Refused::class.java) { OfficialSigning.verify(envelope(id, block(other)), id, 0, officialKey, now) }
+        // No account block at all: refused.
+        assertThrows(OfficialSigning.Refused::class.java) { OfficialSigning.verify(envelope(id, null), id, 0, officialKey, now) }
+        // The shared VIP list is not accepted as a personal one, nor the other way round.
+        assertThrows(OfficialSigning.Refused::class.java) { OfficialSigning.verify(envelope("official-vip", null), id, 0, officialKey, now) }
+        assertThrows(OfficialSigning.Refused::class.java) { OfficialSigning.verify(envelope(id, block()), "official-vip", 0, officialKey, now) }
+        // A tampered account block breaks the signature.
+        val tampered = JSONObject(envelope(id, block())).let { o ->
+            o.put("manifest", o.getString("manifest").replace("\"devices\":2", "\"devices\":1")).toString()
+        }
+        assertThrows(OfficialSigning.Refused::class.java) { OfficialSigning.verify(tampered, id, 0, officialKey, now) }
+    }
+
+    @Test fun theSharedVipListStillVerifiesAsBefore() {
+        val shared = OfficialSigning.verify(envelope("official-vip", null), "official-vip", 0, officialKey, now)
+        assertNull(shared.account)
+        assertEquals("official-vip", OfficialSigning.idFor("https://maximus-bot.drpouriafx.workers.dev/vip"))
+    }
+}

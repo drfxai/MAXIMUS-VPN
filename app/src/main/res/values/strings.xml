@@ -2262,4 +2262,24 @@
     <string name="lab_developer_group">Developer</string>
     <string name="lab_secret_chat_on_home">Secret Chat on Home</string>
     <string name="lab_secret_chat_on_home_detail">Shows the Secret Chat preview on Home. It is not end-to-end encrypted; off by default.</string>
+    <string name="vip_account_title">Your VIP account</string>
+    <string name="vip_account_free_badge">Free during launch</string>
+    <string name="vip_account_plan_launch_free">Launch plan</string>
+    <string name="vip_account_devices">Devices %1$d / %2$d</string>
+    <string name="vip_account_setting_up">Setting up your private VIP link…</string>
+    <string name="vip_account_offline">Using the shared VIP list for now. Your private link is set up automatically once the server answers.</string>
+    <string name="vip_account_recovery">Recovery code</string>
+    <string name="vip_account_recovery_hint">Keep it private. It moves this account to a new phone.</string>
+    <string name="vip_account_show">Show</string>
+    <string name="vip_account_hide">Hide</string>
+    <string name="vip_account_copy">Copy</string>
+    <string name="vip_account_copied">Recovery code copied</string>
+    <string name="vip_account_code_hint">Activation or recovery code</string>
+    <string name="vip_account_activate">Activate</string>
+    <string name="vip_account_code_not_available">Activation codes are not available yet. VIP is free during launch.</string>
+    <string name="vip_account_recovered">Account restored on this phone.</string>
+    <string name="vip_account_device_limit">This account already has its maximum number of devices. Remove one from another phone first.</string>
+    <string name="vip_account_unknown_recovery">No account has this recovery code.</string>
+    <string name="vip_account_no_account">Your VIP account is not set up yet. Try again in a moment.</string>
+    <string name="vip_account_code_failed">That code did not work: %1$s</string>
 </resources>
