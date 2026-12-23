@@ -2262,4 +2262,8 @@
     <string name="lab_developer_group">Developer</string>
     <string name="lab_secret_chat_on_home">Secret Chat on Home</string>
     <string name="lab_secret_chat_on_home_detail">Shows the Secret Chat preview on Home. It is not end-to-end encrypted; off by default.</string>
+    <string name="nodes_sub_detected">Subscription link detected. It is downloaded and kept up to date as a subscription.</string>
+    <string name="nodes_sub_detected_in_text">Subscription link found in the pasted text: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d mirrors)</string>
+    <string name="nodes_sub_update_interval">Provider updates it every %1$d h</string>
 </resources>

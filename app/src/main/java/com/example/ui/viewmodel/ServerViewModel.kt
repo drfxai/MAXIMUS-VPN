@@ -642,26 +642,33 @@ class ServerViewModel(
         return VlessParser.toUri(profile)
     }
 
-    fun fetchRemoteSubscription(url: String, onResult: (AppResult<Int>) -> Unit) {
+    /**
+     * Adds [url] (the subscription, then any mirrors by line) as a subscription and downloads it. [name] is the name an
+     * app import link carried; without one the panel's profile-title names it. [onResult] also gets what the provider
+     * reported (title, usage, expiry, update interval) after a successful download.
+     */
+    fun fetchRemoteSubscription(
+        url: String,
+        name: String? = null,
+        onResult: (AppResult<Int>, com.example.vpn.subscription.SubscriptionHealth.State?) -> Unit
+    ) {
         viewModelScope.launch {
             try {
+                val manager = RayApplication.instance.subscriptionManager
                 val syncResult = withContext(Dispatchers.IO) {
-                    RayApplication.instance.subscriptionManager.addAndSyncSubscription(
-                        name = "",
-                        url = url
-                    )
+                    manager.addAndSyncSubscription(name = name.orEmpty(), url = url)
                 }
                 if (syncResult.isSuccess) {
-                    onResult(AppResult.Success(syncResult.addedCount))
+                    onResult(AppResult.Success(syncResult.addedCount), runCatching { manager.health.get(syncResult.subscriptionId) }.getOrNull())
                 } else {
                     val msg = syncResult.errorMessage ?: "Failed to download subscription"
-                    onResult(AppResult.Error(Exception(msg), msg))
+                    onResult(AppResult.Error(Exception(msg), msg), null)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val err = e.localizedMessage ?: "Subscription download error"
-                onResult(AppResult.Error(e, err))
+                onResult(AppResult.Error(e, err), null)
             }
         }
     }

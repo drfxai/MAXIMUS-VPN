@@ -15,6 +15,7 @@ import com.drfxai.maximus.core.link.SubscriptionDecoder
 import com.drfxai.maximus.core.link.SubscriptionUrl
 import com.drfxai.maximus.core.store.NodeBook
 import com.drfxai.maximus.core.store.NodeStore
+import com.example.vpn.subscription.PastedSubscription
 import com.example.vpn.subscription.SubscriptionLink
 import com.drfxai.maximus.core.verify.CloudflareProbe
 import com.drfxai.maximus.desktop.helper.EngineFiles
@@ -642,7 +643,14 @@ class AppController {
      */
     fun addSubscription(name: String, url: String, userAgent: String? = null) = scope.launch {
         when (val d = SubscriptionLink.detect(url)) {
-            is SubscriptionLink.Detected.Configs -> { importNow(d.text); return@launch }
+            is SubscriptionLink.Detected.Configs -> {
+                // An app import link (clash://, sing-box://, hiddify://...) or an address inside a pasted message is
+                // still a subscription; anything else is imported as configs.
+                val found = PastedSubscription.find(d.text) ?: run { importNow(d.text); return@launch }
+                SubscriptionUrl.validate(found.url)?.let { message.value = it; return@launch }
+                book.value.subscriptions.firstOrNull { it.url == found.url }?.let { refreshSubscription(it); return@launch }
+                refreshSubscription(newSubscription(found.url, name.ifBlank { found.name.orEmpty() }, userAgent))
+            }
             is SubscriptionLink.Detected.Refused -> { message.value = d.reason; return@launch }
             SubscriptionLink.Detected.Empty -> return@launch
             is SubscriptionLink.Detected.Subscription -> {

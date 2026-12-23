@@ -922,8 +922,9 @@ private fun AddSubscriptionDialog(
     var agent by remember { mutableStateOf("") }
     // What was entered decides the action: an address is added as a subscription, config links are imported as nodes.
     val detected = com.example.vpn.subscription.SubscriptionLink.detect(url)
-    val isConfigs = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Configs &&
-        com.example.vpn.subscription.SubscriptionInput.url(url) == null
+    // An app import link or an address inside a message is still a subscription (SubscriptionInput.target).
+    val pastedTarget = remember(url) { com.example.vpn.subscription.SubscriptionInput.target(url) }
+    val isConfigs = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Configs && pastedTarget == null
     val isRefused = detected is com.example.vpn.subscription.SubscriptionLink.Detected.Refused
     val isSubscription = url.isNotBlank() && !isConfigs && !isRefused
 
