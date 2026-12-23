@@ -373,7 +373,7 @@ def main():
         back()
 
         require('Panels')
-        wait_for('Server + Cloudflare + Tunnel control center')
+        wait_for('Server + Cloudflare + Tunnel control center', 'contains')
         open_manager()
         captures.append(capture('smart-manager-' + theme, 'Connect your first VPS'))
         # The form must be reachable; credentials are never filled and no remote host is inspected.
