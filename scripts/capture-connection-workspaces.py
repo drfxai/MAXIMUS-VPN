@@ -109,9 +109,15 @@ def dismiss_popups(root=None):
         english = find('English', root=root)
         if english is not None:
             tap_node(english)
-        cont = find('Continue')
-        if cont is not None:
-            tap_node(cont, 3)
+        # "Continue" sits at the end of the picker's scrolling column and can be cut off by the screen edge
+        # (a sliver a few pixels high that does not take a tap): scroll until the whole button shows.
+        for _ in range(5):
+            root = hierarchy()
+            cont = find('Continue', root=root)
+            if cont is not None and bounds(cont)[3] - bounds(cont)[1] >= 40:
+                tap_node(cont, 3)
+                break
+            swipe(root, fraction=.35)
         return True
     for label in ("Don't show again", 'Later'):
         node = find(label, root=root)
