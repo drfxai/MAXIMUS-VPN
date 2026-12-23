@@ -208,6 +208,11 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
         Spacer(Modifier.height(12.dp))
         FullGoldCard(c, a, persian, reveal)
         Spacer(Modifier.height(12.dp))
+        if (a.status == VipAccounts.Status.OFFLINE) {
+            // Personal links are not on yet (server not set up or not answering): a calm note, never an error.
+            VText(stringResource(R.string.vip_account_offline), c.text2, 13.sp, maxLines = 3, lineHeight = 19.sp)
+            Spacer(Modifier.height(12.dp))
+        }
 
         val recovery = a.recoveryCode
         Row(verticalAlignment = Alignment.CenterVertically) {

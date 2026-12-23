@@ -2280,7 +2280,6 @@
     <string name="vip_account_recovered">Account restored on this phone.</string>
     <string name="vip_account_device_limit">This account already has its maximum number of devices. Remove one from another phone first.</string>
     <string name="vip_account_unknown_recovery">No account has this recovery code.</string>
-    <string name="vip_account_no_account">Your VIP account is not set up yet. Try again in a moment.</string>
     <string name="vip_account_code_failed">That code did not work: %1$s</string>
     <string name="vip_locations_title">Locations</string>
     <string name="vip_back">Back</string>
@@ -2326,6 +2325,7 @@
     <string name="vip_copied_short">Copied</string>
     <string name="vip_recovery_keep_safe">Keep the recovery code safe</string>
     <string name="vip_account_offline_short">Not set up yet</string>
+    <string name="vip_account_not_available_yet">Personal VIP links are not available yet. The shared VIP list keeps working, and VIP is free during launch.</string>
     <string name="vip_devices">Devices</string>
     <string name="vip_slots_free">%1$s free</string>
     <string name="vip_this_device">This phone</string>

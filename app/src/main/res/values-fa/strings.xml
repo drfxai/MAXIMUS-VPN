@@ -2269,7 +2269,6 @@
     <string name="vip_account_recovered">حساب روی این گوشی بازیابی شد.</string>
     <string name="vip_account_device_limit">این حساب به سقف دستگاه رسیده است. اول یکی از دستگاه‌ها را از گوشی دیگر حذف کنید.</string>
     <string name="vip_account_unknown_recovery">هیچ حسابی این کد بازیابی را ندارد.</string>
-    <string name="vip_account_no_account">حساب VIP شما هنوز ساخته نشده است. کمی بعد دوباره امتحان کنید.</string>
     <string name="vip_account_code_failed">این کد کار نکرد: %1$s</string>
     <string name="vip_locations_title">لوکیشن‌ها</string>
     <string name="vip_back">بازگشت</string>
@@ -2315,6 +2314,7 @@
     <string name="vip_copied_short">کپی شد</string>
     <string name="vip_recovery_keep_safe">کد بازیابی را امن نگه دارید</string>
     <string name="vip_account_offline_short">هنوز ساخته نشده</string>
+    <string name="vip_account_not_available_yet">لینک‌های اختصاصی VIP هنوز فعال نشده‌اند. فهرست مشترک VIP همچنان کار می‌کند و VIP در دوره‌ی راه‌اندازی رایگان است.</string>
     <string name="vip_devices">دستگاه‌ها</string>
     <string name="vip_slots_free">%1$s جای خالی</string>
     <string name="vip_this_device">این گوشی</string>

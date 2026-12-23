@@ -136,21 +136,29 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val ok = when (r) {
                 VipAccounts.CodeResult.NotAvailableYet -> null
                 VipAccounts.CodeResult.Recovered -> true
-                is VipAccounts.CodeResult.Failed -> false
+                is VipAccounts.CodeResult.Failed -> if (notAvailableYet(r)) null else false
             }
             val message = when (r) {
                 VipAccounts.CodeResult.NotAvailableYet -> app.getString(R.string.vip_account_code_not_available)
                 VipAccounts.CodeResult.Recovered -> app.getString(R.string.vip_account_recovered).also { refresh() }
-                is VipAccounts.CodeResult.Failed -> when (r.error) {
-                    "device_limit" -> app.getString(R.string.vip_account_device_limit)
-                    "unknown_recovery_code" -> app.getString(R.string.vip_account_unknown_recovery)
-                    "no_account" -> app.getString(R.string.vip_account_no_account)
+                is VipAccounts.CodeResult.Failed -> when {
+                    notAvailableYet(r) -> app.getString(R.string.vip_account_not_available_yet)
+                    r.error == "device_limit" -> app.getString(R.string.vip_account_device_limit)
+                    r.error == "unknown_recovery_code" -> app.getString(R.string.vip_account_unknown_recovery)
                     else -> app.getString(R.string.vip_account_code_failed, r.message.ifBlank { r.error })
                 }
             }
             _state.update { it.copy(account = it.account.copy(codeBusy = false, codeMessage = message, codeOk = ok)) }
         }
     }
+
+    /**
+     * Personal VIP accounts are not switched on on the server yet (503 vip_accounts_unavailable, or no account
+     * and the server does not answer the account routes): a calm note, not an error; the shared list still works.
+     */
+    private fun notAvailableYet(r: VipAccounts.CodeResult.Failed): Boolean =
+        r.error in setOf("no_account", "vip_accounts_unavailable", "signing_unavailable") ||
+            (r.error == "network" && accounts.state.value.record == null)
 
     /** Fetches the VIP list again (adding the subscription if this install never had it). */
     fun refresh() {

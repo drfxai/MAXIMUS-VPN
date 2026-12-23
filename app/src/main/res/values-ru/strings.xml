@@ -2287,7 +2287,6 @@
     <string name="vip_account_recovered">Аккаунт восстановлен на этом телефоне.</string>
     <string name="vip_account_device_limit">На этом аккаунте уже максимум устройств. Сначала удалите одно с другого телефона.</string>
     <string name="vip_account_unknown_recovery">Нет аккаунта с таким кодом восстановления.</string>
-    <string name="vip_account_no_account">VIP-аккаунт ещё не создан. Попробуйте чуть позже.</string>
     <string name="vip_account_code_failed">Код не подошёл: %1$s</string>
     <string name="vip_locations_title">Локации</string>
     <string name="vip_back">Назад</string>
@@ -2333,6 +2332,7 @@
     <string name="vip_copied_short">Скопировано</string>
     <string name="vip_recovery_keep_safe">Храните код восстановления в безопасности</string>
     <string name="vip_account_offline_short">Ещё не создан</string>
+    <string name="vip_account_not_available_yet">Личные VIP-ссылки пока недоступны. Общий VIP-список продолжает работать, а VIP бесплатен на время запуска.</string>
     <string name="vip_devices">Устройства</string>
     <string name="vip_slots_free">свободно: %1$s</string>
     <string name="vip_this_device">Этот телефон</string>
