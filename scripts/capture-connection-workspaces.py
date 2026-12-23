@@ -234,9 +234,9 @@ def routing_chips():
 def check_home(theme, captures, seen_text):
     # Top of Home, disconnected: globe, status, power button.
     wait_for('Not connected')
-    wait_for('Tap the button to connect')
     wait_for('Connect or disconnect')
     captures.append(capture('home-top-' + theme, 'Not connected', 'exact'))
+    scroll_to('Tap the button to connect')
 
     # Routing chips (#406): both present, exactly one on; switching flips them, then the original is restored.
     scroll_to('ROUTING')
