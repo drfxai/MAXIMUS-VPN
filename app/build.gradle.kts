@@ -17,7 +17,8 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(37) }
+  // 37.2: AGP 9.5 checks the minor API level an AAR asks for, and tor-android 0.4.9.17 (and Compose UI 1.13) need 37.1+.
+  compileSdk { version = release(37) { minorApiLevel = 2 } }
 
   defaultConfig {
     applicationId = "com.drfxai.maximusvpn"
