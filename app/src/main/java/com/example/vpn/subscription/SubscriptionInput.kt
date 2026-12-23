@@ -24,6 +24,23 @@ object SubscriptionInput {
         return candidate
     }
 
+    /**
+     * The subscription to download for what was pasted in Nodes > Add or Add subscription: one address (also a bare
+     * domain/path), several addresses (the first is the subscription, the rest its mirrors), an app import link
+     * (clash://, sing-box://, hiddify://, v2rayng://, maximus://) or an address inside a message ([PastedSubscription]).
+     * Each address goes through [url] (the Hiddify page rewrite). Null when the text holds configurations or nothing usable.
+     */
+    fun target(raw: String): PastedSubscription.Found? {
+        url(raw)?.let { return PastedSubscription.Found(it) }
+        val found = PastedSubscription.find(raw) ?: return null
+        val urls = (listOf(found.url) + found.mirrors).mapNotNull { url(it) }.distinct()
+        if (urls.isEmpty()) return null
+        return found.copy(url = urls.first(), mirrors = urls.drop(1))
+    }
+
+    /** [target] as the text SubscriptionManager.addAndSyncSubscription reads: the subscription, then each mirror on its own line. */
+    fun sourcesText(found: PastedSubscription.Found): String = (listOf(found.url) + found.mirrors).joinToString("\n")
+
     fun failure(error: Throwable): String {
         val causes = generateSequence(error) { it.cause }.take(8).toList()
         return when {

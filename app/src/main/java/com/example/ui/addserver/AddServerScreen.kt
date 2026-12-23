@@ -209,7 +209,7 @@ fun AddServerScreen(
                 onValueChange = { input ->
                     simpleUrl = input
                     testResultStatus = null
-                    if (com.example.vpn.subscription.SubscriptionInput.url(input) != null) {
+                    if (com.example.vpn.subscription.SubscriptionInput.target(input) != null) {
                         parsedPreview = null
                         parseError = null
                     } else if (input.isNotBlank()) {
@@ -259,7 +259,7 @@ fun AddServerScreen(
                         val clip = clipboardManager.getText()?.text ?: ""
                         if (clip.isNotBlank()) {
                             simpleUrl = clip
-                            if (com.example.vpn.subscription.SubscriptionInput.url(clip) != null) {
+                            if (com.example.vpn.subscription.SubscriptionInput.target(clip) != null) {
                                 parsedPreview = null
                                 parseError = null
                             } else try {
@@ -356,20 +356,37 @@ fun AddServerScreen(
                 )
             }
 
-            // Remote Download Button if input is a URL
-            if (com.example.vpn.subscription.SubscriptionInput.url(simpleUrl) != null) {
+            // A subscription (an address with any mirrors, an app import link, or an address inside a pasted message):
+            // download it and keep it as a subscription instead of importing the text as a config.
+            val subscriptionTarget = remember(simpleUrl) { com.example.vpn.subscription.SubscriptionInput.target(simpleUrl) }
+            if (subscriptionTarget != null) {
                 Spacer(modifier = Modifier.height(10.dp))
+                if (subscriptionTarget.embedded || subscriptionTarget.mirrors.isNotEmpty() || subscriptionTarget.name != null) {
+                    val mirrors = subscriptionTarget.mirrors.size
+                    Text(
+                        text = (if (subscriptionTarget.embedded) stringResource(R.string.nodes_sub_detected_in_text, subscriptionTarget.url)
+                            else stringResource(R.string.nodes_sub_detected)) +
+                            (if (mirrors > 0) " " + stringResource(R.string.nodes_sub_detected_mirrors, mirrors) else ""),
+                        color = AppTheme.colors.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.testTag("subscription_detected")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 Button(
                     onClick = {
-                        val targetUrl = requireNotNull(com.example.vpn.subscription.SubscriptionInput.url(simpleUrl))
                         downloadingSubscription = true
                         parseError = null
-                        serverViewModel.fetchRemoteSubscription(targetUrl) { res ->
+                        serverViewModel.fetchRemoteSubscription(
+                            com.example.vpn.subscription.SubscriptionInput.sourcesText(subscriptionTarget), subscriptionTarget.name
+                        ) { res, meta ->
                             downloadingSubscription = false
                             when (res) {
                                 is AppResult.Success -> {
                                     val count = res.data
-                                    Toast.makeText(context, context.getString(R.string.ui_successfully_downloaded_imported_nodes, count.toString()), Toast.LENGTH_LONG).show()
+                                    val imported = context.getString(R.string.ui_successfully_downloaded_imported_nodes, count.toString())
+                                    val provider = com.example.ui.subscription.SubscriptionMetaText.summary(context.resources, meta)
+                                    Toast.makeText(context, listOfNotNull(imported, provider).joinToString("\n"), Toast.LENGTH_LONG).show()
                                     onNavigateBack()
                                 }
                                 is AppResult.Error -> {

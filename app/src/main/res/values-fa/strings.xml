@@ -2251,4 +2251,8 @@
     <string name="lab_developer_group">توسعه‌دهنده</string>
     <string name="lab_secret_chat_on_home">چت مخفی در صفحهٔ اصلی</string>
     <string name="lab_secret_chat_on_home_detail">پیش‌نمایش چت مخفی را در صفحهٔ اصلی نشان می‌دهد. این چت رمزگذاری سرتاسری ندارد؛ به‌طور پیش‌فرض خاموش است.</string>
+    <string name="nodes_sub_detected">لینک اشتراک شناسایی شد. به‌عنوان اشتراک دانلود و به‌روز نگه داشته می‌شود.</string>
+    <string name="nodes_sub_detected_in_text">لینک اشتراک در متن چسبانده‌شده پیدا شد: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d آینه)</string>
+    <string name="nodes_sub_update_interval">ارائه‌دهنده هر %1$d ساعت آن را به‌روز می‌کند</string>
 </resources>

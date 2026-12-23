@@ -2269,4 +2269,8 @@
     <string name="lab_developer_group">Разработчик</string>
     <string name="lab_secret_chat_on_home">Секретный чат на главном экране</string>
     <string name="lab_secret_chat_on_home_detail">Показывает превью секретного чата на главном экране. Он не использует сквозное шифрование; по умолчанию выключено.</string>
+    <string name="nodes_sub_detected">Обнаружена ссылка подписки. Она будет загружена и будет обновляться как подписка.</string>
+    <string name="nodes_sub_detected_in_text">В вставленном тексте найдена ссылка подписки: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d зеркал)</string>
+    <string name="nodes_sub_update_interval">Провайдер обновляет её каждые %1$d ч</string>
 </resources>

@@ -79,21 +79,24 @@ class SubscriptionViewModel(
                 return
             }
             is com.example.vpn.subscription.SubscriptionLink.Detected.Configs -> {
-                // A bare domain/path is still a subscription address (SubscriptionInput); anything else is configs.
-                if (com.example.vpn.subscription.SubscriptionInput.url(detected.text) == null) {
+                // A bare domain/path, an app import link or an address inside a message is still a subscription
+                // (SubscriptionInput.target); anything else is configs.
+                if (com.example.vpn.subscription.SubscriptionInput.target(detected.text) == null) {
                     importConfigs(detected.text)
                     return
                 }
             }
             else -> Unit
         }
-        val target = com.example.vpn.subscription.SubscriptionInput.url(url.trim()) ?: url
+        val found = com.example.vpn.subscription.SubscriptionInput.target(url)
+        val target = found?.let(com.example.vpn.subscription.SubscriptionInput::sourcesText) ?: url
+        val givenName = name.ifBlank { found?.name.orEmpty() }
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, showAddDialog = false)
             try {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    subscriptionManager.addAndSyncSubscription(name, target, userAgent?.takeIf { it.isNotBlank() })
+                    subscriptionManager.addAndSyncSubscription(givenName, target, userAgent?.takeIf { it.isNotBlank() })
                 }
                 _uiState.value = _uiState.value.copy(
                     isSyncing = false,
