@@ -187,16 +187,22 @@ jobs:
           python3 tools/singbox-validation/check.py --fixtures app/build/singbox-fixtures
           python3 tools/serverless-validation/check.py --fixtures app/build/serverless-fixtures
           cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-universal.apk
+          # The R8 mapping turns stack traces from this release back into source names; kept with the run's artifacts.
+          mkdir -p r8-mapping && cp app/build/outputs/mapping/release/mapping.txt r8-mapping/mapping-universal.txt
           bash gradlew --no-daemon -PtargetAbi=arm64-v8a :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk
+          cp app/build/outputs/mapping/release/mapping.txt r8-mapping/mapping-arm64-v8a.txt
           # Full build: every engine inside, for phones that cannot reach the engine downloads.
           bash gradlew --no-daemon -PtargetAbi=arm64-v8a -PallEngines=true :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk
+          cp app/build/outputs/mapping/release/mapping.txt r8-mapping/mapping-arm64-v8a-full.txt
       - name: Verify packaging, signatures and checksums
         run: |
           python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk arm64-v8a standard
           python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-universal.apk universal standard
           python3 scripts/check-apk.py MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk arm64-v8a full
+          # R8 kept every class and member that is only reached through JNI, reflection or class-name strings.
+          python3 scripts/check-r8-keeps.py MAXIMUSVPN-${APP_VERSION}-universal.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-arm64-v8a-full.apk
           # The pins inside each standard APK are exactly the staged engine assets.
           for apk in MAXIMUSVPN-${APP_VERSION}-arm64-v8a.apk MAXIMUSVPN-${APP_VERSION}-universal.apk; do
             unzip -p "$apk" assets/engines/downloadable.json | cmp - MaximusEngines.json
@@ -280,6 +286,7 @@ jobs:
             MAXIMUSVPN-${{ env.APP_VERSION }}-arm64-v8a-full.apk
             MaximusEngines.json
             dist/engines/
+            r8-mapping/
             SHA256SUMS
             companion/SHA256SUMS
             build/transport-offer/MatrixTransport-source.tar.gz

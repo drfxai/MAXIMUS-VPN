@@ -88,7 +88,11 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      // R8: shrink, optimize and obfuscate the code, then drop resources nothing references. Names that are only
+      // reached through JNI, reflection or class-name strings (gomobile libXray, AmneziaWG JNI, tor-android, JSch)
+      // are kept in proguard-rules.pro and checked in each release APK by scripts/check-r8-keeps.py.
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
