@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.toRect
@@ -296,7 +297,7 @@ private fun AppBar(c: VipPalette, solid: Boolean, onBack: () -> Unit) {
 
 @Composable
 private fun MapHero(c: VipPalette, state: VipUiState, persian: Boolean, locale: Locale, onBack: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(MAP_HEIGHT)) {
+    Box(Modifier.fillMaxWidth().height(MAP_HEIGHT).clipToBounds()) {
         VipMapCanvas(state, c, persian, locale)
         Box(
             Modifier.fillMaxSize().background(

@@ -125,22 +125,28 @@ internal fun VipMapCanvas(state: VipUiState, c: VipPalette, persian: Boolean, lo
         val top = 36.dp.toPx()
         val bottom = size.height - if (connected) 76.dp.toPx() else 12.dp.toPx()
 
+        fun markerR(cl: VipGeo.Cluster<FreeNode>) = (if (cl.size > 1) 20.dp else 10.dp).toPx()
+        // Markers first, so no label covers one.
+        clusters.forEach { cl ->
+            val r = markerR(cl)
+            taken += Rect(cl.x - r, cl.y - r, cl.x + r, cl.y + r)
+            drawMarker(c, cl, cl == target && connected, connected && cl != target, persian, measurer)
+        }
+        val youR = 12.dp.toPx()
+        val youRect = you?.let { Rect(it.first - youR, it.second - youR, it.first + youR, it.second + youR) }
+        if (youRect != null) taken += youRect
         clusters.forEach { cl ->
             val isTarget = cl == target
-            val dim = connected && !isTarget
-            drawMarker(c, cl, isTarget && connected, dim, persian, measurer)
             if (connected && !isTarget) return@forEach
-            val best = cl.items.filter { it.online }.mapNotNull { it.latencyMs }.minOrNull()
+            // Only servers with a measured ping get a label; the cards list the rest.
+            val best = cl.items.filter { it.online }.mapNotNull { it.latencyMs }.minOrNull() ?: return@forEach
             val label = clusterName(cl.items, regions, locale, persian)
             val text = buildAnnotatedString {
                 append(label)
-                if (best != null) {
-                    append("  ")
-                    append(latencyText(best, persian, if (VipFormat.tier(best) == VipFormat.Tier.SLOW) c.warning else c.success))
-                }
+                append("  ")
+                append(latencyText(best, persian, if (VipFormat.tier(best) == VipFormat.Tier.SLOW) c.warning else c.success))
             }
-            val markerR = (if (cl.size > 1) 14.dp else 6.dp).toPx()
-            drawPill(c, measurer, text, c.text1, anchorX = cl.x, belowY = cl.y + markerR + 6.dp.toPx(), aboveY = cl.y - markerR - 6.dp.toPx(),
+            drawPill(c, measurer, text, c.text1, cl.x, cl.y, (if (cl.size > 1) 14.dp else 6.dp).toPx() + 6.dp.toPx(),
                 top = top, bottom = bottom, taken = taken, border = if (isTarget && connected) c.success.copy(alpha = 0.45f) else c.surface3)
         }
 
@@ -155,7 +161,7 @@ internal fun VipMapCanvas(state: VipUiState, c: VipPalette, persian: Boolean, lo
             // To the side of the dot that has room.
             val left = if (o.x - 16.dp.toPx() - w > 0f) o.x - 16.dp.toPx() - w else o.x + 16.dp.toPx()
             val rect = Rect(Offset(left, o.y - h / 2), Size(w, h))
-            if (taken.none { it.overlaps(rect) } && rect.top > top) {
+            if (taken.none { it != youRect && it.overlaps(rect) } && rect.top > top) {
                 drawRoundRect(c.surface1.copy(alpha = 0.94f), rect.topLeft, rect.size, CornerRadius(h / 2))
                 drawRoundRect(c.surface3, rect.topLeft, rect.size, CornerRadius(h / 2), style = Stroke(1.dp.toPx()))
                 drawText(layout, topLeft = Offset(rect.left + 8.dp.toPx(), rect.top + (h - layout.size.height) / 2))
@@ -192,17 +198,25 @@ private fun DrawScope.drawMarker(
     }
 }
 
-/** A 24-dp label pill centred on [anchorX], below the marker when that space is free, otherwise above, otherwise none. */
+/**
+ * A 24-dp label pill for the marker at ([mx], [my]): below it when that space is free, otherwise above, then to either
+ * side, otherwise none. [gap] is the marker radius plus the spacing.
+ */
 private fun DrawScope.drawPill(
-    c: VipPalette, measurer: TextMeasurer, text: AnnotatedString, color: Color, anchorX: Float, belowY: Float, aboveY: Float,
+    c: VipPalette, measurer: TextMeasurer, text: AnnotatedString, color: Color, mx: Float, my: Float, gap: Float,
     top: Float, bottom: Float, taken: MutableList<Rect>, border: Color
 ) {
     val layout = measurer.measure(text, TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1)
     val w = layout.size.width + 16.dp.toPx()
     val h = 24.dp.toPx()
-    val x = (anchorX - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
-    val rect = listOf(Rect(Offset(x, belowY), Size(w, h)), Rect(Offset(x, aboveY - h), Size(w, h)))
-        .firstOrNull { r -> r.top >= top && r.bottom <= bottom && taken.none { it.overlaps(r) } } ?: return
+    val edge = 4.dp.toPx()
+    val x = (mx - w / 2).coerceIn(edge, (size.width - w - edge).coerceAtLeast(edge))
+    val rect = listOf(
+        Rect(Offset(x, my + gap), Size(w, h)),
+        Rect(Offset(x, my - gap - h), Size(w, h)),
+        Rect(Offset(mx - gap - w, my - h / 2), Size(w, h)),
+        Rect(Offset(mx + gap, my - h / 2), Size(w, h))
+    ).firstOrNull { r -> r.top >= top && r.bottom <= bottom && r.left >= 0f && r.right <= size.width && taken.none { it.overlaps(r) } } ?: return
     taken += rect
     drawRoundRect(c.surface1.copy(alpha = 0.94f), rect.topLeft, rect.size, CornerRadius(h / 2))
     drawRoundRect(border, rect.topLeft, rect.size, CornerRadius(h / 2), style = Stroke(1.dp.toPx()))
