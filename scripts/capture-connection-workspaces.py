@@ -105,7 +105,8 @@ def tap_node(node, settle=2.0):
 def dismiss_popups(root=None):
     """Close the launch pop-ups (language picker, community, update) wherever they show. True if one was closed."""
     root = root if root is not None else hierarchy()
-    if find('Choose your language', 'contains', root) or find('Выберите язык', 'contains', root):
+    # ElementTree nodes without children are falsy: always compare with None.
+    if find('Choose your language', 'contains', root) is not None or find('Выберите язык', 'contains', root) is not None:
         english = find('English', root=root)
         if english is not None:
             tap_node(english)
@@ -121,7 +122,7 @@ def dismiss_popups(root=None):
         return True
     for label in ("Don't show again", 'Later'):
         node = find(label, root=root)
-        if node is not None and (label != 'Later' or find('New update available', 'contains', root)):
+        if node is not None and (label != 'Later' or find('New update available', 'contains', root) is not None):
             log('closing launch pop-up: ' + label)
             tap_node(node)
             return True
@@ -136,10 +137,10 @@ def wait_for(label, mode='exact', timeout=25):
         node = find(label, mode, root)
         if node is not None and not dismiss_popups(root):
             return node
-        if node is None and dismiss_popups(root):
-            continue
         if time.time() > deadline:
             raise AssertionError(f'Missing visible text: {label!r} ({mode})')
+        if node is None and dismiss_popups(root):
+            continue
         time.sleep(1.5)
 
 
@@ -270,7 +271,9 @@ def check_home(theme, captures, seen_text):
     setup = None
     for _ in range(4):
         root = hierarchy()
-        setup = find('Set up in 3 steps', 'prefix', root) or find('Continue setup', 'prefix', root)
+        setup = find('Set up in 3 steps', 'prefix', root)
+        if setup is None:
+            setup = find('Continue setup', 'prefix', root)
         if setup is not None and center(setup)[1] < screen_size(root)[1] * .86:
             break
         setup = None
