@@ -27,6 +27,42 @@ subscriptions as signed envelopes that any mirror can copy unchanged. The app th
 subscription only when signed, and tries independent mirrors when the Worker is blocked. Setup, mirrors
 and key handling: [docs/SUBSCRIPTIONS.md](../../docs/SUBSCRIPTIONS.md).
 
+## VIP accounts (phase 1, free during launch)
+
+Every app install gets an anonymous VIP account and a personal, signed VIP link. No email or phone: an
+account is a device key (ECDSA P-256 from the Android Keystore), a plan (`launch_free`) and dates. The
+accounts, devices, token hashes, activation codes (phase 2), used nonces, counters and one stats row per
+day live in **Cloudflare D1** (binding `VIP_DB`); KV keeps only the VIP config list from `/addvip`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /vip/challenge` | Proof-of-work challenge (`VIP_POW_BITS`, default 20: a few seconds on a phone) |
+| `POST /vip/register` | `{public_key, challenge, solution}` → account id, token and recovery code (returned once, stored only as SHA-256) |
+| `POST /vip/recover` | `{recovery_code, public_key, challenge, solution[, replace_device_id]}` → this device joins the account |
+| `GET /vip/<token>.signed` | The personal signed list (`id: official-vip:<account_id>`, with plan, expiry and device count) |
+| `GET /vip/devices`, `DELETE /vip/devices/<id>` | List / remove the account's devices (max 3) |
+| `POST /vip/redeem` | Activation codes: answers "not available yet" until phase 2 |
+
+Personal requests are signed by the device (`X-Vip-Device`, `X-Vip-Timestamp`, `X-Vip-Nonce`,
+`X-Vip-Signature` over `METHOD\nPATH\nTIMESTAMP\nNONCE`); a timestamp more than 5 minutes off or a reused
+nonce is refused. Limits are per device and per account, never per IP (carrier NAT in Iran).
+`VIP_MODE=free` (default) ignores plan expiry; `paid` refuses an expired plan. `/vipstats` (admin only)
+shows accounts, devices and today's active devices. The old `/vip` and `/vip.signed` are unchanged.
+
+Without the `VIP_DB` binding these routes answer 503 and the app keeps using the shared `/vip.signed`.
+
+Setup:
+
+1. **Storage & Databases** → **D1** → **Create**, name it `maximus-vip` (or `npx wrangler d1 create maximus-vip`).
+2. Open its **Console**, paste `migrations/0001_vip_accounts.sql` and run it
+   (or `npx wrangler d1 migrations apply maximus-vip --remote` after filling `database_id` in `wrangler.toml`).
+3. Worker **Settings** → **Bindings** → **Add** → **D1 database**, variable name `VIP_DB`, pick `maximus-vip`.
+4. Worker **Variables**: `VIP_MODE` = `free`. Optional secret `VIP_POW_SECRET` (40 random characters).
+   `OFFICIAL_SIGNING_KEY` must be set, since personal lists are signed with it.
+5. Send `/vipstats` to the bot.
+
+Rollback: remove the `VIP_DB` binding (the routes answer 503, apps fall back to the shared `/vip.signed`).
+
 ## Free list status from Telegram
 
 `/statusfree` shows the published free list (count, age, signature, rejection reasons), `/sources` each

@@ -1,0 +1,132 @@
+package com.example.vpn.subscription
+
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/**
+ * The wire format of VIP accounts (phase 1), shared with the Worker (`tools/telegram-bot/worker.js`,
+ * "VIP accounts"). Pure JVM code: the Android Keystore part lives in [VipAccounts].
+ *
+ * - A device is an ECDSA P-256 key; its id is the first 32 hex digits of SHA-256 over the key's SPKI bytes.
+ * - Register and recover need a proof of work: a number `n` such that SHA-256("challenge:device_id:n") starts
+ *   with the challenge's number of zero bits (a few seconds on a phone, solved off the main thread).
+ * - Every personal request is signed by the device: SHA256withECDSA over "METHOD\nPATH\nTIMESTAMP\nNONCE",
+ *   sent as X-Vip-Device, X-Vip-Timestamp, X-Vip-Nonce and X-Vip-Signature. The server refuses a timestamp
+ *   more than 5 minutes off and a nonce it has seen before.
+ */
+object VipAccountProtocol {
+    const val HEADER_DEVICE = "X-Vip-Device"
+    const val HEADER_TIMESTAMP = "X-Vip-Timestamp"
+    const val HEADER_NONCE = "X-Vip-Nonce"
+    const val HEADER_SIGNATURE = "X-Vip-Signature"
+    /** A challenge harder than this is refused rather than draining the battery. */
+    const val MAX_POW_BITS = 26
+
+    private val random = SecureRandom()
+
+    fun deviceId(spki: ByteArray): String = hex(sha256(spki)).take(32)
+
+    fun signingString(method: String, path: String, timestamp: Long, nonce: String): String =
+        "${method.uppercase()}\n$path\n$timestamp\n$nonce"
+
+    fun newNonce(): String {
+        val bytes = ByteArray(18).also(random::nextBytes)
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    /**
+     * The four headers of a device-signed request. [sign] signs bytes with the device key (SHA256withECDSA,
+     * DER, as `java.security.Signature` returns it).
+     */
+    fun signedHeaders(
+        deviceId: String,
+        method: String,
+        path: String,
+        sign: (ByteArray) -> ByteArray,
+        timestamp: Long = System.currentTimeMillis(),
+        nonce: String = newNonce()
+    ): Map<String, String> {
+        val signature = sign(signingString(method, path, timestamp, nonce).toByteArray(Charsets.UTF_8))
+        return linkedMapOf(
+            HEADER_DEVICE to deviceId,
+            HEADER_TIMESTAMP to timestamp.toString(),
+            HEADER_NONCE to nonce,
+            HEADER_SIGNATURE to java.util.Base64.getEncoder().encodeToString(signature)
+        )
+    }
+
+    fun leadingZeroBits(hash: ByteArray): Int {
+        var bits = 0
+        for (b in hash) {
+            val v = b.toInt() and 0xff
+            if (v == 0) { bits += 8; continue }
+            return bits + Integer.numberOfLeadingZeros(v) - 24
+        }
+        return bits
+    }
+
+    fun powHash(challenge: String, deviceId: String, solution: String): ByteArray =
+        sha256("$challenge:$deviceId:$solution".toByteArray(Charsets.UTF_8))
+
+    /** Finds the proof of work, or null when [bits] is out of range or [active] turns false (cancelled). */
+    fun solvePow(challenge: String, deviceId: String, bits: Int, active: () -> Boolean = { true }): String? {
+        if (bits < 0 || bits > MAX_POW_BITS) return null
+        val md = MessageDigest.getInstance("SHA-256")
+        val prefix = "$challenge:$deviceId:".toByteArray(Charsets.UTF_8)
+        var n = 0L
+        while (true) {
+            if (n and 0xFFF == 0L && !active()) return null
+            md.reset()
+            md.update(prefix)
+            val hash = md.digest(n.toString().toByteArray(Charsets.UTF_8))
+            if (leadingZeroBits(hash) >= bits) return n.toString()
+            n++
+        }
+    }
+
+    /** What the Worker answers on register and recover (the recovery code only on register). */
+    data class Issued(
+        val accountId: String,
+        val deviceId: String,
+        val token: String,
+        val recoveryCode: String?,
+        val plan: String,
+        val mode: String,
+        val planExpires: Long,
+        val devices: Int,
+        val deviceLimit: Int
+    )
+
+    fun parseIssued(json: String): Issued {
+        val o = JSONObject(json)
+        val accountId = o.getString("account_id")
+        val token = o.getString("token")
+        require(Regex("[0-9a-f]{32}").matches(accountId)) { "bad account id" }
+        require(Regex("[A-Za-z0-9_-]{32,64}").matches(token)) { "bad token" }
+        return Issued(
+            accountId = accountId,
+            deviceId = o.getString("device_id"),
+            token = token,
+            recoveryCode = o.optString("recovery_code").takeIf { it.isNotBlank() },
+            plan = o.optString("plan", "launch_free"),
+            mode = o.optString("mode", "free"),
+            planExpires = o.optLong("plan_expires", 0L),
+            devices = o.optInt("devices", 1),
+            deviceLimit = o.optInt("device_limit", 3)
+        )
+    }
+
+    /** The Worker's JSON error code and message, when the body is one. */
+    fun errorOf(body: String?): Pair<String, String>? = runCatching {
+        val o = JSONObject(body ?: return null)
+        o.getString("error") to o.optString("message")
+    }.getOrNull()
+
+    /** Recovery codes look like MXR-XXXXX-XXXXX-XXXXX-XXXXX. */
+    fun looksLikeRecoveryCode(text: String): Boolean =
+        text.trim().uppercase().replace(Regex("[^0-9A-Z]"), "").let { it.startsWith("MXR") && it.length == 23 }
+
+    private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+}

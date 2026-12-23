@@ -28,7 +28,8 @@ fun VipScreen(
                 onRefresh = viewModel::refresh,
                 onTestAll = viewModel::testAll,
                 onConnect = { onConnect(it.profile) },
-                onDismissMessage = viewModel::dismissMessage
+                onDismissMessage = viewModel::dismissMessage,
+                onSubmitCode = viewModel::submitCode
             )
         }
     )

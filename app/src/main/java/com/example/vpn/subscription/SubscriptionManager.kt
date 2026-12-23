@@ -76,6 +76,13 @@ class SubscriptionManager(
      */
     private val deviceHeaders: (String) -> Map<String, String> = { url ->
         runCatching { SubscriptionDeviceId.headers(com.example.RayApplication.instance, url) }.getOrDefault(emptyMap())
+    },
+    /**
+     * This install's personal, device-signed VIP list ([VipAccounts]). Tried first for the VIP subscription;
+     * when it is missing or fails, the shared `/vip.signed` and its mirrors are used as before.
+     */
+    private val vipPersonal: () -> VipPersonalSource? = {
+        runCatching { VipAccounts.get(com.example.RayApplication.instance) }.getOrNull()
     }
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
@@ -429,6 +436,9 @@ class SubscriptionManager(
         val signedOfficial = OfficialSigning.isOfficial(subscription.url) && OfficialSigning.enforced(officialKey)
         val officialId = OfficialSigning.idFor(subscription.url)
         val extraMirrors = if (signedOfficial) OfficialSubscriptions.mirrorsFor(subscription.url, officialMirrorBases) else emptyList()
+        if (signedOfficial && subscription.url == VipSubscription.URL) {
+            personalVip(subscription)?.let { return@withContext it }
+        }
         val candidates = SubscriptionSources.candidates(subscription.url, (subscription.mirrors + extraMirrors).distinct())
             .filter { isValidSubscriptionUrl(it) }
         val verifiedSequence = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -516,6 +526,37 @@ class SubscriptionManager(
         } finally {
             if (isFree) _freeProgress.value = null
         }
+    }
+
+    /**
+     * The VIP list from this account's personal signed link: the manifest must verify with the official key and
+     * name this account ([OfficialSigning.personalId]). Null (use the shared list) when the install has no account
+     * yet or anything fails; the personal link never makes the VIP list worse than the shared one.
+     */
+    private suspend fun personalVip(subscription: SubscriptionInfo): SyncResult? {
+        val source = vipPersonal() ?: return null
+        val fetched = try {
+            source.fetch() ?: return null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); using the shared VIP list.")
+            return null
+        }
+        val id = OfficialSigning.personalId(fetched.first)
+        val verified = try {
+            OfficialSigning.verify(fetched.second, id, officialSequences.last(id), officialKey, clock())
+        } catch (e: OfficialSigning.Refused) {
+            XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; using the shared VIP list.")
+            return null
+        }
+        verified.account?.let { runCatching { source.verified(it) } }
+        val importResult = parse(verified.payload, subscription)
+        if (importResult.validProfiles.isEmpty()) return null
+        recordSuccess(subscription, subscription.url, importResult.configurationsFound, 0)
+        // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
+        val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
+        return replaceOfficial(subscription, importResult, outcome, id, verified.sequence)
     }
 
     /**

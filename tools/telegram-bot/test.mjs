@@ -556,4 +556,7 @@ async function call(env, path, { body, data, now = NOW } = {}) {
   assert.equal((await worker.fetch(new Request("https://bot.example/sub.signed"), { ...env, OFFICIAL_SIGNING_KEY: "" })).status, 503);
 }
 
+// VIP accounts (phase 1): D1-backed registration, signed requests, device cap, recovery.
+await import("./test-vip.mjs");
+
 console.log("telegram bot: all checks passed");

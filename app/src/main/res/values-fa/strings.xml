@@ -2251,4 +2251,24 @@
     <string name="lab_developer_group">توسعه‌دهنده</string>
     <string name="lab_secret_chat_on_home">چت مخفی در صفحهٔ اصلی</string>
     <string name="lab_secret_chat_on_home_detail">پیش‌نمایش چت مخفی را در صفحهٔ اصلی نشان می‌دهد. این چت رمزگذاری سرتاسری ندارد؛ به‌طور پیش‌فرض خاموش است.</string>
+    <string name="vip_account_title">حساب VIP شما</string>
+    <string name="vip_account_free_badge">رایگان در دوره افتتاحیه</string>
+    <string name="vip_account_plan_launch_free">پلن افتتاحیه</string>
+    <string name="vip_account_devices">دستگاه‌ها %1$d از %2$d</string>
+    <string name="vip_account_setting_up">در حال ساخت لینک اختصاصی VIP شما…</string>
+    <string name="vip_account_offline">فعلاً از فهرست مشترک VIP استفاده می‌شود. لینک اختصاصی شما به‌محض پاسخ سرور خودکار ساخته می‌شود.</string>
+    <string name="vip_account_recovery">کد بازیابی</string>
+    <string name="vip_account_recovery_hint">آن را پیش خودتان نگه دارید؛ با این کد حساب به گوشی جدید منتقل می‌شود.</string>
+    <string name="vip_account_show">نمایش</string>
+    <string name="vip_account_hide">پنهان</string>
+    <string name="vip_account_copy">کپی</string>
+    <string name="vip_account_copied">کد بازیابی کپی شد</string>
+    <string name="vip_account_code_hint">کد فعال‌سازی یا بازیابی</string>
+    <string name="vip_account_activate">فعال‌سازی</string>
+    <string name="vip_account_code_not_available">کدهای فعال‌سازی هنوز در دسترس نیستند. VIP در دوره افتتاحیه رایگان است.</string>
+    <string name="vip_account_recovered">حساب روی این گوشی بازیابی شد.</string>
+    <string name="vip_account_device_limit">این حساب به سقف دستگاه رسیده است. اول یکی از دستگاه‌ها را از گوشی دیگر حذف کنید.</string>
+    <string name="vip_account_unknown_recovery">هیچ حسابی این کد بازیابی را ندارد.</string>
+    <string name="vip_account_no_account">حساب VIP شما هنوز ساخته نشده است. کمی بعد دوباره امتحان کنید.</string>
+    <string name="vip_account_code_failed">این کد کار نکرد: %1$s</string>
 </resources>

@@ -9,6 +9,8 @@ import com.example.ui.freeconfigs.FreeNode
 import com.example.ui.freeconfigs.NodeHealth
 import com.example.vpn.VpnController
 import com.example.vpn.hub.FreeConfigList
+import com.example.R
+import com.example.vpn.subscription.VipAccounts
 import com.example.vpn.subscription.VipSubscription
 import com.example.xray.RealDelayProbe
 import com.example.xray.XrayLogManager
@@ -31,6 +33,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private val serverRepository = RayApplication.instance.serverRepository
     private val subscriptionRepository = RayApplication.instance.subscriptionRepository
     private val subscriptionManager = RayApplication.instance.subscriptionManager
+    private val accounts = VipAccounts.get(app)
 
     private val _state = MutableStateFlow(VipUiState())
     val state: StateFlow<VipUiState> = _state.asStateFlow()
@@ -39,6 +42,8 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private val latency = mutableMapOf<String, Long?>()
     private val tested = mutableSetOf<String>()
     private var testJob: Job? = null
+    /** Declared before init, which starts it. */
+    private var accountJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -49,6 +54,12 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(connectedHere = s.isConnected && s.activeProfile?.subscriptionUrl == VipSubscription.URL) }
             }
         }
+        viewModelScope.launch {
+            accounts.state.collect { a -> _state.update { it.copy(account = VipAccountUi.from(a, it.account)) } }
+        }
+        // The anonymous account and its personal signed link, set up on the first VIP open. The list does not wait
+        // for it: until it is ready (or when the server cannot be reached) the shared VIP list is used.
+        setUpAccountOnce()
         viewModelScope.launch {
             publish(withContext(Dispatchers.IO) { serverRepository.getProfilesBySubscription(VipSubscription.URL).first() })
             loadSubscription()
@@ -88,9 +99,45 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(nodes = nodes) }
     }
 
+    private fun setUpAccountOnce() {
+        if (accountJob?.isActive == true) return
+        accountJob = viewModelScope.launch { setUpAccount() }
+    }
+
+    private suspend fun setUpAccount() {
+        val had = accounts.state.value.record != null
+        val record = runCatching { accounts.ensureRegistered() }.getOrNull()
+        if (!had && record != null) {
+            // Move the VIP subscription onto the new personal link right away.
+            _state.first { !it.syncing }
+            refresh()
+        }
+    }
+
+    /** An activation code (not available until codes are sold) or a recovery code (MXR-…) typed on the card. */
+    fun submitCode(code: String) {
+        if (code.isBlank() || _state.value.account.codeBusy) return
+        _state.update { it.copy(account = it.account.copy(codeBusy = true, codeMessage = null)) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val message = when (val r = accounts.submitCode(code)) {
+                VipAccounts.CodeResult.NotAvailableYet -> app.getString(R.string.vip_account_code_not_available)
+                VipAccounts.CodeResult.Recovered -> app.getString(R.string.vip_account_recovered).also { refresh() }
+                is VipAccounts.CodeResult.Failed -> when (r.error) {
+                    "device_limit" -> app.getString(R.string.vip_account_device_limit)
+                    "unknown_recovery_code" -> app.getString(R.string.vip_account_unknown_recovery)
+                    "no_account" -> app.getString(R.string.vip_account_no_account)
+                    else -> app.getString(R.string.vip_account_code_failed, r.message.ifBlank { r.error })
+                }
+            }
+            _state.update { it.copy(account = it.account.copy(codeBusy = false, codeMessage = message)) }
+        }
+    }
+
     /** Fetches the VIP list again (adding the subscription if this install never had it). */
     fun refresh() {
         if (_state.value.syncing) return
+        if (accounts.state.value.record == null) setUpAccountOnce()
         _state.update { it.copy(syncing = true, message = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
