@@ -31,7 +31,11 @@ fun VipScreen(
                 onConnect = { onConnect(it.profile) },
                 onDisconnect = viewModel::disconnect,
                 onDismissMessage = viewModel::dismissMessage,
-                onSubmitCode = viewModel::submitCode
+                onSubmitCode = viewModel::submitCode,
+                onRemoveDevice = viewModel::removeDevice,
+                onRefreshAccount = viewModel::refreshAccount,
+                onBuy = viewModel::buy,
+                onClaimOrder = viewModel::claimOrder
             )
         }
     )

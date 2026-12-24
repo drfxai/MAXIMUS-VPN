@@ -79,6 +79,14 @@ class VipScreenshotTest {
         }
         compose.onNodeWithText("حساب VIP").assertIsDisplayed()
         compose.onNodeWithText("همین دستگاه").assertIsDisplayed()
+        // The extra device can be removed, and the neon buy button opens the live store.
+        compose.onNodeWithText("حذف").assertIsDisplayed()
+        compose.onNodeWithText("خرید اشتراک").assertExists().performClick()
+        compose.onNodeWithText("یک ماهه").assertExists()
+        compose.onNodeWithText("کارت‌به‌کارت").assertExists()
+        // Record the opened store too, so the plans and payment methods can be reviewed in the reports artifact.
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage(filePath = "build/reports/tests/vip-screenshots/vip-3b-account-buy-fa.png", roborazziOptions = record)
         // An empty code is refused on the spot and never reaches the server.
         compose.onNodeWithText("فعال‌سازی").performClick()
         compose.runOnIdle { assertEquals(null, submitted) }

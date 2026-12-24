@@ -127,6 +127,77 @@ object VipAccountProtocol {
     fun looksLikeRecoveryCode(text: String): Boolean =
         text.trim().uppercase().replace(Regex("[^0-9A-Z]"), "").let { it.startsWith("MXR") && it.length == 23 }
 
+    /** The 20 significant characters of a recovery code; case, spaces and dashes do not matter. */
+    fun normalizeRecoveryCode(text: String?): String =
+        text.orEmpty().uppercase().replace(Regex("[^0-9A-Z]"), "").removePrefix("MXR")
+
+    /**
+     * True when [typed] is this install's own recovery code. Re-entering it on the same phone must
+     * be a no-op: recovering would mint a new device key and count this phone as an extra device.
+     */
+    fun isOwnRecoveryCode(typed: String, own: String?): Boolean {
+        val a = normalizeRecoveryCode(typed)
+        return a.length == 20 && a == normalizeRecoveryCode(own)
+    }
+
+    /** One device on the account, as GET /vip/devices lists it. */
+    data class DeviceInfo(val id: String, val createdAt: Long, val lastSeenAt: Long, val thisDevice: Boolean)
+
+    fun parseDevices(json: String): List<DeviceInfo> {
+        val arr = JSONObject(json).optJSONArray("devices") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id")
+            if (!Regex("[0-9a-f]{32}").matches(id)) null
+            else DeviceInfo(id, o.optLong("created_at"), o.optLong("last_seen_at"), o.optBoolean("this_device"))
+        }
+    }
+
+    /** A purchasable plan from GET /vip/store. Prices are live server values, never baked into the app. */
+    data class StorePlan(val id: String, val days: Int, val priceUsd: Double?, val priceTon: Double?, val unlimited: Boolean)
+
+    data class Store(
+        val buyAvailable: Boolean,
+        val cardComingSoon: Boolean,
+        val plans: List<StorePlan>,
+        val methods: Set<String>
+    )
+
+    fun parseStore(json: String): Store {
+        val o = JSONObject(json)
+        val plans = o.optJSONArray("plans")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val p = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = p.optString("id")
+                if (id.isBlank()) null else StorePlan(
+                    id, p.optInt("days"),
+                    p.optDouble("price_usd").takeIf { !it.isNaN() && it > 0 },
+                    p.optDouble("price_ton").takeIf { !it.isNaN() && it > 0 },
+                    p.optBoolean("unlimited")
+                )
+            }
+        }.orEmpty()
+        val m = o.optJSONObject("methods")
+        val methods = listOf("usdt_bep20", "usdt", "ton", "card").filter { m?.optBoolean(it) == true }.toSet()
+        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods)
+    }
+
+    /** An in-app purchase order: pay [amount] [currency] on [network] to [address], then claim with the tx hash. */
+    data class Order(
+        val id: String, val plan: String, val method: String, val amount: Double,
+        val currency: String, val network: String, val address: String, val expiresAt: Long
+    )
+
+    fun parseOrder(json: String): Order {
+        val o = JSONObject(json)
+        val id = o.getString("order_id")
+        require(Regex("[0-9a-f]{12}").matches(id)) { "bad order id" }
+        return Order(
+            id, o.optString("plan"), o.optString("method"), o.optDouble("amount"),
+            o.optString("currency"), o.optString("network"), o.optString("address"), o.optLong("expires_at")
+        )
+    }
+
     private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 }

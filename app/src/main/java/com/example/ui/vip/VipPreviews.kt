@@ -33,8 +33,20 @@ internal object VipSamples {
     )
 
     val account = VipAccountUi(
-        status = VipAccounts.Status.READY, plan = "launch_free", freeMode = true, devices = 2, deviceLimit = 3,
-        recoveryCode = "MXR-7K2QD-H4M9P-X8V3N-W5T6K"
+        status = VipAccounts.Status.READY, plan = "trial", freeMode = false, devices = 2, deviceLimit = 3,
+        recoveryCode = "MXR-7K2QD-H4M9P-X8V3N-W5T6K",
+        deviceItems = listOf(
+            com.example.vpn.subscription.VipAccountProtocol.DeviceInfo("a".repeat(32), 1L, 2L, true),
+            com.example.vpn.subscription.VipAccountProtocol.DeviceInfo("b".repeat(32), 1L, 2L, false)
+        ),
+        store = com.example.vpn.subscription.VipAccountProtocol.Store(
+            buyAvailable = true, cardComingSoon = true,
+            plans = listOf(
+                com.example.vpn.subscription.VipAccountProtocol.StorePlan("vip_1m", 30, 2.0, 2.8, true),
+                com.example.vpn.subscription.VipAccountProtocol.StorePlan("vip_3m", 90, 5.0, 7.0, true)
+            ),
+            methods = setOf("usdt_bep20", "usdt", "ton")
+        )
     )
 
     private val base = VipUiState(

@@ -1973,15 +1973,19 @@ async function vipRecover(request, env, now) {
   const limit = (VIP_PLANS[account.plan] || VIP_PLANS.launch_free).devices;
   const statements = [];
   let count = await deviceCount(db, account.id);
-  if (count >= limit) {
-    const replace = typeof body.replace_device_id === "string" ? body.replace_device_id : "";
-    const owned = replace && (await d1First(db, "SELECT id FROM vip_devices WHERE id = ? AND account_id = ?", replace, account.id));
-    if (!owned) {
-      const { results } = await db.prepare("SELECT id, created_at, last_seen_at FROM vip_devices WHERE account_id = ? ORDER BY last_seen_at").bind(account.id).all();
-      return vipError(409, "device_limit", `This account already has ${count} of ${limit} devices. Remove one from another device, or send replace_device_id with one of these.`, { device_limit: limit, devices: results });
-    }
-    statements.push(db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(replace), db.prepare("DELETE FROM vip_devices WHERE id = ?").bind(replace));
+  // Re-entering this account's recovery code on a phone that is already one of its devices must
+  // replace that device, never add another one. The app sends its current device id; honour it
+  // whenever it belongs to this account, not only when the account is already at the limit.
+  const replace = typeof body.replace_device_id === "string" ? body.replace_device_id.toLowerCase() : "";
+  const owned = replace && replace !== device.id &&
+    (await d1First(db, "SELECT id FROM vip_devices WHERE id = ? AND account_id = ?", replace, account.id));
+  if (owned) {
+    statements.push(db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(replace),
+      db.prepare("DELETE FROM vip_devices WHERE id = ?").bind(replace));
     count--;
+  } else if (count >= limit) {
+    const { results } = await db.prepare("SELECT id, created_at, last_seen_at FROM vip_devices WHERE account_id = ? ORDER BY last_seen_at").bind(account.id).all();
+    return vipError(409, "device_limit", `This account already has ${count} of ${limit} devices. Remove one from another device, or send replace_device_id with one of these.`, { device_limit: limit, devices: results });
   }
   const { token, stmt } = await issueToken(db, account.id, device.id, now);
   statements.push(db.prepare("INSERT INTO vip_devices (id, account_id, public_key, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)")
@@ -2088,6 +2092,9 @@ async function vipRemoveDevice(request, env, url, target, now) {
   const db = env.VIP_DB;
   const auth = await authenticateDevice(request, env, url, now);
   if (auth.response) return auth.response;
+  if (target === auth.device.id) {
+    return vipError(409, "this_device", "This phone cannot remove itself. Remove one of the other devices instead.");
+  }
   const owned = await d1First(db, "SELECT id FROM vip_devices WHERE id = ? AND account_id = ?", target, auth.account.id);
   if (!owned) return vipError(404, "unknown_device", "That device is not on this account.");
   await db.batch([db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(target), db.prepare("DELETE FROM vip_devices WHERE id = ?").bind(target)]);

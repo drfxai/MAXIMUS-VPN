@@ -86,6 +86,50 @@ class VipAccountProtocolTest {
         assertNull(VipAccountProtocol.errorOf("not json"))
     }
 
+    @Test fun ownRecoveryCodeIsRecognisedSoTheSamePhoneAddsNoDevice() {
+        val own = "MXR-ABCDE-FGHJK-MNPQR-STVWX"
+        assertTrue(VipAccountProtocol.isOwnRecoveryCode(own, own))
+        assertTrue(VipAccountProtocol.isOwnRecoveryCode("mxr abcde fghjk mnpqr stvwx", own))
+        assertTrue(VipAccountProtocol.isOwnRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX", own))
+        assertFalse(VipAccountProtocol.isOwnRecoveryCode("MXR-ABCDE-FGHJK-MNPQR-STVWY", own))
+        assertFalse(VipAccountProtocol.isOwnRecoveryCode(own, null))
+        assertFalse(VipAccountProtocol.isOwnRecoveryCode("", own))
+    }
+
+    @Test fun storeDevicesAndOrderParseFromTheWorker() {
+        val store = VipAccountProtocol.parseStore(
+            """{"buy_available":true,"card_coming_soon":true,"plans":[
+              {"id":"vip_1m","days":30,"unlimited":true,"price_usd":2,"price_ton":2.8},
+              {"id":"vip_3m","days":90,"unlimited":true,"price_usd":5,"price_ton":7}],
+              "methods":{"usdt":true,"usdt_bep20":true,"ton":true,"card":false}}"""
+        )
+        assertTrue(store.buyAvailable)
+        assertTrue(store.cardComingSoon)
+        assertEquals(listOf("vip_1m", "vip_3m"), store.plans.map { it.id })
+        assertEquals(2.0, store.plans[0].priceUsd!!, 0.0)
+        assertEquals(7.0, store.plans[1].priceTon!!, 0.0)
+        assertTrue(store.plans.all { it.unlimited })
+        assertEquals(setOf("usdt_bep20", "usdt", "ton"), store.methods)
+
+        val devices = VipAccountProtocol.parseDevices(
+            """{"device_limit":3,"devices":[
+              {"id":"${"a".repeat(32)}","created_at":1,"last_seen_at":2,"this_device":true},
+              {"id":"${"b".repeat(32)}","created_at":3,"last_seen_at":4,"this_device":false},
+              {"id":"bad","created_at":5,"last_seen_at":6,"this_device":false}]}"""
+        )
+        assertEquals(2, devices.size)
+        assertTrue(devices[0].thisDevice)
+        assertFalse(devices[1].thisDevice)
+
+        val order = VipAccountProtocol.parseOrder(
+            """{"order_id":"0123456789ab","plan":"vip_1m","method":"usdt_bep20","amount":2,
+              "currency":"USDT","network":"BEP20 (BNB Smart Chain)","address":"0xabc","expires_at":99}"""
+        )
+        assertEquals("vip_1m", order.plan)
+        assertEquals(2.0, order.amount, 0.0)
+        assertEquals("BEP20 (BNB Smart Chain)", order.network)
+    }
+
     // ---- the personal manifest's account binding
 
     private fun envelope(id: String, accountBlock: JSONObject?, sequence: Long = now): String {
