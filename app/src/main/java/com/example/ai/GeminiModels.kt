@@ -68,15 +68,21 @@ data class ModelInfo(
     val isPro: Boolean = false
 )
 
+/**
+ * Usage guides on the AI Agent's Modes tab. The AI is read-only: picking one asks it which settings suit the use
+ * and how to change them by hand; nothing is applied. [displayName]/[description] stay English for logs.
+ */
 enum class UsageMode(
     val id: String,
     val displayName: String,
     val emoji: String,
-    val description: String
+    val description: String,
+    @androidx.annotation.StringRes val nameRes: Int,
+    @androidx.annotation.StringRes val descriptionRes: Int
 ) {
-    GAMING("gaming", "Gaming Mode", "🎮", "Ultra-low latency (<60ms), UDP direct, 15s keepalive, MTU 1400, 1.1.1.1 Gaming DNS"),
-    STREAMING("streaming", "Streaming Mode", "🎬", "High-bitrate buffer (16KB), unlocked Netflix/Twitch/YouTube 4K, Balanced DPI bypass"),
-    AI_TASKS("ai_tasks", "AI Tasks Mode", "🤖", "Direct zero-packet-loss routing for AI service endpoints"),
-    YOUTUBE("youtube", "YouTube Mode", "📺", "Google CDN acceleration, QUIC/UDP stream optimization, 4K fast video buffering"),
-    DOWNLOADING("downloading", "Downloading Mode", "⚡", "Multi-connection TCP acceleration, max throughput MTU, high-speed edge proxy")
+    GAMING("gaming", "Gaming", "🎮", "Low ping and stable UDP", com.example.R.string.ai_mode_gaming, com.example.R.string.ai_mode_gaming_desc),
+    STREAMING("streaming", "Streaming", "🎬", "Steady high bitrate video", com.example.R.string.ai_mode_streaming, com.example.R.string.ai_mode_streaming_desc),
+    AI_TASKS("ai_tasks", "AI services", "🤖", "Reaching AI services reliably", com.example.R.string.ai_mode_ai, com.example.R.string.ai_mode_ai_desc),
+    YOUTUBE("youtube", "YouTube", "📺", "Smooth YouTube playback", com.example.R.string.ai_mode_youtube, com.example.R.string.ai_mode_youtube_desc),
+    DOWNLOADING("downloading", "Downloading", "⚡", "Large downloads without stalls", com.example.R.string.ai_mode_download, com.example.R.string.ai_mode_download_desc)
 }

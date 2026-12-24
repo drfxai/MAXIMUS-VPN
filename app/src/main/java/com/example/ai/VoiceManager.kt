@@ -44,10 +44,9 @@ class VoiceManager(
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.let { engine ->
-                val result = engine.setLanguage(Locale.US)
-                if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) {
-                    isTtsInitialized = true
-                }
+                // The voice is picked per reply in speak(); English is only the starting point.
+                engine.setLanguage(Locale.US)
+                isTtsInitialized = true
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true
@@ -76,6 +75,12 @@ class VoiceManager(
 
         tts?.setPitch(pitch)
         tts?.setSpeechRate(speed)
+        // Read Persian replies with a Persian voice (and Russian with a Russian one) when the phone has it.
+        val wanted = AiChatPolicy.speechLocale(text)
+        tts?.let { engine ->
+            val ok = runCatching { engine.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+            engine.setLanguage(if (ok) wanted else Locale.US)
+        }
 
         // Clean markdown symbols for natural speech
         val cleanedText = text

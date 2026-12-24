@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus AI chat: messages, prompts, usage guides. The AI is read-only; texts must not promise actions. -->
+<resources>
+    <string name="ai_tab_chat">Чат</string>
+    <string name="ai_tab_modes">Советы</string>
+    <string name="ai_tab_diagnostics">Диагностика</string>
+    <string name="ai_chat_welcome">👋 **Привет, я Maximus AI.**\n\nЯ читаю обезличенную сводку о подключении (без логов, адресов и ключей) и подсказываю, что попробовать. Я не меняю настройки и не подключаюсь за вас — говорю, где нажать.\n\nВыберите подсказку ниже или спросите что угодно на русском, английском или персидском.</string>
+    <string name="ai_chat_cleared">🧹 Чат очищен. Спрашивайте о подключении.</string>
+    <string name="ai_chat_stopped">⏹ Остановлено.</string>
+    <string name="ai_chat_provider_required">⚠️ **Нужен поставщик ИИ**\n\nДобавьте ключ API для Gemini, OpenRouter, NVIDIA NIM, OpenAI или другого совместимого сервиса в настройках ИИ. VPN работает и без него.</string>
+    <string name="ai_chat_connection_error">**Ошибка соединения**: запрос к ИИ не выполнен. Проверьте интернет или настройки ИИ.</string>
+    <string name="ai_prompt_usage_mode">Какие настройки MAXIMUS VPN подходят для %1$s и как изменить их вручную? Учти сводку моего подключения.</string>
+    <string name="ai_prompt_diagnose">Проверь сводку состояния подключения и предложи шаги по устранению проблем.</string>
+    <string name="ai_prompt_slow">Подключение медленное или обрывается. Что попробовать сначала?</string>
+    <string name="ai_prompt_clean_ip">Похоже, сервер заблокирован у %1$s. Как найти и использовать чистый IP в приложении?</string>
+    <string name="ai_chip_diagnose">Проверить подключение</string>
+    <string name="ai_chip_slow">Медленно или обрывается</string>
+    <string name="ai_chip_clean_ip">Помощь с чистым IP</string>
+    <string name="ai_mode_gaming">Игры</string>
+    <string name="ai_mode_gaming_desc">Низкий пинг и стабильный UDP: какие серверы и настройки попробовать.</string>
+    <string name="ai_mode_streaming">Стриминг</string>
+    <string name="ai_mode_streaming_desc">Стабильное видео без буферизации.</string>
+    <string name="ai_mode_ai">ИИ-сервисы</string>
+    <string name="ai_mode_ai_desc">Надёжный доступ к ChatGPT, Gemini и другим ИИ-сервисам.</string>
+    <string name="ai_mode_youtube">YouTube</string>
+    <string name="ai_mode_youtube_desc">Плавный YouTube в сетях с фильтрацией.</string>
+    <string name="ai_mode_download">Загрузки</string>
+    <string name="ai_mode_download_desc">Большие загрузки без зависаний.</string>
+    <string name="ai_attached_image">Прикреплённое изображение</string>
+    <string name="ai_attach_image_failed">Не удалось открыть изображение.</string>
+    <string name="ai_attach_file_failed">Не удалось открыть файл.</string>
+    <string name="ai_attach_not_text">Можно прикрепить только текстовые файлы (логи, конфиги).</string>
+    <string name="ai_voice_input">Голосовой ввод</string>
+    <string name="ai_voice_unavailable">Голосовой ввод недоступен на этом телефоне.</string>
+    <string name="ai_stop">Стоп</string>
+    <string name="ai_key_valid">Ключ API действителен и сохранён</string>
+    <string name="ai_key_removed">Ключ API удалён</string>
+    <string name="ai_key_test_failed">Проверка не удалась</string>
+</resources>

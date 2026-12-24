@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus AI chat: messages, prompts, usage guides. The AI is read-only; texts must not promise actions. -->
+<resources>
+    <string name="ai_tab_chat">Chat</string>
+    <string name="ai_tab_modes">Guides</string>
+    <string name="ai_tab_diagnostics">Diagnostics</string>
+    <string name="ai_chat_welcome">👋 **Hi, I\'m Maximus AI.**\n\nI read a privacy-filtered summary of your connection (no logs, addresses or keys) and suggest what to try. I can\'t change settings or connect for you: I tell you where to tap.\n\nPick a suggestion below or ask anything, in English, Persian or Russian.</string>
+    <string name="ai_chat_cleared">🧹 Chat cleared. Ask me anything about your connection.</string>
+    <string name="ai_chat_stopped">⏹ Stopped.</string>
+    <string name="ai_chat_provider_required">⚠️ **AI provider required**\n\nAdd an API key for Gemini, OpenRouter, NVIDIA NIM, OpenAI or another OpenAI-compatible provider in AI settings to use Maximus AI. The VPN works without it.</string>
+    <string name="ai_chat_connection_error">**Connection error**: the AI request could not be completed. Check your internet connection or AI settings.</string>
+    <string name="ai_prompt_usage_mode">Which MAXIMUS VPN settings suit %1$s, and how do I change them by hand? Use my connection summary.</string>
+    <string name="ai_prompt_diagnose">Review my connection health summary and suggest troubleshooting steps.</string>
+    <string name="ai_prompt_slow">My connection is slow or keeps dropping. What should I try first?</string>
+    <string name="ai_prompt_clean_ip">My server seems filtered on %1$s. How do I find and use a clean IP in the app?</string>
+    <string name="ai_chip_diagnose">Check my connection</string>
+    <string name="ai_chip_slow">Slow or dropping</string>
+    <string name="ai_chip_clean_ip">Clean IP help</string>
+    <string name="ai_mode_gaming">Gaming</string>
+    <string name="ai_mode_gaming_desc">Low ping and stable UDP: which servers and settings to try.</string>
+    <string name="ai_mode_streaming">Streaming</string>
+    <string name="ai_mode_streaming_desc">Steady video without buffering.</string>
+    <string name="ai_mode_ai">AI services</string>
+    <string name="ai_mode_ai_desc">Reaching ChatGPT, Gemini and other AI services reliably.</string>
+    <string name="ai_mode_youtube">YouTube</string>
+    <string name="ai_mode_youtube_desc">Smooth YouTube playback on filtered networks.</string>
+    <string name="ai_mode_download">Downloading</string>
+    <string name="ai_mode_download_desc">Large downloads without stalls.</string>
+    <string name="ai_attached_image">Attached image</string>
+    <string name="ai_attach_image_failed">That image could not be opened.</string>
+    <string name="ai_attach_file_failed">That file could not be opened.</string>
+    <string name="ai_attach_not_text">Only text files (logs, configs) can be attached.</string>
+    <string name="ai_voice_input">Voice input</string>
+    <string name="ai_voice_unavailable">Voice input is not available on this phone.</string>
+    <string name="ai_stop">Stop</string>
+    <string name="ai_key_valid">API key is valid and saved</string>
+    <string name="ai_key_removed">API key removed</string>
+    <string name="ai_key_test_failed">Test failed</string>
+</resources>

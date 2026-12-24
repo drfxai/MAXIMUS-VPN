@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus AI chat: messages, prompts, usage guides. The AI is read-only; texts must not promise actions. -->
+<resources>
+    <string name="ai_tab_chat">گفتگو</string>
+    <string name="ai_tab_modes">راهنماها</string>
+    <string name="ai_tab_diagnostics">عیب‌یابی</string>
+    <string name="ai_chat_welcome">👋 **سلام، من Maximus AI هستم.**\n\nخلاصه‌ای حریم‌خصوصی‌محور از وضعیت اتصال تو را می‌خوانم (بدون لاگ، آدرس یا کلید) و پیشنهاد می‌دهم چه کاری امتحان کنی. من تنظیمات را تغییر نمی‌دهم و به‌جای تو وصل نمی‌شوم؛ می‌گویم کجا را بزنی.\n\nیکی از پیشنهادهای پایین را بزن یا هر سؤالی داری به فارسی، انگلیسی یا روسی بپرس.</string>
+    <string name="ai_chat_cleared">🧹 گفتگو پاک شد. هر سؤالی درباره اتصالت داری بپرس.</string>
+    <string name="ai_chat_stopped">⏹ متوقف شد.</string>
+    <string name="ai_chat_provider_required">⚠️ **ارائه‌دهنده هوش مصنوعی لازم است**\n\nبرای استفاده از Maximus AI در تنظیمات هوش مصنوعی یک کلید API برای Gemini، OpenRouter، NVIDIA NIM، OpenAI یا سرویس سازگار دیگر اضافه کن. VPN بدون آن هم کار می‌کند.</string>
+    <string name="ai_chat_connection_error">**خطای اتصال**: درخواست هوش مصنوعی انجام نشد. اینترنت یا تنظیمات هوش مصنوعی را بررسی کن.</string>
+    <string name="ai_prompt_usage_mode">چه تنظیماتی در MAXIMUS VPN برای %1$s مناسب است و چطور خودم تغییرشان بدهم؟ از خلاصه اتصالم استفاده کن.</string>
+    <string name="ai_prompt_diagnose">خلاصه وضعیت اتصالم را بررسی کن و قدم‌های عیب‌یابی پیشنهاد بده.</string>
+    <string name="ai_prompt_slow">اتصالم کند است یا مدام قطع می‌شود. اول چه کاری امتحان کنم؟</string>
+    <string name="ai_prompt_clean_ip">به نظر می‌رسد سرورم روی %1$s فیلتر شده است. چطور در اپ یک IP تمیز پیدا و استفاده کنم؟</string>
+    <string name="ai_chip_diagnose">بررسی اتصالم</string>
+    <string name="ai_chip_slow">کند یا قطع‌شونده</string>
+    <string name="ai_chip_clean_ip">راهنمای IP تمیز</string>
+    <string name="ai_mode_gaming">بازی</string>
+    <string name="ai_mode_gaming_desc">پینگ پایین و UDP پایدار: چه سرورها و تنظیماتی را امتحان کنی.</string>
+    <string name="ai_mode_streaming">استریم</string>
+    <string name="ai_mode_streaming_desc">ویدیوی پایدار بدون بافر شدن.</string>
+    <string name="ai_mode_ai">سرویس‌های هوش مصنوعی</string>
+    <string name="ai_mode_ai_desc">دسترسی پایدار به ChatGPT، Gemini و سرویس‌های هوش مصنوعی دیگر.</string>
+    <string name="ai_mode_youtube">یوتیوب</string>
+    <string name="ai_mode_youtube_desc">پخش روان یوتیوب روی شبکه‌های فیلترشده.</string>
+    <string name="ai_mode_download">دانلود</string>
+    <string name="ai_mode_download_desc">دانلودهای بزرگ بدون گیر کردن.</string>
+    <string name="ai_attached_image">تصویر پیوست</string>
+    <string name="ai_attach_image_failed">این تصویر باز نشد.</string>
+    <string name="ai_attach_file_failed">این فایل باز نشد.</string>
+    <string name="ai_attach_not_text">فقط فایل‌های متنی (لاگ، کانفیگ) را می‌شود پیوست کرد.</string>
+    <string name="ai_voice_input">ورودی صوتی</string>
+    <string name="ai_voice_unavailable">ورودی صوتی روی این گوشی در دسترس نیست.</string>
+    <string name="ai_stop">توقف</string>
+    <string name="ai_key_valid">کلید API معتبر است و ذخیره شد</string>
+    <string name="ai_key_removed">کلید API حذف شد</string>
+    <string name="ai_key_test_failed">تست ناموفق بود</string>
+</resources>
