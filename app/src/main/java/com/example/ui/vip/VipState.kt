@@ -38,8 +38,27 @@ data class VipAccountUi(
     val order: com.example.vpn.subscription.VipAccountProtocol.Order? = null,
     val buyBusy: Boolean = false,
     val buyMessage: String? = null,
-    val buyOk: Boolean? = null
+    val buyOk: Boolean? = null,
+    /** When the plan started and ends (epoch ms; 0 = unknown), as the Worker last reported them. */
+    val planStarted: Long = 0L,
+    val planExpires: Long = 0L,
+    /** "active", or "blocked" by the admin. */
+    val accountStatus: String = "active",
+    /** The one-time 72-hour test was granted to (or already used by) this account or phone. */
+    val trial72hClaimed: Boolean = false,
+    val trialBusy: Boolean = false,
+    val trialMessage: String? = null,
+    val trialOk: Boolean? = null
 ) {
+    /** The plan, its days left and how much of it is used, at [now]. */
+    fun planStatus(now: Long): VipPlan.Status =
+        VipPlan.status(plan, freeMode, accountStatus, planStarted, planExpires, now, trial72hClaimed)
+
+    /** The server offers the one-time test, and this account has not had it. */
+    val trialOffered: Boolean
+        get() = (store?.trial3Days ?: 0) > 0 && !trial72hClaimed && status == com.example.vpn.subscription.VipAccounts.Status.READY
+
+
     companion object {
         fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {
             val r = s.record
@@ -49,7 +68,11 @@ data class VipAccountUi(
                 freeMode = (r?.mode ?: "free") != "paid",
                 devices = r?.devices ?: 0,
                 deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
-                recoveryCode = r?.recoveryCode
+                recoveryCode = r?.recoveryCode,
+                planStarted = r?.planStarted ?: 0L,
+                planExpires = r?.planExpires ?: 0L,
+                accountStatus = r?.accountStatus ?: "active",
+                trial72hClaimed = r?.trial72hClaimed ?: false
             )
         }
     }
@@ -91,6 +114,8 @@ data class VipUiState(
     /** "اتصال اولیه" ran on this screen and did not bring a list. */
     val bootstrapTried: Boolean = false,
     val bootstrapBusy: Boolean = false,
+    /** Which part of the world the map frames: every server (World), Europe or the Americas. */
+    val mapRegion: VipMapRegion = VipMapRegion.WORLD,
     /** Where the help state sends the user for an activation code or subscription link. */
     val telegramUrl: String = com.example.vpn.subscription.VipBootstrap.DEFAULT_TELEGRAM
 ) {
@@ -120,6 +145,12 @@ data class VipUiState(
 
     val connectedNode: FreeNode? get() = connectedId?.let { id -> nodes.firstOrNull { it.profile.id == id } }
 
+    /** How many countries the servers are in (servers with an unknown country not counted). */
+    val countryCount: Int get() = nodes.mapNotNull { it.country?.uppercase(java.util.Locale.ROOT) }.distinct().size
+
     /** The server "Connect VIP" uses: the fastest online one. */
     val best: FreeNode? get() = online.minByOrNull { it.latencyMs ?: Long.MAX_VALUE }
 }
+
+/** The map's region chips. */
+enum class VipMapRegion { WORLD, EUROPE, AMERICA }

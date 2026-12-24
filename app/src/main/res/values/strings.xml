@@ -2291,7 +2291,7 @@
     <string name="vip_region_south">Southern Europe</string>
     <string name="vip_region_middle_east">Middle East</string>
     <string name="vip_region_asia">Caucasus and Central Asia</string>
-    <string name="vip_region_africa">North Africa</string>
+    <string name="vip_region_africa">Africa</string>
     <string name="vip_online_of">%1$s online of %2$s servers</string>
     <string name="vip_servers_untested">%1$s servers, not tested yet</string>
     <string name="vip_refresh">Refresh the VIP list</string>

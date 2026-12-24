@@ -1042,3 +1042,10 @@ Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.12.0` (G
 installer pinned to the release commit `0ed4e0355cf1fe94a396d60cb637745a2ded28ec`), the same release Maximus Manager
 installs, instead of `v3.8.5`. 3X-UI is downloaded and run on the user's own server only; none of its code is in this
 repository.
+
+## VIP world map — Natural Earth (2026-12-25)
+
+The VIP map assets `app/src/main/assets/vip/vip_world.txt` (land outlines) and `vip_dots.txt` (dotted landmass) are
+derived from Natural Earth 1:50m Admin 0 – Countries (public domain, https://www.naturalearthdata.com/about/terms-of-use/),
+projected and simplified by `scripts/vip-map/gen_world_map.py`. They replace the earlier Europe-only `vip_map.txt`
+from the same source.

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VIP plan, days left, the 72-hour test and the world map. -->
+<resources>
+    <string name="vip_map_world">Мир</string>
+    <string name="vip_map_europe">Европа</string>
+    <string name="vip_map_america">Америка</string>
+    <string name="vip_servers_countries">Серверов: %1$s · стран: %2$s</string>
+    <string name="vip_fastest_line">Быстрее всех: %1$s,</string>
+    <string name="vip_plan_free_mode">Бесплатный режим</string>
+    <string name="vip_plan_trial_72h">Пробный · тест %1$s ч</string>
+    <string name="vip_left_ends">осталось · до %1$s</string>
+    <string name="vip_expired">Истёк</string>
+    <string name="vip_expired_hint">Срок плана закончился. Купите подписку ниже, чтобы сохранить VIP.</string>
+    <string name="vip_no_expiry">Без срока на время запуска</string>
+    <string name="vip_subscription_title">Подписка</string>
+    <string name="vip_sub_type">План</string>
+    <string name="vip_sub_left">Осталось</string>
+    <string name="vip_sub_expires">До %1$s</string>
+    <string name="vip_sub_expired_on">Закончился %1$s</string>
+    <string name="vip_account_blocked">Этот VIP-аккаунт заблокирован. Напишите в поддержку в Telegram.</string>
+    <string name="vip_account_blocked_short">Заблокирован</string>
+    <string name="vip_trial_title">Бесплатный тест на %1$s ч</string>
+    <string name="vip_trial_body">Полный VIP на %1$s дн., один раз на телефон и аккаунт. Дни добавляются к оставшемуся времени.</string>
+    <string name="vip_trial_action">Включить тест на %1$s ч</string>
+    <string name="vip_trial_used_badge">Использован</string>
+    <string name="vip_trial_granted">Тест на %1$s ч включён. Приятного VIP!</string>
+    <string name="vip_trial_used">Этот аккаунт или телефон уже использовал бесплатный тест.</string>
+    <string name="vip_trial_unavailable">Бесплатный тест сейчас недоступен на сервере.</string>
+    <string name="vip_trial_network">Не удалось связаться с VIP-сервером. Проверьте подключение и повторите.</string>
+    <string name="vip_trial_failed">Не удалось включить тест: %1$s</string>
+    <string name="vip_trial_banner">VIP бесплатно на %1$s ч</string>
+    <string name="vip_trial_banner_sub">Нажмите, чтобы включить разовый тест</string>
+    <string name="vip_list_update_failed">Не удалось обновить список VIP. Используется прежний.</string>
+    <string name="vip_disconnect_to_test">Сначала отключитесь, чтобы проверить серверы в своей сети.</string>
+    <string name="vip_list_download_failed">Не удалось загрузить список VIP: %1$s</string>
+    <string name="vip_servers_appear">VIP-серверы появятся здесь сразу после публикации.</string>
+    <string name="vip_region_north_america">Северная Америка</string>
+    <string name="vip_region_south_america">Южная Америка</string>
+    <string name="vip_region_east_asia">Восточная Азия</string>
+    <string name="vip_region_south_asia">Южная и Юго-Восточная Азия</string>
+    <string name="vip_region_oceania">Океания</string>
+    <plurals name="vip_days_n">
+        <item quantity="one">%1$s день</item>
+        <item quantity="few">%1$s дня</item>
+        <item quantity="many">%1$s дней</item>
+        <item quantity="other">%1$s дня</item>
+    </plurals>
+    <plurals name="vip_hours_n">
+        <item quantity="one">%1$s час</item>
+        <item quantity="few">%1$s часа</item>
+        <item quantity="many">%1$s часов</item>
+        <item quantity="other">%1$s часа</item>
+    </plurals>
+</resources>

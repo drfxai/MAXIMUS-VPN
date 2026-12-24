@@ -24,16 +24,20 @@ internal object VipSamples {
     val nodes = listOf(
         node("ams", "NL", "Amsterdam 02", ProtocolType.HYSTERIA2, "none", 38, NodeHealth.FAST),
         node("fra", "DE", "Frankfurt 01", ProtocolType.VLESS, "reality", 42, NodeHealth.FAST),
-        node("hel", "FI", "Helsinki 01", ProtocolType.WIREGUARD, "none", 61, NodeHealth.FAST),
+        node("nyc", "US", "New York 01", ProtocolType.TROJAN, "tls", 61, NodeHealth.FAST),
         node("rtm", "NL", "Rotterdam 01", ProtocolType.WIREGUARD, "none", 74, NodeHealth.FAST),
         node("ist", "TR", "Istanbul 01", ProtocolType.TROJAN, "tls", 96, NodeHealth.FAST),
         node("dxb", "AE", "Dubai 01", ProtocolType.VLESS, "reality", 148, NodeHealth.FAST),
         node("nue", "DE", "Nuremberg 02", ProtocolType.HYSTERIA2, "none", null, NodeHealth.QUEUED),
-        node("par", "FR", "Paris 01", ProtocolType.TROJAN, "tls", null, NodeHealth.OFFLINE)
+        node("sjc", "US", "San Jose 01", ProtocolType.HYSTERIA2, "none", null, NodeHealth.OFFLINE)
     )
 
+    private val now = System.currentTimeMillis()
+
+    /** A paid-mode account on the free trial plus the 72-hour test: 2 days left of 33. */
     val account = VipAccountUi(
         status = VipAccounts.Status.READY, plan = "trial", freeMode = false, devices = 2, deviceLimit = 3,
+        planStarted = now - 31 * 86_400_000L, planExpires = now + 2 * 86_400_000L - 3_600_000L, trial72hClaimed = true,
         recoveryCode = "MXR-7K2QD-H4M9P-X8V3N-W5T6K",
         deviceItems = listOf(
             com.example.vpn.subscription.VipAccountProtocol.DeviceInfo("a".repeat(32), 1L, 2L, true),
@@ -45,9 +49,13 @@ internal object VipSamples {
                 com.example.vpn.subscription.VipAccountProtocol.StorePlan("vip_1m", 30, 2.0, 2.8, true),
                 com.example.vpn.subscription.VipAccountProtocol.StorePlan("vip_3m", 90, 5.0, 7.0, true)
             ),
-            methods = setOf("usdt_bep20", "usdt", "ton")
+            methods = setOf("usdt_bep20", "usdt", "ton"),
+            trialDays = 30, trial3Days = 3
         )
     )
+
+    /** The same account before it took the 72-hour test: the sheet and the list offer it. */
+    val accountTrialOffer = account.copy(trial72hClaimed = false, planExpires = now + 23 * 86_400_000L - 3_600_000L)
 
     private val base = VipUiState(
         subscribed = true, loading = false, nodes = nodes, account = account, userCountry = "IR",
@@ -55,6 +63,9 @@ internal object VipSamples {
     )
 
     val home = base
+    val homeTrialOffer = base.copy(account = accountTrialOffer)
+    val homeAmerica = base.copy(mapRegion = VipMapRegion.AMERICA)
+    val homeEurope = base.copy(mapRegion = VipMapRegion.EUROPE)
     val connected = base.copy(connectedHere = true, connectedId = "ams", connectedSeconds = 252, connectedPingMs = 38)
     val testing = base.copy(
         testing = true, testingId = "rtm", testDone = 6, testTotal = 8,

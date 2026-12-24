@@ -56,11 +56,25 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val mode: String,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        val planStarted: Long = 0L,
+        /** "active", or "blocked" by the admin. */
+        val accountStatus: String = "active",
+        /** The one-time 72-hour test was granted to (or already used by) this account or phone. */
+        val trial72hClaimed: Boolean = false
     ) {
         fun toJson(): String = JSONObject().put("account_id", accountId).put("device_id", deviceId).put("token", token)
             .put("recovery_code", recoveryCode ?: "").put("key_alias", keyAlias).put("plan", plan).put("mode", mode)
-            .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit).toString()
+            .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit)
+            .put("plan_started", planStarted).put("status", accountStatus).put("trial72h", trial72hClaimed).toString()
+
+        val view: VipAccountProtocol.AccountView
+            get() = VipAccountProtocol.AccountView(plan, mode, accountStatus, planStarted, planExpires, devices, deviceLimit)
+
+        fun with(v: VipAccountProtocol.AccountView): Record = copy(
+            plan = v.plan, mode = v.mode, accountStatus = v.status, planStarted = v.planStarted,
+            planExpires = v.planExpires, devices = v.devices, deviceLimit = v.deviceLimit
+        )
 
         companion object {
             fun fromJson(text: String): Record? = runCatching {
@@ -68,7 +82,8 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 Record(o.getString("account_id"), o.getString("device_id"), o.getString("token"),
                     o.optString("recovery_code").takeIf { it.isNotBlank() }, o.getString("key_alias"),
                     o.optString("plan", "launch_free"), o.optString("mode", "free"), o.optLong("plan_expires", 0L),
-                    o.optInt("devices", 1), o.optInt("device_limit", 3))
+                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optLong("plan_started", 0L),
+                    o.optString("status", "active").ifBlank { "active" }, o.optBoolean("trial72h", false))
             }.getOrNull()
         }
     }
@@ -137,7 +152,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         try {
             val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject()) }
             val record = Record(issued.accountId, issued.deviceId, issued.token, issued.recoveryCode, alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit)
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.planStarted, issued.status)
             save(record)
             XrayLogManager.i("VIP", "VIP account ready; the VIP list now comes from this device's personal signed link.")
             record
@@ -174,13 +189,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                     code2 == 501 || err?.first == "codes_not_available" -> CodeResult.NotAvailableYet
                     err != null -> CodeResult.Failed(err.first, err.second)
                     code2 in 200..299 -> {
-                        val o = JSONObject(body)
-                        save(record.copy(
-                            plan = o.optString("plan", record.plan), mode = o.optString("mode", record.mode),
-                            planExpires = o.optLong("plan_expires", record.planExpires),
-                            devices = o.optInt("devices", record.devices),
-                            deviceLimit = o.optInt("device_limit", record.deviceLimit)
-                        ))
+                        save(record.with(VipAccountProtocol.parseAccountView(body, record.view)))
                         CodeResult.Activated
                     }
                     else -> CodeResult.Failed("unexpected", "HTTP $code2")
@@ -199,7 +208,8 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, body) }
             val previous = _state.value.record
             save(Record(issued.accountId, issued.deviceId, issued.token, code.trim().uppercase(), alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit))
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.planStarted, issued.status,
+                trial72hClaimed = previous?.takeIf { it.accountId == issued.accountId }?.trial72hClaimed ?: false))
             previous?.let { if (it.keyAlias != alias) deleteKey(it.keyAlias) }
             CodeResult.Recovered
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -285,16 +295,38 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 when {
                     err != null -> ActionResult(false, err.first, err.second)
                     code in 200..299 -> {
-                        val o = JSONObject(body)
-                        save(record.copy(
-                            plan = o.optString("plan", record.plan), mode = o.optString("mode", record.mode),
-                            planExpires = o.optLong("plan_expires", record.planExpires),
-                            devices = o.optInt("devices", record.devices),
-                            deviceLimit = o.optInt("device_limit", record.deviceLimit)
-                        ))
+                        save(record.with(VipAccountProtocol.parseAccountView(body, record.view)))
                         ActionResult(true)
                     }
                     else -> ActionResult(false, "unexpected", "HTTP $code")
+                }
+            }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
+        }
+    }
+
+    /**
+     * The one-time 72-hour test (POST /vip/trial, device-signed, body `device_fingerprint`): the Worker grants it once
+     * per account, device key and phone, and adds its days to the plan. "trial_used" is remembered so the card stops
+     * offering it.
+     */
+    suspend fun claimTrial(fingerprint: String): ActionResult = lock.withLock {
+        val record = _state.value.record ?: return@withLock ActionResult(false, "no_account")
+        if (record.trial72hClaimed) return@withLock ActionResult(false, "trial_used")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val json = JSONObject().put("device_fingerprint", fingerprint).toString()
+                val (code, body) = signedCall(record, "POST", "/vip/trial", json)
+                val err = VipAccountProtocol.errorOf(body)
+                when {
+                    err != null -> {
+                        if (err.first == "trial_used") save(record.copy(trial72hClaimed = true))
+                        ActionResult(false, err.first, err.second)
+                    }
+                    code in 200..299 -> {
+                        save(record.with(VipAccountProtocol.parseAccountView(body, record.view)).copy(trial72hClaimed = true))
+                        ActionResult(true)
+                    }
+                    else -> ActionResult(false, if (code == 404) "not_found" else "unexpected", "HTTP $code")
                 }
             }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
         }
@@ -320,7 +352,9 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val record = _state.value.record ?: return
         if (record.accountId != info.id) return
         val next = record.copy(plan = info.plan.ifBlank { record.plan }, mode = info.mode, planExpires = info.planExpires,
-            devices = info.devices, deviceLimit = info.deviceLimit)
+            devices = info.devices, deviceLimit = info.deviceLimit,
+            planStarted = info.planStarted.takeIf { it > 0L } ?: record.planStarted,
+            accountStatus = info.status.ifBlank { record.accountStatus })
         if (next != record) save(next)
     }
 

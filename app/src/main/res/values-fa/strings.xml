@@ -2280,7 +2280,7 @@
     <string name="vip_region_south">اروپای جنوبی</string>
     <string name="vip_region_middle_east">خاورمیانه</string>
     <string name="vip_region_asia">قفقاز و آسیای میانه</string>
-    <string name="vip_region_africa">شمال آفریقا</string>
+    <string name="vip_region_africa">آفریقا</string>
     <string name="vip_online_of">%1$s آنلاین از %2$s سرور</string>
     <string name="vip_servers_untested">%1$s سرور، هنوز تست نشده</string>
     <string name="vip_refresh">به‌روزرسانی فهرست VIP</string>

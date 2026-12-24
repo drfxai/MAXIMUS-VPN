@@ -9,7 +9,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -52,7 +55,12 @@ class VipScreenshotTest {
             VipContent(VipSamples.home, VipPalette.Dark, VipActions(onConnect = { connected = it.profile.id }, onTestAll = { tested = true }))
         }
         compose.onNodeWithText("لوکیشن‌ها").assertIsDisplayed()
-        compose.onNodeWithText("۶ آنلاین از ۸ سرور").assertIsDisplayed()
+        compose.onNodeWithText("۸ سرور، ۵ کشور").assertIsDisplayed()
+        // The map's region chips and the plan with its days left on the gold strip.
+        compose.onNodeWithText("جهان").assertIsDisplayed()
+        compose.onNodeWithText("آمریکا").assertIsDisplayed()
+        compose.onNodeWithText("آزمایشی – تست ۷۲ ساعته").assertIsDisplayed()
+        compose.onNodeWithText("۲ روز").assertIsDisplayed()
         compose.onNodeWithText("سریع‌ترین").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("ams", connected) }
         compose.onNodeWithText("تست همه").performClick()
@@ -78,6 +86,11 @@ class VipScreenshotTest {
             }
         }
         compose.onNodeWithText("حساب VIP").assertIsDisplayed()
+        // Plan type, time left and the end date (solar Hijri) are on the card and in the subscription box.
+        compose.onNodeWithText("نوع اشتراک").assertExists()
+        compose.onAllNodesWithText("آزمایشی – تست ۷۲ ساعته").onFirst().assertExists()
+        compose.onAllNodesWithText("۲ روز").onFirst().assertExists()
+        compose.onNodeWithText("استفاده شده").assertExists()
         compose.onNodeWithText("همین دستگاه").assertIsDisplayed()
         // The extra device can be removed, and the neon buy button opens the live store.
         compose.onNodeWithText("حذف").assertIsDisplayed()
@@ -113,6 +126,53 @@ class VipScreenshotTest {
     fun home_en() {
         shoot("vip-1-home-en") { VipContent(VipSamples.home, VipPalette.Dark, VipActions()) }
         compose.onNodeWithText("Locations").assertIsDisplayed()
-        compose.onNodeWithText("6 online of 8 servers").assertIsDisplayed()
+        compose.onNodeWithText("8 servers · 5 countries").assertIsDisplayed()
+        compose.onNodeWithText("Trial · 72h test").assertIsDisplayed()
+        compose.onNodeWithText("2 days").assertIsDisplayed()
+    }
+
+    /** The world map framing the United States, Europe and the Gulf together (the field bug: no US pin). */
+    @Test
+    fun map_world_en() {
+        var picked: VipMapRegion? = null
+        shoot("vip-5-map-world-en") { VipContent(VipSamples.home, VipPalette.Dark, VipActions(onMapRegion = { picked = it })) }
+        compose.onNodeWithText("World").assertIsDisplayed()
+        compose.onNodeWithText("Europe").performClick()
+        compose.runOnIdle { assertEquals(VipMapRegion.EUROPE, picked) }
+    }
+
+    @Test
+    fun map_america_en() {
+        shoot("vip-6-map-america-en") { VipContent(VipSamples.homeAmerica, VipPalette.Dark, VipActions()) }
+        compose.onNodeWithText("America").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "+fa-ldrtl")
+    fun map_europe_fa() {
+        shoot("vip-7-map-europe-fa") { VipContent(VipSamples.homeEurope, VipPalette.Dark, VipActions()) }
+        compose.onNodeWithText("اروپا").assertIsDisplayed()
+    }
+
+    /** Before the one-time test: a banner on the list, and the sheet's card with its button. */
+    @Test @Config(qualifiers = "+fa-ldrtl")
+    fun trial_banner_fa() {
+        shoot("vip-8-trial-banner-fa") { VipContent(VipSamples.homeTrialOffer, VipPalette.Dark, VipActions()) }
+        compose.onNodeWithText("VIP را ۷۲ ساعت رایگان امتحان کن").assertExists()
+    }
+
+    @Test @Config(qualifiers = "+fa-ldrtl")
+    fun trial_card_fa() {
+        var claimed = false
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(VipPalette.Dark.surface1)) {
+                AccountSheetContent(VipPalette.Dark, VipSamples.accountTrialOffer, persian = true,
+                    actions = VipActions(onClaimTrial = { claimed = true }), onClose = {})
+            }
+        }
+        compose.onNodeWithText("تست ۷۲ ساعته رایگان").performScrollTo().assertIsDisplayed()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage(filePath = "build/reports/tests/vip-screenshots/vip-9-trial-card-fa.png", roborazziOptions = record)
+        compose.onNodeWithText("فعال‌سازی تست ۷۲ ساعته").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(claimed) }
     }
 }
