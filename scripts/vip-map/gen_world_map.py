@@ -3,7 +3,7 @@
 
 Usage (from this directory):
   curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson
-  python3 gen_world_map.py 3 24 ne_50m_admin_0_countries.geojson
+  python3 gen_world_map.py 3 12 ne_50m_admin_0_countries.geojson
   cp vip_world.txt vip_dots.txt ../../app/src/main/assets/vip/
 
 vip_world.txt  land outlines, Miller projection, map units = 0.001 rad, one SVG path per line
@@ -17,7 +17,7 @@ import json, math, sys
 LAT_TOP = 84.0
 LAT_BOTTOM = -58.0
 TOL = float(sys.argv[1]) if len(sys.argv) > 1 else 3.0
-STEP = int(sys.argv[2]) if len(sys.argv) > 2 else 24
+STEP = int(sys.argv[2]) if len(sys.argv) > 2 else 12
 MIN_AREA = 60.0  # square map units; drops specks of islands
 
 

@@ -218,11 +218,11 @@ internal fun mapFrame(
     }
 }
 
-/** The dotted landmass: dots no closer than about 4 dp (far-out frames thin the grid), only those on screen. */
+/** The dotted landmass: dots no closer than about 2.6 dp (far-out frames thin the grid), only those on screen. */
 private fun DrawScope.drawDots(dots: VipGeo.Dots, fit: VipGeo.Fit, color: Color) {
     val stepPx = dots.step * fit.scale
-    val k = kotlin.math.ceil(4.2.dp.toPx() / stepPx).toInt().coerceAtLeast(1)
-    val radius = (stepPx * k * 0.26f).coerceIn(0.6.dp.toPx(), 1.5.dp.toPx())
+    val k = kotlin.math.ceil(2.6.dp.toPx() / stepPx).toInt().coerceAtLeast(1)
+    val radius = (stepPx * k * 0.24f).coerceIn(0.45.dp.toPx(), 1.1.dp.toPx())
     val minX = fit.toMapX(-radius)
     val maxX = fit.toMapX(size.width + radius)
     val minY = fit.toMapY(-radius)

@@ -23,7 +23,7 @@ object VipGeo {
     private const val LAT_BOTTOM = -58.0
 
     /** The grid step of the dotted landmass, in map units (the asset's own "# step" line wins). */
-    const val DOT_STEP = 24f
+    const val DOT_STEP = 12f
 
     /** The whole map: lon -180..180, lat -58..84. */
     val WORLD: MapRect = MapRect(MapPoint(0f, 0f), project(180.0, LAT_BOTTOM))
