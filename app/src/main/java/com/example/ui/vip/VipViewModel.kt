@@ -119,6 +119,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun setUpAccount() {
         val had = accounts.state.value.record != null
         val record = runCatching { accounts.ensureRegistered() }.getOrNull()
+        refreshAccount()
         if (!had && record != null) {
             // Move the VIP subscription onto the new personal link right away.
             _state.first { !it.syncing }
@@ -136,11 +137,15 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val ok = when (r) {
                 VipAccounts.CodeResult.NotAvailableYet -> null
                 VipAccounts.CodeResult.Recovered -> true
+                VipAccounts.CodeResult.AlreadyOnThisDevice -> true
+                VipAccounts.CodeResult.Activated -> true
                 is VipAccounts.CodeResult.Failed -> if (notAvailableYet(r)) null else false
             }
             val message = when (r) {
                 VipAccounts.CodeResult.NotAvailableYet -> app.getString(R.string.vip_account_code_not_available)
-                VipAccounts.CodeResult.Recovered -> app.getString(R.string.vip_account_recovered).also { refresh() }
+                VipAccounts.CodeResult.Recovered -> app.getString(R.string.vip_account_recovered).also { refresh(); refreshAccount() }
+                VipAccounts.CodeResult.AlreadyOnThisDevice -> app.getString(R.string.vip_account_already_this_device)
+                VipAccounts.CodeResult.Activated -> app.getString(R.string.vip_account_activated).also { refresh(); refreshAccount() }
                 is VipAccounts.CodeResult.Failed -> when {
                     notAvailableYet(r) -> app.getString(R.string.vip_account_not_available_yet)
                     r.error == "device_limit" -> app.getString(R.string.vip_account_device_limit)
@@ -149,6 +154,88 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _state.update { it.copy(account = it.account.copy(codeBusy = false, codeMessage = message, codeOk = ok)) }
+        }
+    }
+
+    /** Reloads the device list and the live store behind the buy button. */
+    fun refreshAccount() {
+        viewModelScope.launch {
+            _state.update { it.copy(account = it.account.copy(devicesBusy = true)) }
+            val devices = accounts.loadDevices()
+            val store = accounts.loadStore()
+            _state.update {
+                it.copy(account = it.account.copy(
+                    devicesBusy = false,
+                    deviceItems = devices ?: it.account.deviceItems,
+                    store = store ?: it.account.store
+                ))
+            }
+        }
+    }
+
+    /** Removes one of the account's other devices, then reloads the list. */
+    fun removeDevice(deviceId: String) {
+        if (_state.value.account.devicesBusy) return
+        _state.update { it.copy(account = it.account.copy(devicesBusy = true)) }
+        viewModelScope.launch {
+            val r = accounts.removeDevice(deviceId)
+            val app = getApplication<Application>()
+            _state.update {
+                it.copy(account = it.account.copy(
+                    devicesBusy = false,
+                    codeMessage = if (r.ok) app.getString(R.string.vip_device_removed)
+                        else app.getString(R.string.vip_device_remove_failed, r.message.ifBlank { r.error }),
+                    codeOk = r.ok
+                ))
+            }
+            if (r.ok) refreshAccount()
+        }
+    }
+
+    /** Creates the in-app purchase order for the chosen plan and payment method. */
+    fun buy(plan: String, method: String) {
+        if (_state.value.account.buyBusy) return
+        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null)) }
+        viewModelScope.launch {
+            val r = accounts.createOrder(plan, method)
+            val app = getApplication<Application>()
+            _state.update {
+                it.copy(account = it.account.copy(
+                    buyBusy = false,
+                    order = r.order ?: it.account.order,
+                    buyMessage = when {
+                        r.ok -> app.getString(R.string.vip_buy_order_ready)
+                        r.error == "card_coming_soon" -> app.getString(R.string.vip_buy_card_soon)
+                        else -> app.getString(R.string.vip_buy_failed, r.message.ifBlank { r.error })
+                    },
+                    buyOk = if (r.ok) null else false
+                ))
+            }
+        }
+    }
+
+    /** Verifies the payment hash; the plan is applied to this account by the server. */
+    fun claimOrder(txHash: String) {
+        val order = _state.value.account.order ?: return
+        if (txHash.isBlank() || _state.value.account.buyBusy) return
+        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null)) }
+        viewModelScope.launch {
+            val r = accounts.claimOrder(order.id, txHash)
+            val app = getApplication<Application>()
+            _state.update {
+                it.copy(account = it.account.copy(
+                    buyBusy = false,
+                    order = if (r.ok) null else it.account.order,
+                    buyMessage = when {
+                        r.ok -> app.getString(R.string.vip_buy_paid)
+                        r.error == "payment_not_found" -> app.getString(R.string.vip_buy_not_found)
+                        r.error == "tx_used" -> app.getString(R.string.vip_buy_tx_used)
+                        else -> app.getString(R.string.vip_buy_failed, r.message.ifBlank { r.error })
+                    },
+                    buyOk = r.ok
+                ))
+            }
+            if (r.ok) { refresh(); refreshAccount() }
         }
     }
 

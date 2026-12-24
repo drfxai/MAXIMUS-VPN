@@ -81,8 +81,19 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     sealed class CodeResult {
         object NotAvailableYet : CodeResult()
         object Recovered : CodeResult()
+        /** The account's own recovery code typed on this phone: already here, no new device. */
+        object AlreadyOnThisDevice : CodeResult()
+        object Activated : CodeResult()
         data class Failed(val error: String, val message: String) : CodeResult()
     }
+
+    /** The outcome of a device/store/order call from the VIP sheet. */
+    data class ActionResult(
+        val ok: Boolean,
+        val error: String = "",
+        val message: String = "",
+        val order: VipAccountProtocol.Order? = null
+    )
 
     private val app = context.applicationContext
     private val secure = SecureStorage(app)
@@ -140,11 +151,15 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     }
 
     /**
-     * An activation code (phase 2: the server answers "not available yet") or, for a code that looks like
-     * MXR-…, a recovery: this phone joins the account the code belongs to, with a new device key.
+     * An activation code, or, for a code that looks like MXR-…, a recovery: this phone joins the
+     * account the code belongs to. This account's own recovery code on this phone is a no-op, so
+     * the phone is never counted as an extra device.
      */
     suspend fun submitCode(code: String): CodeResult = lock.withLock {
         val text = code.trim()
+        if (VipAccountProtocol.isOwnRecoveryCode(text, _state.value.record?.recoveryCode)) {
+            return@withLock CodeResult.AlreadyOnThisDevice
+        }
         if (VipAccountProtocol.looksLikeRecoveryCode(text)) return@withLock recover(text)
         val record = _state.value.record ?: return@withLock CodeResult.Failed("no_account", "")
         withContext(Dispatchers.IO) {
@@ -154,6 +169,16 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 when {
                     code2 == 501 || err?.first == "codes_not_available" -> CodeResult.NotAvailableYet
                     err != null -> CodeResult.Failed(err.first, err.second)
+                    code2 in 200..299 -> {
+                        val o = JSONObject(body)
+                        save(record.copy(
+                            plan = o.optString("plan", record.plan), mode = o.optString("mode", record.mode),
+                            planExpires = o.optLong("plan_expires", record.planExpires),
+                            devices = o.optInt("devices", record.devices),
+                            deviceLimit = o.optInt("device_limit", record.deviceLimit)
+                        ))
+                        CodeResult.Activated
+                    }
                     else -> CodeResult.Failed("unexpected", "HTTP $code2")
                 }
             }.getOrElse { CodeResult.Failed("network", it.message.orEmpty()) }
@@ -163,7 +188,11 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     private suspend fun recover(code: String): CodeResult {
         val alias = newAlias()
         return try {
-            val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, JSONObject().put("recovery_code", code)) }
+            // Name this phone's current device so the server replaces it instead of adding a
+            // second device for the same phone when the code belongs to this account.
+            val body = JSONObject().put("recovery_code", code)
+            _state.value.record?.deviceId?.let { body.put("replace_device_id", it) }
+            val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, body) }
             val previous = _state.value.record
             save(Record(issued.accountId, issued.deviceId, issued.token, code.trim().uppercase(), alias, issued.plan,
                 issued.mode, issued.planExpires, issued.devices, issued.deviceLimit))
@@ -178,6 +207,92 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         } catch (e: Exception) {
             deleteKey(alias)
             CodeResult.Failed("network", e.message.orEmpty())
+        }
+    }
+
+    /** The account's devices from the server (this phone flagged), or null when it cannot be read. */
+    suspend fun loadDevices(): List<VipAccountProtocol.DeviceInfo>? = lock.withLock {
+        val record = _state.value.record ?: return@withLock null
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (code, body) = signedCall(record, "GET", "/vip/devices", null)
+                if (code !in 200..299) return@runCatching null
+                VipAccountProtocol.parseDevices(body).also { devices ->
+                    if (devices.isNotEmpty() && devices.size != record.devices) {
+                        save(record.copy(devices = devices.size))
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+
+    /** Removes one of the account's other devices. This phone can never remove itself. */
+    suspend fun removeDevice(deviceId: String): ActionResult = lock.withLock {
+        val record = _state.value.record ?: return@withLock ActionResult(false, "no_account")
+        if (deviceId == record.deviceId) return@withLock ActionResult(false, "this_device")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val path = "/vip/devices/$deviceId"
+                val (code, body) = signedCall(record, "DELETE", path, null)
+                val err = VipAccountProtocol.errorOf(body)
+                if (err != null) ActionResult(false, err.first, err.second)
+                else if (code in 200..299) {
+                    save(record.copy(devices = JSONObject(body).optInt("devices", (record.devices - 1).coerceAtLeast(1))))
+                    ActionResult(true)
+                } else ActionResult(false, "unexpected", "HTTP $code")
+            }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
+        }
+    }
+
+    /** Live plans, prices and payment methods from GET /vip/store, or null when unreachable. */
+    suspend fun loadStore(): VipAccountProtocol.Store? = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, body) = call(Request.Builder().url(VipSubscription.BASE + "/vip/store").get())
+            if (code in 200..299) VipAccountProtocol.parseStore(body) else null
+        }.getOrNull()
+    }
+
+    /** Creates (or reuses) an in-app purchase order bound to this account. */
+    suspend fun createOrder(plan: String, method: String): ActionResult = lock.withLock {
+        val record = _state.value.record ?: return@withLock ActionResult(false, "no_account")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val json = JSONObject().put("plan", plan).put("method", method).toString()
+                val (code, body) = signedCall(record, "POST", "/vip/orders", json)
+                val err = VipAccountProtocol.errorOf(body)
+                when {
+                    err != null -> ActionResult(false, err.first, err.second)
+                    code in 200..299 -> ActionResult(true, order = VipAccountProtocol.parseOrder(body))
+                    else -> ActionResult(false, "unexpected", "HTTP $code")
+                }
+            }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
+        }
+    }
+
+    /** Verifies the payment on-chain; on success the plan is already applied to this account. */
+    suspend fun claimOrder(orderId: String, txHash: String): ActionResult = lock.withLock {
+        val record = _state.value.record ?: return@withLock ActionResult(false, "no_account")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val path = "/vip/orders/$orderId/claim"
+                val json = JSONObject().put("tx_hash", txHash.trim()).toString()
+                val (code, body) = signedCall(record, "POST", path, json)
+                val err = VipAccountProtocol.errorOf(body)
+                when {
+                    err != null -> ActionResult(false, err.first, err.second)
+                    code in 200..299 -> {
+                        val o = JSONObject(body)
+                        save(record.copy(
+                            plan = o.optString("plan", record.plan), mode = o.optString("mode", record.mode),
+                            planExpires = o.optLong("plan_expires", record.planExpires),
+                            devices = o.optInt("devices", record.devices),
+                            deviceLimit = o.optInt("device_limit", record.deviceLimit)
+                        ))
+                        ActionResult(true)
+                    }
+                    else -> ActionResult(false, "unexpected", "HTTP $code")
+                }
+            }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
         }
     }
 

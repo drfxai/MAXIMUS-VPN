@@ -108,7 +108,15 @@ class VipActions(
     val onDisconnect: () -> Unit = {},
     val onDismissMessage: () -> Unit = {},
     /** An activation code, or a recovery code (MXR-…) that moves an account to this phone. */
-    val onSubmitCode: (String) -> Unit = {}
+    val onSubmitCode: (String) -> Unit = {},
+    /** Remove one of the account's other devices by id. */
+    val onRemoveDevice: (String) -> Unit = {},
+    /** Reload the device list and the live store (the buy panel opening). */
+    val onRefreshAccount: () -> Unit = {},
+    /** Create an in-app purchase order for a plan id and payment method. */
+    val onBuy: (String, String) -> Unit = { _, _ -> },
+    /** Claim the current order with the payment's transaction hash. */
+    val onClaimOrder: (String) -> Unit = {}
 )
 
 @Composable

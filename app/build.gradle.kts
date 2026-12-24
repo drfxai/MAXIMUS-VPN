@@ -37,7 +37,13 @@ android {
     require(hubPublicKey.all { it.isLetterOrDigit() || it in "+/=" }) { "HUB_PUBLIC_KEY must be base64" }
     buildConfigField("String", "HUB_PUBLIC_KEY", "\"$hubPublicKey\"")
     // Public half of OFFICIAL_SIGNING_KEY: with it, the official subscription is accepted only when signed.
-    val officialPublicKey = System.getenv("OFFICIAL_PUBLIC_KEY").orEmpty().trim()
+    // The official key (ECDSA P-256, SPKI DER, base64) is pinned here so every build, including CI builds
+    // without the OFFICIAL_PUBLIC_KEY repository variable, verifies the signed /sub and personal VIP lists.
+    // It was checked against the live Worker's sub.signed and vip.signed envelopes. The variable, when set,
+    // still takes precedence (key rotation). Public key only; the private key lives only in the Worker secret.
+    val pinnedOfficialPublicKey =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeuqu5XdRB6L7PdqIJ1s9OWQOUJsRdptVAk9vtYm0fw8VtYiplZ6cqui7McsIaiBBzw3yK6Z7pY7DxMsK29Hbow=="
+    val officialPublicKey = System.getenv("OFFICIAL_PUBLIC_KEY").orEmpty().trim().ifEmpty { pinnedOfficialPublicKey }
     require(officialPublicKey.all { it.isLetterOrDigit() || it in "+/=" }) { "OFFICIAL_PUBLIC_KEY must be base64" }
     buildConfigField("String", "OFFICIAL_PUBLIC_KEY", "\"$officialPublicKey\"")
     // Independent copies of the official subscription (comma-separated base addresses, see docs/SUBSCRIPTIONS.md).

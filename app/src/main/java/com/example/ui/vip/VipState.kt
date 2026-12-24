@@ -29,7 +29,16 @@ data class VipAccountUi(
     val codeBusy: Boolean = false,
     val codeMessage: String? = null,
     /** How [codeMessage] reads: true for a success, false for an error, null for a neutral note. */
-    val codeOk: Boolean? = null
+    val codeOk: Boolean? = null,
+    /** The account's devices as the server lists them; empty until loaded. */
+    val deviceItems: List<com.example.vpn.subscription.VipAccountProtocol.DeviceInfo> = emptyList(),
+    val devicesBusy: Boolean = false,
+    /** Live store (plans, prices, methods); null until loaded or when unreachable. */
+    val store: com.example.vpn.subscription.VipAccountProtocol.Store? = null,
+    val order: com.example.vpn.subscription.VipAccountProtocol.Order? = null,
+    val buyBusy: Boolean = false,
+    val buyMessage: String? = null,
+    val buyOk: Boolean? = null
 ) {
     companion object {
         fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {

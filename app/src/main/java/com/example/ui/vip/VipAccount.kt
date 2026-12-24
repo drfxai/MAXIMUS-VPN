@@ -5,6 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,8 +43,10 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,18 +65,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.text.TextStyle
@@ -86,8 +91,13 @@ import kotlinx.coroutines.delay
 private const val REVEAL_MS = 30_000L
 
 @Composable
-private fun planName(a: VipAccountUi): String =
-    if (a.plan == "launch_free") stringResource(R.string.vip_plan_launch) else a.plan
+private fun planName(a: VipAccountUi): String = when (a.plan) {
+    "launch_free" -> stringResource(R.string.vip_plan_launch)
+    "trial", "trial3" -> stringResource(R.string.vip_plan_trial)
+    "vip_1m" -> stringResource(R.string.vip_plan_vip_1m)
+    "vip_3m" -> stringResource(R.string.vip_plan_vip_3m)
+    else -> a.plan
+}
 
 /** "MXR-ABCDE-…-WXYZ" shown like a card number: the first group, two masked groups, the last four characters. */
 internal fun maskRecoveryCode(code: String): String {
@@ -185,7 +195,7 @@ internal fun AccountSheet(c: VipPalette, a: VipAccountUi, persian: Boolean, acti
     }
 }
 
-/** The full account: gold card, show/copy, devices, activation code, and the purchase that is not open yet. */
+/** The full account: gold card, show/copy, devices with removal, activation code, and in-app purchase. */
 @Composable
 internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolean, actions: VipActions, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -229,7 +239,7 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
         }
 
         Spacer(Modifier.height(20.dp))
-        DevicesSection(c, a, persian)
+        DevicesSection(c, a, persian, actions)
 
         Spacer(Modifier.height(20.dp))
         VText(stringResource(R.string.vip_have_code), c.text1, 14.sp, FontWeight.Bold)
@@ -275,7 +285,7 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
             maxLines = 3, lineHeight = 17.sp)
 
         Spacer(Modifier.height(16.dp))
-        PurchaseSoon(c)
+        PurchaseSection(c, a, persian, actions)
     }
 }
 
@@ -350,13 +360,13 @@ private fun Chip(c: VipPalette, icon: androidx.compose.ui.graphics.vector.ImageV
 }
 
 /**
- * This phone and how many others share the account. The server already has GET /vip/devices and
- * DELETE /vip/devices/<id>, but [VipAccounts] does not call them yet, so other devices are shown as a count only.
+ * This phone and the account's other devices, listed from GET /vip/devices. Every other device
+ * can be removed here (DELETE /vip/devices/<id>, after a confirmation); this phone cannot remove
+ * itself, so an extra device left by an old recovery is always removable from the phone in hand.
  */
-// TODO(vip-devices): list the account's devices from GET /vip/devices (signed, via VipAccounts) and add "Remove" with a
-//  confirmation dialog that calls DELETE /vip/devices/<id>; the current device ("this_device": true) cannot be removed.
 @Composable
-private fun DevicesSection(c: VipPalette, a: VipAccountUi, persian: Boolean) {
+private fun DevicesSection(c: VipPalette, a: VipAccountUi, persian: Boolean, actions: VipActions) {
+    var removeTarget by remember { mutableStateOf<String?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         VText(stringResource(R.string.vip_devices), c.text2, 13.sp, FontWeight.SemiBold, Modifier.weight(1f))
         VText(stringResource(R.string.vip_x_of_y, VipFormat.num(a.devices, persian), VipFormat.num(a.deviceLimit, persian)), c.text1, 13.sp, FontWeight.Bold)
@@ -373,13 +383,51 @@ private fun DevicesSection(c: VipPalette, a: VipAccountUi, persian: Boolean) {
                 VText(stringResource(R.string.vip_this_device_tag), c.success, 11.sp, FontWeight.Bold)
             }
         }
-        val others = (a.devices - 1).coerceAtLeast(0)
-        if (others > 0) {
+        val others = a.deviceItems.filter { !it.thisDevice }
+        others.forEach { device ->
             Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(1.dp).background(c.surface3))
-            DeviceRow(c, Icons.Rounded.Devices, stringResource(R.string.vip_other_devices, VipFormat.num(others, persian))) {
-                VText(stringResource(R.string.vip_remove_soon), c.text3, 12.sp)
+            DeviceRow(c, Icons.Rounded.Devices, stringResource(R.string.vip_other_device, device.id.take(6))) {
+                Box(
+                    Modifier.height(32.dp).clip(VipShapes.pill).background(c.errorBg)
+                        .clickable(enabled = !a.devicesBusy, role = Role.Button) { removeTarget = device.id }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (a.devicesBusy) CircularProgressIndicator(Modifier.size(14.dp), color = c.error, strokeWidth = 2.dp)
+                    else VText(stringResource(R.string.vip_remove), c.error, 12.sp, FontWeight.Bold)
+                }
             }
         }
+        if (others.isEmpty() && a.devices > 1) {
+            Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(1.dp).background(c.surface3))
+            DeviceRow(c, Icons.Rounded.Devices, stringResource(R.string.vip_other_devices, VipFormat.num(a.devices - 1, persian))) {
+                VText(
+                    stringResource(if (a.devicesBusy) R.string.vip_devices_loading else R.string.vip_devices_retry),
+                    c.goldText, 12.sp, FontWeight.Bold,
+                    Modifier.clickable(enabled = !a.devicesBusy, role = Role.Button) { actions.onRefreshAccount() }
+                )
+            }
+        }
+    }
+    removeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            containerColor = c.surface1,
+            title = { VText(stringResource(R.string.vip_remove_device_title), c.text1, 16.sp, FontWeight.ExtraBold, maxLines = 2) },
+            text = { VText(stringResource(R.string.vip_remove_device_text), c.text2, 13.sp, maxLines = 4, lineHeight = 19.sp) },
+            confirmButton = {
+                VText(
+                    stringResource(R.string.vip_remove), c.error, 14.sp, FontWeight.ExtraBold,
+                    Modifier.clickable(role = Role.Button) { removeTarget = null; actions.onRemoveDevice(target) }.padding(8.dp)
+                )
+            },
+            dismissButton = {
+                VText(
+                    stringResource(R.string.vip_cancel), c.text2, 14.sp, FontWeight.Bold,
+                    Modifier.clickable(role = Role.Button) { removeTarget = null }.padding(8.dp)
+                )
+            }
+        )
     }
 }
 
@@ -395,26 +443,204 @@ private fun DeviceRow(c: VipPalette, icon: androidx.compose.ui.graphics.vector.I
     }
 }
 
-/** "Buy a subscription · Soon": a dashed, disabled row that is announced as such and does nothing. */
+/** "2", "2.8", "5": a live price without trailing zeros. */
+private fun priceText(value: Double): String =
+    if (value == value.toLong().toDouble()) value.toLong().toString()
+    else value.toString().trimEnd('0').trimEnd('.')
+
+/**
+ * "Buy a subscription": a gold button wrapped in a pulsing neon glow. It opens the live store
+ * (plans and prices from GET /vip/store) inside the sheet: pick a plan and a payment method,
+ * create the order, pay the exact amount, paste the transaction hash, and the server verifies
+ * it on-chain and applies the plan to this account. Card-to-card stays "coming soon".
+ */
 @Composable
-private fun PurchaseSoon(c: VipPalette) {
-    val description = stringResource(R.string.vip_buy_soon_description)
-    val dash = Color(0xFF7C88A6)
-    Row(
-        Modifier.fillMaxWidth().height(48.dp)
-            .drawBehind {
-                drawRoundRect(dash.copy(alpha = 0.6f), cornerRadius = CornerRadius(14.dp.toPx()),
-                    style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
+private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, actions: VipActions) {
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    var plan by rememberSaveable { mutableStateOf("vip_1m") }
+    var method by rememberSaveable { mutableStateOf("usdt_bep20") }
+    var tx by rememberSaveable { mutableStateOf("") }
+    var addressCopied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(addressCopied) { if (addressCopied) { delay(2_000); addressCopied = false } }
+
+    // The neon halo: a soft gold glow breathing around the button.
+    val pulse = rememberInfiniteTransition(label = "vip-buy-neon")
+    val glow by pulse.animateFloat(
+        initialValue = 0.45f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1_400), RepeatMode.Reverse), label = "vip-buy-glow"
+    )
+    val description = stringResource(R.string.vip_buy_description)
+    Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
+        Box(
+            Modifier.fillMaxWidth().height(54.dp)
+                .shadow(22.dp, VipShapes.form, ambientColor = c.gold.copy(alpha = glow), spotColor = c.gold.copy(alpha = glow))
+                .clip(VipShapes.form).background(c.goldCta)
+                .border(1.5.dp, Brush.linearGradient(listOf(c.goldShine, c.gold, c.goldShine)), VipShapes.form)
+                .clickable(role = Role.Button, onClickLabel = description) {
+                    open = !open
+                    if (open) actions.onRefreshAccount()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ShoppingBag, null, tint = c.onGold, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(8.dp))
+                VText(stringResource(R.string.vip_buy), c.onGold, 15.sp, FontWeight.ExtraBold)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.height(22.dp).clip(VipShapes.pill).background(c.onGold.copy(alpha = 0.16f)).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    VText(stringResource(R.string.vip_buy_unlimited), c.onGold, 11.sp, FontWeight.Bold)
+                }
             }
-            .clearAndSetSemantics { contentDescription = description; disabled() },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+        }
+    }
+
+    if (!open) return
+    Spacer(Modifier.height(8.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(VipShapes.card).background(c.surface2)
+            .border(1.dp, c.gold.copy(alpha = 0.45f), VipShapes.card).padding(14.dp)
     ) {
-        Icon(Icons.Rounded.ShoppingBag, null, tint = dash, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        VText(stringResource(R.string.vip_buy), dash, 14.sp, FontWeight.Bold)
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.height(22.dp).clip(VipShapes.pill).background(c.surface2).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-            VText(stringResource(R.string.vip_soon), c.text2, 11.sp, FontWeight.Bold)
+        val store = a.store
+        when {
+            store == null -> {
+                VText(stringResource(R.string.vip_buy_loading), c.text2, 13.sp, maxLines = 2, lineHeight = 19.sp)
+                Spacer(Modifier.height(10.dp))
+                Chip(c, Icons.Rounded.Sync, stringResource(R.string.vip_devices_retry), enabled = true) { actions.onRefreshAccount() }
+            }
+            !store.buyAvailable -> VText(stringResource(R.string.vip_buy_unavailable), c.text2, 13.sp, maxLines = 3, lineHeight = 19.sp)
+            else -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    store.plans.forEach { p ->
+                        val selected = plan == p.id
+                        Column(
+                            Modifier.weight(1f).clip(VipShapes.card)
+                                .background(if (selected) c.gold.copy(alpha = 0.16f) else c.surface1)
+                                .border(if (selected) 1.5.dp else 1.dp, if (selected) c.gold else c.surface3, VipShapes.card)
+                                .clickable(role = Role.Button) { plan = p.id }.padding(12.dp)
+                        ) {
+                            VText(
+                                stringResource(if (p.id == "vip_3m") R.string.vip_buy_plan_3m else R.string.vip_buy_plan_1m),
+                                c.text1, 14.sp, FontWeight.ExtraBold, maxLines = 2
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Ltr {
+                                VText(
+                                    (p.priceUsd?.let { "$" + priceText(it) } ?: "") +
+                                        (p.priceTon?.let { " · " + priceText(it) + " TON" } ?: ""),
+                                    c.goldText, 13.sp, FontWeight.Bold
+                                )
+                            }
+                            VText(
+                                stringResource(R.string.vip_buy_days_unlimited, VipFormat.num(p.days, persian)),
+                                c.text2, 11.sp, maxLines = 2, lineHeight = 15.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                val chosen = store.plans.firstOrNull { it.id == plan } ?: store.plans.firstOrNull()
+                listOf(
+                    Triple("usdt_bep20", R.string.vip_buy_method_bep20, chosen?.priceUsd?.let { priceText(it) + " USDT" }),
+                    Triple("usdt", R.string.vip_buy_method_trc20, chosen?.priceUsd?.let { priceText(it) + " USDT" }),
+                    Triple("ton", R.string.vip_buy_method_ton, chosen?.priceTon?.let { priceText(it) + " TON" })
+                ).filter { it.first in store.methods }.forEach { (id, label, price) ->
+                    val selected = method == id
+                    Row(
+                        Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form)
+                            .background(if (selected) c.gold.copy(alpha = 0.14f) else c.surface1)
+                            .border(if (selected) 1.5.dp else 1.dp, if (selected) c.gold else c.surface3, VipShapes.form)
+                            .clickable(role = Role.Button) { method = id }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VText(stringResource(label), c.text1, 13.sp, FontWeight.Bold, Modifier.weight(1f))
+                        if (price != null) Ltr { VText(price, c.goldText, 13.sp, FontWeight.Bold) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form).background(c.surface1)
+                        .border(1.dp, c.surface3, VipShapes.form).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VText(stringResource(R.string.vip_buy_method_card), c.text3, 13.sp, FontWeight.Bold, Modifier.weight(1f))
+                    Box(Modifier.height(22.dp).clip(VipShapes.pill).background(c.surface2).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        VText(stringResource(R.string.vip_soon), c.text2, 11.sp, FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                val order = a.order
+                if (order == null) {
+                    Box(
+                        Modifier.fillMaxWidth().height(48.dp)
+                            .shadow(14.dp, VipShapes.form, ambientColor = c.gold.copy(alpha = glow), spotColor = c.gold.copy(alpha = glow))
+                            .clip(VipShapes.form).background(c.goldCta)
+                            .clickable(enabled = !a.buyBusy, role = Role.Button) { actions.onBuy(plan, method) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (a.buyBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
+                        else VText(stringResource(R.string.vip_buy_create_order), c.onGold, 14.sp, FontWeight.ExtraBold)
+                    }
+                } else {
+                    VText(
+                        stringResource(
+                            R.string.vip_buy_pay_exact,
+                            priceText(order.amount) + " " + order.currency, order.network
+                        ),
+                        c.text1, 13.sp, FontWeight.Bold, maxLines = 3, lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Ltr {
+                                VText(order.address, c.goldText, 12.sp, FontWeight.Medium,
+                                    maxLines = 3, lineHeight = 17.sp, family = FontFamily.Monospace)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Chip(c, Icons.Rounded.ContentCopy,
+                            stringResource(if (addressCopied) R.string.vip_copied_short else R.string.vip_account_copy), enabled = true) {
+                            copySensitive(context, order.address); addressCopied = true
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().height(48.dp).clip(VipShapes.form).background(c.bg)
+                            .border(1.dp, c.surface3, VipShapes.form).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Key, null, tint = c.text3, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (tx.isEmpty()) VText(stringResource(R.string.vip_buy_tx_hint), c.text3, 13.sp)
+                            BasicTextField(
+                                tx, { tx = it.take(80) }, singleLine = true, cursorBrush = SolidColor(c.gold),
+                                textStyle = TextStyle(color = c.text1, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { actions.onClaimOrder(tx) }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier.fillMaxWidth().height(48.dp).clip(VipShapes.form).background(c.goldCta)
+                            .clickable(enabled = !a.buyBusy && tx.isNotBlank(), role = Role.Button) { actions.onClaimOrder(tx) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (a.buyBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
+                        else VText(stringResource(R.string.vip_buy_verify), c.onGold, 14.sp, FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+        a.buyMessage?.let { message ->
+            Spacer(Modifier.height(8.dp))
+            VText(
+                message,
+                when (a.buyOk) { true -> c.success; false -> c.error; null -> c.text2 },
+                12.sp, maxLines = 3, lineHeight = 17.sp
+            )
         }
     }
 }
