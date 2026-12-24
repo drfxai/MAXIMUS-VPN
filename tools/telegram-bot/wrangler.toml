@@ -13,7 +13,7 @@ VIP_MODE = "free"
 # VIP_XUI_PANELS (JSON), MIRROR_SECRET. Variables:
 VIP_ATTESTATION = "prefer"          # off | prefer | require
 VIP_APP_PACKAGE = "com.drfxai.maximusvpn"
-VIP_APP_CERT_SHA256 = ""            # SHA-256 of the release signing certificate (apksigner verify --print-certs)
+VIP_APP_CERT_SHA256 = "83352d116d4bb06fc9e8c5e6347633412da2197410fe45fdb48c1ad8e4a9dcfe" # release signing cert (V1.0.8 APKs)
 # VIP_SHARED = "legacy"             # open | legacy | off (default: legacy when VIP_MODE = "paid")
 # VIP_LEGACY_CONFIGS = ""           # what the shared /vip serves in legacy mode
 
