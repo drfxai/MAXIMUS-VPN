@@ -52,11 +52,16 @@ object OfficialSigning {
 
     fun enforced(key: String = PUBLIC_KEY): Boolean = key.isNotBlank()
 
-    /** The official subscriptions, by their primary address. */
-    fun isOfficial(url: String): Boolean = url in OfficialSubscriptions.URLS || url == VipSubscription.URL
+    /** The official subscriptions, by their primary address or one of the VIP list's mirrors ([VipMirrors]). */
+    fun isOfficial(url: String): Boolean =
+        url in OfficialSubscriptions.URLS || url == VipSubscription.URL || url in VipMirrors.listUrls(null)
 
-    /** "official-sub" for …/sub, "official-vip" for …/vip: the id the signed manifest must carry. */
-    fun idFor(url: String): String = "official-" + url.substringBefore('?').trimEnd('/').substringAfterLast('/')
+    /**
+     * "official-sub" for …/sub, "official-vip" for …/vip: the id the signed manifest must carry. Keyed by the
+     * path's last segment, never the host, so the same list verifies from get.drfxai.top, go.drfxai.top or workers.dev.
+     */
+    fun idFor(url: String): String =
+        "official-" + url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').removeSuffix(SUFFIX)
 
     /**
      * Downloads `[url].signed` with [get] and returns the payload when the envelope verifies for

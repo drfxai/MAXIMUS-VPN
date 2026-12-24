@@ -35,7 +35,8 @@ fun VipScreen(
                 onRemoveDevice = viewModel::removeDevice,
                 onRefreshAccount = viewModel::refreshAccount,
                 onBuy = viewModel::buy,
-                onClaimOrder = viewModel::claimOrder
+                onClaimOrder = viewModel::claimOrder,
+                onBootstrap = viewModel::startBootstrap
             )
         }
     )

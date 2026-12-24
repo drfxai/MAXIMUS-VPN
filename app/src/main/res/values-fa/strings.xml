@@ -2361,4 +2361,10 @@
     <string name="vip_buy_tx_used">این تراکنش قبلاً برای یک سفارش استفاده شده است.</string>
     <string name="vip_buy_card_soon">کارت‌به‌کارت به‌زودی فعال می‌شود؛ لطفاً با USDT یا TON پرداخت کنید.</string>
     <string name="vip_buy_failed">خرید انجام نشد: %1$s</string>
+    <string name="vip_list_unreachable_title">فهرست VIP دریافت نشد</string>
+    <string name="vip_help_body">اینترنت شما فعلاً به فهرست VIP نمی‌رسد. از تلگرام MAXIMUS کد فعال‌سازی یا لینک اشتراک بگیرید و این‌جا وارد کنید.</string>
+    <string name="vip_help_open_telegram">باز کردن تلگرام</string>
+    <string name="vip_help_enter_code">وارد کردن کد</string>
+    <string name="vip_bootstrap_body">اینترنت شما به فهرست VIP نمی‌رسد. با یک اتصال کوتاه اولیه فهرست دریافت می‌شود و بعد به سرور VIP وصل می‌شوید.</string>
+    <string name="vip_bootstrap_action">اتصال اولیه</string>
 </resources>

@@ -181,8 +181,13 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          # VIP first-install bootstrap tunnel (VipBootstrap): optional secret, never committed; empty keeps it off.
+          VIP_BOOTSTRAP_CONFIG: ${{ secrets.VIP_BOOTSTRAP_CONFIG }}
+          # Optional repository variable: the bot's https://t.me/<name> for the VIP help state (default: the project's Telegram).
+          VIP_TELEGRAM_URL: ${{ vars.VIP_TELEGRAM_URL }}
         run: |
           test -n "$STORE_PASSWORD" && test -n "$KEY_PASSWORD" && test -s "$KEYSTORE_PATH"
+          if [ -n "$VIP_BOOTSTRAP_CONFIG" ]; then echo "VIP bootstrap config included"; else echo "No VIP_BOOTSTRAP_CONFIG secret; the VIP bootstrap stays off"; fi
           bash gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
           python3 tools/singbox-validation/check.py --fixtures app/build/singbox-fixtures
           python3 tools/serverless-validation/check.py --fixtures app/build/serverless-fixtures

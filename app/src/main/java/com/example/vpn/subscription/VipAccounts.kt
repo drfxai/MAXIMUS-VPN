@@ -104,15 +104,19 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     /** Server time minus this phone's clock, learned from a "stale timestamp" answer. */
     @Volatile private var clockOffsetMs = 0L
 
+    /** One attempt per address ([VipMirrors.ATTEMPT_TIMEOUT_MS]); [mirrors] moves on to the next address. */
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(VipMirrors.ATTEMPT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(VipMirrors.ATTEMPT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(VipMirrors.ATTEMPT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .followRedirects(false)
             .apply { runCatching { com.example.RayApplication.instance.subscriptionManager.managedPanelDns() }.getOrNull()?.let { dns(it) } }
             .build()
     }
+
+    /** get.drfxai.top, go.drfxai.top, then workers.dev; the last one that answered first. */
+    private val mirrors = VipMirrorClient(VipMirrorMemory.shared(), log = { XrayLogManager.w("VIP", it) })
 
     private fun load(): Record? = Record.fromJson(secure.getAndDecrypt(STORE_KEY))
 
@@ -247,7 +251,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     /** Live plans, prices and payment methods from GET /vip/store, or null when unreachable. */
     suspend fun loadStore(): VipAccountProtocol.Store? = withContext(Dispatchers.IO) {
         runCatching {
-            val (code, body) = call(Request.Builder().url(VipSubscription.BASE + "/vip/store").get())
+            val (code, body) = mirrors.call { base -> call(Request.Builder().url(base + "/vip/store").get()) }
             if (code in 200..299) VipAccountProtocol.parseStore(body) else null
         }.getOrNull()
     }
@@ -329,7 +333,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     private suspend fun issue(path: String, alias: String, body: JSONObject): VipAccountProtocol.Issued {
         val spki = createKey(alias)
         val deviceId = VipAccountProtocol.deviceId(spki)
-        val (code, text) = call(Request.Builder().url(VipSubscription.BASE + "/vip/challenge").get())
+        val (code, text) = mirrors.call { base -> call(Request.Builder().url(base + "/vip/challenge").get()) }
         if (code != 200) throw refused(code, text)
         val challenge = JSONObject(text)
         val bits = challenge.getInt("bits")
@@ -339,7 +343,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         } ?: throw java.io.IOException("proof of work refused (difficulty $bits)")
         body.put("public_key", java.util.Base64.getEncoder().encodeToString(spki))
             .put("challenge", challenge.getString("challenge")).put("solution", solution)
-        val (code2, text2) = call(Request.Builder().url(VipSubscription.BASE + path).post(body.toString().toRequestBody(JSON)))
+        val (code2, text2) = mirrors.call { base -> call(Request.Builder().url(base + path).post(body.toString().toRequestBody(JSON))) }
         if (code2 !in 200..299) throw refused(code2, text2)
         return VipAccountProtocol.parseIssued(text2)
     }
@@ -350,14 +354,15 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     /** A device-signed request; retried once with the server's clock when this phone's clock is off. */
     private fun signedCall(record: Record, method: String, path: String, json: String?): Pair<Int, String> {
         val key = privateKey(record.keyAlias) ?: throw java.io.IOException("the VIP device key is missing")
-        fun attempt(): Pair<Int, String> {
+        // Signed again for every address (fresh timestamp and nonce); the signature covers the path, not the host.
+        fun attempt(): Pair<Int, String> = mirrors.call { base ->
             val headers = VipAccountProtocol.signedHeaders(record.deviceId, method, path, { data ->
                 Signature.getInstance("SHA256withECDSA").run { initSign(key); update(data); sign() }
             }, timestamp = System.currentTimeMillis() + clockOffsetMs)
-            val builder = Request.Builder().url(VipSubscription.BASE + path).header("Accept", "application/json")
+            val builder = Request.Builder().url(base + path).header("Accept", "application/json")
             headers.forEach { (k, v) -> builder.header(k, v) }
             builder.method(method, json?.toRequestBody(JSON))
-            return call(builder)
+            call(builder)
         }
         val first = attempt()
         val err = VipAccountProtocol.errorOf(first.second)
