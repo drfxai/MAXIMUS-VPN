@@ -58,7 +58,8 @@ class VipFormatTest {
         val tags = VipSamples.nodes.associate { it.profile.id to VipFormat.protocolTag(it) }
         assertEquals("Hysteria2", tags["ams"])
         assertEquals("REALITY", tags["fra"])
-        assertEquals("WireGuard", tags["hel"])
+        assertEquals("TLS", tags["nyc"])
+        assertEquals("WireGuard", tags["rtm"])
         assertEquals("TLS", tags["ist"])
     }
 
@@ -67,10 +68,10 @@ class VipFormatTest {
         fun state(s: VipUiState, id: String) = VipFormat.cardState(s.nodes.first { it.profile.id == id }, s)
         assertEquals(CardState.ONLINE, state(home, "ams"))
         assertEquals(CardState.UNTESTED, state(home, "nue"))
-        assertEquals(CardState.OFFLINE, state(home, "par"))
+        assertEquals(CardState.OFFLINE, state(home, "sjc"))
         assertEquals(CardState.CONNECTED, state(VipSamples.connected, "ams"))
         assertEquals(CardState.TESTING, state(VipSamples.testing, "rtm"))
         assertEquals(CardState.WAITING, state(VipSamples.testing, "nue"))
-        assertEquals(NodeHealth.OFFLINE, VipSamples.testing.nodes.first { it.profile.id == "par" }.health)
+        assertEquals(NodeHealth.OFFLINE, VipSamples.testing.nodes.first { it.profile.id == "sjc" }.health)
     }
 }

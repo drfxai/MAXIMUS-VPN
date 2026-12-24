@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VIP plan, days left, the 72-hour test and the world map. -->
+<resources>
+    <string name="vip_map_world">جهان</string>
+    <string name="vip_map_europe">اروپا</string>
+    <string name="vip_map_america">آمریکا</string>
+    <string name="vip_servers_countries">%1$s سرور، %2$s کشور</string>
+    <string name="vip_fastest_line">سریع‌ترین: %1$s،</string>
+    <string name="vip_plan_free_mode">حالت رایگان</string>
+    <string name="vip_plan_trial_72h">آزمایشی – تست %1$s ساعته</string>
+    <string name="vip_left_ends">مانده، تا %1$s</string>
+    <string name="vip_expired">منقضی شده</string>
+    <string name="vip_expired_hint">این اشتراک تمام شده است. برای ادامه VIP از پایین اشتراک بخرید.</string>
+    <string name="vip_no_expiry">بدون انقضا در دوره افتتاحیه</string>
+    <string name="vip_subscription_title">اشتراک</string>
+    <string name="vip_sub_type">نوع اشتراک</string>
+    <string name="vip_sub_left">زمان باقی‌مانده</string>
+    <string name="vip_sub_expires">پایان: %1$s</string>
+    <string name="vip_sub_expired_on">پایان یافته در %1$s</string>
+    <string name="vip_account_blocked">این حساب VIP مسدود شده است. با پشتیبانی در تلگرام تماس بگیرید.</string>
+    <string name="vip_account_blocked_short">مسدود</string>
+    <string name="vip_trial_title">تست %1$s ساعته رایگان</string>
+    <string name="vip_trial_body">VIP کامل به مدت %1$s روز، یک بار برای هر گوشی و حساب. این روزها به زمان باقی‌مانده‌ات اضافه می‌شود.</string>
+    <string name="vip_trial_action">فعال‌سازی تست %1$s ساعته</string>
+    <string name="vip_trial_used_badge">استفاده شده</string>
+    <string name="vip_trial_granted">تست %1$s ساعته فعال شد. از VIP لذت ببر!</string>
+    <string name="vip_trial_used">این حساب یا این گوشی قبلاً از تست رایگان استفاده کرده است.</string>
+    <string name="vip_trial_unavailable">تست رایگان فعلاً روی سرور در دسترس نیست.</string>
+    <string name="vip_trial_network">اتصال به سرور VIP برقرار نشد. اینترنت را بررسی کن و دوباره امتحان کن.</string>
+    <string name="vip_trial_failed">تست فعال نشد: %1$s</string>
+    <string name="vip_trial_banner">VIP را %1$s ساعت رایگان امتحان کن</string>
+    <string name="vip_trial_banner_sub">برای فعال‌سازی تست یک‌باره بزن</string>
+    <string name="vip_list_update_failed">فهرست VIP به‌روز نشد. فهرست قبلی همچنان استفاده می‌شود.</string>
+    <string name="vip_disconnect_to_test">برای تست سرورها روی شبکه خودت، اول اتصال را قطع کن.</string>
+    <string name="vip_list_download_failed">فهرست VIP دریافت نشد: %1$s</string>
+    <string name="vip_servers_appear">سرورهای VIP به محض انتشار اینجا نمایش داده می‌شوند.</string>
+    <string name="vip_region_north_america">آمریکای شمالی</string>
+    <string name="vip_region_south_america">آمریکای جنوبی</string>
+    <string name="vip_region_east_asia">شرق آسیا</string>
+    <string name="vip_region_south_asia">جنوب و جنوب شرق آسیا</string>
+    <string name="vip_region_oceania">اقیانوسیه</string>
+    <plurals name="vip_days_n">
+        <item quantity="one">%1$s روز</item>
+        <item quantity="other">%1$s روز</item>
+    </plurals>
+    <plurals name="vip_hours_n">
+        <item quantity="one">%1$s ساعت</item>
+        <item quantity="other">%1$s ساعت</item>
+    </plurals>
+</resources>

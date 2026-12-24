@@ -95,7 +95,9 @@ object VipAccountProtocol {
         val mode: String,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        val planStarted: Long = 0L,
+        val status: String = "active"
     )
 
     fun parseIssued(json: String): Issued {
@@ -113,9 +115,41 @@ object VipAccountProtocol {
             mode = o.optString("mode", "free"),
             planExpires = o.optLong("plan_expires", 0L),
             devices = o.optInt("devices", 1),
-            deviceLimit = o.optInt("device_limit", 3)
+            deviceLimit = o.optInt("device_limit", 3),
+            planStarted = o.optLong("plan_started", 0L),
+            status = o.optString("status", "active").ifBlank { "active" }
         )
     }
+
+    /**
+     * The account as the Worker's account view describes it (redeem, order claim and the 72-hour trial answer with
+     * it): plan, mode, dates and devices. Fields the answer leaves out keep [previous]'s values.
+     */
+    data class AccountView(
+        val plan: String, val mode: String, val status: String, val planStarted: Long, val planExpires: Long,
+        val devices: Int, val deviceLimit: Int
+    )
+
+    fun parseAccountView(json: String, previous: AccountView): AccountView {
+        val o = JSONObject(json)
+        return AccountView(
+            plan = o.optString("plan").ifBlank { previous.plan },
+            mode = o.optString("mode").ifBlank { previous.mode },
+            status = o.optString("status").ifBlank { previous.status },
+            planStarted = if (o.has("plan_started") && !o.isNull("plan_started")) o.optLong("plan_started") else previous.planStarted,
+            planExpires = if (o.has("plan_expires") && !o.isNull("plan_expires")) o.optLong("plan_expires") else previous.planExpires,
+            devices = o.optInt("devices", previous.devices),
+            deviceLimit = o.optInt("device_limit", previous.deviceLimit)
+        )
+    }
+
+    /**
+     * What the Worker's POST /vip/trial (the one-time 72-hour test, device-signed) is sent to tell this phone apart:
+     * SHA-256 over a fixed label and the app's ANDROID_ID (which Android already scopes to this app's signing key and
+     * user), as 64 hex digits. The raw ID never leaves the phone, and the Worker stores only its own hash of this.
+     */
+    fun trialFingerprint(androidId: String): String =
+        hex(sha256("maximus-vip-trial3:v1:${androidId.trim().lowercase()}".toByteArray(Charsets.UTF_8)))
 
     /** The Worker's JSON error code and message, when the body is one. */
     fun errorOf(body: String?): Pair<String, String>? = runCatching {
@@ -160,8 +194,15 @@ object VipAccountProtocol {
         val buyAvailable: Boolean,
         val cardComingSoon: Boolean,
         val plans: List<StorePlan>,
-        val methods: Set<String>
-    )
+        val methods: Set<String>,
+        /** Free days every new account gets (`trial_days`). */
+        val trialDays: Int = 0,
+        /** Days of the one-time test (`trial3_days`, 3 = the 72-hour test); 0 when the server offers none. */
+        val trial3Days: Int = 0
+    ) {
+        /** The one-time test in hours (72 for `trial3_days` 3). */
+        val trial3Hours: Int get() = trial3Days * 24
+    }
 
     fun parseStore(json: String): Store {
         val o = JSONObject(json)
@@ -179,7 +220,11 @@ object VipAccountProtocol {
         }.orEmpty()
         val m = o.optJSONObject("methods")
         val methods = listOf("usdt_bep20", "usdt", "ton", "card").filter { m?.optBoolean(it) == true }.toSet()
-        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods)
+        return Store(
+            o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods,
+            trialDays = o.optInt("trial_days", 0).coerceIn(0, 3650),
+            trial3Days = o.optInt("trial3_days", 0).coerceIn(0, 30)
+        )
     }
 
     /** An in-app purchase order: pay [amount] [currency] on [network] to [address], then claim with the tx hash. */

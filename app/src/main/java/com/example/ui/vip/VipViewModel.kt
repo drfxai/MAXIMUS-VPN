@@ -38,6 +38,11 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private val subscriptionRepository = RayApplication.instance.subscriptionRepository
     private val subscriptionManager = RayApplication.instance.subscriptionManager
     private val accounts = VipAccounts.get(app)
+    private val exitMemory = com.example.vpn.subscription.VipExitMemory(app)
+    /** Measured exit countries by server (address:port), loaded once and kept in step with [exitMemory]. */
+    private var exits: Map<String, String> = emptyMap()
+    /** The last VIP profiles from the database, so a newly measured exit country can re-place the pins. */
+    private var profiles: List<VlessProfile> = emptyList()
 
     private val _state = MutableStateFlow(VipUiState())
     val state: StateFlow<VipUiState> = _state.asStateFlow()
@@ -62,12 +67,16 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch {
+            exits = withContext(Dispatchers.IO) { runCatching { exitMemory.all() }.getOrDefault(emptyMap()) }
             serverRepository.getProfilesBySubscription(VipSubscription.URL).collect { profiles -> publish(profiles) }
         }
         viewModelScope.launch {
             VpnController.connectionState.collect { s ->
                 val vip = s.activeProfile?.subscriptionUrl == VipSubscription.URL
                 val here = s.isConnected && vip
+                // The measured exit country is where this server really is: remember it for its pin and card.
+                val active = s.activeProfile
+                if (here && active != null) s.exitCountryCode?.let { learnExit(active, it) }
                 _state.update {
                     it.copy(
                         connectedHere = here,
@@ -107,12 +116,28 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun learnExit(profile: VlessProfile, country: String) {
+        val code = VipCountry.clean(country) ?: return
+        val key = com.example.vpn.subscription.VipExitMemory.key(profile.address, profile.port)
+        if (exits[key] == code) return
+        exits = exits + (key to code)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { exitMemory.remember(key, code) } }
+        if (profiles.isNotEmpty()) publish(profiles)
+    }
+
+    /** The map's region chips: World (every server), Europe or the Americas. */
+    fun setMapRegion(region: VipMapRegion) = _state.update { it.copy(mapRegion = region) }
+
     private fun publish(profiles: List<VlessProfile>) {
+        this.profiles = profiles
         val nodes = profiles.map { p ->
             val ms = latency[p.id]
             FreeNode(
                 profile = p,
-                country = p.countryCode ?: FreeConfigList.countryOf(p.name),
+                country = VipCountry.resolve(
+                    p.name, p.countryCode ?: FreeConfigList.countryOf(p.name),
+                    exits[com.example.vpn.subscription.VipExitMemory.key(p.address, p.port)]
+                ) ?: p.countryCode,
                 latencyMs = ms,
                 health = when {
                     p.id !in tested -> NodeHealth.QUEUED
@@ -227,6 +252,39 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The one-time 72-hour test: the Worker adds its days to this account once per account, device key and phone.
+     * The phone is told apart by [VipAccountProtocol.trialFingerprint] (a hash of the app-scoped ANDROID_ID).
+     */
+    fun claimTrial() {
+        val account = _state.value.account
+        if (account.trialBusy || account.trial72hClaimed) return
+        _state.update { it.copy(account = it.account.copy(trialBusy = true, trialMessage = null, trialOk = null)) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val androidId = runCatching {
+                android.provider.Settings.Secure.getString(app.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: accounts.state.value.record?.deviceId.orEmpty()
+            val r = accounts.claimTrial(com.example.vpn.subscription.VipAccountProtocol.trialFingerprint(androidId))
+            val hours = (_state.value.account.store?.trial3Hours ?: 72).coerceAtLeast(1)
+            _state.update {
+                it.copy(account = it.account.copy(
+                    trialBusy = false,
+                    trialOk = r.ok,
+                    trialMessage = when {
+                        r.ok -> app.getString(R.string.vip_trial_granted, VipFormat.num(hours, persian(app)))
+                        r.error == "trial_used" -> app.getString(R.string.vip_trial_used)
+                        r.error == "not_found" || r.error == "trial_unavailable" -> app.getString(R.string.vip_trial_unavailable)
+                        r.error == "network" -> app.getString(R.string.vip_trial_network)
+                        else -> app.getString(R.string.vip_trial_failed, r.message.ifBlank { r.error })
+                    }
+                ))
+            }
+            if (r.ok) refresh()
+        }
+    }
+
     /** Verifies the payment hash; the plan is applied to this account by the server. */
     fun claimOrder(txHash: String) {
         val order = _state.value.account.order ?: return
@@ -285,7 +343,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
             if (failed != null) {
                 XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
-                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list. The last one stays in use.") }
+                if (!quiet) _state.update { it.copy(message = getApplication<Application>().getString(R.string.vip_list_update_failed)) }
                 scheduleRetry()
             } else {
                 failedRefreshes = 0
@@ -325,7 +383,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     fun testAll() {
         if (_state.value.testing) return
         if (VpnController.connectionState.value.let { it.isTunnelUp || it.isBusy }) {
-            _state.update { it.copy(message = "Disconnect first to test servers on your own network.") }
+            _state.update { it.copy(message = getApplication<Application>().getString(R.string.vip_disconnect_to_test)) }
             return
         }
         val profiles = _state.value.nodes.map { it.profile }
@@ -373,6 +431,9 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TIMEOUT_SEC = 6
+
+        private fun persian(app: Application): Boolean =
+            app.resources.configuration.locales.let { if (it.isEmpty) false else it[0].language == "fa" }
 
         /** The country of the mobile network (or SIM) this phone uses, without any permission; null on Wi-Fi-only devices. */
         private fun phoneCountry(app: Application): String? = runCatching {

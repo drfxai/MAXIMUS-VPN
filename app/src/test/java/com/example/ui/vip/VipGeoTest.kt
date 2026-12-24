@@ -19,10 +19,12 @@ class VipGeoTest {
         assertTrue("Dubai is south-east of Istanbul", dxb.x > ist.x && dxb.y > ist.y)
     }
 
-    @Test fun unknownOrFarCountriesAreNotOnTheMap() {
+    @Test fun unknownCountriesAreNotOnTheMapButTheWorldIs() {
         assertNull(VipGeo.position(null))
-        assertNull(VipGeo.position("US"))
         assertNull(VipGeo.position("XYZ"))
+        listOf("US", "CA", "BR", "JP", "SG", "IN", "AU", "ZA", "HK", "KR").forEach { assertNotNull(it, VipGeo.position(it)) }
+        assertEquals(VipGeo.position("GB"), VipGeo.position("uk"))
+        assertEquals(VipGeo.Region.NORTH_AMERICA, VipGeo.region("us"))
         assertEquals(VipGeo.Region.WEST, VipGeo.region("de"))
         assertEquals(VipGeo.Region.MIDDLE_EAST, VipGeo.region("IR"))
     }
@@ -38,6 +40,71 @@ class VipGeoTest {
             val (x, y) = fit.toScreen(VipGeo.position(code)!!)
             assertTrue("$code on screen", x in 0f..w && y in 0f..h)
         }
+    }
+
+    @Test fun everyPositionIsInsideTheWorld() {
+        VipGeo.countries.forEach { code ->
+            val p = VipGeo.position(code)!!
+            assertTrue("$code x", p.x in VipGeo.WORLD.topLeft.x..VipGeo.WORLD.bottomRight.x)
+            assertTrue("$code y", p.y in VipGeo.WORLD.topLeft.y..VipGeo.WORLD.bottomRight.y)
+        }
+    }
+
+    /** The bug from the field: a server in the United States had no pin because the map stopped at Europe. */
+    @Test fun theFrameHoldsUnitedStatesEuropeAndYou() {
+        val w = 1170f
+        val h = 1008f
+        val insets = VipGeo.Insets(left = 84f, top = 336f, right = 84f, bottom = 156f)
+        val points = listOf("US", "NL", "DE", "IR").map { VipGeo.position(it)!! }
+        val fit = VipGeo.fitPoints(points, w, h, insets)
+        points.forEach { p ->
+            val (x, y) = fit.toScreen(p)
+            assertTrue("x $x inside", x >= insets.left - 1f && x <= w - insets.right + 1f)
+            assertTrue("y $y inside", y >= insets.top - 1f && y <= h - insets.bottom + 1f)
+        }
+        // The world still covers the whole canvas: no empty band anywhere.
+        val (x0, y0) = fit.toScreen(VipGeo.WORLD.topLeft)
+        val (x1, y1) = fit.toScreen(VipGeo.WORLD.bottomRight)
+        assertTrue(x0 <= 0.5f && y0 <= 0.5f && x1 >= w - 0.5f && y1 >= h - 0.5f)
+    }
+
+    @Test fun oneServerDoesNotFillTheScreen() {
+        val p = VipGeo.position("DE")!!
+        val fit = VipGeo.fitPoints(listOf(p), 1170f, 1008f)
+        assertTrue("at most ${1170f / VipGeo.MIN_SPAN} px per unit", fit.scale <= 1170f / VipGeo.MIN_SPAN + 0.001f)
+        val (x, y) = fit.toScreen(p)
+        assertEquals(585f, x, 1f)
+        assertEquals(504f, y, 1f)
+    }
+
+    /** Connected: a tall bottom inset leaves a small safe area, so the zoom hits the world's height (float rounding). */
+    @Test fun aTinySafeAreaNeverBreaksTheFrame() {
+        val pins = listOf("US", "NL", "IR").map { VipGeo.position(it)!! }
+        listOf(1080f to 1008f, 1170f to 1008f, 1440f to 1344f, 720f to 672f).forEach { (w, h) ->
+            val fit = VipGeo.fitPoints(pins, w, h, VipGeo.Insets(left = 84f, top = 336f, right = 84f, bottom = 276f))
+            assertTrue(fit.scale.isFinite() && fit.dx.isFinite() && fit.dy.isFinite())
+        }
+    }
+
+    @Test fun regionChipsFrameTheirRegion() {
+        val insets = VipGeo.Insets(top = 300f, bottom = 150f)
+        val pins = listOf("US", "DE").map { VipGeo.position(it)!! }
+        val america = mapFrame(VipMapRegion.AMERICA, pins, null, 1170f, 1008f, insets)
+        val europe = mapFrame(VipMapRegion.EUROPE, pins, null, 1170f, 1008f, insets)
+        fun onScreen(fit: VipGeo.Fit, code: String) = fit.toScreen(VipGeo.position(code)!!).let { (x, y) -> x in 0f..1170f && y in 0f..1008f }
+        assertTrue(onScreen(america, "US")); assertTrue(!onScreen(america, "DE"))
+        assertTrue(onScreen(europe, "DE")); assertTrue(!onScreen(europe, "US"))
+        val world = mapFrame(VipMapRegion.WORLD, pins, VipGeo.position("IR"), 1170f, 1008f, insets)
+        assertTrue(onScreen(world, "US") && onScreen(world, "DE") && onScreen(world, "IR"))
+    }
+
+    @Test fun dotsParseIntoGridCells() {
+        val dots = VipGeo.parseDots("# step 24\n36 12-60 120-120\n60 36-36\n")
+        assertEquals(24f, dots.step)
+        assertEquals(5, dots.size)
+        assertEquals(listOf(12f, 36f, 36f, 36f, 60f, 36f, 120f, 36f, 36f, 60f), dots.xy.toList())
+        assertEquals(listOf(0, 1, 2, 5, 1), dots.col.toList())
+        assertEquals(listOf(1, 1, 1, 1, 2), dots.row.toList())
     }
 
     @Test fun nearbyPointsMergeAndFarOnesStayApart() {

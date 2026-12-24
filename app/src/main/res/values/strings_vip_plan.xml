@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VIP plan, days left, the 72-hour test and the world map. -->
+<resources>
+    <string name="vip_map_world">World</string>
+    <string name="vip_map_europe">Europe</string>
+    <string name="vip_map_america">America</string>
+    <string name="vip_servers_countries">%1$s servers · %2$s countries</string>
+    <string name="vip_fastest_line">Fastest: %1$s,</string>
+    <string name="vip_plan_free_mode">Free mode</string>
+    <string name="vip_plan_trial_72h">Trial · %1$sh test</string>
+    <string name="vip_left_ends">left · ends %1$s</string>
+    <string name="vip_expired">Expired</string>
+    <string name="vip_expired_hint">This plan has ended. Buy a subscription below to keep VIP.</string>
+    <string name="vip_no_expiry">No expiry during launch</string>
+    <string name="vip_subscription_title">Subscription</string>
+    <string name="vip_sub_type">Plan</string>
+    <string name="vip_sub_left">Time left</string>
+    <string name="vip_sub_expires">Ends on %1$s</string>
+    <string name="vip_sub_expired_on">Ended on %1$s</string>
+    <string name="vip_account_blocked">This VIP account is blocked. Contact support on Telegram.</string>
+    <string name="vip_account_blocked_short">Blocked</string>
+    <string name="vip_trial_title">%1$s-hour free test</string>
+    <string name="vip_trial_body">Full VIP for %1$s days, once per phone and account. The days are added to the time you have left.</string>
+    <string name="vip_trial_action">Activate the %1$s-hour test</string>
+    <string name="vip_trial_used_badge">Used</string>
+    <string name="vip_trial_granted">Your %1$s-hour test is active. Enjoy VIP!</string>
+    <string name="vip_trial_used">This account or phone has already used the free test.</string>
+    <string name="vip_trial_unavailable">The free test is not available on the server right now.</string>
+    <string name="vip_trial_network">Could not reach the VIP server. Check your connection and try again.</string>
+    <string name="vip_trial_failed">Could not start the test: %1$s</string>
+    <string name="vip_trial_banner">Try VIP free for %1$s hours</string>
+    <string name="vip_trial_banner_sub">Tap to activate your one-time test</string>
+    <string name="vip_list_update_failed">Could not update the VIP list. The last one stays in use.</string>
+    <string name="vip_disconnect_to_test">Disconnect first to test servers on your own network.</string>
+    <string name="vip_list_download_failed">The VIP list could not be downloaded: %1$s</string>
+    <string name="vip_servers_appear">VIP servers appear here as soon as they are published.</string>
+    <string name="vip_region_north_america">North America</string>
+    <string name="vip_region_south_america">South America</string>
+    <string name="vip_region_east_asia">East Asia</string>
+    <string name="vip_region_south_asia">South and Southeast Asia</string>
+    <string name="vip_region_oceania">Oceania</string>
+    <plurals name="vip_days_n">
+        <item quantity="one">%1$s day</item>
+        <item quantity="other">%1$s days</item>
+    </plurals>
+    <plurals name="vip_hours_n">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+</resources>

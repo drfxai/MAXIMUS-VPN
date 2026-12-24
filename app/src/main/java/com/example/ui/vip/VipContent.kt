@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -119,7 +120,11 @@ class VipActions(
     /** Claim the current order with the payment's transaction hash. */
     val onClaimOrder: (String) -> Unit = {},
     /** "اتصال اولیه": fetch the VIP list once through the bootstrap connection (only offered when it can run). */
-    val onBootstrap: () -> Unit = {}
+    val onBootstrap: () -> Unit = {},
+    /** The one-time 72-hour test (POST /vip/trial). */
+    val onClaimTrial: () -> Unit = {},
+    /** The map's World / Europe / America chips. */
+    val onMapRegion: (VipMapRegion) -> Unit = {}
 )
 
 @Composable
@@ -163,7 +168,7 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
                 item(key = "stats") { StatsChips(c, state, persian) }
                 item(key = "test") { TestPanel(c, state, persian, actions.onStopTest) }
             } else {
-                item(key = "map") { MapHero(c, state, persian, locale, actions.onBack) }
+                item(key = "map") { MapHero(c, state, persian, locale, actions) }
             }
             when {
                 state.total == 0 && (state.syncing || state.loading) -> item(key = "empty") {
@@ -182,12 +187,15 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
                 state.total == 0 -> item(key = "empty") {
                     EmptyCard(
                         c, stringResource(R.string.ui_no_vip_servers_yet),
-                        state.syncError?.let { "The VIP list could not be downloaded: $it" } ?: "VIP servers appear here as soon as they are published.",
+                        state.syncError?.let { stringResource(R.string.vip_list_download_failed, it) } ?: stringResource(R.string.vip_servers_appear),
                         action = stringResource(R.string.ui_try_again), onAction = actions.onRefresh
                     )
                 }
                 else -> {
-                    if (!state.testing) item(key = "section") { SectionRow(c, state, persian, actions) }
+                    if (!state.testing) item(key = "section") { SectionRow(c, state, persian, locale, actions) }
+                    if (!state.testing && state.account.trialOffered) item(key = "trial") {
+                        TrialBanner(c, state.account.store?.trial3Hours ?: 72, persian) { sheetOpen = true }
+                    }
                     state.message?.let { m -> item(key = "message") { Message(c, m, actions.onDismissMessage) } }
                     items(state.rows.chunked(2), key = { row -> row.first().profile.id }) { row ->
                         Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -301,23 +309,49 @@ private fun TonalPill(c: VipPalette, icon: ImageVector, label: String, enabled: 
 // ---------------------------------------------------------------- top
 
 @Composable
-private fun AppBar(c: VipPalette, solid: Boolean, onBack: () -> Unit) {
+private fun AppBar(c: VipPalette, solid: Boolean, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().then(if (solid) Modifier.background(c.bg) else Modifier).statusBarsPadding()
-            .padding(start = 12.dp, end = 20.dp, top = 4.dp, bottom = 8.dp),
+            .padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RoundIcon(c, Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.vip_back), translucent = !solid, onClick = onBack)
         Spacer(Modifier.width(8.dp))
-        Column {
+        Column(Modifier.weight(1f, fill = trailing == null)) {
             VText("MAXIMUS VIP", c.goldText, 11.sp, FontWeight.Bold, letterSpacing = 2.sp)
             VText(stringResource(R.string.vip_locations_title), c.text1, 20.sp, FontWeight.ExtraBold, lineHeight = 28.sp)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+/** World / Europe / America: which part of the world the map frames. */
+@Composable
+private fun RegionChips(c: VipPalette, selected: VipMapRegion, onSelect: (VipMapRegion) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(
+            VipMapRegion.WORLD to R.string.vip_map_world,
+            VipMapRegion.EUROPE to R.string.vip_map_europe,
+            VipMapRegion.AMERICA to R.string.vip_map_america
+        ).forEach { (region, label) ->
+            val on = region == selected
+            Box(
+                Modifier.height(32.dp).clip(VipShapes.chip)
+                    .then(if (on) Modifier.background(c.goldCta) else Modifier.background(c.surface1.copy(alpha = 0.85f)))
+                    .clickable(role = Role.Button) { onSelect(region) }
+                    .semantics { this.selected = on }
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center
+            ) { VText(stringResource(label), if (on) c.onGold else c.text2, 12.sp, if (on) FontWeight.ExtraBold else FontWeight.SemiBold) }
         }
     }
 }
 
 @Composable
-private fun MapHero(c: VipPalette, state: VipUiState, persian: Boolean, locale: Locale, onBack: () -> Unit) {
+private fun MapHero(c: VipPalette, state: VipUiState, persian: Boolean, locale: Locale, actions: VipActions) {
     Box(Modifier.fillMaxWidth().height(MAP_HEIGHT).clipToBounds()) {
         VipMapCanvas(state, c, persian, locale)
         Box(
@@ -327,7 +361,7 @@ private fun MapHero(c: VipPalette, state: VipUiState, persian: Boolean, locale: 
                 )
             )
         )
-        AppBar(c, solid = false, onBack = onBack)
+        AppBar(c, solid = false, onBack = actions.onBack) { RegionChips(c, state.mapRegion, actions.onMapRegion) }
         val node = state.connectedNode
         if (state.connectedHere && node != null) ConnectedBanner(c, node, state.connectedSeconds, persian, locale, Modifier.align(Alignment.BottomCenter))
     }
@@ -365,19 +399,60 @@ private fun ConnectedBanner(c: VipPalette, node: FreeNode, seconds: Long, persia
 }
 
 @Composable
-private fun SectionRow(c: VipPalette, state: VipUiState, persian: Boolean, actions: VipActions) {
+private fun SectionRow(c: VipPalette, state: VipUiState, persian: Boolean, locale: Locale, actions: VipActions) {
     val tested = state.nodes.any { it.health != NodeHealth.QUEUED }
-    Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp).fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+    val best = state.best
+    Row(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 8.dp).fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (tested && state.online.isNotEmpty()) c.success else c.text3))
-        Spacer(Modifier.width(8.dp))
-        VText(
-            if (tested) stringResource(R.string.vip_online_of, VipFormat.num(state.online.size, persian), VipFormat.num(state.total, persian))
-            else stringResource(R.string.vip_servers_untested, VipFormat.num(state.total, persian)),
-            c.text1, 13.sp, FontWeight.SemiBold, Modifier.weight(1f)
-        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            VText(
+                if (state.countryCount > 0) stringResource(R.string.vip_servers_countries, VipFormat.num(state.total, persian), VipFormat.num(state.countryCount, persian))
+                else stringResource(R.string.vip_stat_servers, VipFormat.num(state.total, persian)),
+                c.text1, 14.sp, FontWeight.Bold
+            )
+            val ms = best?.latencyMs
+            when {
+                best != null && ms != null -> {
+                    val where = VipFormat.countryName(best.country, locale) ?: VipFormat.serverLabel(best.profile.name)
+                    val fastest = stringResource(R.string.vip_fastest_line, where)
+                    VText(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(fastest)
+                            append(" ")
+                            append(latencyText(ms, persian, if (VipFormat.tier(ms) == VipFormat.Tier.SLOW) c.warning else c.success))
+                        },
+                        c.text2, 12.sp
+                    )
+                }
+                tested -> VText(stringResource(R.string.vip_online_of, VipFormat.num(state.online.size, persian), VipFormat.num(state.total, persian)), c.text2, 12.sp)
+                else -> VText(stringResource(R.string.vip_servers_untested, VipFormat.num(state.total, persian)), c.text2, 12.sp)
+            }
+        }
         RoundIcon(c, Icons.Rounded.Sync, stringResource(R.string.vip_refresh), busy = state.syncing, onClick = actions.onRefresh)
         Spacer(Modifier.width(4.dp))
         TonalPill(c, Icons.Rounded.Speed, stringResource(R.string.vip_test_all), onClick = actions.onTestAll)
+    }
+}
+
+/** "Try VIP free for 72 hours": shown while the server offers the one-time test and this account has not had it. */
+@Composable
+private fun TrialBanner(c: VipPalette, hours: Int, persian: Boolean, onOpen: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp).fillMaxWidth().clip(VipShapes.card)
+            .background(Brush.horizontalGradient(listOf(c.gold.copy(alpha = 0.18f), c.surface1)))
+            .border(1.dp, c.gold.copy(alpha = 0.55f), VipShapes.card)
+            .clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.goldCta), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Bolt, null, tint = c.onGold, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            VText(stringResource(R.string.vip_trial_banner, VipFormat.num(hours, persian)), c.text1, 14.sp, FontWeight.ExtraBold)
+            VText(stringResource(R.string.vip_trial_banner_sub), c.goldText, 12.sp, FontWeight.SemiBold)
+        }
     }
 }
 
