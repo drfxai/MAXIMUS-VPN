@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #430 (Android only; Windows V1.0.4 unchanged); version stays V1.0.8, only the internal build number moves on (build 210) so installed V1.0.8 apps are offered the update.
+V1.0.8 rebuild (#430): a verified official list (VIP) is always fully added to its own subscription, so VIP › Locations shows every VIP config even when the same server was imported earlier from another subscription (#430).
+FILESHA=fcdb349c33dde93968724d498bf8aedb12d53b8d
 V1.0.8 signed Android rebuild after #428 (Android only; Windows V1.0.4 unchanged); version stays V1.0.8, only the internal build number moves on (build 209) so installed V1.0.8 apps are offered the update.
 V1.0.8 rebuild (#428): VIP Buy button with a gold neon glow and in-app purchase from the live store (1 month $2, 3 months $5; USDT-BEP20/TRC20/TON, card coming soon); entering a recovery code on the same phone no longer adds a device; VIP device list with delete; official signing key pinned in the app so official and VIP lists must be signed (#428).
 FILESHA=b6c6ab8f43fc217911da5a130eab81c5156d2a93
