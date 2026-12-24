@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #428 (Android only; Windows V1.0.4 unchanged); version stays V1.0.8, only the internal build number moves on (build 209) so installed V1.0.8 apps are offered the update.
+V1.0.8 rebuild (#428): VIP Buy button with a gold neon glow and in-app purchase from the live store (1 month $2, 3 months $5; USDT-BEP20/TRC20/TON, card coming soon); entering a recovery code on the same phone no longer adds a device; VIP device list with delete; official signing key pinned in the app so official and VIP lists must be signed (#428).
+FILESHA=b6c6ab8f43fc217911da5a130eab81c5156d2a93
 V1.0.8 signed Android rebuild after #425-#426 (Android only; Windows V1.0.4 unchanged); version stays V1.0.8, only the internal build number moves on (build 208) so installed V1.0.8 apps are offered the update.
 V1.0.8 rebuild (#425-#426): VIP phase 1 anonymous accounts: personal device-signed VIP links with the shared /vip.signed as fallback (a calm "not available yet" note until the server side is set up), device cap of 3 and recovery codes in free mode (#425); redesigned VIP section: location map, location cards and a gold VIP card account sheet (#426).
 FILESHA=1405274312a5a4432143b9231ccb815e550d386a
