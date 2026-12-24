@@ -56,11 +56,14 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val mode: String,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        /** The server verifies body-covering v2 signatures (it said `sign_v2: true`). */
+        val signV2: Boolean = false
     ) {
         fun toJson(): String = JSONObject().put("account_id", accountId).put("device_id", deviceId).put("token", token)
             .put("recovery_code", recoveryCode ?: "").put("key_alias", keyAlias).put("plan", plan).put("mode", mode)
-            .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit).toString()
+            .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit)
+            .put("sign_v2", signV2).toString()
 
         companion object {
             fun fromJson(text: String): Record? = runCatching {
@@ -68,7 +71,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 Record(o.getString("account_id"), o.getString("device_id"), o.getString("token"),
                     o.optString("recovery_code").takeIf { it.isNotBlank() }, o.getString("key_alias"),
                     o.optString("plan", "launch_free"), o.optString("mode", "free"), o.optLong("plan_expires", 0L),
-                    o.optInt("devices", 1), o.optInt("device_limit", 3))
+                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optBoolean("sign_v2", false))
             }.getOrNull()
         }
     }
@@ -121,9 +124,13 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     private fun load(): Record? = Record.fromJson(secure.getAndDecrypt(STORE_KEY))
 
     private fun save(record: Record?) {
-        secure.encryptAndSave(STORE_KEY, record?.toJson().orEmpty())
-        _state.value = State(if (record != null) Status.READY else Status.NONE, record)
+        val kept = record?.let { if (serverSignsV2 && !it.signV2) it.copy(signV2 = true) else it }
+        secure.encryptAndSave(STORE_KEY, kept?.toJson().orEmpty())
+        _state.value = State(if (kept != null) Status.READY else Status.NONE, kept)
     }
+
+    /** Learned from any server answer: this Worker verifies v2 signatures (the body is covered too). */
+    @Volatile private var serverSignsV2 = false
 
     /**
      * Registers this install once. Safe to call on every VIP open: it returns at once when the account exists,
@@ -137,7 +144,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         try {
             val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject()) }
             val record = Record(issued.accountId, issued.deviceId, issued.token, issued.recoveryCode, alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit)
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.signV2)
             save(record)
             XrayLogManager.i("VIP", "VIP account ready; the VIP list now comes from this device's personal signed link.")
             record
@@ -199,7 +206,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, body) }
             val previous = _state.value.record
             save(Record(issued.accountId, issued.deviceId, issued.token, code.trim().uppercase(), alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit))
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.signV2))
             previous?.let { if (it.keyAlias != alias) deleteKey(it.keyAlias) }
             CodeResult.Recovered
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -313,6 +320,9 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             deleteKey(record.keyAlias)
             save(null)
         }
+        // The server says this account may not have the list (plan over, blocked): say so, so the caller does
+        // not fall back to the shared list.
+        if (VipAccountProtocol.isEntitlementRefusal(code, body)) throw VipEntitlementRefused(err?.first.orEmpty(), err?.second.orEmpty())
         throw java.io.IOException("HTTP $code${err?.let { ": ${it.first}" }.orEmpty()}")
     }
 
@@ -331,11 +341,15 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     /** Challenge, proof of work and register/recover with a new Keystore key under [alias]. */
     private suspend fun issue(path: String, alias: String, body: JSONObject): VipAccountProtocol.Issued {
-        val spki = createKey(alias)
-        val deviceId = VipAccountProtocol.deviceId(spki)
+        // The challenge comes first: the new key is attested against it, so the server knows the attestation
+        // was made for this registration and not replayed from another phone.
         val (code, text) = mirrors.call { base -> call(Request.Builder().url(base + "/vip/challenge").get()) }
         if (code != 200) throw refused(code, text)
         val challenge = JSONObject(text)
+        val spki = createKey(alias, VipAccountProtocol.attestationChallenge(challenge.getString("challenge")))
+        val deviceId = VipAccountProtocol.deviceId(spki)
+        attestationChain(alias)?.let { body.put("attestation", it) }
+        VipInstallIdentity.signals(app)?.let { body.put("install", it) }
         val bits = challenge.getInt("bits")
         val ctx = currentCoroutineContext()
         val solution = withContext(Dispatchers.Default) {
@@ -345,6 +359,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             .put("challenge", challenge.getString("challenge")).put("solution", solution)
         val (code2, text2) = mirrors.call { base -> call(Request.Builder().url(base + path).post(body.toString().toRequestBody(JSON))) }
         if (code2 !in 200..299) throw refused(code2, text2)
+        if (VipAccountProtocol.serverSignsV2(text2)) serverSignsV2 = true
         return VipAccountProtocol.parseIssued(text2)
     }
 
@@ -358,13 +373,14 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         fun attempt(): Pair<Int, String> = mirrors.call { base ->
             val headers = VipAccountProtocol.signedHeaders(record.deviceId, method, path, { data ->
                 Signature.getInstance("SHA256withECDSA").run { initSign(key); update(data); sign() }
-            }, timestamp = System.currentTimeMillis() + clockOffsetMs)
+            }, timestamp = System.currentTimeMillis() + clockOffsetMs, body = json, v2 = record.signV2 || serverSignsV2)
             val builder = Request.Builder().url(base + path).header("Accept", "application/json")
             headers.forEach { (k, v) -> builder.header(k, v) }
             builder.method(method, json?.toRequestBody(JSON))
             call(builder)
         }
         val first = attempt()
+        if (VipAccountProtocol.serverSignsV2(first.second)) serverSignsV2 = true
         val err = VipAccountProtocol.errorOf(first.second)
         if (first.first == 401 && err?.first == "stale_timestamp") {
             val serverTime = runCatching { JSONObject(first.second).getLong("server_time") }.getOrNull() ?: return first
@@ -398,17 +414,39 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     private fun newAlias(): String = KEY_PREFIX + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
 
-    /** A new non-exportable P-256 signing key; returns its public key as SPKI bytes. */
-    private fun createKey(alias: String): ByteArray {
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
-        generator.initialize(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .build()
-        )
-        return generator.generateKeyPair().public.encoded
+    /**
+     * A new non-exportable P-256 signing key; returns its public key as SPKI bytes. With [attestationChallenge]
+     * the Keystore also signs a certificate chain about the key (Android Key Attestation); a phone whose
+     * Keystore cannot attest still gets a plain key.
+     */
+    private fun createKey(alias: String, attestationChallenge: ByteArray? = null): ByteArray {
+        fun generate(challenge: ByteArray?): ByteArray {
+            val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+            generator.initialize(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .apply { if (challenge != null) setAttestationChallenge(challenge) }
+                    .build()
+            )
+            return generator.generateKeyPair().public.encoded
+        }
+        if (attestationChallenge == null) return generate(null)
+        return try {
+            generate(attestationChallenge)
+        } catch (e: Exception) {
+            XrayLogManager.w("VIP", "Key attestation is not available on this phone (${e.javaClass.simpleName}); using a plain key.")
+            deleteKey(alias)
+            generate(null)
+        }
     }
+
+    /** The key's attestation certificate chain (leaf first), Base64 DER, or null when there is none. */
+    private fun attestationChain(alias: String): org.json.JSONArray? = runCatching {
+        val chain = KeyStore.getInstance(KEYSTORE).apply { load(null) }.getCertificateChain(alias) ?: return null
+        if (chain.size < 2) return null
+        org.json.JSONArray().apply { chain.forEach { put(java.util.Base64.getEncoder().encodeToString(it.encoded)) } }
+    }.getOrNull()
 
     private fun privateKey(alias: String): PrivateKey? = runCatching {
         KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(alias, null) as? PrivateKey

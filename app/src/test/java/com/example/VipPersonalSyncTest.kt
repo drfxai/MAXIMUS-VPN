@@ -8,6 +8,7 @@ import com.example.data.repository.SubscriptionRepository
 import com.example.vpn.subscription.OfficialSequences
 import com.example.vpn.subscription.OfficialSigning
 import com.example.vpn.subscription.SubscriptionManager
+import com.example.vpn.subscription.VipEntitlementRefused
 import com.example.vpn.subscription.VipPersonalSource
 import com.example.vpn.subscription.VipSubscription
 import kotlinx.coroutines.flow.first
@@ -15,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -116,5 +118,12 @@ class VipPersonalSyncTest {
         assertTrue(result.errorMessage, result.isSuccess)
         assertEquals(2, vip().size)
         assertEquals(null, foreign.seen)
+    }
+
+    @Test fun anExpiredOrBlockedAccountDoesNotFallBackToTheSharedList() = runBlocking {
+        val expired = FakeSource { throw VipEntitlementRefused("plan_expired", "This account's plan has expired.") }
+        val result = manager(expired).addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+        assertFalse("an expired account must not get the shared VIP list", result.isSuccess)
+        assertEquals(0, vip().size)
     }
 }

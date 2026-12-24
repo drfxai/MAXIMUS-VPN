@@ -31,6 +31,23 @@
 // GET /admin (the admin panel, a Telegram Mini App; holds no data), /api/* (the panel's data; every call
 // needs init data signed by Telegram for the ADMIN_ID account).
 
+// Anti-abuse settings for VIP (all optional; see vip-guard.js and README "VIP anti-abuse"):
+//   VIP_ATTESTATION        off | prefer (default) | require: Android Key Attestation for the free period
+//   VIP_APP_CERT_SHA256    SHA-256 of the official app signing certificate (attested apps must match)
+//   VIP_SHARED             open | legacy | off: the unauthenticated /vip list (default: legacy in paid mode)
+//   VIP_LEGACY_CONFIGS     the separate list /vip serves in legacy mode (old apps only)
+//   VIP_IDENTITY_SECRET    secret that keys the install identity ledger
+//   VIP_CRED_SECRET        secret for per-account credentials ({{uuid}} / {{pass}} in VIP links)
+//   VIP_XUI_PANELS         secret JSON: 3X-UI panels that get one client per account (expiry enforced there)
+//   MIRROR_SECRET          secret a mirror Worker uses to forward the client address (X-Mx-Client-Ip/-Sig)
+//   VIP_REQUIRE_SIGN_V2    "on": refuse device signatures that do not cover the request body
+
+import {
+  attestRegistration, attestationRow, attestationChallengeFor, identityKeys, clientBucket, registerAllowed, grantFreePeriod,
+  claimTrial3, deviceAddAllowed, deviceLogRow, vipSigningStringV2, bodySha256Hex, sharedVipPolicy, personalizeLinks,
+  isTemplateLink, xuiPanels, xuiSyncAccount, panelTarget, attestationSettings,
+} from "./vip-guard.js";
+
 // Only what the app runs (TUIC is refused at import).
 const LINK = /^(vless|vmess|trojan|ss|hysteria2|hy2|wireguard):\/\/\S+$/i;
 const TELEGRAM_LIMIT = 3800;
@@ -44,10 +61,10 @@ export default {
     if (request.method === "GET" && url.pathname === "/setup") return setup(url, env);
     if (request.method === "GET" && url.pathname === "/status") return status(url, env);
     if (request.method === "GET" && url.pathname === "/sub") return subscription(env);
-    if (request.method === "GET" && url.pathname === "/vip") return subscription(env, "vip");
+    if (request.method === "GET" && url.pathname === "/vip") return sharedVip(env, false);
     if (request.method === "GET" && url.pathname === "/sub.signed") return signedSubscription(env);
-    if (request.method === "GET" && url.pathname === "/vip.signed") return signedSubscription(env, "vip");
-    // Personal VIP accounts (phase 1). /vip and /vip.signed above stay unchanged for older apps.
+    if (request.method === "GET" && url.pathname === "/vip.signed") return sharedVip(env, true);
+    // Personal VIP accounts. /vip and /vip.signed above are the shared list for older apps (see sharedVip).
     if (url.pathname.startsWith("/vip/")) return vipRoute(request, env, url);
     if (request.method === "GET" && url.pathname === "/admin") return adminPage();
     if (url.pathname.startsWith("/api/")) return api(request, env);
@@ -64,7 +81,41 @@ export default {
     }
     return new Response("not found", { status: 404 });
   },
+  // Optional cron trigger (wrangler.toml [triggers]): keeps 3X-UI clients in step with plans that changed
+  // or ran out without the app asking for its list.
+  async scheduled(_event, env, ctx) {
+    const work = syncPanelsSweep(env).catch((e) => logError(env, "panels", e));
+    if (ctx?.waitUntil) ctx.waitUntil(work);
+    else await work;
+  },
 };
+
+/**
+ * The shared, unauthenticated VIP list (/vip, /vip.signed). In paid mode it must not hand out the paid
+ * configs to anyone with the address, so by default it serves only VIP_LEGACY_CONFIGS (a separate list
+ * for apps from before personal accounts) or nothing. Template links ({{uuid}}) are never served here.
+ */
+export async function sharedVip(env, signed, now = Date.now()) {
+  const policy = sharedVipPolicy(env);
+  if (policy === "off") {
+    return new Response("The shared VIP list is closed. Update MAXIMUS to use your personal VIP link.", { status: 410, headers: { "cache-control": "public, max-age=300" } });
+  }
+  const view = policy === "open"
+    ? env
+    : { ...env, VIP_CONFIGS: String(env.VIP_LEGACY_CONFIGS || ""), STORE: legacyStore(env) };
+  const sharedOnly = { ...view, __sharedOnly: true };
+  return signed ? signedSubscription(sharedOnly, "vip", now) : subscription(sharedOnly, "vip");
+}
+
+/** In legacy mode the admin's KV VIP list is not read: only VIP_LEGACY_CONFIGS (and KV vip_legacy_configs). */
+function legacyStore(env) {
+  if (!env.STORE) return undefined;
+  return {
+    get: async (key, type) => (key === "vip_configs" ? env.STORE.get("vip_legacy_configs", type) : env.STORE.get(key, type)),
+    put: async () => { throw new Error("read-only"); },
+    delete: async () => { throw new Error("read-only"); },
+  };
+}
 
 /**
  * The app's subscriptions as standard Base64. Free: everything the admin's links and free configs hold.
@@ -73,7 +124,7 @@ export default {
 export async function subscription(env, tier = "free") {
   const vip = tier === "vip";
   const configs = vip
-    ? (await tierConfigs(env, "vip")).filter((l) => LINK.test(l))
+    ? (await tierConfigs(env, "vip")).filter((l) => LINK.test(l) && !(env.__sharedOnly && isTemplateLink(l)))
     : await collectConfigs({ ...env, MAX_CONFIGS: env.SUB_MAX || 300 });
   const bytes = new TextEncoder().encode(configs.join("\n"));
   let binary = "";
@@ -1863,6 +1914,7 @@ function accountView(env, account, devices) {
     plan_expires: account.plan_expires_at,
     devices,
     device_limit: plan.devices,
+    sign_v2: true, // this Worker verifies body-covering v2 device signatures (X-Vip-Sign: 2)
   };
 }
 
@@ -1885,6 +1937,7 @@ export async function vipRoute(request, env, url, now = Date.now()) {
     if (request.method === "GET" && path === "/vip/devices") return vipDevices(request, env, url, now);
     const removal = path.match(VIP_DEVICE_PATH);
     if (request.method === "DELETE" && removal) return vipRemoveDevice(request, env, url, removal[1], now);
+    if (request.method === "POST" && path === "/vip/trial") return vipTrial(request, env, url, now);
     if (request.method === "POST" && path === "/vip/redeem") {
       const auth = await authenticateDevice(request, env, url, now);
       if (auth.response) return auth.response;
@@ -1897,15 +1950,16 @@ export async function vipRoute(request, env, url, now = Date.now()) {
   }
 }
 
-async function readJson(request) {
+async function readJson(request, max = 4096) {
   const text = await request.text().catch(() => "");
-  if (text.length > 4096) return null;
+  if (text.length > max) return null;
   try { return JSON.parse(text); } catch (_) { return null; }
 }
 
 /** A new key plus a solved challenge, shared by register and recover. */
 async function newDevice(request, env, now) {
-  const body = await readJson(request);
+  // Register and recover may carry the key's attestation certificate chain (a few KB).
+  const body = await readJson(request, 32_768);
   if (!body) return { response: vipError(400, "bad_request", "Send JSON.") };
   const device = await importDeviceKey(body.public_key);
   if (!device) return { response: vipError(400, "bad_public_key", "public_key must be an ECDSA P-256 key in SPKI form, Base64.") };
@@ -1917,7 +1971,7 @@ async function newDevice(request, env, now) {
   }
   const existing = await d1First(env.VIP_DB, "SELECT account_id FROM vip_devices WHERE id = ?", device.id);
   if (existing) return { response: vipError(409, "device_registered", "This device key is registered already.") };
-  return { body, device };
+  return { body, device, challenge: body.challenge };
 }
 
 async function issueToken(db, accountId, deviceId, now) {
@@ -1929,27 +1983,41 @@ async function vipRegister(request, env, now) {
   const db = env.VIP_DB;
   const got = await newDevice(request, env, now);
   if (got.response) return got.response;
-  const { device } = got;
+  const { device, body } = got;
   const hourly = vipInt(env.VIP_REGISTER_PER_HOUR, 2000, 1, 1_000_000);
   const hour = Math.floor(now / 3_600_000);
+  const bucket = await clientBucket(request, env);
+  if (!(await registerAllowed(db, env, bucket, now))) {
+    return vipError(429, "busy", "Too many new accounts from this network this hour. The app tries again later.", { retry_after: 3600 - Math.floor((now % 3_600_000) / 1000) });
+  }
   if ((await bump(db, `register:${hour}`, (hour + 2) * 3_600_000)) > hourly) {
     return vipError(429, "busy", "Too many new accounts this hour. The app tries again later.", { retry_after: 3600 - Math.floor((now % 3_600_000) / 1000) });
   }
+  // Who is asking: the key's attestation (a genuine phone running the official app?) and the install
+  // identity (has this phone had its free period already?). Both are decided here, never by the app.
+  const attestation = await attestRegistration(env, body, device.spki, got.challenge, now);
+  const keys = await identityKeys(env, body.install);
   const accountId = hex(randomBytes(16));
   const plan = VIP_PLANS.launch_free;
-  const expires = now + plan.days * 86_400_000;
   const recovery = newRecoveryCode();
   const { token, stmt } = await issueToken(db, accountId, device.id, now);
+  // The account starts with no free time; grantFreePeriod below decides it in one place.
   await db.batch([
     db.prepare("INSERT INTO vip_accounts (id, plan, status, created_at, plan_started_at, plan_expires_at, recovery_hash) VALUES (?, 'launch_free', 'active', ?, ?, ?, ?)")
-      .bind(accountId, now, now, expires, await recoveryHash(recovery)),
+      .bind(accountId, now, now, now, await recoveryHash(recovery)),
     db.prepare("INSERT INTO vip_devices (id, account_id, public_key, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)")
       .bind(device.id, accountId, device.b64, now, now),
     stmt,
+    attestationRow(db, device.id, accountId, attestation, now),
+    deviceLogRow(db, accountId, device.id, "add", now),
   ]);
+  const free = await grantFreePeriod(db, env, { accountId, keys, attestation, bucket, now, days: plan.days });
   await statsBump(db, now, "registrations");
   const account = await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", accountId);
-  return json({ ...accountView(env, account, 1), device_id: device.id, token, recovery_code: recovery }, 201);
+  return json({
+    ...accountView(env, account, 1), device_id: device.id, token, recovery_code: recovery,
+    free_days: free.granted_days, free_lane: free.lane, attested: !!attestation.ok,
+  }, 201);
 }
 
 async function vipRecover(request, env, now) {
@@ -1987,9 +2055,17 @@ async function vipRecover(request, env, now) {
     const { results } = await db.prepare("SELECT id, created_at, last_seen_at FROM vip_devices WHERE account_id = ? ORDER BY last_seen_at").bind(account.id).all();
     return vipError(409, "device_limit", `This account already has ${count} of ${limit} devices. Remove one from another device, or send replace_device_id with one of these.`, { device_limit: limit, devices: results });
   }
+  // Every device added spends budget, removals included in nothing: a recovery code passed around cannot
+  // rotate one account through many people.
+  if (!(await deviceAddAllowed(db, env, account.id, now))) {
+    return vipError(429, "device_swaps_exhausted", "This account added too many devices in the last 30 days. Try again later or keep using a phone that is already on it.");
+  }
+  const attestation = await attestRegistration(env, body, device.spki, got.challenge, now);
   const { token, stmt } = await issueToken(db, account.id, device.id, now);
   statements.push(db.prepare("INSERT INTO vip_devices (id, account_id, public_key, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(device.id, account.id, device.b64, now, now), stmt);
+    .bind(device.id, account.id, device.b64, now, now), stmt,
+  attestationRow(db, device.id, account.id, attestation, now), deviceLogRow(db, account.id, device.id, "add", now));
+  if (owned) statements.push(deviceLogRow(db, account.id, replace, "replace", now));
   await db.batch(statements);
   await statsBump(db, now, "recoveries");
   return json({ ...accountView(env, account, count + 1), device_id: device.id, token });
@@ -2012,7 +2088,15 @@ export async function authenticateDevice(request, env, url, now = Date.now()) {
   const device = await d1First(db, "SELECT * FROM vip_devices WHERE id = ?", deviceId);
   if (!device) return { response: vipError(401, "unknown_device", "This device is not registered (or was removed).") };
   const key = await importDeviceKey(device.public_key);
-  if (!key || !(await verifyDeviceSignature(key.key, vipSigningString(request.method, url.pathname, timestamp, nonce), signature))) {
+  // v2 signatures also cover the body (SHA-256), so a captured header set cannot be sent with another body.
+  const v2 = h("X-Vip-Sign") === "2";
+  if (!v2 && String(env.VIP_REQUIRE_SIGN_V2 || "").toLowerCase() === "on") {
+    return { response: vipError(401, "unsigned", "This request needs a v2 device signature. Update the app.") };
+  }
+  const message = v2
+    ? vipSigningStringV2(request.method, url.pathname, timestamp, nonce, await bodySha256Hex(await request.clone().text().catch(() => "")))
+    : vipSigningString(request.method, url.pathname, timestamp, nonce);
+  if (!key || !(await verifyDeviceSignature(key.key, message, signature))) {
     return { response: vipError(401, "bad_signature", "The device signature does not match.") };
   }
   const perWindow = vipInt(env.VIP_REQUESTS_PER_10MIN, 60, 1, 100_000);
@@ -2042,9 +2126,12 @@ async function vipManifest(request, env, url, token, now) {
   if (mode === "paid" && account.plan_expires_at != null && Number(account.plan_expires_at) < now) {
     return vipError(402, "plan_expired", "This account's plan has expired.", { plan: account.plan, plan_expires: account.plan_expires_at });
   }
-  const plain = await subscription(env, "vip");
-  if (plain.status !== 200) return plain;
-  const payload = await plain.text();
+  // Per-account credentials: template links ({{uuid}}, {{pass}}) are filled for this account only, and the
+  // 3X-UI panels hold a client for it whose expiry the panel enforces by itself.
+  const links = await personalizeLinks(env, (await tierConfigs(env, "vip")).filter((l) => LINK.test(l)), account.id);
+  if (!links.length) return vipError(503, "no_configs", "No VIP servers are available right now.");
+  const payload = b64Lines(links);
+  await syncPanelsFor(env, account, now);
   // Daily active: the first fetch of the day per device writes once, then nothing more that day.
   const today = utcDay(now);
   if (device.last_active_day !== today) {
@@ -2085,7 +2172,7 @@ async function vipDevices(request, env, url, now) {
   const { results } = await env.VIP_DB.prepare("SELECT id, created_at, last_seen_at FROM vip_devices WHERE account_id = ? ORDER BY created_at")
     .bind(auth.account.id).all();
   const limit = (VIP_PLANS[auth.account.plan] || VIP_PLANS.launch_free).devices;
-  return json({ device_limit: limit, devices: results.map((d) => ({ ...d, this_device: d.id === auth.device.id })) });
+  return json({ device_limit: limit, sign_v2: true, devices: results.map((d) => ({ ...d, this_device: d.id === auth.device.id })) });
 }
 
 async function vipRemoveDevice(request, env, url, target, now) {
@@ -2097,8 +2184,70 @@ async function vipRemoveDevice(request, env, url, target, now) {
   }
   const owned = await d1First(db, "SELECT id FROM vip_devices WHERE id = ? AND account_id = ?", target, auth.account.id);
   if (!owned) return vipError(404, "unknown_device", "That device is not on this account.");
-  await db.batch([db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(target), db.prepare("DELETE FROM vip_devices WHERE id = ?").bind(target)]);
+  await db.batch([db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(target), db.prepare("DELETE FROM vip_devices WHERE id = ?").bind(target),
+    deviceLogRow(db, auth.account.id, target, "remove", now)]);
   return json({ removed: target, devices: await deviceCount(db, auth.account.id) });
+}
+
+/**
+ * The one-time 3-day trial: once per account and once per install identity (the phone), atomically.
+ * The optional device_fingerprint the app sends is only one more key; the identities recorded at
+ * registration are what really bind it, so a new account on the same phone cannot claim it again.
+ */
+async function vipTrial(request, env, url, now) {
+  const auth = await authenticateDevice(request, env, url, now);
+  if (auth.response) return auth.response;
+  if (auth.account.status !== "active") return vipError(403, "account_blocked", "This account is blocked.");
+  const body = (await readJson(request)) || {};
+  const extra = [];
+  const fp = String(body.device_fingerprint || "");
+  if (fp) {
+    if (fp.length < 16 || fp.length > 128) return vipError(400, "bad_fingerprint", "device_fingerprint must be 16 to 128 characters.");
+    extra.push("fp:" + (await sha256Hex("maximus-trial-fp:" + fp)).slice(0, 40));
+  }
+  const days = vipInt(env.VIP_TRIAL3_DAYS, 3, 1, 30);
+  const r = await claimTrial3(env.VIP_DB, env, { account: auth.account, extraKeys: extra, now, days });
+  if (r.error === "trial_used") return vipError(409, "trial_used", "The 3-day trial was already used on this account or this phone.");
+  if (r.error === "identity_required") return vipError(403, r.error, "Update the app to claim the 3-day trial.");
+  if (r.error) return vipError(403, r.error, "The 3-day trial needs the official app on a genuine phone.");
+  const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
+  await syncPanelsFor(env, account, now);
+  return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, account.id)), trial_days: r.trial_days });
+}
+
+/** Base64 of the links, one per line (the subscription format). */
+function b64Lines(links) {
+  const bytes = utf8.encode(links.join("\n"));
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+}
+
+/** Brings this account's 3X-UI clients in step when its plan, status or the VIP mode changed. Never throws. */
+async function syncPanelsFor(env, account, now) {
+  if (!xuiPanels(env).length || !env.VIP_CRED_SECRET) return;
+  const target = panelTarget(env, account, now);
+  if (account.panel_synced_expires != null && Number(account.panel_synced_expires) === target) return;
+  try {
+    const limit = (VIP_PLANS[account.plan] || VIP_PLANS.launch_free).devices;
+    const r = await xuiSyncAccount(env, account, limit, now);
+    if (r.ok) await env.VIP_DB.prepare("UPDATE vip_accounts SET panel_synced_expires = ? WHERE id = ?").bind(target, account.id).run();
+    else logError(env, "panels", new Error(r.errors.join("; ")));
+  } catch (e) {
+    logError(env, "panels", e);
+  }
+}
+
+/** Cron: accounts whose panel clients are out of step (plan changed, expired, blocked, mode switched). */
+export async function syncPanelsSweep(env, now = Date.now(), limit = 200) {
+  const db = env.VIP_DB;
+  if (!db || !xuiPanels(env).length || !env.VIP_CRED_SECRET) return 0;
+  const paid = vipMode(env) === "paid";
+  const { results } = await db.prepare(paid
+    ? "SELECT * FROM vip_accounts WHERE panel_synced_expires IS NULL OR (status = 'active' AND panel_synced_expires != plan_expires_at) OR (status != 'active' AND panel_synced_expires != -1) LIMIT ?"
+    : "SELECT * FROM vip_accounts WHERE panel_synced_expires IS NULL OR (status = 'active' AND panel_synced_expires != 0) OR (status != 'active' AND panel_synced_expires != -1) LIMIT ?").bind(limit).all();
+  for (const account of results) await syncPanelsFor(env, account, now);
+  return results.length;
 }
 
 /** /vipstats for the admin: accounts, devices and today's totals, without anything personal. */
@@ -2114,5 +2263,24 @@ export async function vipStatsText(env, now = Date.now()) {
     `Accounts: ${Number(accounts?.n ?? 0)}`,
     `Devices: ${Number(devices?.n ?? 0)}`,
     `Today (${utcDay(now)} UTC): ${Number(today.active ?? 0)} active, ${Number(today.registrations ?? 0)} new, ${Number(today.recoveries ?? 0)} recovered`,
+    ...(await guardStatsLines(env, now)),
   ].join("\n");
+}
+
+/** Anti-abuse lines for /vipstats: free-period lanes in the last 24 h, attestation verdicts, list exposure. */
+async function guardStatsLines(env, now) {
+  const db = env.VIP_DB;
+  try {
+    const { results: lanes } = await db.prepare("SELECT COALESCE(free_lane, 'before-guard') AS lane, COUNT(*) AS n FROM vip_accounts WHERE created_at > ? GROUP BY 1 ORDER BY 2 DESC").bind(now - 86_400_000).all();
+    const { results: verdicts } = await db.prepare("SELECT verdict, COUNT(*) AS n FROM vip_attestations WHERE created_at > ? GROUP BY 1 ORDER BY 2 DESC LIMIT 6").bind(now - 86_400_000).all();
+    const vip = (await tierConfigs(env, "vip")).filter((l) => LINK.test(l));
+    const shared = vip.filter((l) => !isTemplateLink(l)).length;
+    return [
+      `Free period, last 24 h: ${lanes.map((r) => `${r.lane} ${r.n}`).join(", ") || "none"}`,
+      `Attestation (mode ${attestationSettings(env).mode}), last 24 h: ${verdicts.map((r) => `${r.verdict} ${r.n}`).join(", ") || "none"}`,
+      `Shared /vip list: ${sharedVipPolicy(env)}. VIP links: ${vip.length - shared} per-account, ${shared} shared by everyone${shared ? " (anyone who gets one keeps using it: switch them to {{uuid}} links)" : ""}.`,
+    ];
+  } catch (_) {
+    return ["Anti-abuse tables missing: apply migrations/0004_vip_antiabuse.sql."];
+  }
 }

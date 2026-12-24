@@ -181,4 +181,37 @@ class VipAccountProtocolTest {
         assertNull(shared.account)
         assertEquals("official-vip", OfficialSigning.idFor("https://maximus-bot.drpouriafx.workers.dev/vip"))
     }
+
+    @Test fun v2SignaturesCoverTheBodyAndAreSentOnlyWhenAsked() {
+        val device = ecKeys()
+        val sign: (ByteArray) -> ByteArray = { data -> Signature.getInstance("SHA256withECDSA").run { initSign(device.private); update(data); sign() } }
+        val v1 = VipAccountProtocol.signedHeaders("d".repeat(32), "POST", "/vip/trial", sign, timestamp = 1L, nonce = "nonce-000000000001", body = "{}")
+        assertFalse("v1 unless the server said sign_v2", v1.containsKey("X-Vip-Sign"))
+        val body = "{\"a\":1}"
+        val v2 = VipAccountProtocol.signedHeaders("d".repeat(32), "post", "/vip/trial", sign, timestamp = 1L, nonce = "nonce-000000000002", body = body, v2 = true)
+        assertEquals("2", v2["X-Vip-Sign"])
+        // Same text as the Worker's vipSigningStringV2 (SHA-256 of {"a":1} from node:crypto).
+        val text = "v2\nPOST\n/vip/trial\n1\nnonce-000000000002\n015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+        assertEquals(text, VipAccountProtocol.signingStringV2("post", "/vip/trial", 1L, "nonce-000000000002", body))
+        val sig = java.util.Base64.getDecoder().decode(v2["X-Vip-Signature"])
+        assertTrue(Signature.getInstance("SHA256withECDSA").run { initVerify(device.public); update(text.toByteArray()); verify(sig) })
+        assertTrue(VipAccountProtocol.serverSignsV2("{\"sign_v2\":true,\"plan\":\"trial\"}"))
+        assertFalse(VipAccountProtocol.serverSignsV2("{\"plan\":\"trial\"}"))
+    }
+
+    @Test fun attestationChallengeAndInstallSignalsMatchTheWorker() {
+        // Values from node:crypto: sha256("maximus-vip-attest:abc"), sha256("aid:1234").
+        assertEquals("ba036c53d91fe2b83f65b706fe5a0aa374fbc5a49f83ebcf0342bf266e9ec358", hex(VipAccountProtocol.attestationChallenge("abc")))
+        assertEquals("853ef014e816b1843d8e9a609a930e495c1476f1d8a6bbeb8fc03a3a9e7367d3", VipAccountProtocol.installSignal("aid", "1234"))
+        assertNull("a blank id is not a signal", VipAccountProtocol.installSignal("aid", " "))
+        assertNull("the shared emulator ANDROID_ID is not a signal", VipAccountProtocol.installSignal("aid", "9774d56d682e549c"))
+    }
+
+    @Test fun onlyAccountRefusalsStopTheSharedFallback() {
+        assertTrue(VipAccountProtocol.isEntitlementRefusal(402, "{\"error\":\"plan_expired\",\"message\":\"x\"}"))
+        assertTrue(VipAccountProtocol.isEntitlementRefusal(403, "{\"error\":\"account_blocked\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(503, "{\"error\":\"plan_expired\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(401, "{\"error\":\"bad_signature\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(500, "oops"))
+    }
 }

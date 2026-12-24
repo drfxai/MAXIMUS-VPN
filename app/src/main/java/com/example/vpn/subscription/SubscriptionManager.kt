@@ -543,7 +543,8 @@ class SubscriptionManager(
     /**
      * The VIP list from this account's personal signed link: the manifest must verify with the official key and
      * name this account ([OfficialSigning.personalId]). Null (use the shared list) when the install has no account
-     * yet or anything fails; the personal link never makes the VIP list worse than the shared one.
+     * yet or a network/server error happens; a failed result (no fallback) when the server refuses the account
+     * itself ([VipEntitlementRefused]: plan over, blocked).
      */
     private suspend fun personalVip(subscription: SubscriptionInfo): SyncResult? {
         val source = vipPersonal() ?: return null
@@ -551,6 +552,13 @@ class SubscriptionManager(
             source.fetch() ?: return null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: VipEntitlementRefused) {
+            // The account's plan is over (or it is blocked): no fallback to the shared list, which would hand
+            // an expired account the VIP servers anyway.
+            XrayLogManager.w("VIP", "Personal VIP list refused (${e.error}); the shared list is not used for this account.")
+            val message = e.serverMessage.ifBlank { "VIP plan expired" }
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         } catch (e: Exception) {
             XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); using the shared VIP list.")
             return null

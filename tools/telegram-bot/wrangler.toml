@@ -9,6 +9,17 @@ APP_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/latest"
 MAX_CONFIGS = "20"
 # VIP accounts: "free" (launch period, plan expiry ignored) or "paid" (expired plans get no list).
 VIP_MODE = "free"
+# Anti-abuse (vip-guard.js). Secrets, set with wrangler secret put: VIP_IDENTITY_SECRET, VIP_CRED_SECRET,
+# VIP_XUI_PANELS (JSON), MIRROR_SECRET. Variables:
+VIP_ATTESTATION = "prefer"          # off | prefer | require
+VIP_APP_PACKAGE = "com.drfxai.maximusvpn"
+VIP_APP_CERT_SHA256 = ""            # SHA-256 of the release signing certificate (apksigner verify --print-certs)
+# VIP_SHARED = "legacy"             # open | legacy | off (default: legacy when VIP_MODE = "paid")
+# VIP_LEGACY_CONFIGS = ""           # what the shared /vip serves in legacy mode
+
+# Optional: re-sync 3X-UI clients whose plan changed or ran out, every 15 minutes.
+# [triggers]
+# crons = ["*/15 * * * *"]
 # BOT_TOKEN, WEBHOOK_SECRET and ADMIN_ID (your numeric Telegram ID) are secrets, never written here:
 # wrangler secret put BOT_TOKEN / WEBHOOK_SECRET / ADMIN_ID
 # Optional secrets: KEY_ENCRYPTION_SECRET (encrypts the saved Gemini key), GH_TOKEN (lets /refreshfree

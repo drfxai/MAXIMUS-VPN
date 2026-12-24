@@ -14,12 +14,18 @@ import java.security.SecureRandom
  * - Every personal request is signed by the device: SHA256withECDSA over "METHOD\nPATH\nTIMESTAMP\nNONCE",
  *   sent as X-Vip-Device, X-Vip-Timestamp, X-Vip-Nonce and X-Vip-Signature. The server refuses a timestamp
  *   more than 5 minutes off and a nonce it has seen before.
+ * - Signing v2 (X-Vip-Sign: 2) also covers the body: "v2\nMETHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256HEX(body)", so
+ *   a captured header set cannot be replayed with another body.
+ * - Register and recover also send the device key's attestation certificate chain (its challenge is
+ *   [attestationChallenge] of the proof-of-work challenge) and two hashed install signals ([installSignal]),
+ *   so the server can grant the free period once per phone. The server decides; nothing here is trusted.
  */
 object VipAccountProtocol {
     const val HEADER_DEVICE = "X-Vip-Device"
     const val HEADER_TIMESTAMP = "X-Vip-Timestamp"
     const val HEADER_NONCE = "X-Vip-Nonce"
     const val HEADER_SIGNATURE = "X-Vip-Signature"
+    const val HEADER_SIGN_VERSION = "X-Vip-Sign"
     /** A challenge harder than this is refused rather than draining the battery. */
     const val MAX_POW_BITS = 26
 
@@ -29,6 +35,21 @@ object VipAccountProtocol {
 
     fun signingString(method: String, path: String, timestamp: Long, nonce: String): String =
         "${method.uppercase()}\n$path\n$timestamp\n$nonce"
+
+    fun signingStringV2(method: String, path: String, timestamp: Long, nonce: String, body: String?): String =
+        "v2\n${method.uppercase()}\n$path\n$timestamp\n$nonce\n${hex(sha256((body ?: "").toByteArray(Charsets.UTF_8)))}"
+
+    /** The attestation challenge for a proof-of-work challenge (the Worker computes the same). */
+    fun attestationChallenge(powChallenge: String): ByteArray =
+        sha256("maximus-vip-attest:$powChallenge".toByteArray(Charsets.UTF_8))
+
+    /**
+     * An install signal as sent to the server: SHA-256 hex of "<kind>:<raw id>". The raw ANDROID_ID or
+     * Widevine id never leaves the phone; the server keys the hash again with its own secret.
+     */
+    fun installSignal(kind: String, raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() && it != "9774d56d682e549c" } // the old emulator/broken-ROM constant
+            ?.let { hex(sha256("$kind:$it".toByteArray(Charsets.UTF_8))) }
 
     fun newNonce(): String {
         val bytes = ByteArray(18).also(random::nextBytes)
@@ -45,16 +66,29 @@ object VipAccountProtocol {
         path: String,
         sign: (ByteArray) -> ByteArray,
         timestamp: Long = System.currentTimeMillis(),
-        nonce: String = newNonce()
+        nonce: String = newNonce(),
+        body: String? = null,
+        /** Only when the server said it checks v2 (`sign_v2: true`); older Workers verify v1 only. */
+        v2: Boolean = false
     ): Map<String, String> {
-        val signature = sign(signingString(method, path, timestamp, nonce).toByteArray(Charsets.UTF_8))
+        val text = if (v2) signingStringV2(method, path, timestamp, nonce, body) else signingString(method, path, timestamp, nonce)
+        val signature = sign(text.toByteArray(Charsets.UTF_8))
         return linkedMapOf(
             HEADER_DEVICE to deviceId,
             HEADER_TIMESTAMP to timestamp.toString(),
             HEADER_NONCE to nonce,
             HEADER_SIGNATURE to java.util.Base64.getEncoder().encodeToString(signature)
-        )
+        ).apply { if (v2) put(HEADER_SIGN_VERSION, "2") }
     }
+
+    /**
+     * Server answers that mean "this account may not have the VIP list" (plan over, blocked). The app must not
+     * then fall back to the shared list: that would hand an expired account the VIP servers anyway.
+     */
+    val ENTITLEMENT_ERRORS = setOf("plan_expired", "account_blocked", "payment_required", "trial_expired")
+
+    fun isEntitlementRefusal(code: Int, body: String?): Boolean =
+        (code == 402 || code == 403) && errorOf(body)?.first in ENTITLEMENT_ERRORS
 
     fun leadingZeroBits(hash: ByteArray): Int {
         var bits = 0
@@ -95,7 +129,8 @@ object VipAccountProtocol {
         val mode: String,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        val signV2: Boolean = false
     )
 
     fun parseIssued(json: String): Issued {
@@ -113,9 +148,13 @@ object VipAccountProtocol {
             mode = o.optString("mode", "free"),
             planExpires = o.optLong("plan_expires", 0L),
             devices = o.optInt("devices", 1),
-            deviceLimit = o.optInt("device_limit", 3)
+            deviceLimit = o.optInt("device_limit", 3),
+            signV2 = o.optBoolean("sign_v2", false)
         )
     }
+
+    /** True when a server answer says it verifies v2 signatures. */
+    fun serverSignsV2(body: String?): Boolean = runCatching { JSONObject(body ?: return false).optBoolean("sign_v2", false) }.getOrDefault(false)
 
     /** The Worker's JSON error code and message, when the body is one. */
     fun errorOf(body: String?): Pair<String, String>? = runCatching {

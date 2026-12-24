@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, generateKeyPairSync, sign as nodeSign, verify as nodeVerify } from "node:crypto";
 import worker, { vipRoute, vipSigningString, vipTokenHash, recoveryHash, normalizeRecovery, powHash, derToRaw, vipStatsText, cleanupVip, handle, VIP_MAX_SKEW_MS } from "./worker.js";
 
-const MIGRATION = readFileSync(new URL("./migrations/0001_vip_accounts.sql", import.meta.url), "utf8");
+const MIGRATION = ["0001_vip_accounts.sql", "0004_vip_antiabuse.sql"]
+  .map((f) => readFileSync(new URL("./migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 /** The part of Cloudflare's D1 API the Worker uses: prepare/bind/first/all/run and batch. */
 function fakeD1() {
