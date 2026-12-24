@@ -61,7 +61,7 @@ android {
       logger.warn("VIP_BOOTSTRAP_CONFIG is not a single share link; the VIP bootstrap stays off in this build")
     }
     buildConfigField("String", "VIP_BOOTSTRAP_CONFIG",
-      "\"${java.util.Base64.getEncoder().encodeToString(vipBootstrapConfig.toByteArray(Charsets.UTF_8))}\"")
+      "\"${Base64.getEncoder().encodeToString(vipBootstrapConfig.toByteArray(Charsets.UTF_8))}\"")
     // Where the VIP help state sends users for an activation code or subscription link (the bot's t.me link).
     // Empty: the project's Telegram (https://t.me/DrFXAi).
     val vipTelegramUrl = (System.getenv("VIP_TELEGRAM_URL") ?: (project.findProperty("VIP_TELEGRAM_URL") as String?)).orEmpty().trim()
