@@ -78,6 +78,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -116,7 +117,9 @@ class VipActions(
     /** Create an in-app purchase order for a plan id and payment method. */
     val onBuy: (String, String) -> Unit = { _, _ -> },
     /** Claim the current order with the payment's transaction hash. */
-    val onClaimOrder: (String) -> Unit = {}
+    val onClaimOrder: (String) -> Unit = {},
+    /** "اتصال اولیه": fetch the VIP list once through the bootstrap connection (only offered when it can run). */
+    val onBootstrap: () -> Unit = {}
 )
 
 @Composable
@@ -165,6 +168,16 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
             when {
                 state.total == 0 && (state.syncing || state.loading) -> item(key = "empty") {
                     EmptyCard(c, stringResource(R.string.ui_opening_vip), stringResource(R.string.ui_getting_the_vip_servers), busy = true)
+                }
+                // No servers and every VIP address failed: the first-connection offer or the Telegram help, never a blank list.
+                state.total == 0 && state.emptyStep == com.example.vpn.subscription.VipBootstrap.Step.OFFER_BOOTSTRAP -> item(key = "empty") {
+                    EmptyCard(
+                        c, stringResource(R.string.vip_list_unreachable_title), stringResource(R.string.vip_bootstrap_body),
+                        action = stringResource(R.string.vip_bootstrap_action), onAction = actions.onBootstrap
+                    )
+                }
+                state.total == 0 && state.emptyStep == com.example.vpn.subscription.VipBootstrap.Step.HELP -> item(key = "empty") {
+                    HelpCard(c, state.telegramUrl, onCode = { sheetOpen = true }, onRetry = actions.onRefresh)
                 }
                 state.total == 0 -> item(key = "empty") {
                     EmptyCard(
@@ -608,6 +621,38 @@ private fun Message(c: VipPalette, text: String, onDismiss: () -> Unit) {
         Icon(Icons.Rounded.WarningAmber, null, tint = c.warning, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         VText(text, c.text1, 12.5.sp, maxLines = 3)
+    }
+}
+
+/**
+ * The VIP list could not be reached from this network: where to get an activation code or a subscription link
+ * (the project's Telegram), the field to type the code in (the VIP card) and another try.
+ */
+@Composable
+private fun HelpCard(c: VipPalette, telegramUrl: String, onCode: () -> Unit, onRetry: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().clip(VipShapes.card).background(c.surface1).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Rounded.WarningAmber, null, tint = c.goldText, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.height(10.dp))
+        VText(stringResource(R.string.vip_list_unreachable_title), c.text1, 16.sp, FontWeight.Bold, maxLines = 2, align = TextAlign.Center)
+        Spacer(Modifier.height(6.dp))
+        VText(stringResource(R.string.vip_help_body), c.text2, 13.sp, maxLines = 6, lineHeight = 19.sp, align = TextAlign.Center)
+        Spacer(Modifier.height(14.dp))
+        Box(
+            Modifier.minimumInteractiveComponentSize().clip(VipShapes.form).background(c.goldCta)
+                .clickable(role = Role.Button) { runCatching { uriHandler.openUri(telegramUrl) } }
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+        ) {
+            VText(stringResource(R.string.vip_help_open_telegram), c.onGold, 14.sp, FontWeight.Bold)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TonalPill(c, Icons.Rounded.VpnKey, stringResource(R.string.vip_help_enter_code), onClick = onCode)
+            TonalPill(c, Icons.Rounded.Sync, stringResource(R.string.ui_try_again), onClick = onRetry)
+        }
     }
 }
 

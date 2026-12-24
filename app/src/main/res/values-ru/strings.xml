@@ -2379,4 +2379,10 @@
     <string name="vip_buy_tx_used">Эта транзакция уже использована для заказа.</string>
     <string name="vip_buy_card_soon">Оплата с карты скоро появится. Оплатите USDT или TON.</string>
     <string name="vip_buy_failed">Покупка не удалась: %1$s</string>
+    <string name="vip_list_unreachable_title">Не удалось получить список VIP</string>
+    <string name="vip_help_body">Ваша сеть сейчас не может получить список VIP. Получите код активации или ссылку подписки у MAXIMUS в Telegram и введите её здесь.</string>
+    <string name="vip_help_open_telegram">Открыть Telegram</string>
+    <string name="vip_help_enter_code">Ввести код</string>
+    <string name="vip_bootstrap_body">Ваша сеть не может получить список VIP. Короткое первое подключение загрузит его, затем вы подключитесь к VIP-серверу.</string>
+    <string name="vip_bootstrap_action">Первое подключение</string>
 </resources>

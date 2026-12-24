@@ -104,7 +104,14 @@ object FreeConfigList {
 /** The VIP subscription the admin fills from Telegram (Android VipSubscription). */
 object VipSubscription {
     const val NAME = "MAXIMUS VIP"
+    /** The subscription's identity; also the last address tried (workers.dev is often filtered in Iran). */
     const val URL = "https://maximus-bot.drpouriafx.workers.dev/vip"
+
+    /**
+     * Where the list is fetched from, in order (Android VipMirrors): two clean-domain mirrors that forward only the
+     * /vip paths to the same Worker, then [URL].
+     */
+    val URLS: List<String> = listOf("https://get.drfxai.top/vip", "https://go.drfxai.top/vip", URL)
 }
 
 /** A public source the Free config hub offers (Android FreeConfigHubSources), plus the signed MAXIMUS list. */

@@ -83,7 +83,13 @@ class SubscriptionManager(
      */
     private val vipPersonal: () -> VipPersonalSource? = {
         runCatching { VipAccounts.get(com.example.RayApplication.instance) }.getOrNull()
-    }
+    },
+    /** The VIP address that answered last ([VipMirrors]): the shared VIP list is tried there first. */
+    private val vipMirrorMemory: VipMirrorMemory = VipMirrorMemory.shared(),
+    /** The base addresses of the VIP list, in order ([VipMirrors.BASES]; tests pass their own). */
+    private val vipBases: List<String> = VipMirrors.BASES,
+    /** How long one VIP address gets before the next one starts ([VipMirrors.ATTEMPT_TIMEOUT_MS]). */
+    private val vipStaggerMs: Long = VipMirrors.ATTEMPT_TIMEOUT_MS
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
     private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, SubscriptionLink.Meta>()
@@ -439,7 +445,12 @@ class SubscriptionManager(
         if (signedOfficial && subscription.url == VipSubscription.URL) {
             personalVip(subscription)?.let { return@withContext it }
         }
-        val candidates = SubscriptionSources.candidates(subscription.url, (subscription.mirrors + extraMirrors).distinct())
+        // The VIP list: get.drfxai.top, go.drfxai.top, then workers.dev (the subscription's own address), the address
+        // that answered last first. A copy that does not verify is refused and the next address is tried.
+        val isVip = subscription.url == VipSubscription.URL
+        val vipUrls = if (isVip) VipMirrors.listUrls(vipMirrorMemory.lastGood(), vipBases).ifEmpty { listOf(subscription.url) } else emptyList()
+        val candidates = (if (isVip) SubscriptionSources.candidates(vipUrls.first(), (vipUrls.drop(1) + subscription.mirrors + extraMirrors).distinct())
+            else SubscriptionSources.candidates(subscription.url, (subscription.mirrors + extraMirrors).distinct()))
             .filter { isValidSubscriptionUrl(it) }
         val verifiedSequence = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val fetcher = SubscriptionFetcher(
@@ -459,7 +470,7 @@ class SubscriptionManager(
                 }
             },
             count = { parse(it, subscription).validProfiles.size },
-            staggerMs = staggerMs,
+            staggerMs = if (isVip) vipStaggerMs else staggerMs,
             // A signed list costs three requests per source (manifest, signature, list), each with its own
             // lookup; over a slow tunnel 30 s is not enough for even one source to finish.
             deadlineMs = if (isFree || signedOfficial) SubscriptionFetcher.SIGNED_DEADLINE_MS else SubscriptionFetcher.DEADLINE_MS
@@ -467,6 +478,7 @@ class SubscriptionManager(
         try {
             when (val outcome = fetcher.fetch(candidates)) {
                 is SubscriptionFetcher.Outcome.Fetched -> {
+                    if (isVip) VipMirrors.baseOf(outcome.url, vipBases)?.let { vipMirrorMemory.remember(it) }
                     val importResult = parse(outcome.payload, subscription)
                     val meta = recordSuccess(subscription, outcome.url, importResult.configurationsFound, 0)
                     if (isFree) {

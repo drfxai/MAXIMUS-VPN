@@ -50,6 +50,23 @@ android {
     val officialMirrors = System.getenv("OFFICIAL_MIRRORS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
     require(officialMirrors.all { it.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")) }) { "OFFICIAL_MIRRORS must be https base addresses" }
     buildConfigField("String", "OFFICIAL_MIRRORS", "\"${officialMirrors.joinToString(",")}\"")
+    // VIP first-install bootstrap tunnel (com.example.vpn.subscription.VipBootstrap): a share link for a separate,
+    // rate/volume-limited user, used only to fetch the VIP list when every VIP address fails. Never committed (public
+    // repo): the release workflow passes the VIP_BOOTSTRAP_CONFIG secret; a Gradle property of the same name works for
+    // local builds. Empty switches the bootstrap path off. Stored base64-encoded so any link survives as a Java string.
+    // A value that is not one share link is dropped with a warning (the build never fails over it; the value is not printed).
+    val vipBootstrapRaw = (System.getenv("VIP_BOOTSTRAP_CONFIG") ?: (project.findProperty("VIP_BOOTSTRAP_CONFIG") as String?)).orEmpty().trim()
+    val vipBootstrapConfig = vipBootstrapRaw.takeIf { it.contains("://") && !it.contains('\n') }.orEmpty()
+    if (vipBootstrapRaw.isNotEmpty() && vipBootstrapConfig.isEmpty()) {
+      logger.warn("VIP_BOOTSTRAP_CONFIG is not a single share link; the VIP bootstrap stays off in this build")
+    }
+    buildConfigField("String", "VIP_BOOTSTRAP_CONFIG",
+      "\"${Base64.getEncoder().encodeToString(vipBootstrapConfig.toByteArray(Charsets.UTF_8))}\"")
+    // Where the VIP help state sends users for an activation code or subscription link (the bot's t.me link).
+    // Empty: the project's Telegram (https://t.me/DrFXAi).
+    val vipTelegramUrl = (System.getenv("VIP_TELEGRAM_URL") ?: (project.findProperty("VIP_TELEGRAM_URL") as String?)).orEmpty().trim()
+    require(vipTelegramUrl.isEmpty() || vipTelegramUrl.matches(Regex("https://t\\.me/[A-Za-z0-9_]{3,64}"))) { "VIP_TELEGRAM_URL must be https://t.me/<name>" }
+    buildConfigField("String", "VIP_TELEGRAM_URL", "\"$vipTelegramUrl\"")
 
     // Which build made a diagnostic report. CI sets GITHUB_SHA; local builds say "unknown".
     val gitCommit = System.getenv("GITHUB_SHA").orEmpty().take(12).filter { it.isLetterOrDigit() }.ifEmpty { "unknown" }

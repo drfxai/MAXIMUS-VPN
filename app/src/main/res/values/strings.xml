@@ -2372,4 +2372,10 @@
     <string name="vip_buy_tx_used">That transaction was already used for an order.</string>
     <string name="vip_buy_card_soon">Card-to-card payment is coming soon. Please pay with USDT or TON.</string>
     <string name="vip_buy_failed">Purchase failed: %1$s</string>
+    <string name="vip_list_unreachable_title">The VIP list could not be reached</string>
+    <string name="vip_help_body">Your network cannot reach the VIP list right now. Get an activation code or a subscription link from MAXIMUS on Telegram, then enter it here.</string>
+    <string name="vip_help_open_telegram">Open Telegram</string>
+    <string name="vip_help_enter_code">Enter code</string>
+    <string name="vip_bootstrap_body">Your network cannot reach the VIP list. A short first connection can fetch it; after that you connect to a VIP server.</string>
+    <string name="vip_bootstrap_action">First connection</string>
 </resources>

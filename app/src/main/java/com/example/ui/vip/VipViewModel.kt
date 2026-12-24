@@ -12,11 +12,14 @@ import com.example.vpn.VpnController
 import com.example.vpn.hub.FreeConfigList
 import com.example.R
 import com.example.vpn.subscription.VipAccounts
+import com.example.vpn.subscription.VipBootstrap
+import com.example.vpn.subscription.VipMirrors
 import com.example.vpn.subscription.VipSubscription
 import com.example.xray.RealDelayProbe
 import com.example.xray.XrayLogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,9 +48,19 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     private var testJob: Job? = null
     /** Declared before init, which starts it. */
     private var accountJob: Job? = null
+    /** The next background retry of a failed VIP list refresh (30 s, 2 min, then every 10 min while the screen is open). */
+    private var retryJob: Job? = null
+    private var failedRefreshes = 0
 
     init {
-        _state.update { it.copy(userCountry = phoneCountry(app)) }
+        _state.update {
+            it.copy(
+                userCountry = phoneCountry(app),
+                bootstrapConfigured = VipBootstrap.configured(),
+                bootstrapAvailable = VipBootstrap.runner.available,
+                telegramUrl = VipBootstrap.telegramUrl()
+            )
+        }
         viewModelScope.launch {
             serverRepository.getProfilesBySubscription(VipSubscription.URL).collect { profiles -> publish(profiles) }
         }
@@ -248,10 +261,18 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             (r.error == "network" && accounts.state.value.record == null)
 
     /** Fetches the VIP list again (adding the subscription if this install never had it). */
-    fun refresh() {
+    fun refresh() = refreshList(quiet = false)
+
+    /**
+     * Fetches the VIP list through get.drfxai.top, go.drfxai.top and workers.dev ([VipMirrors]). A failure never
+     * removes the servers already on the phone; it schedules a background retry with backoff. [quiet]: a background
+     * retry, which does not repeat the failure note.
+     */
+    private fun refreshList(quiet: Boolean) {
         if (_state.value.syncing) return
+        retryJob?.cancel()
         if (accounts.state.value.record == null) setUpAccountOnce()
-        _state.update { it.copy(syncing = true, message = null) }
+        _state.update { it.copy(syncing = true, message = if (quiet) it.message else null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -264,9 +285,39 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
             if (failed != null) {
                 XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
-                _state.update { it.copy(message = "Could not update the VIP list. The last one stays in use.") }
+                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list. The last one stays in use.") }
+                scheduleRetry()
+            } else {
+                failedRefreshes = 0
             }
-            _state.update { it.copy(syncing = false) }
+            _state.update { it.copy(syncing = false, listFailed = failed != null) }
+        }
+    }
+
+    private fun scheduleRetry() {
+        failedRefreshes++
+        val wait = VipMirrors.backoffMs(failedRefreshes)
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            delay(wait)
+            refreshList(quiet = true)
+        }
+    }
+
+    /**
+     * "اتصال اولیه": only offered when the list is empty, every VIP address failed and this build has a bootstrap
+     * tunnel ([VipBootstrap.decide]). The list arrives through the normal signed path; the bootstrap is not kept.
+     */
+    fun startBootstrap() {
+        val s = _state.value
+        if (s.bootstrapBusy || s.emptyStep != VipBootstrap.Step.OFFER_BOOTSTRAP) return
+        val config = VipBootstrap.config() ?: return
+        _state.update { it.copy(bootstrapBusy = true) }
+        viewModelScope.launch {
+            val ok = runCatching { VipBootstrap.runner.fetchListThroughBootstrap(config) }.getOrDefault(false)
+            XrayLogManager.i("VIP", if (ok) "VIP list fetched through the bootstrap connection." else "Bootstrap connection did not bring the VIP list.")
+            loadSubscription()
+            _state.update { it.copy(bootstrapBusy = false, bootstrapTried = !ok || it.bootstrapTried, listFailed = !ok && it.listFailed) }
         }
     }
 
@@ -316,6 +367,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         testJob?.cancel()
+        retryJob?.cancel()
         super.onCleared()
     }
 

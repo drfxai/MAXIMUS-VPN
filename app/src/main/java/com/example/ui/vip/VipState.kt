@@ -81,8 +81,30 @@ data class VipUiState(
     val testDone: Int = 0,
     val testTotal: Int = 0,
     /** Where this phone is (ISO code from the mobile network or SIM), for the "you" dot on the map; null when unknown. */
-    val userCountry: String? = null
+    val userCountry: String? = null,
+    /** The last VIP list refresh failed at every address (get.drfxai.top, go.drfxai.top, workers.dev). */
+    val listFailed: Boolean = false,
+    /** This build carries a VIP bootstrap config ([com.example.vpn.subscription.VipBootstrap]). */
+    val bootstrapConfigured: Boolean = false,
+    /** This build can run the bootstrap tunnel. */
+    val bootstrapAvailable: Boolean = false,
+    /** "اتصال اولیه" ran on this screen and did not bring a list. */
+    val bootstrapTried: Boolean = false,
+    val bootstrapBusy: Boolean = false,
+    /** Where the help state sends the user for an activation code or subscription link. */
+    val telegramUrl: String = com.example.vpn.subscription.VipBootstrap.DEFAULT_TELEGRAM
 ) {
+    /** What the screen shows while it has no servers; servers on the phone always win over a failed refresh. */
+    val emptyStep: com.example.vpn.subscription.VipBootstrap.Step
+        get() = com.example.vpn.subscription.VipBootstrap.decide(
+            hasServers = nodes.isNotEmpty(),
+            fetching = syncing || loading || bootstrapBusy,
+            mirrorsAllFailed = listFailed,
+            configured = bootstrapConfigured,
+            runnerAvailable = bootstrapAvailable,
+            bootstrapTried = bootstrapTried
+        )
+
     val total: Int get() = nodes.size
     val online: List<FreeNode> get() = nodes.filter { it.online }
     val encrypted: Int get() = nodes.count { it.secureLabel() != null }
