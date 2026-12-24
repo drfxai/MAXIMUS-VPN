@@ -583,9 +583,8 @@ class SubscriptionManager(
         officialId: String,
         sequence: Long?
     ): SyncResult {
-        val all = serverRepository.getAllProfilesOnce()
         val saved = serverRepository.getProfilesBySubscription(subscription.url).first()
-        val plan = OfficialSwap.plan(saved, importResult.validProfiles, all, inUseIds())
+        val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds())
         serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert)
         sequence?.let { officialSequences.record(officialId, it) }
         snapshots?.runCatching { save(subscription.id, outcome.url, outcome.payload) }

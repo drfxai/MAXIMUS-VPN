@@ -178,21 +178,24 @@ object OfficialSwap {
     )
 
     /**
-     * [saved]: servers saved from this subscription; [fresh]: the verified list; [allSaved]: every saved
-     * server (a server already saved from elsewhere is not added twice); [protectedIds]: in use or selected.
-     * Servers the list dropped are deleted unless protected or favourite.
+     * [saved]: servers saved from this subscription; [fresh]: the verified list; [protectedIds]: in use or
+     * selected. Servers the list dropped are deleted unless protected or favourite.
+     *
+     * A verified official list is always fully represented in its own subscription: every fresh server not
+     * already saved from this subscription is inserted, even when the same server is saved from another
+     * subscription or a manual import. Otherwise a VIP server imported elsewhere first would never show under
+     * VIP. Duplicates across different subscriptions are acceptable (manual import already allows them).
      */
     fun plan(
         saved: List<com.example.data.model.VlessProfile>,
         fresh: List<com.example.data.model.VlessProfile>,
-        allSaved: List<com.example.data.model.VlessProfile>,
         protectedIds: Set<String>
     ): Plan {
         val freshKeys = fresh.map { it.effectiveFingerprint }.toSet()
         val dropped = saved.filter { it.effectiveFingerprint !in freshKeys }
         val (retained, delete) = dropped.partition { it.isFavorite || it.id in protectedIds }
-        val existing = allSaved.map { it.effectiveFingerprint }.toSet()
-        val insert = fresh.filter { it.effectiveFingerprint !in existing }.distinctBy { it.effectiveFingerprint }
+        val savedKeys = saved.map { it.effectiveFingerprint }.toSet()
+        val insert = fresh.filter { it.effectiveFingerprint !in savedKeys }.distinctBy { it.effectiveFingerprint }
         return Plan(delete, insert, saved.size - dropped.size, retained.size)
     }
 }
