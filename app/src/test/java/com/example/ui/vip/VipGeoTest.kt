@@ -77,6 +77,15 @@ class VipGeoTest {
         assertEquals(504f, y, 1f)
     }
 
+    /** Connected: a tall bottom inset leaves a small safe area, so the zoom hits the world's height (float rounding). */
+    @Test fun aTinySafeAreaNeverBreaksTheFrame() {
+        val pins = listOf("US", "NL", "IR").map { VipGeo.position(it)!! }
+        listOf(1080f to 1008f, 1170f to 1008f, 1440f to 1344f, 720f to 672f).forEach { (w, h) ->
+            val fit = VipGeo.fitPoints(pins, w, h, VipGeo.Insets(left = 84f, top = 336f, right = 84f, bottom = 276f))
+            assertTrue(fit.scale.isFinite() && fit.dx.isFinite() && fit.dy.isFinite())
+        }
+    }
+
     @Test fun regionChipsFrameTheirRegion() {
         val insets = VipGeo.Insets(top = 300f, bottom = 150f)
         val pins = listOf("US", "DE").map { VipGeo.position(it)!! }

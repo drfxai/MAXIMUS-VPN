@@ -105,8 +105,8 @@ object VipGeo {
         var dx = insets.left + safeW / 2f - cx * scale
         var dy = insets.top + safeH / 2f - cy * scale
         // Keep the world under the whole canvas.
-        dx = dx.coerceIn(width - WORLD.bottomRight.x * scale, -WORLD.topLeft.x * scale)
-        dy = dy.coerceIn(height - WORLD.bottomRight.y * scale, -WORLD.topLeft.y * scale)
+        dx = clamp(dx, width - WORLD.bottomRight.x * scale, -WORLD.topLeft.x * scale)
+        dy = clamp(dy, height - WORLD.bottomRight.y * scale, -WORLD.topLeft.y * scale)
         return Fit(scale, dx, dy)
     }
 
@@ -119,6 +119,9 @@ object VipGeo {
     const val WORLD_MIN_SPAN = 2600f
 
     fun corners(r: MapRect): List<MapPoint> = listOf(r.topLeft, r.bottomRight)
+
+    /** [v] within lo..hi; when float rounding leaves the range empty (the world exactly as tall as the canvas), the middle. */
+    private fun clamp(v: Float, lo: Float, hi: Float): Float = if (lo > hi) (lo + hi) / 2f else v.coerceIn(lo, hi)
 
     /** One map marker: everything within [radius] pixels of each other, so nearby servers do not overlap. */
     data class Cluster<T>(val items: List<T>, val x: Float, val y: Float) {
