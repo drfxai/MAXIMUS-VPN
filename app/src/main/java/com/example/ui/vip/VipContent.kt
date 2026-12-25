@@ -173,6 +173,11 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
             } else {
                 item(key = "map") { MapHero(c, state, persian, locale, actions.onBack) }
             }
+            // With no servers on the phone the real reason of the last failed refresh is shown above the empty
+            // state too, never hidden behind the help card.
+            if (state.total == 0 && !state.syncing && !state.loading) {
+                (state.message ?: state.syncError)?.let { m -> item(key = "empty-reason") { Message(c, m, actions.onDismissMessage) } }
+            }
             when {
                 state.total == 0 && (state.syncing || state.loading) -> item(key = "empty") {
                     EmptyCard(c, stringResource(R.string.ui_opening_vip), stringResource(R.string.ui_getting_the_vip_servers), busy = true)

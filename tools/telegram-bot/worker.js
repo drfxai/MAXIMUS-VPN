@@ -2284,10 +2284,16 @@ async function vipManifest(request, env, url, token, now) {
   // Expired VIP automatically falls back to the FREE configs (zero VIP leak via withoutVip);
   // active VIP gets per-account credentials: template links ({{uuid}}, {{pass}}) filled for this
   // account only, and the 3X-UI panels hold a client whose expiry the panel enforces by itself.
-  const links = expired
-    ? await freeConfigsSafe(env)
-    : await personalizeLinks(env, (await tierConfigs(env, "vip")).filter((l) => LINK.test(l)), account.id);
-  if (!links.length) return vipError(503, "no_configs", expired ? "No free servers are available right now." : "No VIP servers are available right now.");
+  const vipLinks = expired ? [] : (await tierConfigs(env, "vip")).filter((l) => LINK.test(l));
+  const links = expired ? await freeConfigsSafe(env) : await personalizeLinks(env, vipLinks, account.id);
+  // Template links ({{uuid}}/{{pass}}) are dropped when VIP_CRED_SECRET is missing. Say so plainly, in the
+  // app and in the Worker log, instead of sending a shorter list (or none) with no reason.
+  const droppedTemplates = env.VIP_CRED_SECRET ? 0 : vipLinks.filter(isTemplateLink).length;
+  if (droppedTemplates > 0) { try { await logError(env, "vip", new Error(`${droppedTemplates} VIP template link(s) dropped: VIP_CRED_SECRET is not set`)); } catch (_) {} }
+  if (!links.length) {
+    if (droppedTemplates > 0) return vipError(503, "vip_credentials_unavailable", "The VIP servers need per-account credentials, but VIP_CRED_SECRET is not set on the server.");
+    return vipError(503, "no_configs", expired ? "No free servers are available right now." : "No VIP servers are available right now.");
+  }
   const payload = b64Lines(links);
   await syncPanelsFor(env, account, now);
   // Daily active: the first fetch of the day per device writes once, then nothing more that day.

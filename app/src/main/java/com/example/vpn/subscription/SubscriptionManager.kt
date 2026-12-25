@@ -141,6 +141,12 @@ class SubscriptionManager(
         /** The User-Agent of the app's own lists (free configs, official subscriptions). */
         const val APP_USER_AGENT = "Maximus-VPN/1.0 (Android; Linux)"
 
+        /** The VIP sync note when the phone has no personal account at the moment; the VIP servers stay. */
+        const val VIP_ACCOUNT_NOT_READY = "VIP account is not ready on this phone yet; the VIP servers already here stay in use"
+
+        /** The VIP sync note when the verified personal list is the free one because the plan has ended. */
+        const val VIP_PLAN_ENDED = "Your VIP plan has ended, so the server sent the free configs. Renew VIP to get the VIP servers back."
+
         /** The name of a subscription nobody named (before its panel's title is known). */
         const val DEFAULT_NAME = "Subscription"
 
@@ -459,6 +465,15 @@ class SubscriptionManager(
         val extraMirrors = if (signedOfficial) OfficialSubscriptions.mirrorsFor(subscription.url, officialMirrorBases) else emptyList()
         if (signedOfficial && subscription.url == VipSubscription.URL) {
             personalVip(subscription, forceVipReplace)?.let { return@withContext it }
+            // This build has personal VIP accounts, but no account is on the phone right now (being set up, or
+            // dropped after its link was revoked). The shared list may fill an EMPTY VIP list, but it never
+            // replaces VIP servers already here.
+            if (vipPersonal() != null && serverRepository.getProfilesBySubscription(subscription.url).first().isNotEmpty()) {
+                val message = VIP_ACCOUNT_NOT_READY
+                XrayLogManager.w("VIP", "No VIP account on this phone right now; the VIP servers already here are kept.")
+                subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+                return@withContext SyncResult(subscription.id, 0, 0, 0, false, message)
+            }
         }
         // The VIP list: get.drfxai.top, go.drfxai.top, then workers.dev (the subscription's own address), the address
         // that answered last first. A copy that does not verify is refused and the next address is tried.
@@ -601,6 +616,11 @@ class SubscriptionManager(
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
         val downgrade = verified.account?.let { it.expired || it.tier == "free" } == true
         val result = replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade || forceReplace)
+        if (result.isSuccess && downgrade) {
+            // Verified, but this account's VIP time is over: the server sent the free configs. Say so instead
+            // of silently showing free servers under VIP.
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), VIP_PLAN_ENDED)
+        }
         if (result.isSuccess) {
             val account = verified.account
             if (account != null && account.tier == "vip" && !account.expired) {
@@ -612,7 +632,7 @@ class SubscriptionManager(
                 subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)?.let { syncSubscription(it) }
             }
         }
-        return result
+        return if (result.isSuccess && downgrade) result.copy(errorMessage = VIP_PLAN_ENDED) else result
     }
 
     /**
