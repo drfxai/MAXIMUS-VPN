@@ -2352,6 +2352,13 @@
     <string name="vip_buy_method_ton">TON</string>
     <string name="vip_buy_method_card">کارت‌به‌کارت</string>
     <string name="vip_buy_create_order">ساخت سفارش</string>
+    <string name="vip_gift_buy">🎁 خرید برای دوست · ۳ دستگاه، اشتراک‌گذاری مجاز</string>
+    <string name="vip_gift_recipient_hint">شناسه حساب دوست (اختیاری)</string>
+    <string name="vip_gift_recipient_note">خالی بگذار تا کد هدیه یک‌بارمصرف بگیری و برای دوستت بفرستی. با شناسه حساب، فقط همان حساب می‌تواند استفاده کند.</string>
+    <string name="vip_gift_code_title">کد هدیه — همین حالا ذخیره یا ارسال کن، یک بار نشان داده می‌شود، ۳۰ روز اعتبار</string>
+    <string name="vip_gift_copy">کپی کد</string>
+    <string name="vip_gift_share">ارسال کد</string>
+    <string name="vip_gift_share_text">کد هدیه MAXIMUS VIP: %1$s</string>
     <string name="vip_buy_order_ready">سفارش آماده است؛ مبلغ دقیق را پرداخت کنید و هش تراکنش را وارد کنید.</string>
     <string name="vip_buy_pay_exact">دقیقاً %1$s روی شبکه %2$s به آدرس زیر بفرستید:</string>
     <string name="vip_buy_tx_hint">هش تراکنش</string>
