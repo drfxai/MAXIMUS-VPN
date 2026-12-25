@@ -132,13 +132,19 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun setUpAccount() {
-        val had = accounts.state.value.record != null
         val record = runCatching { accounts.ensureRegistered() }.getOrNull()
         refreshAccount()
-        if (record != null) {
-            // Move the VIP subscription onto the new personal link right away.
-            _state.first { !it.syncing }
-            refresh()
+        if (record == null) return
+        // 1. The VIP list first, with the account's current key: nothing waits for attestation.
+        _state.first { !it.syncing }
+        refresh()
+        _state.first { !it.syncing }
+        // 2. Then, for an account made before attestation, rotate to an attested key. A failure is only a
+        //    note in the account sheet; the account and its list stay exactly as they are.
+        val attest = runCatching { accounts.reAttestIfNeeded() }.getOrDefault(VipAccounts.ReAttest.FAILED)
+        if (attest == VipAccounts.ReAttest.ROTATED) {
+            refreshAccount()
+            refreshList(quiet = true)
         }
     }
 
@@ -299,6 +305,8 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                 scheduleRetry()
             } else {
                 failedRefreshes = 0
+                // Verified and applied, with a note worth seeing (the plan has ended, so the free configs came).
+                result.getOrNull()?.errorMessage?.let { note -> if (!quiet) _state.update { it.copy(message = note) } }
             }
             _state.update { it.copy(syncing = false, listFailed = failed != null) }
         }

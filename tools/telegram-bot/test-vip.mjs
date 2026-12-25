@@ -481,3 +481,18 @@ console.log("telegram bot VIP same-phone recovery: all checks passed");
   assert.equal(refused.data.attestation_reason, "missing");
   assert.equal((await fetchSigned(envReq, a.device, a.data.token)).status, 200);
 }
+
+// --- Template-only VIP list without VIP_CRED_SECRET: an explicit reason, never a silent empty or short list.
+{
+  const tpl = "vless://{{uuid}}@vip.example.com:443?security=tls&sni=vip.example.com&type=tcp#VIP%20Template";
+  const env = vipEnv({ VIP_CONFIGS: tpl });
+  const a = await register(env);
+  assert.equal(a.status, 201);
+  const r = await fetchSigned(env, a.device, a.data.token);
+  assert.equal(r.status, 503);
+  assert.equal(r.data.error, "vip_credentials_unavailable");
+  const withSecret = vipEnv({ VIP_CONFIGS: tpl, VIP_CRED_SECRET: "test-cred-secret" });
+  const b = await register(withSecret);
+  assert.equal((await fetchSigned(withSecret, b.device, b.data.token)).status, 200);
+  console.log("VIP template credentials checks passed");
+}

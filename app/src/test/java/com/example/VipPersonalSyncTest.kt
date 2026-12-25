@@ -147,4 +147,59 @@ class VipPersonalSyncTest {
             .addAndSyncSubscription(com.example.vpn.hub.FreeConfigList.NAME, com.example.vpn.hub.FreeConfigList.URL)
         assertEquals(SubscriptionManager.FREE_HIDDEN_VIP, free.errorMessage)
     }
+
+    // ---- build 214 field report: "the VIP section does not update and the configs are not shown"
+
+    private suspend fun seedFour() {
+        val ok = manager(FakeSource { account to envelope(1..4, OfficialSigning.personalId(account), account, tier = "vip") })
+            .addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+        assertTrue(ok.errorMessage, ok.isSuccess)
+        assertEquals(4, vip().size)
+    }
+
+    private suspend fun sub() = subscriptions.getSubscriptionByUrl(VipSubscription.URL)!!
+
+    @Test fun aForcedManualRefreshThatFailsKeepsTheCachedList() = runBlocking {
+        seedFour()
+        for (source in listOf(
+            FakeSource { throw java.io.IOException("HTTP 503: no_configs") },
+            FakeSource { throw java.io.IOException("HTTP 401: unknown_device") },
+            FakeSource { throw VipEntitlementRefused("plan_expired", "over") },
+            FakeSource { account to "not a signed envelope" },
+            FakeSource { account to envelope(1..6, OfficialSigning.personalId("f".repeat(32)), "f".repeat(32)) },
+            FakeSource { account to envelope(IntRange.EMPTY, OfficialSigning.personalId(account), account, tier = "vip") },
+        )) {
+            val r = manager(source).syncSubscription(sub(), forceVipReplace = true)
+            assertFalse(r.errorMessage, r.isSuccess)
+            assertTrue("the real reason is reported: ${r.errorMessage}", !r.errorMessage.isNullOrBlank())
+            assertEquals("a failed forced refresh must never wipe the VIP list", 4, vip().size)
+        }
+    }
+
+    @Test fun losingTheAccountOnThePhoneNeverReplacesTheVipServersWithTheSharedList() = runBlocking {
+        seedFour()
+        // The account record is gone for a moment (revoked link being restored): the shared list is not used.
+        val r = manager(FakeSource { null }).syncSubscription(sub(), forceVipReplace = true)
+        assertFalse(r.isSuccess)
+        assertEquals(SubscriptionManager.VIP_ACCOUNT_NOT_READY, r.errorMessage)
+        assertEquals(4, vip().size)
+        assertTrue(vip().all { it.name.startsWith("VIP ") && it.name.substringAfter("VIP ").toInt() in 1..4 })
+    }
+
+    @Test fun aVerifiedListReplacesEverythingOnAForcedRefresh() = runBlocking {
+        seedFour()
+        val r = manager(FakeSource { account to envelope(3..8, OfficialSigning.personalId(account), account, tier = "vip") })
+            .syncSubscription(sub(), forceVipReplace = true)
+        assertTrue(r.errorMessage, r.isSuccess)
+        assertEquals((3..8).map { "VIP $it" }.toSet(), vip().map { it.name }.toSet())
+    }
+
+    @Test fun anEndedPlanSaysSoInsteadOfSilentlyShowingFreeServers() = runBlocking {
+        seedFour()
+        val r = manager(FakeSource { account to envelope(10..12, OfficialSigning.personalId(account), account, tier = "free", expired = true) })
+            .syncSubscription(sub())
+        assertTrue(r.errorMessage, r.isSuccess)
+        assertEquals(SubscriptionManager.VIP_PLAN_ENDED, r.errorMessage)
+        assertEquals(3, vip().size)
+    }
 }

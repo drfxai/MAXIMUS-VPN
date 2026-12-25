@@ -222,4 +222,30 @@ class VipAccountProtocolTest {
         val o2 = VipAccountProtocol.parseOrder("{\"order_id\":\"0123456789ab\",\"amount\":2.8,\"amount_text\":\"2.800000123\"}")
         assertEquals("2.800000123", o2.exactAmountText)
     }
+
+    @Test fun aRotatedKeyNeverMakesThePhoneForgetItsAccount() {
+        val old = "a".repeat(32)
+        val rotated = "b".repeat(32)
+        val unknown = "{\"error\":\"unknown_device\",\"message\":\"This device is not registered (or was removed).\"}"
+        val badToken = "{\"error\":\"bad_token\"}"
+        // Re-attestation rotated the key while the list request (signed with the old key) was on its way.
+        assertEquals(VipAccountProtocol.StaleCredential.RETRY_WITH_CURRENT, VipAccountProtocol.staleCredential(401, unknown, old, rotated))
+        assertEquals(VipAccountProtocol.StaleCredential.RETRY_WITH_CURRENT, VipAccountProtocol.staleCredential(401, badToken, old, rotated))
+        // The key used is still the current one: the device really was removed.
+        assertEquals(VipAccountProtocol.StaleCredential.FORGET, VipAccountProtocol.staleCredential(401, unknown, old, old))
+        // Anything else is an ordinary failure that keeps the account.
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(401, "{\"error\":\"stale_timestamp\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(403, "{\"error\":\"attestation_failed\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(503, "{\"error\":\"no_configs\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(401, unknown, old, null))
+    }
+
+    @Test fun aRefusedAttestationWaitsADayANetworkErrorFiveMinutes() {
+        // The live Worker's answer for an unattested key in require mode (checked 2026-12-26).
+        assertTrue(VipAccountProtocol.isDefinitiveAttestRefusal(403, "attestation_failed"))
+        assertFalse(VipAccountProtocol.isDefinitiveAttestRefusal(503, "vip_accounts_unavailable"))
+        assertFalse(VipAccountProtocol.isDefinitiveAttestRefusal(401, "unsigned"))
+        assertEquals(1_000L + 24 * 3_600_000L, VipAccountProtocol.reAttestRetryAt(1_000L, definitive = true))
+        assertEquals(1_000L + 5 * 60_000L, VipAccountProtocol.reAttestRetryAt(1_000L, definitive = false))
+    }
 }

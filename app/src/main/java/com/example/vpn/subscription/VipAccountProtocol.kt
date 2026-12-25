@@ -166,6 +166,38 @@ object VipAccountProtocol {
         o.getString("error") to o.optString("message")
     }.getOrNull()
 
+    /** What to do after the personal list answered 401 unknown_device / bad_token. */
+    enum class StaleCredential { NONE, RETRY_WITH_CURRENT, FORGET }
+
+    /**
+     * A 401 unknown_device / bad_token means the server no longer knows the device or token that signed the
+     * request. When the record on the phone has changed since the request was signed (the key was rotated by
+     * re-attestation, or a recovery ran meanwhile), the answer is about the OLD credentials: retry with the
+     * current ones and never forget the account. Only when the credentials used are still the current ones
+     * is the account really gone from this phone.
+     */
+    fun staleCredential(code: Int, body: String?, usedDeviceId: String, currentDeviceId: String?): StaleCredential {
+        val err = errorOf(body)?.first
+        if (code != 401 || err !in setOf("unknown_device", "bad_token")) return StaleCredential.NONE
+        if (currentDeviceId == null) return StaleCredential.NONE
+        return if (currentDeviceId != usedDeviceId) StaleCredential.RETRY_WITH_CURRENT else StaleCredential.FORGET
+    }
+
+    /**
+     * When to try re-attestation again after a failure. A definitive refusal (the server checked the chain
+     * and said no, or this phone cannot produce a chain at all) is not retried for a day: the phone will not
+     * change its mind in five minutes, and every attempt costs a Keystore key and a proof of work. Network
+     * and server trouble is retried after [RETRY_SHORT_MS].
+     */
+    fun reAttestRetryAt(now: Long, definitive: Boolean): Long = now + if (definitive) RETRY_DEFINITIVE_MS else RETRY_SHORT_MS
+
+    /** A 4xx answer from /vip/attest that will not change on retry (attestation refused, bad key). */
+    fun isDefinitiveAttestRefusal(code: Int, error: String?): Boolean =
+        code == 403 && error in setOf("attestation_failed", "attestation_required")
+
+    const val RETRY_SHORT_MS = 5 * 60_000L
+    const val RETRY_DEFINITIVE_MS = 24 * 3_600_000L
+
     /** Recovery codes look like MXR-XXXXX-XXXXX-XXXXX-XXXXX. */
     fun looksLikeRecoveryCode(text: String): Boolean =
         text.trim().uppercase().replace(Regex("[^0-9A-Z]"), "").let { it.startsWith("MXR") && it.length == 23 }
