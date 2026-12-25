@@ -465,9 +465,10 @@ class SubscriptionManager(
         val extraMirrors = if (signedOfficial) OfficialSubscriptions.mirrorsFor(subscription.url, officialMirrorBases) else emptyList()
         if (signedOfficial && subscription.url == VipSubscription.URL) {
             personalVip(subscription, forceVipReplace)?.let { return@withContext it }
-            // No personal account on this phone right now (being set up, or being restored after its link was
-            // revoked). The shared list may fill an EMPTY VIP list, but it never replaces VIP servers already here.
-            if (serverRepository.getProfilesBySubscription(subscription.url).first().isNotEmpty()) {
+            // This build has personal VIP accounts, but no account is on the phone right now (being set up, or
+            // dropped after its link was revoked). The shared list may fill an EMPTY VIP list, but it never
+            // replaces VIP servers already here.
+            if (vipPersonal() != null && serverRepository.getProfilesBySubscription(subscription.url).first().isNotEmpty()) {
                 val message = VIP_ACCOUNT_NOT_READY
                 XrayLogManager.w("VIP", "No VIP account on this phone right now; the VIP servers already here are kept.")
                 subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
