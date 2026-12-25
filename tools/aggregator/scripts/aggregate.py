@@ -172,6 +172,14 @@ def problem(link: str) -> str | None:
         return "obfuscated address"
     if _private_v6(host):
         return "private or reserved address"
+    # Security law (2026-12-25): never publish a raw-IP or low-security link. Free entries must
+    # carry a domain host (and a domain SNI when one is set); raw IPv4/IPv6 and IP-embedded
+    # domains (sslip/nip style) are refused even when the server itself works.
+    if _ipish_host(host):
+        return "raw IP host"
+    sni = str(e.get("sni") or "").split(",")[0].split(":")[0]
+    if sni and _ipish_host(sni):
+        return "raw IP sni"
     return None
 
 
@@ -189,6 +197,24 @@ def _hidden_address(host: str) -> bool:
     parts = host.split(".")
     return any(p.lower().startswith("0x") for p in parts) or (
         len(parts) == 4 and all(p.isdigit() for p in parts) and any(len(p) > 1 and p.startswith("0") for p in parts))
+
+
+def _ipish_host(host: str) -> bool:
+    """A raw IP address, or a domain with an IP embedded in it (sslip/nip style)."""
+    import ipaddress
+    h = str(host or "").strip().lower().strip("[]")
+    if not h:
+        return True
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    if re.search(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)", h):
+        return True
+    if re.search(r"(?<!\d)\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)", h):
+        return True
+    return h.endswith((".sslip.io", ".nip.io")) or h in ("sslip.io", "nip.io")
 
 
 def _private_v6(host: str) -> bool:

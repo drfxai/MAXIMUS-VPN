@@ -49,14 +49,14 @@ class SecurityFilterTests(unittest.TestCase):
 
     def test_go_tls_fingerprint_passes_over_tls(self):
         # fp=unsafe is Go's own TLS stack; the certificate is still checked, so plain TLS may use it.
-        self.assertIsNone(aggregate.problem(vless("203.0.113.7", security="tls", extra="&fp=unsafe")))
-        vm = {"v": "2", "add": "203.0.113.20", "port": "443", "id": UUID, "net": "ws", "tls": "tls",
+        self.assertIsNone(aggregate.problem(vless("node.example.com", security="tls", extra="&fp=unsafe")))
+        vm = {"v": "2", "add": "vmess.example.com", "port": "443", "id": UUID, "net": "ws", "tls": "tls",
               "sni": "v.example", "path": "/", "fp": "unsafe"}
         self.assertIsNone(aggregate.problem("vmess://" + base64.b64encode(json.dumps(vm).encode()).decode()))
 
     def test_slash_slash_header_lines_are_skipped_not_quarantined(self):
         state = {}
-        text = "//profile-title: base64:QQ==\n" + vless("203.0.113.7")
+        text = "//profile-title: base64:QQ==\n" + vless("node.example.com")
         links, report = aggregate.collect([{"id": "one", "name": "one", "url": "https://a.example/s"}],
                                           lambda url: text, state=state)
         self.assertEqual(1, len(links))
@@ -64,13 +64,14 @@ class SecurityFilterTests(unittest.TestCase):
         self.assertEqual([], state["quarantine"])
 
     def test_links_up_to_four_kilobytes_pass(self):
-        long_link = vless("203.0.113.7", extra="&path=/" + "a" * 3000)
+        long_link = vless("node.example.com", extra="&path=/" + "a" * 3000)
         self.assertGreater(len(long_link), 2048)
         self.assertIsNone(aggregate.problem(long_link))
 
-    def test_an_aead_shadowsocks_and_a_public_ipv6_pass(self):
-        self.assertIsNone(aggregate.problem("ss://YWVzLTI1Ni1nY206cGFzcw@203.0.113.5:8388#S"))
-        self.assertIsNone(aggregate.problem(vless("[2001:4860::8888]")))
+    def test_an_aead_shadowsocks_passes_and_raw_ips_are_refused(self):
+        self.assertIsNone(aggregate.problem("ss://YWVzLTI1Ni1nY206cGFzcw@ss.example.com:8388#S"))
+        self.assertEqual("raw IP host", aggregate.problem(vless("[2001:4860::8888]")))
+        self.assertEqual("raw IP host", aggregate.problem(vless("203.0.113.7")))
 
     def test_quarantine_records_keep_the_reason_but_never_the_credential(self):
         state = {}
@@ -175,7 +176,7 @@ class SelectionTests(unittest.TestCase):
 
 class BuildOutputTests(unittest.TestCase):
     def test_configs_json_carries_statuses_scores_and_no_secrets(self):
-        links = [vless(f"{30 + i}.1.0.1") for i in range(5)]
+        links = [vless(f"node{i}.example.com") for i in range(5)]
         source = "\n".join(links)
 
         def fake_verify(ls):
