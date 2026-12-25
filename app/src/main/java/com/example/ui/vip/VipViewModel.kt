@@ -135,7 +135,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         val had = accounts.state.value.record != null
         val record = runCatching { accounts.ensureRegistered() }.getOrNull()
         refreshAccount()
-        if (!had && record != null) {
+        if (record != null) {
             // Move the VIP subscription onto the new personal link right away.
             _state.first { !it.syncing }
             refresh()
@@ -284,7 +284,10 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val sub = subscriptionRepository.getSubscriptionByUrl(VipSubscription.URL)
-                    if (sub != null) subscriptionManager.syncSubscription(sub)
+                    // A manual refresh replaces the whole VIP list with the verified one: stale
+                    // servers (even favourites) never survive it, so Locations always shows
+                    // exactly the configs the server sent.
+                    if (sub != null) subscriptionManager.syncSubscription(sub, forceVipReplace = !quiet)
                     else subscriptionManager.addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
                 }
             }
@@ -292,7 +295,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
             if (failed != null) {
                 XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
-                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list. The last one stays in use.") }
+                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list: $failed. The last one stays in use.") }
                 scheduleRetry()
             } else {
                 failedRefreshes = 0

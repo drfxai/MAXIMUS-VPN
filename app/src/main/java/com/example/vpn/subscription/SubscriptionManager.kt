@@ -429,7 +429,7 @@ class SubscriptionManager(
      * whichever answers first with configurations. When all of them fail, the servers of the last good
      * copy are kept (and restored if they were deleted).
      */
-    suspend fun syncSubscription(subscription: SubscriptionInfo): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun syncSubscription(subscription: SubscriptionInfo, forceVipReplace: Boolean = false): SyncResult = withContext(Dispatchers.IO) {
         val sanitizedUrl = com.example.panels.servers.ServerLogSanitizer.redact(subscription.url)
         XrayLogManager.i("SUBSCRIPTION", "Syncing subscription '${subscription.name}' from $sanitizedUrl...")
 
@@ -458,7 +458,7 @@ class SubscriptionManager(
         val officialId = OfficialSigning.idFor(subscription.url)
         val extraMirrors = if (signedOfficial) OfficialSubscriptions.mirrorsFor(subscription.url, officialMirrorBases) else emptyList()
         if (signedOfficial && subscription.url == VipSubscription.URL) {
-            personalVip(subscription)?.let { return@withContext it }
+            personalVip(subscription, forceVipReplace)?.let { return@withContext it }
         }
         // The VIP list: get.drfxai.top, go.drfxai.top, then workers.dev (the subscription's own address), the address
         // that answered last first. A copy that does not verify is refused and the next address is tried.
@@ -561,7 +561,7 @@ class SubscriptionManager(
      * yet or a network/server error happens; a failed result (no fallback) when the server refuses the account
      * itself ([VipEntitlementRefused]: plan over, blocked).
      */
-    private suspend fun personalVip(subscription: SubscriptionInfo): SyncResult? {
+    private suspend fun personalVip(subscription: SubscriptionInfo, forceReplace: Boolean = false): SyncResult? {
         val source = vipPersonal() ?: return null
         val fetched = try {
             source.fetch() ?: return null
@@ -576,7 +576,7 @@ class SubscriptionManager(
             return SyncResult(subscription.id, 0, 0, 0, false, message)
         } catch (e: Exception) {
             XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); shared list is not used for VIP.")
-            val message = "VIP refresh failed; free and no-config modes remain available"
+            val message = "VIP refresh failed: ${e.message.orEmpty().ifBlank { e.javaClass.simpleName }}; free and no-config modes remain available"
             subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
             return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
@@ -585,7 +585,7 @@ class SubscriptionManager(
             OfficialSigning.verify(fetched.second, id, officialSequences.last(id), officialKey, clock())
         } catch (e: OfficialSigning.Refused) {
             XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; shared list is not used for VIP.")
-            val message = "VIP list could not be verified; free and no-config modes remain available"
+            val message = "VIP list could not be verified: ${e.message.orEmpty()}; free and no-config modes remain available"
             subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
             return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
@@ -600,7 +600,7 @@ class SubscriptionManager(
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
         val downgrade = verified.account?.let { it.expired || it.tier == "free" } == true
-        val result = replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade)
+        val result = replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade || forceReplace)
         if (result.isSuccess) {
             val account = verified.account
             if (account != null && account.tier == "vip" && !account.expired) {
