@@ -11,7 +11,7 @@ import {
   USDT_TRC20_CONTRACT, USDT_BEP20_CONTRACT,
 } from "./vip-guard.js";
 
-const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql"]
+const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql", "0007_vip_referral.sql"]
   .map((f) => readFileSync(new URL("./migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 function fakeD1() {

@@ -95,6 +95,12 @@ class MainActivity : ComponentActivity() {
         // Reopened from Recents: the link was already answered when it first arrived.
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val link = intent.dataString ?: return
+        // Referral invite: maximus://invite/MXI-... or https://get.drfxai.top/app?invite=MXI-...
+        Regex("MXI-[0-9A-Z-]{10,}").find(link.uppercase())?.value?.let { invite ->
+            getSharedPreferences("vip_referral", MODE_PRIVATE).edit().putString("pending_invite", invite).apply()
+            Toast.makeText(this, "Invite saved: you and your friend get 30 days VIP", Toast.LENGTH_LONG).show()
+            return
+        }
         when (DeepLinkInbox.offer(link)) {
             DeepLinkInbox.Offer.WAITING -> Unit
             DeepLinkInbox.Offer.BUSY -> Toast.makeText(this, getString(R.string.deeplink_busy), Toast.LENGTH_LONG).show()

@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.vpn.subscription.VipAccounts
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How long a revealed recovery code stays on screen. */
 private const val REVEAL_MS = 30_000L
@@ -286,6 +287,7 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
 
         Spacer(Modifier.height(16.dp))
         PurchaseSection(c, a, persian, actions)
+        ShareMaximusSection(c)
     }
 }
 
@@ -653,6 +655,59 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                 12.sp, maxLines = 3, lineHeight = 17.sp
             )
         }
+    }
+}
+
+
+/** Share MAXIMUS: invite link + QR + offline signed-APK share. Both sides get +30 days VIP per new friend. */
+@Composable
+private fun ShareMaximusSection(c: VipPalette) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var invite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showQr by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { invite = runCatching { VipAccounts.get(context).referral() }.getOrNull() }
+    val link = invite?.second?.takeIf { it.isNotBlank() } ?: "https://get.drfxai.top/app"
+    val text = "MAXIMUS VPN - install with my invite and we both get 30 days VIP free:\n$link" +
+        (invite?.first?.takeIf { it.isNotBlank() }?.let { "\nInvite code: $it" } ?: "")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        VText("Share MAXIMUS · both get 30 days VIP", c.goldText, 13.sp, FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    context.startActivity(android.content.Intent.createChooser(send, "Share MAXIMUS").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, contentAlignment = Alignment.Center) { VText("Share link", c.goldText, 13.sp, FontWeight.Bold) }
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) { showQr = true }, contentAlignment = Alignment.Center) { VText("QR code", c.goldText, 13.sp, FontWeight.Bold) }
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) {
+                    scope.launch {
+                        runCatching {
+                            val info = com.example.vpn.share.ApkSelfShare.info(context)
+                            val hash = com.example.vpn.share.ApkSelfShare.sha256(context, info)
+                            val uri = com.example.vpn.share.ApkSelfShare.prepare(context, info)
+                            context.startActivity(com.example.vpn.share.ApkSelfShare.chooser(uri, "Share MAXIMUS",
+                                com.example.vpn.share.ApkShareModel.shareText(info.versionName, hash) + "\n" + text)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }, contentAlignment = Alignment.Center) { VText("Offline APK", c.goldText, 13.sp, FontWeight.Bold) }
+        }
+    }
+    if (showQr) {
+        AlertDialog(onDismissRequest = { showQr = false }, confirmButton = {
+            Box(Modifier.clickable(role = Role.Button) { showQr = false }.padding(8.dp)) { VText("Close", c.goldText, 14.sp, FontWeight.Bold) }
+        }, title = { VText("Scan to install MAXIMUS", c.text1, 16.sp, FontWeight.ExtraBold) }, text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                com.example.ui.share.QrCodeImage(link, Modifier.size(220.dp))
+                Spacer(Modifier.height(8.dp))
+                VText("Both get 30 days VIP free", c.text2, 13.sp)
+                invite?.first?.let { Ltr { VText(it, c.goldText, 13.sp, FontWeight.Bold, family = FontFamily.Monospace) } }
+            }
+        })
     }
 }
 

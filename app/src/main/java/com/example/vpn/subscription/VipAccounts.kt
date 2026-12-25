@@ -151,7 +151,8 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         _state.value = _state.value.copy(status = Status.REGISTERING, error = null)
         val alias = newAlias()
         try {
-            val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject()) }
+            val pendingInvite = app.getSharedPreferences("vip_referral", Context.MODE_PRIVATE).getString("pending_invite", null)
+            val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject().apply { pendingInvite?.let { put("invite_code", it) } }) }
             val record = Record(issued.accountId, issued.deviceId, issued.token, issued.recoveryCode, alias, issued.plan,
                 issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.signV2)
             save(record)
@@ -177,6 +178,17 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
      */
     suspend fun submitCode(code: String): CodeResult = lock.withLock {
         val text = code.trim()
+        if (text.uppercase().startsWith("MXI")) {
+            val record = _state.value.record ?: return@withLock CodeResult.NotAvailableYet
+            return@withLock try {
+                val body = JSONObject().put("invite_code", text)
+                VipInstallIdentity.signals(app)?.let { body.put("install", it) }
+                val (c, b) = withContext(Dispatchers.IO) { signedCall(record, "POST", "/vip/referral/claim", body.toString()) }
+                val status = runCatching { JSONObject(b).getJSONObject("referral").getString("status") }.getOrDefault("")
+                if (c in 200..299 && status == "rewarded") CodeResult.Activated
+                else CodeResult.Failed(status.ifBlank { "referral" }, "Invite: $status")
+            } catch (e: Exception) { CodeResult.Failed("network", e.message ?: "network") }
+        }
         if (VipAccountProtocol.isOwnRecoveryCode(text, _state.value.record?.recoveryCode)) {
             return@withLock CodeResult.AlreadyOnThisDevice
         }
@@ -262,6 +274,17 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 } else ActionResult(false, "unexpected", "HTTP $code")
             }.getOrElse { ActionResult(false, "network", it.message.orEmpty()) }
         }
+    }
+
+    /** This account's invite code/link for sharing MAXIMUS (both sides +30 days). */
+    suspend fun referral(): Pair<String, String>? = lock.withLock {
+        val record = _state.value.record ?: return@withLock null
+        try {
+            val (code, body) = withContext(Dispatchers.IO) { signedCall(record, "GET", "/vip/referral", null) }
+            if (code !in 200..299) return@withLock null
+            val o = JSONObject(body)
+            o.optString("invite_code") to o.optString("invite_link")
+        } catch (e: Exception) { null }
     }
 
     /** Live plans, prices and payment methods from GET /vip/store, or null when unreachable. */
