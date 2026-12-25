@@ -2019,6 +2019,7 @@ export async function vipRoute(request, env, url, now = Date.now()) {
     }
     if (request.method === "POST" && path === "/vip/register") return vipRegister(request, env, now);
     if (request.method === "POST" && path === "/vip/recover") return vipRecover(request, env, now);
+    if (request.method === "POST" && path === "/vip/attest") return vipAttest(request, env, url, now);
     const token = path.match(VIP_TOKEN_PATH);
     if (request.method === "GET" && token) return vipManifest(request, env, url, token[1], now);
     if (request.method === "GET" && path === "/vip/devices") return vipDevices(request, env, url, now);
@@ -2108,7 +2109,8 @@ async function vipRegister(request, env, now) {
   const account = await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", accountId);
   return json({
     ...accountView(env, account, 1), device_id: device.id, token, recovery_code: recovery,
-    free_days: free.granted_days, free_lane: free.lane, attested: !!attestation.ok, referral,
+    free_days: free.granted_days, free_lane: free.lane, attested: !!attestation.ok,
+    attestation_reason: attestation.ok ? "" : String(attestation.reason || "missing"), referral,
   }, 201);
 }
 
@@ -2160,7 +2162,70 @@ async function vipRecover(request, env, now) {
   if (owned) statements.push(deviceLogRow(db, account.id, replace, "replace", now));
   await db.batch(statements);
   await statsBump(db, now, "recoveries");
-  return json({ ...accountView(env, account, count + 1), device_id: device.id, token });
+  return json({ ...accountView(env, account, count + 1), device_id: device.id, token,
+    attested: !!attestation.ok, attestation_reason: attestation.ok ? "" : String(attestation.reason || "missing") });
+}
+
+/**
+ * Re-attestation for an existing account: accounts created before attestation was required hold a
+ * plain device key that can never be attested after the fact. Signed by the old key, the app sends a
+ * fresh attested key (challenge + proof of work, like register); the device row and token rotate in
+ * place, so the account, plan and device count do not change and no data clear is needed. In
+ * "require" mode a failed attestation changes nothing and says why.
+ */
+async function vipAttest(request, env, url, now) {
+  const db = env.VIP_DB;
+  const auth = await authenticateDevice(request, env, url, now);
+  if (auth.response) return auth.response;
+  const { device: oldDevice, account } = auth;
+  if (account.status !== "active") return vipError(403, "account_blocked", "This account is blocked.");
+  const body = await readJson(request, 32_768);
+  if (!body) return vipError(400, "bad_request", "Send JSON.");
+  const device = await importDeviceKey(body.public_key);
+  if (!device) return vipError(400, "bad_public_key", "public_key must be an ECDSA P-256 key in SPKI form, Base64.");
+  if (device.id === oldDevice.id) return vipError(400, "same_device", "Send a fresh key to attest.");
+  const pow = await checkPow(env, body.challenge, body.solution, device.id, now);
+  if (pow.error === "unavailable") return vipError(503, "vip_accounts_unavailable", "The server has no secret to check challenges with.");
+  if (pow.error) return vipError(400, pow.error, "Get a new challenge from /vip/challenge and solve it.");
+  if (!(await useOnce(db, pow.key, device.id, now, pow.expires))) {
+    return vipError(409, "challenge_used", "This challenge was used already. Get a new one.");
+  }
+  const existing = await d1First(db, "SELECT account_id FROM vip_devices WHERE id = ?", device.id);
+  if (existing) return vipError(409, "device_registered", "This device key is registered already.");
+  const attestation = await attestRegistration(env, body, device.spki, body.challenge, now);
+  if (attestationSettings(env).mode === "require" && !attestation.ok) {
+    return vipError(403, "attestation_failed",
+      `Attestation was not accepted (${String(attestation.reason || "missing")}). Nothing was changed.`,
+      { attested: false, attestation_reason: String(attestation.reason || "missing") });
+  }
+  const { token, stmt } = await issueToken(db, account.id, device.id, now);
+  await db.batch([
+    db.prepare("DELETE FROM vip_tokens WHERE device_id = ?").bind(oldDevice.id),
+    db.prepare("DELETE FROM vip_attestations WHERE device_id = ?").bind(oldDevice.id),
+    db.prepare("UPDATE vip_devices SET id = ?, public_key = ?, last_seen_at = ? WHERE id = ?")
+      .bind(device.id, device.b64, now, oldDevice.id),
+    stmt,
+    attestationRow(db, device.id, account.id, attestation, now),
+    deviceLogRow(db, account.id, device.id, "replace", now),
+  ]);
+  // An account that got nothing only because attestation was missing gets its free period now,
+  // once per phone identity (grantFreePeriod); an account with time left is never touched.
+  let free = null;
+  const expired = account.plan_expires_at == null || Number(account.plan_expires_at) <= now;
+  if (attestation.ok && expired && (!account.free_lane || account.free_lane === "none")) {
+    const keys = await identityKeys(env, body.install);
+    const bucket = await clientBucket(request, env);
+    const plan = VIP_PLANS[account.plan] || VIP_PLANS.launch_free;
+    free = await grantFreePeriod(db, env, { accountId: account.id, keys, attestation, bucket, now, days: plan.days });
+  }
+  const fresh = await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", account.id);
+  const devices = await deviceCount(db, account.id);
+  return json({
+    ...accountView(env, fresh, devices), device_id: device.id, token,
+    attested: !!attestation.ok,
+    attestation_reason: attestation.ok ? "" : String(attestation.reason || "missing"),
+    free_days: free ? free.granted_days : 0, free_lane: free ? free.lane : (fresh.free_lane || ""),
+  });
 }
 
 /** Checks a device-signed request: known device, fresh timestamp, unused nonce, valid signature, per-device rate. */
