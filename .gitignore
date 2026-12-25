@@ -54,3 +54,4 @@ google-services.json
 *.aab
 logcat*.txt
 field-report*.json
+tools/telegram-bot/dist/

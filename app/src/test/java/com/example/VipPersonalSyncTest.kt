@@ -8,6 +8,7 @@ import com.example.data.repository.SubscriptionRepository
 import com.example.vpn.subscription.OfficialSequences
 import com.example.vpn.subscription.OfficialSigning
 import com.example.vpn.subscription.SubscriptionManager
+import com.example.vpn.subscription.VipEntitlementRefused
 import com.example.vpn.subscription.VipPersonalSource
 import com.example.vpn.subscription.VipSubscription
 import kotlinx.coroutines.flow.first
@@ -15,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -105,16 +107,23 @@ class VipPersonalSyncTest {
         assertEquals(2, vip().size)
     }
 
-    @Test fun aFailingOrForeignPersonalLinkFallsBackToTheSharedList() = runBlocking {
+    @Test fun aFailingOrForeignPersonalLinkNeverFallsBackToTheSharedList() = runBlocking {
+        // Personal-only VIP: a failing personal link must not substitute the shared list.
         val down = manager(FakeSource { throw java.io.IOException("HTTP 503") }).addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
-        assertTrue(down.errorMessage, down.isSuccess)
-        assertEquals(2, vip().size)
-        // Validly signed, but for another account: refused, the shared list stays.
+        assertFalse(down.errorMessage, down.isSuccess)
+        assertEquals(0, vip().size)
         val other = "f".repeat(32)
         val foreign = FakeSource { account to envelope(1..6, OfficialSigning.personalId(other), other) }
         val result = manager(foreign).syncSubscription(subscriptions.getSubscriptionByUrl(VipSubscription.URL)!!)
-        assertTrue(result.errorMessage, result.isSuccess)
-        assertEquals(2, vip().size)
+        assertFalse(result.errorMessage, result.isSuccess)
+        assertEquals(0, vip().size)
         assertEquals(null, foreign.seen)
+    }
+
+    @Test fun anExpiredOrBlockedAccountDoesNotFallBackToTheSharedList() = runBlocking {
+        val expired = FakeSource { throw VipEntitlementRefused("plan_expired", "This account's plan has expired.") }
+        val result = manager(expired).addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+        assertFalse("an expired account must not get the shared VIP list", result.isSuccess)
+        assertEquals(0, vip().size)
     }
 }

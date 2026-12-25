@@ -543,7 +543,8 @@ class SubscriptionManager(
     /**
      * The VIP list from this account's personal signed link: the manifest must verify with the official key and
      * name this account ([OfficialSigning.personalId]). Null (use the shared list) when the install has no account
-     * yet or anything fails; the personal link never makes the VIP list worse than the shared one.
+     * yet or a network/server error happens; a failed result (no fallback) when the server refuses the account
+     * itself ([VipEntitlementRefused]: plan over, blocked).
      */
     private suspend fun personalVip(subscription: SubscriptionInfo): SyncResult? {
         val source = vipPersonal() ?: return null
@@ -551,24 +552,40 @@ class SubscriptionManager(
             source.fetch() ?: return null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: VipEntitlementRefused) {
+            // The account's plan is over (or it is blocked): no fallback to the shared list, which would hand
+            // an expired account the VIP servers anyway.
+            XrayLogManager.w("VIP", "Personal VIP list refused (${e.error}); the shared list is not used for this account.")
+            val message = e.serverMessage.ifBlank { "VIP plan expired" }
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         } catch (e: Exception) {
-            XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); using the shared VIP list.")
-            return null
+            XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); shared list is not used for VIP.")
+            val message = "VIP refresh failed; free and no-config modes remain available"
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
         val id = OfficialSigning.personalId(fetched.first)
         val verified = try {
             OfficialSigning.verify(fetched.second, id, officialSequences.last(id), officialKey, clock())
         } catch (e: OfficialSigning.Refused) {
-            XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; using the shared VIP list.")
-            return null
+            XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; shared list is not used for VIP.")
+            val message = "VIP list could not be verified; free and no-config modes remain available"
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
         verified.account?.let { runCatching { source.verified(it) } }
         val importResult = parse(verified.payload, subscription)
-        if (importResult.validProfiles.isEmpty()) return null
+        if (importResult.validProfiles.isEmpty()) {
+            val message = "VIP list was empty; free and no-config modes remain available"
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
+        }
         recordSuccess(subscription, subscription.url, importResult.configurationsFound, 0)
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
-        return replaceOfficial(subscription, importResult, outcome, id, verified.sequence)
+        val downgrade = verified.account?.let { it.expired || it.tier == "free" } == true
+        return replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade)
     }
 
     /**
@@ -581,10 +598,11 @@ class SubscriptionManager(
         importResult: com.example.data.model.UniversalImportResult,
         outcome: SubscriptionFetcher.Outcome.Fetched,
         officialId: String,
-        sequence: Long?
+        sequence: Long?,
+        forceReplace: Boolean = false
     ): SyncResult {
         val saved = serverRepository.getProfilesBySubscription(subscription.url).first()
-        val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds())
+        val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds(), forceReplace)
         serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert)
         sequence?.let { officialSequences.record(officialId, it) }
         snapshots?.runCatching { save(subscription.id, outcome.url, outcome.payload) }

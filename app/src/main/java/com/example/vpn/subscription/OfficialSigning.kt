@@ -41,7 +41,9 @@ object OfficialSigning {
         val planStarted: Long,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        val tier: String = "",
+        val expired: Boolean = false
     )
 
     /** The prefix of a personal VIP manifest id; the account id follows it. */
@@ -117,7 +119,9 @@ object OfficialSigning {
             planStarted = account.optLong("plan_started", 0L),
             planExpires = account.optLong("plan_expires", 0L),
             devices = account.optInt("devices", 0),
-            deviceLimit = account.optInt("device_limit", 0)
+            deviceLimit = account.optInt("device_limit", 0),
+            tier = account.optString("tier"),
+            expired = account.optBoolean("expired")
         )
     }
 
@@ -189,11 +193,15 @@ object OfficialSwap {
     fun plan(
         saved: List<com.example.data.model.VlessProfile>,
         fresh: List<com.example.data.model.VlessProfile>,
-        protectedIds: Set<String>
+        protectedIds: Set<String>,
+        forceReplace: Boolean = false
     ): Plan {
         val freshKeys = fresh.map { it.effectiveFingerprint }.toSet()
         val dropped = saved.filter { it.effectiveFingerprint !in freshKeys }
-        val (retained, delete) = dropped.partition { it.isFavorite || it.id in protectedIds }
+        // forceReplace is only for a verified tier downgrade (expired VIP -> free): stale VIP
+        // profiles must not stay selectable even when favourite, selected or in use.
+        val (retained, delete) = if (forceReplace) emptyList<com.example.data.model.VlessProfile>() to dropped
+            else dropped.partition { it.isFavorite || it.id in protectedIds }
         val savedKeys = saved.map { it.effectiveFingerprint }.toSet()
         val insert = fresh.filter { it.effectiveFingerprint !in savedKeys }.distinctBy { it.effectiveFingerprint }
         return Plan(delete, insert, saved.size - dropped.size, retained.size)

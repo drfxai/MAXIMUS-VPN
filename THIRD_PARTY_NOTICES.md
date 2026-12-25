@@ -1042,3 +1042,8 @@ Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.12.0` (G
 installer pinned to the release commit `0ed4e0355cf1fe94a396d60cb637745a2ded28ec`), the same release Maximus Manager
 installs, instead of `v3.8.5`. 3X-UI is downloaded and run on the user's own server only; none of its code is in this
 repository.
+
+- Test fixture only (not shipped in the app or the Worker): `tools/telegram-bot/fixtures/attestation-google-sample-tee.json`
+  holds a sample Android Key Attestation certificate chain from https://github.com/google/android-key-attestation
+  (`src/test/resources/der/algorithm_EC_SecurityLevel_TEE`), Copyright Google LLC, Apache License 2.0
+  (https://www.apache.org/licenses/LICENSE-2.0).

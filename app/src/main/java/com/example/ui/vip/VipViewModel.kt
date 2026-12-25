@@ -83,14 +83,16 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             accounts.state.collect { a -> _state.update { it.copy(account = VipAccountUi.from(a, it.account)) } }
         }
         // The anonymous account and its personal signed link, set up on the first VIP open. The list does not wait
-        // for it: until it is ready (or when the server cannot be reached) the shared VIP list is used.
+        // for it: until it is ready (or when the server cannot be reached) free and no-config modes remain available; shared VIP is never used.
         setUpAccountOnce()
         viewModelScope.launch {
             publish(withContext(Dispatchers.IO) { serverRepository.getProfilesBySubscription(VipSubscription.URL).first() })
             loadSubscription()
             val s = _state.value
-            // Fetch the list when it is missing or due; nothing is tested until the user asks.
-            if (!s.subscribed || s.total == 0 || System.currentTimeMillis() >= s.nextUpdate) refresh()
+            // Refresh on open when missing, due, or last sync is older than 15 minutes, so an
+            // expired plan switches to free configs promptly instead of waiting 6 hours.
+            val now = System.currentTimeMillis()
+            if (!s.subscribed || s.total == 0 || now >= s.nextUpdate || now - s.lastUpdated > 15 * 60_000L) refresh()
         }
     }
 
@@ -206,11 +208,13 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Creates the in-app purchase order for the chosen plan and payment method. */
-    fun buy(plan: String, method: String) {
+    fun buy(plan: String, method: String) = buyInternal(plan, method, gift = false)
+    fun buyGift(plan: String, method: String) = buyInternal(plan, method, gift = true)
+    private fun buyInternal(plan: String, method: String, gift: Boolean) {
         if (_state.value.account.buyBusy) return
         _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null)) }
         viewModelScope.launch {
-            val r = accounts.createOrder(plan, method)
+            val r = accounts.createOrder(plan, method, gift = gift)
             val app = getApplication<Application>()
             _state.update {
                 it.copy(account = it.account.copy(
@@ -240,6 +244,7 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                     buyBusy = false,
                     order = if (r.ok) null else it.account.order,
                     buyMessage = when {
+                        r.ok && r.giftCode.isNotBlank() -> "Gift code (save it now, shown once, valid 30 days): " + r.giftCode
                         r.ok -> app.getString(R.string.vip_buy_paid)
                         r.error == "payment_not_found" -> app.getString(R.string.vip_buy_not_found)
                         r.error == "tx_used" -> app.getString(R.string.vip_buy_tx_used)
