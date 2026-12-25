@@ -21,6 +21,7 @@
 
 - [Panel automation](PANELS.md)
 - [Servers and Install Center](MAXIMUS_PANELS_V2.md)
+- [Maximus Manager: post-quantum Xray installs](MAXIMUS_MANAGER_POST_QUANTUM.md)
 - [Domains and DNS setup](MAXIMUS_SMART_DOMAINS.md)
 - [Engine chains](MAXIMUS_ENGINE_CHAIN.md)
 - [WARP MASQUE](MAXIMUS_MASQUE.md)

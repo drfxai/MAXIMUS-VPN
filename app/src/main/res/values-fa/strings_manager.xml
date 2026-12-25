@@ -152,6 +152,14 @@
     <string name="mm_field_doh_domain">دامنه سرور DNS (مثلاً dns.example.com)</string>
     <string name="mm_doh_hint">رکورد A دامنه باید به این سرور اشاره کند و پورت ۸۰ برای بررسی گواهی آزاد باشد.</string>
     <string name="mm_field_reality_sni">سایت هدف REALITY (SNI)</string>
+    <string name="mm_pq_vless_enc">رمزنگاری پساکوانتومی VLESS (ML-KEM-768 + X25519)</string>
+    <string name="mm_pq_vless_enc_on">روشن: کلاینت‌هایی که VLESS Encryption ندارند وصل نمی‌شوند، مثلاً Xray قدیمی‌تر از 25.9.5، نسخه‌های قدیمی v2rayNG/NekoBox و برنامه‌های مبتنی بر sing-box (از جمله MAXIMUS ویندوز). اگر این سرور باید به آن‌ها سرویس بدهد، خاموشش کنید.</string>
+    <string name="mm_pq_vless_enc_off">خاموش: VLESS معمولی داخل REALITY، برای کلاینت‌های قدیمی‌تر.</string>
+    <string name="mm_pq_mldsa">امضای ML-DSA-65 برای REALITY</string>
+    <string name="mm_pq_mldsa_hint">کلاینت‌هایی که pqv لینک را می‌خوانند امضای پساکوانتومی سرور را بررسی می‌کنند؛ بقیه بدون این بررسی همچنان وصل می‌شوند. حدود ۲٫۶ کیلوبایت به لینک اضافه می‌کند و اشتراک آن با QR سخت‌تر می‌شود.</string>
+    <string name="mm_pq_marzban">مرزبان لینک‌ها را خودش و بدون VLESS Encryption یا ML-DSA-65 می‌سازد، بنابراین گزینه‌های پساکوانتومی برای آن ارائه نمی‌شود.</string>
+    <string name="mm_pq_result_enc">VLESS Encryption روشن است: فقط کلاینت‌هایی که از آن پشتیبانی می‌کنند (Xray 25.9.5 به بالا، Mihomo 1.19.13 به بالا) می‌توانند از این لینک‌ها استفاده کنند.</string>
+    <string name="mm_pq_result_mldsa">لینک‌ها کلید ML-DSA-65 (pqv) را برای امضای پساکوانتومی REALITY دارند.</string>
     <string name="mm_preflight">بررسی پیش از نصب</string>
     <string name="mm_preflight_hint">«بررسی» دوباره سرور را می‌خواند و پیش از هر تغییری می‌گوید چه اتفاقی می‌افتد.</string>
     <string name="mm_check">بررسی</string>

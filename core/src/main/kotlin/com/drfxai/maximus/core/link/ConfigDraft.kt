@@ -24,7 +24,7 @@ data class ConfigDraft(
     val port: String = "443",
     /** UUID (VLESS/VMess), password (Trojan/SS/Hysteria2), uuid:password (TUIC), private key (WireGuard). */
     val secret: String = "",
-    /** VMess cipher / Shadowsocks method. */
+    /** VMess cipher / Shadowsocks method / VLESS Encryption client key (empty for "none"). */
     val encryption: String = "",
     val flow: String = "",
     val network: String = "tcp",
@@ -140,7 +140,8 @@ data class ConfigDraft(
         val q = linkedMapOf<String, String>()
         when (protocol) {
             "vless", "trojan" -> {
-                if (protocol == "vless") q["encryption"] = "none"
+                // Keep a VLESS Encryption key as it was: writing "none" over it would save a config the server refuses.
+                if (protocol == "vless") q["encryption"] = encryption.trim().ifEmpty { "none" }
                 q["type"] = network
                 q["security"] = security
                 if (flow.isNotBlank()) q["flow"] = flow

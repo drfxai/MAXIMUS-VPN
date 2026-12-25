@@ -21,6 +21,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -195,6 +196,8 @@ private fun MmOptionsForm(recipe: MmRecipe, o: MmInstallOptions, onChange: (MmIn
             MmRecipe.XRAY, MmRecipe.XUI, MmRecipe.MARZBAN -> {
                 MmPortField("VLESS REALITY (TCP)", o.realityPort, true, null) { onChange(o.copy(realityPort = it ?: 0)) }
                 MmSniField(o) { onChange(it) }
+                if (recipe.supportsPq) MmPqOptions(o, onChange)
+                else Text(stringResource(R.string.mm_pq_marzban), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             MmRecipe.HIDDIFY -> Text(stringResource(R.string.mm_hiddify_options), style = MaterialTheme.typography.bodySmall)
             MmRecipe.DNSTT -> {
@@ -210,6 +213,24 @@ private fun MmOptionsForm(recipe: MmRecipe, o: MmInstallOptions, onChange: (MmIn
                 Text(stringResource(R.string.mm_doh_hint), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+/** VLESS Encryption (on by default, with the warning that clients without it cannot connect) and ML-DSA-65. */
+@Composable
+private fun MmPqOptions(o: MmInstallOptions, onChange: (MmInstallOptions) -> Unit) {
+    MmSwitchRow(stringResource(R.string.mm_pq_vless_enc), o.vlessEncryption) { onChange(o.copy(vlessEncryption = it)) }
+    Text(stringResource(if (o.vlessEncryption) R.string.mm_pq_vless_enc_on else R.string.mm_pq_vless_enc_off), style = MaterialTheme.typography.labelSmall,
+        color = if (o.vlessEncryption) MmColors.Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+    MmSwitchRow(stringResource(R.string.mm_pq_mldsa), o.mldsa65) { onChange(o.copy(mldsa65 = it)) }
+    Text(stringResource(R.string.mm_pq_mldsa_hint), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun MmSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -241,6 +262,8 @@ internal fun MmInstallResult(vm: MaximusManagerViewModel, server: MmServer, inst
                 }
             } else TextButton(onClick = { reveal = true }) { Text(stringResource(R.string.mm_show_credentials)) }
         }
+        if (!install.secrets["vlessEncryption"].isNullOrBlank()) Text(stringResource(R.string.mm_pq_result_enc), color = MmColors.Amber, style = MaterialTheme.typography.labelSmall)
+        if (!install.secrets["mldsa65Verify"].isNullOrBlank()) Text(stringResource(R.string.mm_pq_result_mldsa), style = MaterialTheme.typography.labelSmall)
         if (install.kind == MmRecipe.DNSTT.name) Text(stringResource(R.string.mm_dnstt_after, install.secrets["domain"].orEmpty(), server.host), style = MaterialTheme.typography.labelSmall)
         install.links.forEach { link ->
             Row(verticalAlignment = Alignment.CenterVertically) {

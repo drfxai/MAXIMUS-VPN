@@ -538,7 +538,9 @@ object XrayConfigBuilder {
                 val userObj = JSONObject().apply {
                     put("id", profile.uuid)
                     put("encryption", if (profile.encryption.isNotBlank()) profile.encryption else "none")
-                    if (profile.flow.isNotBlank() && isTlsOrReality && isTcpTransport) {
+                    // Vision needs TCP + TLS/REALITY, or VLESS Encryption on any transport (Xray-core#5067).
+                    val vlessEncryption = com.example.vpn.engine.RuntimeCapabilities.usesVlessEncryption(profile.encryption)
+                    if (profile.flow.isNotBlank() && ((isTlsOrReality && isTcpTransport) || vlessEncryption)) {
                         put("flow", profile.flow)
                     }
                     put("level", 0)
