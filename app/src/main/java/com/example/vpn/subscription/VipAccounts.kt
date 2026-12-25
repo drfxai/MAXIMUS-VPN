@@ -184,7 +184,6 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                     err != null -> CodeResult.Failed(err.first, err.second)
                     code2 in 200..299 -> {
                         val o = JSONObject(body)
-                        if (o.optBoolean("gift")) return@runCatching ActionResult(true, giftCode = o.optString("gift_code"), giftCodeExpiresAt = o.optLong("gift_code_expires_at"))
                         save(record.copy(
                             plan = o.optString("plan", record.plan), mode = o.optString("mode", record.mode),
                             planExpires = o.optLong("plan_expires", record.planExpires),
@@ -233,7 +232,6 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 if (code !in 200..299) return@runCatching null
                 VipAccountProtocol.parseDevices(body).also { devices ->
                     if (devices.isNotEmpty() && devices.size != record.devices) {
-                        if (o.optBoolean("gift")) return@runCatching ActionResult(true, giftCode = o.optString("gift_code"), giftCodeExpiresAt = o.optLong("gift_code_expires_at"))
                         save(record.copy(devices = devices.size))
                     }
                 }
