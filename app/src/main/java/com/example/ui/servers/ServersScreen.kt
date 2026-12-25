@@ -119,7 +119,11 @@ fun ServersScreen(
         serverViewModel.refreshPanels()
     }
     val appSettings by com.example.RayApplication.instance.settingsRepository.settingsFlow.collectAsStateWithLifecycle()
-    val freeConfigsEnabled = appSettings.freeConfigsEnabled
+    // Active VIP cuts the free configs entirely: only the VIP list shows.
+    val vipRecord by com.example.vpn.subscription.VipAccounts.get(com.example.RayApplication.instance)
+        .state.collectAsStateWithLifecycle()
+    val vipActive = vipRecord.record?.isVipActive(System.currentTimeMillis()) == true
+    val freeConfigsEnabled = appSettings.freeConfigsEnabled && !vipActive
 
     var showSortMenu by remember { mutableStateOf(false) }
     var showPingAllMenu by remember { mutableStateOf(false) }

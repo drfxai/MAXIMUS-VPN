@@ -58,12 +58,18 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val devices: Int,
         val deviceLimit: Int,
         /** The server verifies body-covering v2 signatures (it said `sign_v2: true`). */
-        val signV2: Boolean = false
+        val signV2: Boolean = false,
+        /** Signed-manifest tier: "vip" while the plan runs, "free" after expiry. */
+        val tier: String = "",
+        val expired: Boolean = false
     ) {
+        /** Active VIP: free configs are cut/hidden so beginners only see the VIP list. */
+        fun isVipActive(now: Long): Boolean = tier == "vip" && !expired && (planExpires == 0L || planExpires > now)
+
         fun toJson(): String = JSONObject().put("account_id", accountId).put("device_id", deviceId).put("token", token)
             .put("recovery_code", recoveryCode ?: "").put("key_alias", keyAlias).put("plan", plan).put("mode", mode)
             .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit)
-            .put("sign_v2", signV2).toString()
+            .put("sign_v2", signV2).put("tier", tier).put("expired", expired).toString()
 
         companion object {
             fun fromJson(text: String): Record? = runCatching {
@@ -71,7 +77,8 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 Record(o.getString("account_id"), o.getString("device_id"), o.getString("token"),
                     o.optString("recovery_code").takeIf { it.isNotBlank() }, o.getString("key_alias"),
                     o.optString("plan", "launch_free"), o.optString("mode", "free"), o.optLong("plan_expires", 0L),
-                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optBoolean("sign_v2", false))
+                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optBoolean("sign_v2", false),
+                    o.optString("tier"), o.optBoolean("expired", false))
             }.getOrNull()
         }
     }
@@ -335,7 +342,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val record = _state.value.record ?: return
         if (record.accountId != info.id) return
         val next = record.copy(plan = info.plan.ifBlank { record.plan }, mode = info.mode, planExpires = info.planExpires,
-            devices = info.devices, deviceLimit = info.deviceLimit)
+            devices = info.devices, deviceLimit = info.deviceLimit, tier = info.tier, expired = info.expired)
         if (next != record) save(next)
     }
 

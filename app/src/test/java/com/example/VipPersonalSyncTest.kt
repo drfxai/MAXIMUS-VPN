@@ -48,11 +48,11 @@ class VipPersonalSyncTest {
     private fun link(n: Int) =
         "vless://11111111-1111-1111-1111-111111111111@198.51.100.$n:443?security=reality&sni=www.example.com&pbk=abc&sid=ab&type=tcp#VIP%20$n"
 
-    private fun envelope(range: IntRange, id: String, accountId: String? = null): String {
+    private fun envelope(range: IntRange, id: String, accountId: String? = null, tier: String = "", expired: Boolean = false): String {
         val payload = java.util.Base64.getEncoder().encodeToString(range.joinToString("\n") { link(it) }.toByteArray())
         val manifest = JSONObject().put("version", 1).put("id", id).put("sequence", now).put("expires", now + 86_400_000L)
             .put("sha256", OfficialSigning.sha256(payload)).apply {
-                accountId?.let { put("account", JSONObject().put("id", it).put("plan", "launch_free").put("mode", "free").put("devices", 2).put("device_limit", 3)) }
+                accountId?.let { put("account", JSONObject().put("id", it).put("plan", "launch_free").put("mode", "free").put("devices", 2).put("device_limit", 3).put("tier", tier).put("expired", expired)) }
             }.toString()
         val sig = java.util.Base64.getEncoder().encodeToString(
             Signature.getInstance("SHA256withECDSA").run { initSign(keys.private); update(manifest.toByteArray()); sign() })
@@ -65,7 +65,7 @@ class VipPersonalSyncTest {
         override fun verified(info: OfficialSigning.AccountInfo) { seen = info }
     }
 
-    private fun manager(source: VipPersonalSource?) = SubscriptionManager(
+    private fun manager(source: VipPersonalSource?, vipActive: () -> Boolean = { false }) = SubscriptionManager(
         subscriptions, servers,
         download = { url -> served[url] ?: throw java.io.IOException("unreachable") },
         staggerMs = 10,
@@ -77,7 +77,8 @@ class VipPersonalSyncTest {
         officialKey = publicKey,
         officialSequences = sequences,
         officialMirrorBases = "",
-        vipPersonal = { source }
+        vipPersonal = { source },
+        vipActive = vipActive
     )
 
     private suspend fun vip() = servers.getProfilesBySubscription(VipSubscription.URL).first()
@@ -125,5 +126,25 @@ class VipPersonalSyncTest {
         val result = manager(expired).addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
         assertFalse("an expired account must not get the shared VIP list", result.isSuccess)
         assertEquals(0, vip().size)
+    }
+
+    @Test fun activeVipCutsFreeConfigsAndFreeSyncIsNotFetched() = runBlocking {
+        // Seed a favourite free config; active VIP must cut it too.
+        servers.insertAllWithDeduplication(listOf(com.example.data.model.VlessProfile(
+            name = "Free favourite", address = "198.51.100.9", port = 443,
+            uuid = "22222222-2222-2222-2222-222222222222", isFavorite = true,
+            subscriptionUrl = com.example.vpn.hub.FreeConfigList.URL,
+            sourceSubscription = com.example.vpn.hub.FreeConfigList.URL)))
+        assertEquals(1, servers.getProfilesBySubscription(com.example.vpn.hub.FreeConfigList.URL).first().size)
+        val source = FakeSource { account to envelope(1..6, OfficialSigning.personalId(account), account, tier = "vip") }
+        val result = manager(source).addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+        assertTrue(result.errorMessage, result.isSuccess)
+        assertEquals(6, vip().size)
+        assertEquals("free configs are cut while VIP is active", 0,
+            servers.getProfilesBySubscription(com.example.vpn.hub.FreeConfigList.URL).first().size)
+        // And the free list is not even fetched while VIP is active.
+        val free = manager(source, vipActive = { true })
+            .addAndSyncSubscription(com.example.vpn.hub.FreeConfigList.NAME, com.example.vpn.hub.FreeConfigList.URL)
+        assertEquals(SubscriptionManager.FREE_HIDDEN_VIP, free.errorMessage)
     }
 }
