@@ -447,3 +447,37 @@ console.log("telegram bot VIP same-phone recovery: all checks passed");
   assert.equal(expiry(c.data.account_id), T0 + 60 * 86_400_000);
   console.log("referral checks passed");
 }
+
+// --- Re-attestation: an existing account rotates to a fresh key in place (same account/devices),
+// the old key and token stop working, and "require" mode refuses a missing attestation unchanged.
+{
+  const env = vipEnv({ VIP_MODE: "paid" });
+  const first = await register(env);
+  assert.equal(first.status, 201);
+  const next = newDevice();
+  const body = { public_key: next.spki, ...(await solved(env, next)) };
+  const r = await call(env, "POST", "/vip/attest", {
+    body, headers: signedHeaders(first.device, "POST", "/vip/attest"),
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.account_id, first.data.account_id);
+  assert.equal(r.data.device_id, next.id);
+  assert.equal(r.data.devices, 1);
+  assert.equal(r.data.attested, false);
+  assert.equal(r.data.attestation_reason, "missing");
+  // The new key + token fetch the personal manifest; the old key is dead.
+  assert.equal((await fetchSigned(env, next, r.data.token)).status, 200);
+  assert.equal((await fetchSigned(env, first.device, first.data.token)).status, 401);
+  // Require mode: no attestation, no rotation, and the reason is explicit.
+  const envReq = vipEnv({ VIP_MODE: "paid", VIP_ATTESTATION: "require" });
+  const a = await register(envReq);
+  const b = newDevice();
+  const refused = await call(envReq, "POST", "/vip/attest", {
+    body: { public_key: b.spki, ...(await solved(envReq, b)) },
+    headers: signedHeaders(a.device, "POST", "/vip/attest"),
+  });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.data.error, "attestation_failed");
+  assert.equal(refused.data.attestation_reason, "missing");
+  assert.equal((await fetchSigned(envReq, a.device, a.data.token)).status, 200);
+}
