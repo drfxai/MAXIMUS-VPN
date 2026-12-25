@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, generateKeyPairSync, sign as nodeSign, verify as nodeVerify } from "node:crypto";
 import worker, { vipRoute, vipSigningString, vipTokenHash, recoveryHash, normalizeRecovery, powHash, derToRaw, vipStatsText, cleanupVip, handle, VIP_MAX_SKEW_MS } from "./worker.js";
 
-const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql"]
+const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql", "0007_vip_referral.sql"]
   .map((f) => readFileSync(new URL("./migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 /** The part of Cloudflare's D1 API the Worker uses: prepare/bind/first/all/run and batch. */
@@ -411,3 +411,39 @@ console.log("telegram bot VIP accounts: all checks passed");
   assert.equal(removed.data.devices, 1);
 }
 console.log("telegram bot VIP same-phone recovery: all checks passed");
+
+// --- Referral: both +30 once per pair, repeat with another new friend, no self/reused.
+{
+  const env = vipEnv({ VIP_MODE: "paid", VIP_ATTESTATION: "prefer", VIP_REFERRAL_REQUIRE_ATTESTATION: "off" });
+  const id = (n) => ({ android_id: createHash("sha256").update("phone" + n).digest("hex") });
+  const reg = async (n, invite) => {
+    const d = newDevice();
+    const r = await call(env, "POST", "/vip/register", { body: { public_key: d.spki, install: id(n), invite_code: invite, ...(await solved(env, d)) } });
+    return { ...r, device: d };
+  };
+  const a = await reg(1); assert.equal(a.status, 201);
+  const ref = await call(env, "GET", "/vip/referral", { headers: signedHeaders(a.device, "GET", "/vip/referral") });
+  assert.match(ref.data.invite_code, /^MXI-/);
+  const expiry = (acct) => env.VIP_DB.raw.prepare("SELECT plan_expires_at AS e FROM vip_accounts WHERE id=?").get(acct).e;
+  const a0 = expiry(a.data.account_id);
+  const b = await reg(2, ref.data.invite_code);
+  assert.equal(b.data.referral.status, "rewarded");
+  assert.equal(expiry(a.data.account_id), a0 + 30 * 86_400_000, "referrer +30");
+  assert.equal(expiry(b.data.account_id), T0 + 60 * 86_400_000, "referee free 30 + referral 30");
+  // Same pair again via claim: no double.
+  const again = await call(env, "POST", "/vip/referral/claim", { headers: signedHeaders(b.device, "POST", "/vip/referral/claim"), body: { invite_code: ref.data.invite_code, install: id(2) } });
+  assert.equal(again.data.referral.status, "already_claimed");
+  // Reused phone (phone 2 identity, new account) gets nothing.
+  const reused = await reg(2, ref.data.invite_code);
+  assert.equal(reused.data.referral.status, "not_new_phone");
+  // Self: referrer phone identity claiming own code on new account is reused/self, no reward.
+  const self = await reg(1, ref.data.invite_code);
+  assert.ok(["not_new_phone", "self"].includes(self.data.referral.status));
+  // Another genuinely new friend: both rewarded again.
+  const a1 = expiry(a.data.account_id);
+  const c = await reg(3, ref.data.invite_code);
+  assert.equal(c.data.referral.status, "rewarded");
+  assert.equal(expiry(a.data.account_id), a1 + 30 * 86_400_000, "referrer +30 again");
+  assert.equal(expiry(c.data.account_id), T0 + 60 * 86_400_000);
+  console.log("referral checks passed");
+}

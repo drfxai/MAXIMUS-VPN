@@ -2026,6 +2026,8 @@ export async function vipRoute(request, env, url, now = Date.now()) {
     if (request.method === "DELETE" && removal) return vipRemoveDevice(request, env, url, removal[1], now);
     if (request.method === "POST" && path === "/vip/redeem") return vipRedeem(request, env, url, now);
     if (request.method === "POST" && path === "/vip/trial") return vipTrial(request, env, url, now);
+    if (request.method === "GET" && path === "/vip/referral") return vipReferral(request, env, url, now);
+    if (request.method === "POST" && path === "/vip/referral/claim") return vipReferralClaim(request, env, url, now);
     if (request.method === "POST" && path === "/vip/orders") return vipCreateOrder(request, env, url, now);
     const claim = path.match(/^\/vip\/orders\/([0-9a-f]{12})\/claim$/);
     if (request.method === "POST" && claim) return vipClaimOrder(request, env, url, claim[1], now);
@@ -2101,11 +2103,12 @@ async function vipRegister(request, env, now) {
     deviceLogRow(db, accountId, device.id, "add", now),
   ]);
   const free = await grantFreePeriod(db, env, { accountId, keys, attestation, bucket, now, days: plan.days });
+  const referral = body.invite_code ? await applyReferral(env, { refereeId: accountId, inviteCode: body.invite_code, keys, attestation, free, now }).catch(() => ({ status: "error" })) : null;
   await statsBump(db, now, "registrations");
   const account = await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", accountId);
   return json({
     ...accountView(env, account, 1), device_id: device.id, token, recovery_code: recovery,
-    free_days: free.granted_days, free_lane: free.lane, attested: !!attestation.ok,
+    free_days: free.granted_days, free_lane: free.lane, attested: !!attestation.ok, referral,
   }, 201);
 }
 
@@ -2256,6 +2259,75 @@ async function vipManifest(request, env, url, token, now) {
   return new Response(JSON.stringify({ manifest, signature, payload }), {
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" },
   });
+}
+
+
+// ---- referral gift: share the app, both sides get +30 days, once per pair
+export function normalizeInvite(code){return String(code||"").toUpperCase().replace(/^MXI/,"").replace(/[^0-9A-Z]/g,"");}
+async function inviteHash(code){return hex(await sha256Bytes(utf8.encode("mxi:"+normalizeInvite(code))));}
+async function inviteCodeFor(env, accountId){
+  const secret=await powSecret(env); if(!secret) return null;
+  const mac=await hmac(secret,"maximus-vip-invite:"+accountId);
+  const chars=[...mac.slice(0,15)].map(b=>RECOVERY_ALPHABET[b&31]).join("");
+  return "MXI-"+chars.match(/.{5}/g).join("-");
+}
+async function ensureInvite(env, accountId){
+  const code=await inviteCodeFor(env,accountId); if(!code) return null;
+  await env.VIP_DB.prepare("UPDATE vip_accounts SET invite_hash=? WHERE id=?").bind(await inviteHash(code),accountId).run().catch(()=>{});
+  return code;
+}
+async function applyReferral(env,{refereeId,inviteCode,keys,attestation,free,now}){
+  const db=env.VIP_DB;
+  if(normalizeInvite(inviteCode).length!==15) return {status:"bad_code"};
+  const referrer=await d1First(db,"SELECT * FROM vip_accounts WHERE invite_hash=?",await inviteHash(inviteCode)).catch(()=>null);
+  if(!referrer) return {status:"unknown_code"};
+  if(referrer.id===refereeId) return {status:"self"};
+  if(referrer.status!=="active") return {status:"referrer_blocked"};
+  // Referee phone must be genuinely new: identity present, not reused lane.
+  if(!keys?.length || free?.reused || free?.lane==="reused") return {status:"not_new_phone"};
+  const identityHash=keys[0].hash;
+  // Same phone as referrer = self-referral.
+  const samePhone=await d1First(db,"SELECT hash FROM vip_identity_links WHERE account_id=? AND hash IN ("+keys.map(()=>"?").join(",")+") LIMIT 1",referrer.id,...keys.map(k=>k.hash)).catch(()=>null);
+  if(samePhone) return {status:"self"};
+  const day=Math.floor(now/86_400_000);
+  if((await bump(db,`referral:${referrer.id}:${day}`,(day+2)*86_400_000))>vipInt(env.VIP_REFERRAL_PER_DAY,5,1,1000)) return {status:"rate_limited"};
+  const attested=!!attestation?.ok;
+  const requireAtt=String(env.VIP_REFERRAL_REQUIRE_ATTESTATION||"on").toLowerCase()!=="off";
+  const status=(!requireAtt||attested)?"rewarded":"pending";
+  const existing=await d1First(db,"SELECT * FROM vip_referrals WHERE referee_account_id=?",refereeId).catch(()=>null);
+  if(existing){
+    if(existing.status!=="pending"||existing.referrer_account_id!==referrer.id) return {status:"already_claimed"};
+    if(status!=="rewarded") return {status:"pending_attestation",days:30};
+    const upd=await db.prepare("UPDATE vip_referrals SET status='rewarded',rewarded_at=? WHERE referee_account_id=? AND status='pending'").bind(now,refereeId).run();
+    if(Number(upd.meta?.changes??0)!==1) return {status:"already_claimed"};
+  } else {
+    const ins=await db.prepare("INSERT OR IGNORE INTO vip_referrals (referrer_account_id,referee_account_id,referee_identity_hash,status,created_at,rewarded_at) VALUES (?,?,?,?,?,?)")
+      .bind(referrer.id,refereeId,identityHash,status,now,status==="rewarded"?now:null).run().catch(()=>null);
+    if(!ins||Number(ins.meta?.changes??0)!==1) return {status:"already_claimed"};
+  }
+  if(status!=="rewarded") return {status:"pending_attestation",days:30};
+  const add=30*86_400_000;
+  await db.batch([
+    db.prepare("UPDATE vip_accounts SET plan_expires_at=CASE WHEN plan_expires_at>? THEN plan_expires_at+? ELSE ? END WHERE id=?").bind(now,add,now+add,referrer.id),
+    db.prepare("UPDATE vip_accounts SET plan_expires_at=CASE WHEN plan_expires_at>? THEN plan_expires_at+? ELSE ? END WHERE id=?").bind(now,add,now+add,refereeId),
+  ]);
+  return {status:"rewarded",days:30};
+}
+async function vipReferral(request,env,url,now){
+  const auth=await authenticateDevice(request,env,url,now); if(auth.response) return auth.response;
+  const code=await ensureInvite(env,auth.account.id);
+  const row=await d1First(env.VIP_DB,"SELECT COUNT(*) AS n FROM vip_referrals WHERE referrer_account_id=? AND status='rewarded'",auth.account.id).catch(()=>null);
+  return json({invite_code:code,invite_link:code?`https://get.drfxai.top/app?invite=${encodeURIComponent(code)}`:null,share_url:"https://get.drfxai.top/app",referral_days:30,rewarded_count:Number(row?.n??0),per_day_limit:vipInt(env.VIP_REFERRAL_PER_DAY,5,1,1000)});
+}
+async function vipReferralClaim(request,env,url,now){
+  const auth=await authenticateDevice(request,env,url,now); if(auth.response) return auth.response;
+  const body=await readJson(request,32768); if(!body) return vipError(400,"bad_request","Send JSON.");
+  const keys=await identityKeys(env,body.install);
+  const attestation=await attestRegistration(env,body,auth.device.spki,body.challenge||"",now).catch(()=>({ok:false}));
+  const acct=auth.account;
+  const free={reused:acct.free_lane==="reused",lane:acct.free_lane};
+  const r=await applyReferral(env,{refereeId:acct.id,inviteCode:body.invite_code,keys,attestation,free,now});
+  return json({referral:r});
 }
 
 async function vipDevices(request, env, url, now) {
@@ -2510,6 +2582,9 @@ export function vipStore(env) {
     trial3_days: VIP_PLANS.trial3.days,
     gift_available: vipSalesOn(env),
     gift_code_days: 30,
+    referral_available: true,
+    referral_days: 30,
+    share_url: env.VIP_SHARE_URL || "https://get.drfxai.top/app",
     // Forced-update gate for VIP/purchase UX only; entitlement is always decided server-side.
     min_app_build: Number(env.VIP_MIN_APP_BUILD || 0) || 0,
     update_url: env.VIP_UPDATE_URL || "https://github.com/drfxai/MAXIMUS-VPN/releases/latest",
