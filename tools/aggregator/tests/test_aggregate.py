@@ -11,8 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import aggregate  # noqa: E402
 
-GOOD = "vless://11111111-1111-1111-1111-111111111111@203.0.113.7:443?security=reality&sni=www.example.com&pbk=abc&sid=ab&type=tcp#R"
-GOOD2 = GOOD.replace("203.0.113.7", "203.0.113.8")
+GOOD = "vless://11111111-1111-1111-1111-111111111111@node.example.com:443?security=reality&sni=www.example.com&pbk=abc&sid=ab&type=tcp#R"
+GOOD2 = GOOD.replace("node.example.com", "node2.example.com")
 
 
 class ValidationTests(unittest.TestCase):
@@ -27,6 +27,9 @@ class ValidationTests(unittest.TestCase):
             "vless://u@127.0.0.1:443?security=tls&sni=a.example#L": "private or reserved address",
             "vless://u@localhost:443?security=tls&sni=a.example#L2": "local host",
             "http://example.com/x": "unknown scheme",
+            "vless://11111111-1111-1111-1111-111111111111@203.0.113.7:443?security=reality&sni=www.example.com&pbk=abc&sid=ab&type=tcp#RAW": "raw IP host",
+            "vless://11111111-1111-1111-1111-111111111111@udp.203.0.113.7.sslip.io:443?security=tls&sni=www.example.com&type=tcp#SSLIP": "raw IP host",
+            "vless://11111111-1111-1111-1111-111111111111@node.example.com:443?security=tls&sni=203.0.113.7&type=tcp#RAWSNI": "raw IP sni",
         }
         for link, reason in cases.items():
             self.assertEqual(reason, aggregate.problem(link), link)
@@ -40,7 +43,7 @@ class ValidationTests(unittest.TestCase):
 
 
 def vmess(**fields):
-    body = {"v": "2", "ps": "@SomeChannel ad", "add": "203.0.113.20", "port": "443", "id": "22222222-2222-2222-2222-222222222222",
+    body = {"v": "2", "ps": "@SomeChannel ad", "add": "vmess.example.com", "port": "443", "id": "22222222-2222-2222-2222-222222222222",
             "net": "ws", "tls": "tls", "sni": "v.example", "path": "/"}
     body.update(fields)
     return "vmess://" + base64.b64encode(json.dumps(body).encode()).decode()
@@ -67,7 +70,7 @@ class RealWorldTests(unittest.TestCase):
         self.assertEqual("private or reserved address", aggregate.problem(vmess(add="192.168.1.1")))
         self.assertEqual("certificate checks disabled", aggregate.problem(vmess(allowInsecure=True)))
         self.assertEqual("malformed", aggregate.problem("vmess://bm90IGpzb24="))
-        self.assertNotEqual(aggregate.fingerprint(vmess()), aggregate.fingerprint(vmess(add="203.0.113.21")))
+        self.assertNotEqual(aggregate.fingerprint(vmess()), aggregate.fingerprint(vmess(add="vmess2.example.com")))
 
     def test_names_with_spaces_or_ads_are_replaced(self):
         link = GOOD.replace("#R", "#🇩🇪 - DE - @FreeChannel")
@@ -76,7 +79,7 @@ class RealWorldTests(unittest.TestCase):
         renamed = aggregate.rename(vmess(), "Free VMESS 1")
         body = json.loads(base64.b64decode(renamed[len("vmess://"):]))
         self.assertEqual("Free VMESS 1", body["ps"])
-        self.assertEqual("203.0.113.20", body["add"])
+        self.assertEqual("vmess.example.com", body["add"])
 
     def test_names_carry_the_country_when_it_is_known(self):
         self.assertEqual("DE · VLESS 3", aggregate.display_name(GOOD, 3, locate=lambda host: "DE"))
@@ -101,7 +104,7 @@ class RealWorldTests(unittest.TestCase):
 
     def test_servers_that_do_not_answer_are_dropped(self):
         report = {"rejected": {}}
-        kept = aggregate.keep_alive([GOOD, GOOD2], report, check=lambda link: "203.0.113.7" in link)
+        kept = aggregate.keep_alive([GOOD, GOOD2], report, check=lambda link: "node.example.com" in link)
         self.assertEqual([GOOD], kept)
         self.assertEqual(1, report["rejected"]["not answering"])
         self.assertEqual([], aggregate.keep_alive([GOOD], {"rejected": {}}, check=lambda link: 1 / 0))
