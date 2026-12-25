@@ -45,6 +45,9 @@ object PinnedTls {
         return base.newBuilder()
             .sslSocketFactory(context.socketFactory, trust)
             .hostnameVerifier { _, _ -> true }
+            // OkHttp 5 races a host's addresses (IPv6 first) by default and reports the first failure, so a refused
+            // IPv6 attempt would hide the pin mismatch on IPv4. One address at a time keeps the mismatch the error.
+            .fastFallback(false)
             .build()
     }
 }
