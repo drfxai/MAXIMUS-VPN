@@ -49,6 +49,8 @@ data class VipAccountUi(
                 status = s.status,
                 plan = r?.plan ?: previous.plan,
                 freeMode = (r?.mode ?: "free") != "paid",
+                codeMessage = s.error ?: previous.codeMessage,
+                codeOk = if (s.error != null) false else previous.codeOk,
                 devices = r?.devices ?: 0,
                 deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
                 recoveryCode = r?.recoveryCode
