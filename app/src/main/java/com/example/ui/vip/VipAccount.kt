@@ -581,11 +581,22 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                         if (a.buyBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
                         else VText(stringResource(R.string.vip_buy_create_order), c.onGold, 14.sp, FontWeight.ExtraBold)
                     }
+                    if (store.giftAvailable) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form).background(c.bg)
+                                .border(1.dp, c.gold, VipShapes.form)
+                                .clickable(enabled = !a.buyBusy, role = Role.Button) { actions.onBuyGift(plan, method) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VText("🎁 Buy for a friend · 3 devices, sharing allowed", c.goldText, 13.sp, FontWeight.Bold)
+                        }
+                    }
                 } else {
                     VText(
                         stringResource(
                             R.string.vip_buy_pay_exact,
-                            priceText(order.amount) + " " + order.currency, order.network
+                            order.exactAmountText + " " + order.currency, order.network
                         ),
                         c.text1, 13.sp, FontWeight.Bold, maxLines = 3, lineHeight = 19.sp
                     )

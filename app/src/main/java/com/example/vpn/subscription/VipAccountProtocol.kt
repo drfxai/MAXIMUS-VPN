@@ -199,7 +199,11 @@ object VipAccountProtocol {
         val buyAvailable: Boolean,
         val cardComingSoon: Boolean,
         val plans: List<StorePlan>,
-        val methods: Set<String>
+        val methods: Set<String>,
+        val giftAvailable: Boolean = false,
+        val giftCodeDays: Int = 30,
+        val minAppBuild: Int = 0,
+        val updateUrl: String = ""
     )
 
     fun parseStore(json: String): Store {
@@ -218,22 +222,30 @@ object VipAccountProtocol {
         }.orEmpty()
         val m = o.optJSONObject("methods")
         val methods = listOf("usdt_bep20", "usdt", "ton", "card").filter { m?.optBoolean(it) == true }.toSet()
-        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods)
+        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods, o.optBoolean("gift_available"), o.optInt("gift_code_days", 30), o.optInt("min_app_build", 0), o.optString("update_url"))
     }
 
     /** An in-app purchase order: pay [amount] [currency] on [network] to [address], then claim with the tx hash. */
     data class Order(
         val id: String, val plan: String, val method: String, val amount: Double,
-        val currency: String, val network: String, val address: String, val expiresAt: Long
-    )
+        val currency: String, val network: String, val address: String, val expiresAt: Long,
+        val amountText: String = "", val gift: Boolean = false, val recipientAccountId: String = ""
+    ) {
+        /** Exact amount to pay, verbatim from the server; never reformat the Double. */
+        val exactAmountText: String get() = amountText.ifBlank {
+            java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()
+        }
+    }
 
     fun parseOrder(json: String): Order {
         val o = JSONObject(json)
         val id = o.getString("order_id")
         require(Regex("[0-9a-f]{12}").matches(id)) { "bad order id" }
+        val amountText = o.optString("amount_text").takeIf { Regex("[0-9]+(\\.[0-9]+)?").matches(it) }.orEmpty()
         return Order(
             id, o.optString("plan"), o.optString("method"), o.optDouble("amount"),
-            o.optString("currency"), o.optString("network"), o.optString("address"), o.optLong("expires_at")
+            o.optString("currency"), o.optString("network"), o.optString("address"), o.optLong("expires_at"),
+            amountText, o.optBoolean("gift"), o.optString("recipient_account_id")
         )
     }
 

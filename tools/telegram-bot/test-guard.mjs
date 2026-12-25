@@ -11,7 +11,7 @@ import {
   USDT_TRC20_CONTRACT, USDT_BEP20_CONTRACT,
 } from "./vip-guard.js";
 
-const MIGRATION = ["0001_vip_accounts.sql", "0004_vip_antiabuse.sql"]
+const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql"]
   .map((f) => readFileSync(new URL("./migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 function fakeD1() {
@@ -326,6 +326,9 @@ console.log("vip guard: device-add budget passed");
   const store = { get: async (k) => kv.get(k) ?? null };
   const viaKv = Buffer.from(await (await worker.fetch(new Request("https://bot.example/vip"), env({ VIP_MODE: "paid", STORE: store, VIP_LEGACY_CONFIGS: "" }))).text(), "base64").toString();
   assert.ok(viaKv.includes("legacy-kv") && !viaKv.includes("paid-kv"), viaKv);
+  // No explicit legacy list: old apps get the FREE list only, VIP credential reuse filtered out.
+  const freeOnly = Buffer.from(await (await worker.fetch(new Request("https://bot.example/vip"), env({ VIP_MODE: "paid", VIP_LEGACY_CONFIGS: "", CONFIGS: "vless://free@198.51.100.30:443#free\ntrojan://p@198.51.100.31:443#vip-cred-reuse" }))).text(), "base64").toString();
+  assert.ok(freeOnly.includes("#free") && !freeOnly.includes("vip-cred-reuse") && !freeOnly.includes("203.0.113.8"), freeOnly);
 
   // Personal list: the template is filled with this account's own id; two accounts never share one.
   const e = env();

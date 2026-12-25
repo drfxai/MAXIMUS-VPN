@@ -214,4 +214,12 @@ class VipAccountProtocolTest {
         assertFalse(VipAccountProtocol.isEntitlementRefusal(401, "{\"error\":\"bad_signature\"}"))
         assertFalse(VipAccountProtocol.isEntitlementRefusal(500, "oops"))
     }
+
+    @Test fun exactAmountTextSurvivesVerbatim() {
+        val o = VipAccountProtocol.parseOrder("{\"order_id\":\"0123456789ab\",\"amount\":2.000437,\"amount_text\":\"2.000437\",\"gift\":true}")
+        assertEquals("2.000437", o.exactAmountText)
+        assertTrue(o.gift)
+        val o2 = VipAccountProtocol.parseOrder("{\"order_id\":\"0123456789ab\",\"amount\":2.8,\"amount_text\":\"2.800000123\"}")
+        assertEquals("2.800000123", o2.exactAmountText)
+    }
 }

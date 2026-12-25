@@ -20,8 +20,22 @@
 //   VIP_MODE        optional, "free" (default) or "paid": whether a VIP account's plan expiry is enforced
 //   VIP_POW_SECRET  optional secret for the VIP proof-of-work challenges (otherwise derived from other secrets)
 //   VIP_POW_BITS    optional, proof-of-work difficulty in leading zero bits, default 20 (a few seconds on a phone)
+//   VIP_SALES       "on" sells VIP in the bot (/buy); anything else keeps sales closed (see "VIP sales" below)
+//   VIP_PRICE_1M_USD / VIP_PRICE_3M_USD / VIP_PRICE_1M_TON / VIP_PRICE_3M_TON / VIP_PRICE_1M_TOMAN / VIP_PRICE_3M_TOMAN
+//   PAY_USDT_TRC20_ADDRESS / PAY_USDT_BEP20_ADDRESS / PAY_TON_ADDRESS / PAY_CARD_NUMBER / PAY_CARD_NAME
 // Binding (optional, needed for the admin commands): a KV namespace named STORE.
 // Binding (optional, needed for personal VIP accounts): a D1 database named VIP_DB (schema in migrations/).
+//
+// Anti-abuse settings for VIP (all optional; see vip-guard.js):
+//   VIP_ATTESTATION        off | prefer (default) | require: Android Key Attestation for the free period
+//   VIP_APP_CERT_SHA256    SHA-256 of the official app signing certificate (attested apps must match)
+//   VIP_SHARED             open | legacy | off: the unauthenticated /vip list (default: legacy in paid mode)
+//   VIP_LEGACY_CONFIGS     the separate list /vip serves in legacy mode (old apps only)
+//   VIP_IDENTITY_SECRET    secret that keys the install identity ledger (never rotate it)
+//   VIP_CRED_SECRET        secret for per-account credentials ({{uuid}} / {{pass}} in VIP links)
+//   VIP_XUI_PANELS         secret JSON: 3X-UI panels that get one client per account (expiry enforced there)
+//   MIRROR_SECRET          secret a mirror Worker uses to forward the client address (X-Mx-Client-Ip/-Sig)
+//   VIP_REQUIRE_SIGN_V2    "on": refuse device signatures that do not cover the request body
 //
 // Routes: POST /webhook (Telegram), GET /setup?secret=WEBHOOK_SECRET (registers the webhook),
 // GET /sub (the app's free subscription: the admin's subscription links plus free configs, Base64),
@@ -31,21 +45,11 @@
 // GET /admin (the admin panel, a Telegram Mini App; holds no data), /api/* (the panel's data; every call
 // needs init data signed by Telegram for the ADMIN_ID account).
 
-// Anti-abuse settings for VIP (all optional; see vip-guard.js and README "VIP anti-abuse"):
-//   VIP_ATTESTATION        off | prefer (default) | require: Android Key Attestation for the free period
-//   VIP_APP_CERT_SHA256    SHA-256 of the official app signing certificate (attested apps must match)
-//   VIP_SHARED             open | legacy | off: the unauthenticated /vip list (default: legacy in paid mode)
-//   VIP_LEGACY_CONFIGS     the separate list /vip serves in legacy mode (old apps only)
-//   VIP_IDENTITY_SECRET    secret that keys the install identity ledger
-//   VIP_CRED_SECRET        secret for per-account credentials ({{uuid}} / {{pass}} in VIP links)
-//   VIP_XUI_PANELS         secret JSON: 3X-UI panels that get one client per account (expiry enforced there)
-//   MIRROR_SECRET          secret a mirror Worker uses to forward the client address (X-Mx-Client-Ip/-Sig)
-//   VIP_REQUIRE_SIGN_V2    "on": refuse device signatures that do not cover the request body
-
 import {
-  attestRegistration, attestationRow, attestationChallengeFor, identityKeys, clientBucket, registerAllowed, grantFreePeriod,
-  claimTrial3, deviceAddAllowed, deviceLogRow, vipSigningStringV2, bodySha256Hex, sharedVipPolicy, personalizeLinks,
-  isTemplateLink, xuiPanels, xuiSyncAccount, panelTarget, attestationSettings,
+  attestRegistration, attestationRow, identityKeys, clientBucket, registerAllowed, grantFreePeriod,
+  claimTrial3, deviceAddAllowed, deviceLogRow, vipSigningStringV2, bodySha256Hex, sharedVipPolicy,
+  personalizeLinks, isTemplateLink, xuiPanels, xuiSyncAccount, panelTarget, attestationSettings,
+  uniqueAmount, verifyTrc20, verifyBep20, verifyTon,
 } from "./vip-guard.js";
 
 // Only what the app runs (TUIC is refused at import).
@@ -81,7 +85,7 @@ export default {
     }
     return new Response("not found", { status: 404 });
   },
-  // Optional cron trigger (wrangler.toml [triggers]): keeps 3X-UI clients in step with plans that changed
+  // Optional cron trigger: keeps 3X-UI clients in step with plans that changed
   // or ran out without the app asking for its list.
   async scheduled(_event, env, ctx) {
     const work = syncPanelsSweep(env).catch((e) => logError(env, "panels", e));
@@ -94,17 +98,54 @@ export default {
  * The shared, unauthenticated VIP list (/vip, /vip.signed). In paid mode it must not hand out the paid
  * configs to anyone with the address, so by default it serves only VIP_LEGACY_CONFIGS (a separate list
  * for apps from before personal accounts) or nothing. Template links ({{uuid}}) are never served here.
+ * The get/go mirrors forward to this Worker, so they inherit the same policy.
  */
 export async function sharedVip(env, signed, now = Date.now()) {
   const policy = sharedVipPolicy(env);
   if (policy === "off") {
     return new Response("The shared VIP list is closed. Update MAXIMUS to use your personal VIP link.", { status: 410, headers: { "cache-control": "public, max-age=300" } });
   }
-  const view = policy === "open"
-    ? env
-    : { ...env, VIP_CONFIGS: String(env.VIP_LEGACY_CONFIGS || ""), STORE: legacyStore(env) };
-  const sharedOnly = { ...view, __sharedOnly: true };
-  return signed ? signedSubscription(sharedOnly, "vip", now) : subscription(sharedOnly, "vip");
+  if (policy === "open") {
+    const sharedOnly = { ...env, __sharedOnly: true };
+    return signed ? signedSubscription(sharedOnly, "vip", now) : subscription(sharedOnly, "vip");
+  }
+  // Legacy (old apps, expired users): FREE configs only, never VIP. An explicit legacy list wins;
+  // otherwise the normal free list is served. Either way VIP links/credentials are filtered out.
+  const explicit = [...lines(env.VIP_LEGACY_CONFIGS), ...(env.STORE ? lines(await env.STORE.get("vip_legacy_configs")) : [])];
+  const configs = await withoutVip(env, explicit.length ? explicit : await collectConfigs({ ...env, MAX_CONFIGS: env.SUB_MAX || 300 }));
+  return configListResponse(env, configs, signed, now);
+}
+
+function linkCredential(link) {
+  const m = String(link).match(/^[a-z0-9]+:\/\/([^@/?#]+)@/i);
+  if (m) return decodeURIComponent(m[1]);
+  if (String(link).startsWith("vmess://")) {
+    try { return String(JSON.parse(atob(String(link).slice(8).split("#")[0])).id || ""); } catch (_) { return ""; }
+  }
+  return "";
+}
+
+/** Drops every VIP link, template and any link reusing a VIP credential: the zero-leak filter. */
+export async function withoutVip(env, configs) {
+  const vip = await tierConfigs(env, "vip");
+  const vipLinks = new Set(vip);
+  const vipCreds = new Set(vip.map(linkCredential).filter(Boolean));
+  return [...new Set(configs)].filter((l) => LINK.test(l) && !isTemplateLink(l) && !vipLinks.has(l) && !vipCreds.has(linkCredential(l)));
+}
+
+/** The free list with the zero-leak filter applied (expired VIP falls back to this). */
+export async function freeConfigsSafe(env) {
+  return withoutVip(env, await collectConfigs({ ...env, MAX_CONFIGS: env.SUB_MAX || 300 }));
+}
+
+async function configListResponse(env, configs, signed, now) {
+  const payload = b64Lines(configs);
+  if (!configs.length) return new Response(payload, { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300", "profile-title": "MAXIMUS", "profile-update-interval": "6" } });
+  if (!signed) return new Response(payload, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300", "profile-title": "MAXIMUS", "profile-update-interval": "6" } });
+  if (!env.OFFICIAL_SIGNING_KEY) return new Response("signing is not configured", { status: 503 });
+  const manifest = JSON.stringify({ version: 1, id: "official-vip", sequence: now, expires: now + SIGNED_TTL_MS, sha256: await sha256Hex(payload), bytes: new TextEncoder().encode(payload).length, tier: "free" });
+  const signature = await signManifest(manifest, env.OFFICIAL_SIGNING_KEY);
+  return new Response(JSON.stringify({ manifest, signature, payload }), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" } });
 }
 
 /** In legacy mode the admin's KV VIP list is not read: only VIP_LEGACY_CONFIGS (and KV vip_legacy_configs). */
@@ -199,6 +240,9 @@ function rawToDer(raw) {
 
 async function processUpdate(update, env) {
   const message = update?.message;
+  if (message?.chat?.id && Array.isArray(message.photo) && message.photo.length && vipSalesOn(env)) {
+    if (await receiptPhoto(message, env)) return;
+  }
   if (message?.chat?.id && typeof message.text === "string") {
     return handle(message.chat.id, message.text.trim(), env, Date.now(), { messageId: message.message_id });
   }
@@ -283,6 +327,10 @@ const ADMIN_MENU = [
   ["/delvip", "Delete VIP configs by number"],
   ["/clearvip", "Delete all VIP configs"],
   ["/vipstats", "VIP accounts, devices and today's active"],
+  ["/gencode", "Create VIP activation codes"],
+  ["/revoke", "Block a VIP account or revoke a code"],
+  ["/unrevoke", "Unblock a VIP account"],
+  ["/sales", "VIP sales status"],
   ["/addsub", "Add a free subscription link"],
   ["/editsub", "Replace a subscription link"],
   ["/delsub", "Delete a subscription link"],
@@ -312,6 +360,17 @@ const MAX_STORED = 200;
 export async function handle(chatId, text, env, now = Date.now(), meta = {}) {
   const command = text.split(/[\s@]/)[0].toLowerCase();
   if (ADMIN_COMMANDS.includes(command)) return admin(chatId, command, text, env, meta);
+  if (command === "/buy") return buyCommand(chatId, env, text.split(/\s+/)[1] || "");
+  if (command === "/gift") return buyCommand(chatId, env, text.split(/\s+/)[1] || "", true);
+  if (command === "/giftcode") return buyCommand(chatId, env, "unbound", true);
+  if (vipSalesOn(env) && /^[0-9a-fA-F]{32}$/.test(text.trim()) && env.STORE && (await env.STORE.get(`await_buy_account:${chatId}`))) {
+    const gift = (await env.STORE.get(`await_buy_gift:${chatId}`)) === "1";
+    return buyCommand(chatId, env, text.trim(), gift);
+  }
+  if (command === "/paid") return cryptoPaid(chatId, text.split(/\s+/)[1] || "", env, now);
+  if (vipSalesOn(env) && /^[0-9a-fA-F]{64}$/.test(text.trim().replace(/^0x/i, "")) && !isAdmin(env, chatId)) {
+    return cryptoPaid(chatId, text.trim(), env, now);
+  }
   // The admin can simply write; everyone else gets the fixed commands.
   if (!command.startsWith("/") && isAdmin(env, chatId)) {
     // /setkey tapped from the menu arrives without the key: the next message is the key.
@@ -321,7 +380,7 @@ export async function handle(chatId, text, env, now = Date.now(), meta = {}) {
     }
     return aiChat(chatId, text, env);
   }
-  if (!["/start", "/help", "/sub", "/configs", "/app"].includes(command)) {
+  if (!["/start", "/help", "/sub", "/configs", "/app", "/buy"].includes(command)) {
     return send(env, chatId, helpText(env));
   }
   if (limited(chatId, now)) {
@@ -345,12 +404,13 @@ export async function handle(chatId, text, env, now = Date.now(), meta = {}) {
   return send(env, chatId, helpText(env));
 }
 
-function helpText() {
+function helpText(env = {}) {
   return [
     "MAXIMUS VPN",
     "/configs: working configurations to paste into the app",
     "/sub: subscription addresses with mirrors",
     "/app: download the app",
+    ...(vipSalesOn(env) ? ["/buy: buy VIP / خرید VIP", "/gift: buy VIP for a friend / خرید VIP برای دوست"] : []),
     "",
     "/configs: کانفیگ‌های آماده برای چسباندن در برنامه",
     "/sub: لینک‌های اشتراک با آدرس‌های پشتیبان",
@@ -556,11 +616,20 @@ async function runOp(env, op) {
 
 const BUTTON_COMMANDS = ["/list", "/listfree", "/listvip", "/ai", "/admin", "/statusfree", "/health"];
 
-async function onButton(query, env) {
+export async function onButton(query, env) {
   const chatId = query.message?.chat?.id;
+  if (String(query.data || "").startsWith("buy:")) return buyCallback(query, env);
+  if (String(query.data || "").startsWith("sale:")) return saleCallback(query, env);
   await telegram(env, "answerCallbackQuery", { callback_query_id: query.id });
-  if (!chatId || !isAdmin(env, query.from?.id) || !env.STORE) return;
   const data = String(query.data || "");
+  if (data === "admin:code1m") {
+    // One tap in the admin menu mints a single-use 1-month VIP code for the admin alone.
+    // Both the pressing account and the chat must be the admin's private chat, so the
+    // code can never be created by a normal user or delivered into a group.
+    if (!chatId || !isAdmin(env, query.from?.id) || !isAdmin(env, chatId)) return;
+    return salesAdmin(chatId, "/gencode", ["vip_1m", "1"], env);
+  }
+  if (!chatId || !isAdmin(env, query.from?.id) || !env.STORE) return;
   if (data.startsWith("cmd:") && BUTTON_COMMANDS.includes(data.slice(4))) return admin(chatId, data.slice(4), data.slice(4), env);
   const m = data.match(/^(ok|no):(\w+)$/);
   if (!m) return;
@@ -586,7 +655,9 @@ function adminHelp() {
     "Free (everyone, MAXIMUS subscription):",
     "/addfree LINKS · /listfree · /delfree N · /clearfree", "",
     "VIP (the app's VIP section, MAXIMUS VIP subscription):",
-    "/addvip LINKS · /listvip · /delvip N · /clearvip", "/vipstats: VIP accounts, devices and today's active", "",
+    "/addvip LINKS · /listvip · /delvip N · /clearvip", "/vipstats: VIP accounts, devices and today's active",
+    "/gencode vip_1m|vip_3m [count] · /revoke <account_id>|code <code> · /unrevoke <account_id> · /sales",
+    "Or tap the green button below to get your own 1-month VIP activation code.", "",
     "Free subscription links:",
     "/addsub URL · /editsub N URL · /delsub N", "",
     "/list shows everything. N can be several numbers or a range: /delvip 2 5-7", "",
@@ -598,6 +669,7 @@ function adminHelp() {
 
 const ADMIN_BUTTONS = {
   inline_keyboard: [
+    [{ text: "🎟 Get 1-month VIP code", callback_data: "admin:code1m", style: "success" }],
     [{ text: "Overview", callback_data: "cmd:/list" }, { text: "Free list", callback_data: "cmd:/listfree" }],
     [{ text: "VIP list", callback_data: "cmd:/listvip" }, { text: "AI status", callback_data: "cmd:/ai" }],
     [{ text: "Free list status", callback_data: "cmd:/statusfree" }, { text: "Health", callback_data: "cmd:/health" }],
@@ -607,6 +679,9 @@ const ADMIN_BUTTONS = {
 async function admin(chatId, command, text, env, meta = {}) {
   if (!isAdmin(env, chatId)) return send(env, chatId, helpText());
   if (command === "/vipstats") return send(env, chatId, await vipStatsText(env));
+  if (["/gencode", "/revoke", "/unrevoke", "/sales"].includes(command)) {
+    return salesAdmin(chatId, command, text.split(/\s+/).slice(1).filter(Boolean), env);
+  }
   if (!env.STORE) return send(env, chatId, "Add a KV namespace binding named STORE to the Worker first.");
   command = ALIASES[command] || command;
   const args = text.split(/\s+/).slice(1).filter(Boolean);
@@ -1684,7 +1759,9 @@ show("dash");
 //   GET    /vip/<token>.signed     the personal signed manifest (device-signed headers required)
 //   GET    /vip/devices            the account's devices (signed)
 //   DELETE /vip/devices/<id>       removes one of the account's devices (signed by any of its devices)
-//   POST   /vip/redeem             activation codes: "not available yet" until phase 2 (signed)
+//   POST   /vip/redeem             redeem an activation code onto this account (signed)
+//   POST   /vip/trial              claim the one-time 3-day free trial (signed, device fingerprint)
+//   GET    /vip/store              sales flag, plans and prices for the app's buy button
 //
 // Signed requests carry X-Vip-Device, X-Vip-Timestamp (ms), X-Vip-Nonce and X-Vip-Signature: SHA256withECDSA
 // (DER or raw r||s, Base64) by the device's key over "METHOD\nPATH\nTIMESTAMP\nNONCE". A timestamp more than
@@ -1693,7 +1770,14 @@ show("dash");
 //
 // VIP_MODE: "free" (default) ignores the plan's expiry; "paid" refuses an account whose plan has expired.
 
-export const VIP_PLANS = { launch_free: { days: 30, devices: 3 } };
+export const VIP_PLANS = {
+  launch_free: { days: 30, devices: 3 },
+  launch_gift: { days: 30, devices: 3 },
+  trial: { days: 30, devices: 3 },
+  trial3: { days: 3, devices: 3 },
+  vip_1m: { days: 30, devices: 3 },
+  vip_3m: { days: 90, devices: 3 },
+};
 export const VIP_DEVICE_LIMIT = 3;
 export const VIP_MAX_SKEW_MS = 5 * 60_000;
 const VIP_NONCE_TTL_MS = 2 * VIP_MAX_SKEW_MS;
@@ -1915,6 +1999,8 @@ function accountView(env, account, devices) {
     devices,
     device_limit: plan.devices,
     sign_v2: true, // this Worker verifies body-covering v2 device signatures (X-Vip-Sign: 2)
+    sales: vipSalesOn(env),
+    buy_available: vipStore(env).buy_available,
   };
 }
 
@@ -1926,6 +2012,7 @@ export async function vipRoute(request, env, url, now = Date.now()) {
   try {
     if (Math.random() < 0.02) await cleanupVip(env, now).catch(() => {});
     const path = url.pathname;
+    if (request.method === "GET" && path === "/vip/store") return json(vipStore(env));
     if (request.method === "GET" && path === "/vip/challenge") {
       const c = await vipChallenge(env, now);
       return c ? json(c) : vipError(503, "vip_accounts_unavailable", "The server has no secret to issue challenges with.");
@@ -1937,12 +2024,11 @@ export async function vipRoute(request, env, url, now = Date.now()) {
     if (request.method === "GET" && path === "/vip/devices") return vipDevices(request, env, url, now);
     const removal = path.match(VIP_DEVICE_PATH);
     if (request.method === "DELETE" && removal) return vipRemoveDevice(request, env, url, removal[1], now);
+    if (request.method === "POST" && path === "/vip/redeem") return vipRedeem(request, env, url, now);
     if (request.method === "POST" && path === "/vip/trial") return vipTrial(request, env, url, now);
-    if (request.method === "POST" && path === "/vip/redeem") {
-      const auth = await authenticateDevice(request, env, url, now);
-      if (auth.response) return auth.response;
-      return vipError(501, "codes_not_available", "Activation codes are not available yet.");
-    }
+    if (request.method === "POST" && path === "/vip/orders") return vipCreateOrder(request, env, url, now);
+    const claim = path.match(/^\/vip\/orders\/([0-9a-f]{12})\/claim$/);
+    if (request.method === "POST" && claim) return vipClaimOrder(request, env, url, claim[1], now);
     return vipError(404, "not_found", "Unknown VIP route.");
   } catch (e) {
     logError(env, "vip", e);
@@ -1995,16 +2081,19 @@ async function vipRegister(request, env, now) {
   }
   // Who is asking: the key's attestation (a genuine phone running the official app?) and the install
   // identity (has this phone had its free period already?). Both are decided here, never by the app.
+  // The free period is once per phone: a new account on a known phone inherits the old end date
+  // instead of getting a fresh 30 days (grantFreePeriod, vip-guard.js).
   const attestation = await attestRegistration(env, body, device.spki, got.challenge, now);
   const keys = await identityKeys(env, body.install);
   const accountId = hex(randomBytes(16));
-  const plan = VIP_PLANS.launch_free;
+  const planId = vipMode(env) === "paid" ? "trial" : "launch_free";
+  const plan = VIP_PLANS[planId];
   const recovery = newRecoveryCode();
   const { token, stmt } = await issueToken(db, accountId, device.id, now);
   // The account starts with no free time; grantFreePeriod below decides it in one place.
   await db.batch([
-    db.prepare("INSERT INTO vip_accounts (id, plan, status, created_at, plan_started_at, plan_expires_at, recovery_hash) VALUES (?, 'launch_free', 'active', ?, ?, ?, ?)")
-      .bind(accountId, now, now, now, await recoveryHash(recovery)),
+    db.prepare("INSERT INTO vip_accounts (id, plan, status, created_at, plan_started_at, plan_expires_at, recovery_hash) VALUES (?, ?, 'active', ?, ?, ?, ?)")
+      .bind(accountId, planId, now, now, now, await recoveryHash(recovery)),
     db.prepare("INSERT INTO vip_devices (id, account_id, public_key, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)")
       .bind(device.id, accountId, device.b64, now, now),
     stmt,
@@ -2055,8 +2144,8 @@ async function vipRecover(request, env, now) {
     const { results } = await db.prepare("SELECT id, created_at, last_seen_at FROM vip_devices WHERE account_id = ? ORDER BY last_seen_at").bind(account.id).all();
     return vipError(409, "device_limit", `This account already has ${count} of ${limit} devices. Remove one from another device, or send replace_device_id with one of these.`, { device_limit: limit, devices: results });
   }
-  // Every device added spends budget, removals included in nothing: a recovery code passed around cannot
-  // rotate one account through many people.
+  // Every device added spends budget (removals never refund it), so a recovery code passed
+  // around cannot rotate one account through many people.
   if (!(await deviceAddAllowed(db, env, account.id, now))) {
     return vipError(429, "device_swaps_exhausted", "This account added too many devices in the last 30 days. Try again later or keep using a phone that is already on it.");
   }
@@ -2123,13 +2212,14 @@ async function vipManifest(request, env, url, token, now) {
   }
   if (account.status !== "active") return vipError(403, "account_blocked", "This account is blocked.");
   const mode = vipMode(env);
-  if (mode === "paid" && account.plan_expires_at != null && Number(account.plan_expires_at) < now) {
-    return vipError(402, "plan_expired", "This account's plan has expired.", { plan: account.plan, plan_expires: account.plan_expires_at });
-  }
-  // Per-account credentials: template links ({{uuid}}, {{pass}}) are filled for this account only, and the
-  // 3X-UI panels hold a client for it whose expiry the panel enforces by itself.
-  const links = await personalizeLinks(env, (await tierConfigs(env, "vip")).filter((l) => LINK.test(l)), account.id);
-  if (!links.length) return vipError(503, "no_configs", "No VIP servers are available right now.");
+  const expired = mode === "paid" && account.plan_expires_at != null && Number(account.plan_expires_at) < now;
+  // Expired VIP automatically falls back to the FREE configs (zero VIP leak via withoutVip);
+  // active VIP gets per-account credentials: template links ({{uuid}}, {{pass}}) filled for this
+  // account only, and the 3X-UI panels hold a client whose expiry the panel enforces by itself.
+  const links = expired
+    ? await freeConfigsSafe(env)
+    : await personalizeLinks(env, (await tierConfigs(env, "vip")).filter((l) => LINK.test(l)), account.id);
+  if (!links.length) return vipError(503, "no_configs", expired ? "No free servers are available right now." : "No VIP servers are available right now.");
   const payload = b64Lines(links);
   await syncPanelsFor(env, account, now);
   // Daily active: the first fetch of the day per device writes once, then nothing more that day.
@@ -2152,6 +2242,8 @@ async function vipManifest(request, env, url, token, now) {
       token_sha256: tokenHash,
       device: device.id,
       plan: view.plan,
+      tier: expired ? "free" : "vip",
+      expired,
       status: view.status,
       mode,
       plan_started: view.plan_started,
@@ -2189,30 +2281,94 @@ async function vipRemoveDevice(request, env, url, target, now) {
   return json({ removed: target, devices: await deviceCount(db, auth.account.id) });
 }
 
-/**
- * The one-time 3-day trial: once per account and once per install identity (the phone), atomically.
- * The optional device_fingerprint the app sends is only one more key; the identities recorded at
- * registration are what really bind it, so a new account on the same phone cannot claim it again.
- */
+
+// ---- one-time 3-day trial: locked to account + device key + device fingerprint
+//
+// The claim row's unique keys are the lock: one claim per account, per device key and per
+// fingerprint hash, enforced by the database in one atomic insert. Deleting the app, making a
+// new account on the same phone, or replaying the request cannot grant a second trial, because
+// the fingerprint survives reinstalls (the app sends a stable device fingerprint, e.g. a hash of
+// the Android ID and device model) and only its peppered SHA-256 is stored. Attempts are logged
+// and rate-limited per account, per device and per fingerprint.
+
+async function fingerprintHash(env, fingerprint) {
+  const secret = await powSecret(env);
+  if (!secret) return null;
+  return hex(await hmac(secret, "maximus-vip-fingerprint:" + fingerprint));
+}
+
+async function trialAttempt(db, accountId, deviceId, fpHash, result, now) {
+  await db.prepare("INSERT INTO vip_trial_attempts (account_id, device_id, fingerprint_hash, result, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(accountId, deviceId, fpHash, result, now).run().catch(() => {});
+}
+
+export async function claimTrial(env, account, device, fingerprint, now = Date.now()) {
+  const db = env.VIP_DB;
+  // The fingerprint is required only for accounts with no install identity (apps from
+  // before the guard); identity-linked accounts are locked by claimTrial3 below.
+  const linkedEarly = await d1First(db, "SELECT hash FROM vip_identity_links WHERE account_id = ? LIMIT 1", account.id).catch(() => null);
+  const hasFp = typeof fingerprint === "string" && fingerprint.length >= 16 && fingerprint.length <= 256;
+  if (!hasFp && !linkedEarly) {
+    await trialAttempt(db, account.id, device.id, null, "bad_fingerprint", now);
+    return { error: "bad_fingerprint", status: 400 };
+  }
+  const fpHash = await fingerprintHash(env, hasFp ? fingerprint : "identity-only:" + account.id);
+  if (!fpHash) return { error: "vip_accounts_unavailable", status: 503 };
+  if (account.status !== "active") {
+    await trialAttempt(db, account.id, device.id, fpHash, "account_blocked", now);
+    return { error: "account_blocked", status: 403 };
+  }
+  const day = Math.floor(now / 86_400_000);
+  const perDay = vipInt(env.VIP_TRIAL_ATTEMPTS_PER_DAY, 5, 1, 1000);
+  for (const key of [`trial:acct:${account.id}:${day}`, `trial:dev:${device.id}:${day}`, `trial:fp:${fpHash}:${day}`]) {
+    if ((await bump(db, key, (day + 2) * 86_400_000)) > perDay) {
+      await trialAttempt(db, account.id, device.id, fpHash, "rate_limited", now);
+      return { error: "rate_limited", status: 429 };
+    }
+  }
+  const base = Number(account.plan_expires_at || 0) > now ? Number(account.plan_expires_at) : now;
+  const expires = base + VIP_PLANS.trial3.days * 86_400_000;
+  try {
+    await db.prepare("INSERT INTO vip_trial_claims (account_id, device_id, fingerprint_hash, claimed_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(account.id, device.id, fpHash, now, expires).run();
+  } catch (_) {
+    // Unique account/device/fingerprint: this trial was already taken.
+    await trialAttempt(db, account.id, device.id, fpHash, "trial_used", now);
+    return { error: "trial_used", status: 409 };
+  }
+  // Once per phone as well as once per account: when this account registered with an install
+  // identity, claimTrial3 atomically locks acct + every identity hash + the fingerprint, so a
+  // new account on the same phone cannot take the trial again. Accounts from before the guard
+  // (no identity links) keep the fingerprint lock above, so existing users keep their one trial.
+  const linked = await d1First(db, "SELECT hash FROM vip_identity_links WHERE account_id = ? LIMIT 1", account.id).catch(() => null);
+  if (linked) {
+    const guard = await claimTrial3(db, env, {
+      account, extraKeys: hasFp ? ["fp:" + fpHash.slice(0, 40)] : [], now, days: VIP_PLANS.trial3.days,
+    });
+    if (guard.error) {
+      // Nothing was granted; release the fingerprint claim so a later valid claim can proceed.
+      await db.prepare("DELETE FROM vip_trial_claims WHERE account_id = ? AND fingerprint_hash = ?")
+        .bind(account.id, fpHash).run().catch(() => {});
+      await trialAttempt(db, account.id, device.id, fpHash, guard.error, now);
+      return { error: guard.error, status: guard.error === "trial_used" ? 409 : 403 };
+    }
+  }
+  const paid = VIP_SALE_PLANS.includes(account.plan) && Number(account.plan_expires_at || 0) > now;
+  await db.prepare("UPDATE vip_accounts SET plan = ?, status = 'active', plan_expires_at = ? WHERE id = ?")
+    .bind(paid ? account.plan : "trial3", expires, account.id).run();
+  await trialAttempt(db, account.id, device.id, fpHash, "granted", now);
+  return { plan: paid ? account.plan : "trial3", plan_expires: expires, trial_days: VIP_PLANS.trial3.days };
+}
+
 async function vipTrial(request, env, url, now) {
   const auth = await authenticateDevice(request, env, url, now);
   if (auth.response) return auth.response;
-  if (auth.account.status !== "active") return vipError(403, "account_blocked", "This account is blocked.");
-  const body = (await readJson(request)) || {};
-  const extra = [];
-  const fp = String(body.device_fingerprint || "");
-  if (fp) {
-    if (fp.length < 16 || fp.length > 128) return vipError(400, "bad_fingerprint", "device_fingerprint must be 16 to 128 characters.");
-    extra.push("fp:" + (await sha256Hex("maximus-trial-fp:" + fp)).slice(0, 40));
-  }
-  const days = vipInt(env.VIP_TRIAL3_DAYS, 3, 1, 30);
-  const r = await claimTrial3(env.VIP_DB, env, { account: auth.account, extraKeys: extra, now, days });
-  if (r.error === "trial_used") return vipError(409, "trial_used", "The 3-day trial was already used on this account or this phone.");
-  if (r.error === "identity_required") return vipError(403, r.error, "Update the app to claim the 3-day trial.");
-  if (r.error) return vipError(403, r.error, "The 3-day trial needs the official app on a genuine phone.");
+  const body = await readJson(request);
+  const result = await claimTrial(env, auth.account, auth.device, body?.device_fingerprint, now);
+  if (result.error) return vipError(result.status, result.error, "This 3-day trial cannot be claimed.");
   const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
   await syncPanelsFor(env, account, now);
-  return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, account.id)), trial_days: r.trial_days });
+  return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, account.id)), trial_days: result.trial_days });
 }
 
 /** Base64 of the links, one per line (the subscription format). */
@@ -2225,7 +2381,7 @@ function b64Lines(links) {
 
 /** Brings this account's 3X-UI clients in step when its plan, status or the VIP mode changed. Never throws. */
 async function syncPanelsFor(env, account, now) {
-  if (!xuiPanels(env).length || !env.VIP_CRED_SECRET) return;
+  if (!account || !xuiPanels(env).length || !env.VIP_CRED_SECRET) return;
   const target = panelTarget(env, account, now);
   if (account.panel_synced_expires != null && Number(account.panel_synced_expires) === target) return;
   try {
@@ -2283,4 +2439,653 @@ async function guardStatsLines(env, now) {
   } catch (_) {
     return ["Anti-abuse tables missing: apply migrations/0004_vip_antiabuse.sql."];
   }
+}
+
+
+// ---------------------------------------------------------------- VIP sales (phase 2)
+//
+// Activation codes, admin /gencode and /revoke, and selling codes in the Telegram bot:
+// USDT (TRC20 and BEP20) and TON are verified on-chain automatically, card-to-card is approved by the
+// admin from the receipt photo. Everything is gated by VIP_SALES ("on" sells, anything else
+// does not) and VIP_MODE ("paid" enforces plan expiry). Prices and payment destinations are
+// Worker variables, so turning sales on or off is one variable change, never a deploy:
+//   VIP_SALES            "on" | "off"
+//   VIP_PRICE_1M_USD / VIP_PRICE_3M_USD       USDT price of vip_1m / vip_3m
+//   VIP_PRICE_1M_TON / VIP_PRICE_3M_TON       TON price
+//   VIP_PRICE_1M_TOMAN / VIP_PRICE_3M_TOMAN   card-to-card price in toman
+//   PAY_USDT_TRC20_ADDRESS, PAY_USDT_BEP20_ADDRESS, PAY_TON_ADDRESS, PAY_CARD_NUMBER, PAY_CARD_NAME
+//   PAY_CARD_COMING_SOON  "on" shows card-to-card as coming soon and takes no card payment
+// A method whose price or destination is unset is simply not offered.
+
+export const VIP_SALE_PLANS = ["vip_1m", "vip_3m"];
+const USDT_TRC20_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const USDT_BEP20_CONTRACT = "0x55d398326f99059ff775485246999027b3197955";
+const ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const BSC_RPCS = ["https://bsc-dataseed.binance.org", "https://bsc-dataseed1.binance.org", "https://bsc-dataseed2.binance.org"];
+const ORDER_TTL_MS = 24 * 3_600_000;
+
+export function vipSalesOn(env) {
+  return String(env.VIP_SALES || "off").trim().toLowerCase() === "on";
+}
+
+function priceNum(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function vipPrices(env) {
+  return {
+    vip_1m: { days: VIP_PLANS.vip_1m.days, usd: priceNum(env.VIP_PRICE_1M_USD), ton: priceNum(env.VIP_PRICE_1M_TON), toman: priceNum(env.VIP_PRICE_1M_TOMAN) },
+    vip_3m: { days: VIP_PLANS.vip_3m.days, usd: priceNum(env.VIP_PRICE_3M_USD), ton: priceNum(env.VIP_PRICE_3M_TON), toman: priceNum(env.VIP_PRICE_3M_TOMAN) },
+  };
+}
+
+export function cardComingSoon(env) {
+  return String(env.PAY_CARD_COMING_SOON || "").trim().toLowerCase() === "on";
+}
+
+/** Which payment methods can actually take money right now (price and destination both set). */
+export function paymentMethods(env) {
+  const p = vipPrices(env);
+  const cardSoon = cardComingSoon(env);
+  return {
+    usdt: Boolean(env.PAY_USDT_TRC20_ADDRESS) && VIP_SALE_PLANS.every((id) => p[id].usd > 0),
+    usdt_bep20: Boolean(env.PAY_USDT_BEP20_ADDRESS) && VIP_SALE_PLANS.every((id) => p[id].usd > 0),
+    ton: Boolean(env.PAY_TON_ADDRESS) && VIP_SALE_PLANS.every((id) => p[id].ton > 0),
+    card: !cardSoon && Boolean(env.PAY_CARD_NUMBER) && VIP_SALE_PLANS.every((id) => p[id].toman > 0),
+    card_coming_soon: cardSoon,
+  };
+}
+
+/** Public store description for the app: the buy button appears only when sales is on. */
+export function vipStore(env) {
+  const prices = vipPrices(env);
+  const methods = paymentMethods(env);
+  return {
+    sales: vipSalesOn(env),
+    mode: vipMode(env),
+    buy_available: vipSalesOn(env) && (methods.usdt || methods.usdt_bep20 || methods.ton || methods.card),
+    card_coming_soon: methods.card_coming_soon,
+    trial_days: VIP_PLANS.trial.days,
+    trial3_days: VIP_PLANS.trial3.days,
+    gift_available: vipSalesOn(env),
+    gift_code_days: 30,
+    // Forced-update gate for VIP/purchase UX only; entitlement is always decided server-side.
+    min_app_build: Number(env.VIP_MIN_APP_BUILD || 0) || 0,
+    update_url: env.VIP_UPDATE_URL || "https://github.com/drfxai/MAXIMUS-VPN/releases/latest",
+    plans: VIP_SALE_PLANS.map((id) => ({ id, days: prices[id].days, unlimited: true, traffic: "unlimited download and upload", price_usd: prices[id].usd || null, price_ton: prices[id].ton || null, price_toman: prices[id].toman || null })),
+    methods,
+  };
+}
+
+// ---- activation codes: MXV-XXXXX-XXXXX-XXXXX-XXXXX, only the SHA-256 is stored
+
+export function normalizeCode(code) {
+  return String(code || "").toUpperCase().replace(/^MXV/, "").replace(/[^0-9A-Z]/g, "");
+}
+
+export async function codeHash(code) {
+  return hex(await sha256Bytes(utf8.encode("mxv:" + normalizeCode(code))));
+}
+
+function newActivationCode() {
+  const chars = [...randomBytes(20)].map((b) => RECOVERY_ALPHABET[b & 31]).join("");
+  return "MXV-" + chars.match(/.{5}/g).join("-");
+}
+
+/** Creates one unused code for a plan; returns the raw code once (only its hash is kept). */
+export async function createActivationCode(env, plan, now = Date.now(), expiresAt = null, boundAccountId = null) {
+  if (!VIP_SALE_PLANS.includes(plan)) throw new Error("unknown plan");
+  const code = newActivationCode();
+  await env.VIP_DB.prepare("INSERT INTO vip_codes (hash, plan, status, created_at, expires_at, bound_account_id) VALUES (?, ?, 'unused', ?, ?, ?)")
+    .bind(await codeHash(code), plan, now, expiresAt, boundAccountId).run();
+  return code;
+}
+
+/**
+ * Redeems a code onto an account: the code is consumed atomically (one use, its own plan only),
+ * and the plan time stacks on top of any paid time the account still has.
+ */
+export async function redeemCode(env, account, code, now = Date.now()) {
+  const db = env.VIP_DB;
+  if (normalizeCode(code).length !== 20) return { error: "bad_code", status: 400 };
+  const hash = await codeHash(code);
+  const row = await d1First(db, "SELECT * FROM vip_codes WHERE hash = ?", hash);
+  if (!row) return { error: "unknown_code", status: 404 };
+  if (row.bound_account_id && row.bound_account_id !== account.id) return { error: "code_bound_other", status: 403 };
+  if (row.status === "redeemed") return { error: "code_used", status: 409 };
+  if (row.status !== "unused") return { error: "code_revoked", status: 409 };
+  if (row.expires_at != null && Number(row.expires_at) < now) return { error: "code_expired", status: 410 };
+  const used = await db.prepare("UPDATE vip_codes SET status = 'redeemed', redeemed_by = ?, redeemed_at = ? WHERE hash = ? AND status = 'unused'")
+    .bind(account.id, now, hash).run();
+  if (Number(used?.meta?.changes ?? 0) !== 1) return { error: "code_used", status: 409 };
+  const days = (VIP_PLANS[row.plan] || VIP_PLANS.vip_1m).days;
+  const paidUntil = VIP_SALE_PLANS.includes(account.plan) && Number(account.plan_expires_at || 0) > now
+    ? Number(account.plan_expires_at) : now;
+  const expires = paidUntil + days * 86_400_000;
+  await db.prepare("UPDATE vip_accounts SET plan = ?, status = 'active', plan_started_at = ?, plan_expires_at = ? WHERE id = ?")
+    .bind(row.plan, Math.min(Number(account.plan_started_at || now), now), expires, account.id).run();
+  return { plan: row.plan, plan_expires: expires };
+}
+
+async function vipRedeem(request, env, url, now) {
+  const auth = await authenticateDevice(request, env, url, now);
+  if (auth.response) return auth.response;
+  const day = Math.floor(now / 86_400_000);
+  if ((await bump(env.VIP_DB, `redeem:${auth.account.id}:${day}`, (day + 2) * 86_400_000)) > vipInt(env.VIP_REDEEM_PER_DAY, 10, 1, 1000)) {
+    return vipError(429, "rate_limited", "Too many activation attempts today. Try again tomorrow.");
+  }
+  const body = await readJson(request);
+  const result = await redeemCode(env, auth.account, body?.code, now);
+  if (result.error) return vipError(result.status, result.error, "This activation code cannot be used.");
+  const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
+  await syncPanelsFor(env, account, now);
+  return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, account.id)), redeemed: result.plan });
+}
+
+
+// ---- in-app purchase orders: the app buys directly, no Telegram round-trip
+//
+// POST /vip/orders {plan, method} (device-signed) creates an order bound to this account and
+// returns the exact amount, network and receiving address. POST /vip/orders/<id>/claim
+// {tx_hash} verifies the payment on-chain and applies the plan to the same account at once:
+// no transferable activation code is issued, and one transaction can pay for one order only.
+// Card-to-card stays "coming soon" here until receipt upload exists in the app.
+
+function orderPayment(env, plan, method) {
+  const prices = vipPrices(env)[plan];
+  if (!prices) return null;
+  if (method === "usdt") return { amount: prices.usd, currency: "USDT", network: "TRC20 (Tron)", address: env.PAY_USDT_TRC20_ADDRESS || "" };
+  if (method === "usdt_bep20") return { amount: prices.usd, currency: "USDT", network: "BEP20 (BNB Smart Chain)", address: env.PAY_USDT_BEP20_ADDRESS || "" };
+  if (method === "ton") return { amount: prices.ton, currency: "TON", network: "TON", address: env.PAY_TON_ADDRESS || "" };
+  return null;
+}
+
+function orderView(env, order) {
+  const pay = orderPayment(env, order.plan, order.method) || {};
+  return {
+    order_id: order.id, plan: order.plan, method: order.method, status: order.status,
+    // amount is the exact unique amount for this order (price + small salt); the app must
+    // show amount_text verbatim and the buyer must send exactly that, not the round price.
+    amount: Number(order.amount), amount_text: order.amount_text || String(order.amount),
+    currency: order.currency, network: pay.network || "",
+    address: pay.address || "", unlimited: true, expires_at: Number(order.created_at) + ORDER_TTL_MS,
+    gift: Boolean(order.gift), recipient_account_id: order.recipient_account_id || null,
+  };
+}
+
+const METHOD_DECIMALS = { usdt: 6, usdt_bep20: 18, ton: 9 };
+
+/**
+ * Creates a pending order. Crypto orders get a unique exact amount (uniqueAmount): the
+ * payment can then only ever match this order, so a stranger who sees the transaction
+ * hash cannot claim it first. The pending-amount unique index (migration 0005) makes
+ * collisions impossible; on a collision a fresh order id (fresh salt) is tried.
+ */
+async function createOrderRow(env, { chatId, plan, method, accountId, now, gift = false, buyerAccountId = null, recipientAccountId = null }) {
+  const pay = orderPayment(env, plan, method);
+  const prices = vipPrices(env)[plan];
+  const baseAmount = method === "card" ? prices.toman : pay.amount;
+  const currency = method === "card" ? "TOMAN" : pay.currency;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const id = hex(randomBytes(6));
+    const unique = METHOD_DECIMALS[method] ? uniqueAmount(baseAmount, id, METHOD_DECIMALS[method]) : null;
+    const order = {
+      id, chat_id: chatId, plan, method, currency, status: "pending", created_at: now,
+      account_id: accountId, gift: gift ? 1 : 0, buyer_account_id: buyerAccountId,
+      recipient_account_id: recipientAccountId, amount: unique ? Number(unique.text) : baseAmount,
+      amount_units: unique ? unique.units : null, amount_text: unique ? unique.text : String(baseAmount),
+    };
+    try {
+      await env.VIP_DB.prepare("INSERT INTO vip_orders (id, chat_id, plan, method, amount, currency, status, created_at, account_id, amount_units, gift, buyer_account_id, recipient_account_id) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)")
+        .bind(id, chatId, plan, method, order.amount, currency, now, accountId, order.amount_units, order.gift, buyerAccountId, recipientAccountId).run();
+      return order;
+    } catch (e) {
+      if (!/unique|constraint/i.test(String(e?.message || e))) throw e;
+    }
+  }
+  throw new Error("could not allocate a unique order amount");
+}
+
+/** Exact amount text for a stored order, rebuilt from amount_units (for bot messages). */
+function orderAmountText(order) {
+  const decimals = METHOD_DECIMALS[order.method];
+  if (!decimals || !order.amount_units) return String(order.amount);
+  const units = BigInt(order.amount_units);
+  const whole = 10n ** BigInt(decimals);
+  return `${units / whole}.${(units % whole).toString().padStart(decimals, "0")}`.replace(/0+$/, "").replace(/\.$/, "");
+}
+
+async function vipCreateOrder(request, env, url, now) {
+  const auth = await authenticateDevice(request, env, url, now);
+  if (auth.response) return auth.response;
+  if (!vipSalesOn(env)) return vipError(503, "sales_off", "VIP sales are not open right now.");
+  const body = await readJson(request);
+  const plan = String(body?.plan || "");
+  const method = String(body?.method || "");
+  if (!VIP_SALE_PLANS.includes(plan)) return vipError(400, "bad_plan", "Choose the 1-month or 3-month plan.");
+  if (method === "card") return vipError(503, "card_coming_soon", "Card-to-card payment is coming soon. Please pay with USDT or TON.");
+  const methods = paymentMethods(env);
+  if (!methods[method]) return vipError(503, "method_unavailable", "That payment method is not available right now.");
+  const gift = body?.gift === true;
+  let recipient = null;
+  if (gift && body?.recipient_account_id) {
+    recipient = String(body.recipient_account_id).trim().toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(recipient)) return vipError(400, "bad_recipient", "That recipient account ID is not valid.");
+    if (recipient === auth.account.id) return vipError(400, "bad_recipient", "Buy for yourself without the gift option.");
+    const row = await d1First(env.VIP_DB, "SELECT id, status FROM vip_accounts WHERE id = ?", recipient);
+    if (!row || row.status !== "active") return vipError(404, "unknown_recipient", "That recipient account was not found.");
+  }
+  const day = Math.floor(now / 86_400_000);
+  if ((await bump(env.VIP_DB, `orders:${auth.account.id}:${day}`, (day + 2) * 86_400_000)) > vipInt(env.VIP_ORDERS_PER_DAY, 20, 1, 1000)) {
+    return vipError(429, "rate_limited", "Too many orders today. Try again tomorrow.");
+  }
+  if (gift && (await bump(env.VIP_DB, `gift-orders:${auth.account.id}:${day}`, (day + 2) * 86_400_000)) > vipInt(env.VIP_GIFT_ORDERS_PER_DAY, 10, 1, 1000)) {
+    return vipError(429, "rate_limited", "Too many gift orders today. Try again tomorrow.");
+  }
+  // Reuse a still-pending order for the same plan, method and gift target instead of piling up orders.
+  const pending = await d1First(env.VIP_DB,
+    "SELECT * FROM vip_orders WHERE account_id = ? AND plan = ? AND method = ? AND gift = ? AND COALESCE(recipient_account_id, '') = ? AND status = 'pending' AND created_at > ? ORDER BY created_at DESC",
+    auth.account.id, plan, method, gift ? 1 : 0, recipient || "", now - ORDER_TTL_MS);
+  if (pending && pending.amount_units) return json(orderView(env, { ...pending, amount_text: orderAmountText(pending) }));
+  const order = await createOrderRow(env, { chatId: 0, plan, method, accountId: auth.account.id, now,
+    gift, buyerAccountId: auth.account.id, recipientAccountId: recipient });
+  return json(orderView(env, order), 201);
+}
+
+/** Applies a paid plan to an account, stacking on paid time still left (trial time does not stack). */
+async function applyPaidPlan(env, account, plan, now) {
+  const days = (VIP_PLANS[plan] || VIP_PLANS.vip_1m).days;
+  const paidUntil = VIP_SALE_PLANS.includes(account.plan) && Number(account.plan_expires_at || 0) > now
+    ? Number(account.plan_expires_at) : now;
+  const expires = paidUntil + days * 86_400_000;
+  await env.VIP_DB.prepare("UPDATE vip_accounts SET plan = ?, status = 'active', plan_started_at = ?, plan_expires_at = ? WHERE id = ?")
+    .bind(plan, Math.min(Number(account.plan_started_at || now), now), expires, account.id).run();
+  return expires;
+}
+
+async function vipClaimOrder(request, env, url, orderId, now) {
+  const auth = await authenticateDevice(request, env, url, now);
+  if (auth.response) return auth.response;
+  if (auth.account.status !== "active") return vipError(403, "account_blocked", "This account is blocked.");
+  const day = Math.floor(now / 86_400_000);
+  if ((await bump(env.VIP_DB, `claim:${auth.account.id}:${day}`, (day + 2) * 86_400_000)) > vipInt(env.VIP_CLAIMS_PER_DAY, 20, 1, 1000)) {
+    return vipError(429, "rate_limited", "Too many payment checks today. Try again tomorrow.");
+  }
+  const order = await d1First(env.VIP_DB, "SELECT * FROM vip_orders WHERE id = ? AND (account_id = ? OR buyer_account_id = ?)", orderId, auth.account.id, auth.account.id);
+  if (!order) return vipError(404, "unknown_order", "That order does not belong to this account.");
+  if (order.status === "paid") {
+    const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
+    // A gift code is shown exactly once, at payment time; only its hash is stored.
+    return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, auth.account.id)), order_id: order.id, paid: true,
+      gift: Boolean(order.gift), recipient_account_id: order.recipient_account_id || null, gift_code: null });
+  }
+  if (order.status !== "pending" || now - Number(order.created_at) > ORDER_TTL_MS) {
+    return vipError(410, "order_expired", "This order has expired. Create a new order and pay again.");
+  }
+  const body = await readJson(request);
+  const txHash = String(body?.tx_hash || "").trim().replace(/^0x/i, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(txHash)) return vipError(400, "bad_tx_hash", "Send the transaction hash (64 hex characters).");
+  const seen = await d1First(env.VIP_DB, "SELECT id FROM vip_orders WHERE tx_hash = ?", txHash);
+  if (seen) return vipError(409, "tx_used", "That transaction was already used for an order.");
+  if (!(await verifyCryptoPayment(env, order, txHash))) {
+    return vipError(402, "payment_not_found", "Payment not found yet, or the amount, network or address does not match. Wait a minute and check again.");
+  }
+  let marked;
+  try {
+    marked = await env.VIP_DB.prepare("UPDATE vip_orders SET status = 'paid', paid_at = ?, tx_hash = ? WHERE id = ? AND status = 'pending'")
+      .bind(now, txHash, order.id).run();
+  } catch (_) {
+    return vipError(409, "tx_used", "That transaction was already used for an order.");
+  }
+  if (Number(marked?.meta?.changes ?? 0) !== 1) return vipError(409, "order_not_pending", "This order is no longer pending.");
+  if (order.gift) {
+    const code = newActivationCode();
+    const giftExpires = now + 30 * 86_400_000;
+    await env.VIP_DB.prepare("INSERT INTO vip_codes (hash, plan, status, created_at, expires_at, bound_account_id) VALUES (?, ?, 'unused', ?, ?, ?)")
+      .bind(await codeHash(code), order.plan, now, giftExpires, order.recipient_account_id || null).run();
+    await env.VIP_DB.prepare("UPDATE vip_orders SET code_hash = ? WHERE id = ?").bind(await codeHash(code), order.id).run();
+    const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
+    return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, auth.account.id)), order_id: order.id, paid: true,
+      gift: true, recipient_account_id: order.recipient_account_id || null, gift_code: code, gift_code_expires_at: giftExpires });
+  }
+  await applyPaidPlan(env, auth.account, order.plan, now);
+  const account = await d1First(env.VIP_DB, "SELECT * FROM vip_accounts WHERE id = ?", auth.account.id);
+  await syncPanelsFor(env, account, now);
+  return json({ ...accountView(env, account, await deviceCount(env.VIP_DB, auth.account.id)), order_id: order.id, paid: true });
+}
+
+// ---- admin commands: /gencode, /revoke, /unrevoke, /sales
+
+async function salesAdmin(chatId, command, args, env, now = Date.now()) {
+  const db = env.VIP_DB;
+  if (!db) return send(env, chatId, "VIP accounts are not set up: bind a D1 database as VIP_DB first.");
+  if (command === "/gencode") {
+    const plan = args[0];
+    const count = Math.min(Math.max(Number(args[1]) || 1, 1), 50);
+    if (!VIP_SALE_PLANS.includes(plan)) return send(env, chatId, "Usage: /gencode vip_1m [count] or /gencode vip_3m [count]");
+    const bound = /^[0-9a-f]{32}$/.test(String(args[2] || "").toLowerCase()) ? String(args[2]).toLowerCase() : null;
+    const codes = [];
+    for (let i = 0; i < count; i++) codes.push(await createActivationCode(env, plan, now, null, bound));
+    return sendChunks(env, chatId, `${count} activation code(s) for ${plan} (${VIP_PLANS[plan].days} days). Each works once${bound ? ` and only on account ${bound}` : ""}; keep them private.`, codes);
+  }
+  if (command === "/revoke" && args[0] === "code") {
+    const hash = await codeHash(args[1] || "");
+    const r = await db.prepare("UPDATE vip_codes SET status = 'revoked' WHERE hash = ? AND status = 'unused'").bind(hash).run();
+    return send(env, chatId, Number(r?.meta?.changes ?? 0) === 1 ? "Code revoked. It can no longer be redeemed." : "No unused code matches that.");
+  }
+  if (command === "/revoke" || command === "/unrevoke") {
+    const id = String(args[0] || "").toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(id)) return send(env, chatId, `Usage: ${command} <account_id> or /revoke code <code>`);
+    const account = await d1First(db, "SELECT id, plan, status FROM vip_accounts WHERE id = ?", id);
+    if (!account) return send(env, chatId, "No VIP account with that id.");
+    if (command === "/revoke") {
+      await db.batch([
+        db.prepare("UPDATE vip_accounts SET status = 'blocked' WHERE id = ?").bind(id),
+        db.prepare("DELETE FROM vip_tokens WHERE account_id = ?").bind(id),
+      ]);
+      await syncPanelsFor(env, await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", id), now);
+      return send(env, chatId, `Account ${id} blocked and its links revoked. Other accounts are untouched.`);
+    }
+    await db.prepare("UPDATE vip_accounts SET status = 'active' WHERE id = ?").bind(id).run();
+    await syncPanelsFor(env, await d1First(db, "SELECT * FROM vip_accounts WHERE id = ?", id), now);
+    return send(env, chatId, `Account ${id} is active again (plan ${account.plan}).`);
+  }
+  if (command === "/sales") {
+    const store = vipStore(env);
+    const orders = await d1First(db, "SELECT COUNT(*) AS n, SUM(status = 'paid') AS paid FROM vip_orders").catch(() => null);
+    const codes = await d1First(db, "SELECT SUM(status = 'unused') AS unused, SUM(status = 'redeemed') AS redeemed FROM vip_codes");
+    const methods = paymentMethods(env);
+    return send(env, chatId, [
+      `VIP sales: ${store.sales ? "ON" : "OFF"} · mode: ${store.mode}`,
+      `Methods ready: USDT-TRC20 ${methods.usdt ? "yes" : "no"} · USDT-BEP20 ${methods.usdt_bep20 ? "yes" : "no"} · TON ${methods.ton ? "yes" : "no"} · card ${methods.card ? "yes" : methods.card_coming_soon ? "coming soon" : "no"}`,
+      `Orders: ${Number(orders?.n ?? 0)} total, ${Number(orders?.paid ?? 0)} paid`,
+      `Codes: ${Number(codes?.unused ?? 0)} unused, ${Number(codes?.redeemed ?? 0)} redeemed`,
+    ].join("\n"));
+  }
+  return send(env, chatId, adminHelp());
+}
+
+// ---- selling in the bot: /buy -> plan -> method -> pay -> code
+
+const PLAN_LABEL = { vip_1m: "VIP 1 month · unlimited download and upload", vip_3m: "VIP 3 months · unlimited download and upload" };
+
+async function buyCommand(chatId, env, accountId = "", gift = false) {
+  if (!vipSalesOn(env)) {
+    return send(env, chatId, "VIP is free right now; no payment is needed.\nدر حال حاضر VIP رایگان است و نیازی به پرداخت نیست.");
+  }
+  const methods = paymentMethods(env);
+  if (!methods.usdt && !methods.usdt_bep20 && !methods.ton && !methods.card) {
+    return send(env, chatId, "VIP sales are being set up; payment is not open yet. VIP stays free until then.\nفروش VIP در حال آماده‌سازی است و هنوز پرداخت باز نشده است.");
+  }
+  const bound = String(accountId || "").trim().toLowerCase();
+  const unboundGift = gift && bound === "unbound";
+  if (!unboundGift && !/^[0-9a-f]{32}$/.test(bound)) {
+    if (env.STORE) {
+      await env.STORE.put(`await_buy_account:${chatId}`, "1", { expirationTtl: 3600 });
+      await env.STORE.put(`await_buy_gift:${chatId}`, gift ? "1" : "0", { expirationTtl: 3600 });
+    }
+    return send(env, chatId, gift
+      ? "🎁 Buy VIP for a friend: send your friend's VIP account ID from MAXIMUS → VIP, and the gift code will work only on that account. Or send /giftcode to get a one-time gift code you can share with anyone (valid 30 days).\n🎁 خرید VIP برای دوست: شناسه حساب VIP دوستتان را بفرستید تا کد فقط روی همان حساب کار کند؛ یا /giftcode را بفرستید تا کد هدیه یک‌بارمصرف بگیرید (۳۰ روز اعتبار)."
+      : "Send your VIP account ID from MAXIMUS → VIP first. The activation code is bound to that account and cannot be transferred.\nاول شناسه حساب VIP خود را از برنامه، بخش VIP بفرستید؛ کد فعال‌سازی فقط روی همان حساب کار می‌کند و قابل انتقال نیست.");
+  }
+  if (!unboundGift) {
+    const account = await d1First(env.VIP_DB, "SELECT id, status FROM vip_accounts WHERE id = ?", bound);
+    if (!account || account.status !== "active") {
+      return send(env, chatId, "That VIP account ID was not found. Check it in MAXIMUS → VIP and send it again.\nاین شناسه حساب پیدا نشد؛ از بخش VIP برنامه بررسی و دوباره ارسال کنید.");
+    }
+  }
+  if (env.STORE) {
+    await env.STORE.put(`buy_account:${chatId}`, unboundGift ? "unbound" : bound, { expirationTtl: 86_400 });
+    await env.STORE.put(`buy_gift:${chatId}`, gift ? "1" : "0", { expirationTtl: 86_400 });
+    await env.STORE.delete(`await_buy_account:${chatId}`).catch(() => {});
+    await env.STORE.delete(`await_buy_gift:${chatId}`).catch(() => {});
+  }
+  const prices = vipPrices(env);
+  // Telegram Bot API button styles: "primary" (blue), "success" (green), "danger" (red).
+  // Blue = standard choice, green = best value; no custom colours exist in the Bot API.
+  const PLAN_BUTTON = {
+    vip_1m: { icon: "⭐", style: "primary", tag: "" },
+    vip_3m: { icon: "👑", style: "success", tag: " · BEST VALUE 🔥" },
+  };
+  const label = (id) => `${PLAN_BUTTON[id].icon} VIP ${id === "vip_1m" ? "1 month" : "3 months"} · ${prices[id].days} days` +
+    (prices[id].usd ? ` · ${prices[id].usd} USDT` : "") +
+    (prices[id].toman ? ` · ${prices[id].toman.toLocaleString("en-US")} تومان` : "") +
+    ` · ♾️ Unlimited${PLAN_BUTTON[id].tag}`;
+  return send(env, chatId, {
+    text: (gift ? "🎁 Gift VIP for a friend\n" : "👑 MAXIMUS VIP\n") + "♾️ Unlimited download and upload on every plan.\nChoose your VIP plan:\n\nپلن VIP را انتخاب کنید؛ حجم دانلود و آپلود نامحدود است:",
+    reply_markup: { inline_keyboard: [
+      ...VIP_SALE_PLANS.map((id) => [{ text: label(id), callback_data: `buy:plan:${id}`, style: PLAN_BUTTON[id].style }]),
+      ...(gift ? [] : [[{ text: "🎁 Buy for a friend · خرید برای دوست", callback_data: "buy:giftstart:vip_1m", style: "primary" }]]),
+    ] },
+  });
+}
+
+async function buyCallback(query, env, now = Date.now()) {
+  const chatId = query.message?.chat?.id;
+  const data = String(query.data || "");
+  if (!chatId || !data.startsWith("buy:")) return false;
+  await telegram(env, "answerCallbackQuery", { callback_query_id: query.id });
+  if (!vipSalesOn(env) || !env.VIP_DB) {
+    await send(env, chatId, "VIP is free right now; no payment is needed.");
+    return true;
+  }
+  const [, step, plan, method] = data.split(":");
+  if (step === "giftstart") { await buyCommand(chatId, env, "", true); return true; }
+  if (!VIP_SALE_PLANS.includes(plan)) return true;
+  const methods = paymentMethods(env);
+  if (step === "plan") {
+    // Green highlights the lowest-fee route (BEP20); blue is the standard choice.
+    // Card-to-card stays unstyled (neutral) while it is coming soon: red means danger in Telegram.
+    const buttons = [];
+    if (methods.usdt_bep20) buttons.push([{ text: "⚡ USDT (BEP20) · lowest fee", callback_data: `buy:method:${plan}:usdt_bep20`, style: "success" }]);
+    if (methods.usdt) buttons.push([{ text: "🟢 USDT (TRC20)", callback_data: `buy:method:${plan}:usdt`, style: "primary" }]);
+    if (methods.ton) buttons.push([{ text: "💎 TON", callback_data: `buy:method:${plan}:ton`, style: "primary" }]);
+    if (methods.card) buttons.push([{ text: "💳 کارت‌به‌کارت · Card-to-card", callback_data: `buy:method:${plan}:card`, style: "primary" }]);
+    else if (methods.card_coming_soon) buttons.push([{ text: "💳 کارت‌به‌کارت (به‌زودی) · Card-to-card (coming soon) ⏳", callback_data: `buy:method:${plan}:card` }]);
+    await send(env, chatId, { text: `${plan === "vip_3m" ? "👑" : "⭐"} ${PLAN_LABEL[plan]}\n💳 How do you want to pay?\nروش پرداخت را انتخاب کنید:`, reply_markup: { inline_keyboard: buttons } });
+    return true;
+  }
+  if (step === "method" && method === "card" && methods.card_coming_soon) {
+    await send(env, chatId, "Card-to-card payment is coming soon; no card payment is taken yet. Please pay with USDT or TON.\nکارت‌به‌کارت به‌زودی فعال می‌شود؛ فعلاً پرداخت کارت‌به‌کارت گرفته نمی‌شود. لطفاً با USDT یا TON پرداخت کنید.");
+    return true;
+  }
+  if (step !== "method" || !methods[method]) return true;
+  const prices = vipPrices(env)[plan];
+  const amount = method === "usdt" || method === "usdt_bep20" ? prices.usd : method === "ton" ? prices.ton : prices.toman;
+  const currency = method === "usdt" || method === "usdt_bep20" ? "USDT" : method === "ton" ? "TON" : "TOMAN";
+  const boundAccount = env.STORE ? await env.STORE.get(`buy_account:${chatId}`) : null;
+  const gift = env.STORE ? (await env.STORE.get(`buy_gift:${chatId}`)) === "1" : false;
+  const recipient = gift && boundAccount && /^[0-9a-f]{32}$/.test(boundAccount) ? boundAccount : null;
+  if (!gift && (!boundAccount || !/^[0-9a-f]{32}$/.test(boundAccount))) {
+    await send(env, chatId, "Start again with /buy and send your VIP account ID first; the code is bound to that account.");
+    return true;
+  }
+  if (gift && boundAccount !== "unbound" && !recipient) {
+    await send(env, chatId, "Start again with /gift and send your friend's VIP account ID, or /giftcode for a shareable one-time code.");
+    return true;
+  }
+  const order = await createOrderRow(env, { chatId, plan, method, accountId: recipient, now, gift, recipientAccountId: recipient });
+  const orderId = order.id;
+  const exactAmount = order.amount_text;
+  if (env.STORE) await env.STORE.put(`pending_pay:${chatId}`, orderId, { expirationTtl: 86_400 });
+  if (method === "card") {
+    await send(env, chatId, [
+      `Order ${orderId}: ${PLAN_LABEL[plan]}`,
+      `مبلغ: ${amount.toLocaleString("en-US")} تومان`,
+      `شماره کارت: ${env.PAY_CARD_NUMBER}`,
+      env.PAY_CARD_NAME ? `به نام: ${env.PAY_CARD_NAME}` : "",
+      "بعد از پرداخت، عکس رسید را همین‌جا بفرستید تا پس از تأیید، کد فعال‌سازی ارسال شود.",
+    ].filter(Boolean).join("\n"));
+  } else {
+    const address = method === "usdt" ? env.PAY_USDT_TRC20_ADDRESS : method === "usdt_bep20" ? env.PAY_USDT_BEP20_ADDRESS : env.PAY_TON_ADDRESS;
+    const network = method === "usdt" ? "TRC20 (Tron)" : method === "usdt_bep20" ? "BEP20 (BNB Smart Chain)" : "TON";
+    await send(env, chatId, [
+      `Order ${orderId}: ${PLAN_LABEL[plan]}`,
+      `Send exactly ${exactAmount} ${currency} on ${network} to:`,
+      address,
+      "The exact amount identifies your order; a round amount will not be accepted. Then send the transaction hash here and your activation code is delivered automatically.",
+      `دقیقاً ${exactAmount} ${currency} روی شبکه ${network} به آدرس بالا بفرستید و هش تراکنش را همین‌جا ارسال کنید. مبلغ دقیق، سفارش شما را مشخص می‌کند؛ مبلغ رند پذیرفته نمی‌شود.`,
+    ].join("\n"));
+  }
+  return true;
+}
+
+async function pendingOrder(env, chatId) {
+  if (!env.VIP_DB) return null;
+  const id = env.STORE ? await env.STORE.get(`pending_pay:${chatId}`) : null;
+  const order = id
+    ? await d1First(env.VIP_DB, "SELECT * FROM vip_orders WHERE id = ? AND chat_id = ? AND status = 'pending'", id, chatId)
+    : await d1First(env.VIP_DB, "SELECT * FROM vip_orders WHERE chat_id = ? AND status = 'pending' ORDER BY created_at DESC", chatId);
+  if (!order) return null;
+  if (Date.now() - Number(order.created_at) > ORDER_TTL_MS) {
+    await env.VIP_DB.prepare("UPDATE vip_orders SET status = 'expired' WHERE id = ?").bind(order.id).run();
+    return null;
+  }
+  return order;
+}
+
+/** Base58check (Tron addresses) to the 21-byte hex form explorers also use. */
+function tronAddressHex(address) {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let n = 0n;
+  for (const ch of String(address || "")) {
+    const i = alphabet.indexOf(ch);
+    if (i < 0) return "";
+    n = n * 58n + BigInt(i);
+  }
+  return n.toString(16).padStart(50, "0").slice(0, 42);
+}
+
+/**
+ * Checks a crypto payment on-chain with the guard verifiers: official USDT contract,
+ * exact unique amount for this order, our destination, confirmed, and made after the
+ * order was created (2 minutes of chain-clock skew allowed; the exact amount is only
+ * revealed to the buyer, so this cannot be pre-claimed). Orders without amount_units
+ * predate the hardening and are refused; the buyer creates a fresh order.
+ */
+export async function verifyCryptoPayment(env, order, txHash, fetchImpl = env.fetchImpl || fetch) {
+  try {
+    if (!order.amount_units) return false;
+    const notBefore = Number(order.created_at || 0) - 120_000;
+    const guardEnv = { ...env, fetchImpl };
+    if (order.method === "usdt") {
+      const r = await verifyTrc20(guardEnv, { txHash, to: env.PAY_USDT_TRC20_ADDRESS, units: order.amount_units, notBefore });
+      return !!r.ok;
+    }
+    if (order.method === "usdt_bep20") {
+      const rpcs = env.BSC_RPC_URL ? [env.BSC_RPC_URL] : BSC_RPCS;
+      for (const rpc of rpcs) {
+        const r = await verifyBep20({ ...guardEnv, BSC_RPC_URL: rpc }, { txHash, to: env.PAY_USDT_BEP20_ADDRESS, units: order.amount_units, notBefore }).catch(() => null);
+        if (r?.ok) return true;
+        if (r && r.reason !== "not_found") return false;
+      }
+      return false;
+    }
+    if (order.method === "ton") {
+      const r = await verifyTon(guardEnv, { txHash, to: env.PAY_TON_ADDRESS, units: order.amount_units, notBefore });
+      return !!r.ok;
+    }
+  } catch (_) {
+    return false;
+  }
+  return false;
+}
+
+/** Marks an order paid exactly once and delivers its code; a repeated payment never makes a second code. */
+async function deliverOrder(env, order, now = Date.now()) {
+  if (!order.gift && !order.account_id) return null; // unbound orders never deliver a transferable code
+  const code = newActivationCode();
+  const hash = await codeHash(code);
+  const r = await env.VIP_DB.prepare("UPDATE vip_orders SET status = 'paid', paid_at = ?, code_hash = ? WHERE id = ? AND status = 'pending'")
+    .bind(now, hash, order.id).run();
+  if (Number(r?.meta?.changes ?? 0) !== 1) return null;
+  const giftExpires = order.gift ? now + 30 * 86_400_000 : null;
+  const boundTo = order.gift ? (order.recipient_account_id || null) : order.account_id;
+  await env.VIP_DB.prepare("INSERT INTO vip_codes (hash, plan, status, created_at, expires_at, bound_account_id) VALUES (?, ?, 'unused', ?, ?, ?)")
+    .bind(hash, order.plan, now, giftExpires, boundTo).run();
+  if (env.STORE) await env.STORE.delete(`pending_pay:${order.chat_id}`).catch(() => {});
+  await send(env, order.chat_id, order.gift ? [
+    `🎁 Payment confirmed. Your gift ${PLAN_LABEL[order.plan]} code:`,
+    code,
+    boundTo
+      ? "Share it with your friend; it works once and only on their account. Valid 30 days."
+      : "Share it with a friend; whoever enters it first in MAXIMUS → VIP gets the plan. It works once. Valid 30 days.",
+    "🎁 پرداخت تأیید شد. کد هدیه را برای دوستتان بفرستید؛ یک بار کار می‌کند و ۳۰ روز اعتبار دارد.",
+  ].join("\n") : [
+    `Payment confirmed. Your ${PLAN_LABEL[order.plan]} activation code:`,
+    code,
+    "Enter it in MAXIMUS → VIP → activation code. It works once and only on your account.",
+    "پرداخت تأیید شد. کد فعال‌سازی را در برنامه، بخش VIP وارد کنید.",
+  ].join("\n"));
+  return code;
+}
+
+async function cryptoPaid(chatId, txHash, env, now = Date.now()) {
+  const order = await pendingOrder(env, chatId);
+  if (!order || order.method === "card") {
+    return send(env, chatId, "No pending crypto order. Start with /buy.");
+  }
+  const clean = String(txHash || "").trim().replace(/^0x/i, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) return send(env, chatId, "Send the transaction hash (64 hex characters).");
+  const seen = await d1First(env.VIP_DB, "SELECT id FROM vip_orders WHERE tx_hash = ?", clean);
+  if (seen) return send(env, chatId, "That transaction was already used for an order.");
+  if (!(await verifyCryptoPayment(env, order, clean))) {
+    return send(env, chatId, "Payment not found yet or amount/address does not match. Wait a minute and send the hash again.\nپرداخت هنوز پیدا نشد؛ کمی صبر کنید و دوباره هش را بفرستید.");
+  }
+  try {
+    await env.VIP_DB.prepare("UPDATE vip_orders SET tx_hash = ? WHERE id = ? AND status = 'pending'").bind(clean, order.id).run();
+  } catch (_) {
+    return send(env, chatId, "That transaction was already used for an order.");
+  }
+  await deliverOrder(env, order, now);
+}
+
+/** Card-to-card receipt photo: forwarded to the admin with approve/reject buttons. */
+async function receiptPhoto(message, env) {
+  const chatId = message.chat.id;
+  const order = await pendingOrder(env, chatId);
+  if (!order || order.method !== "card") return false;
+  if (cardComingSoon(env)) {
+    await send(env, chatId, "Card-to-card payment is coming soon; no card payment is taken yet. Please pay with USDT or TON.\nکارت‌به‌کارت به‌زودی فعال می‌شود؛ فعلاً پرداخت کارت‌به‌کارت گرفته نمی‌شود. لطفاً با USDT یا TON پرداخت کنید.");
+    return true;
+  }
+  const photo = message.photo[message.photo.length - 1];
+  await telegram(env, "sendPhoto", {
+    chat_id: Number(String(env.ADMIN_ID).trim()),
+    photo: photo.file_id,
+    caption: `Card payment receipt\nOrder ${order.id}: ${PLAN_LABEL[order.plan]}, ${Number(order.amount).toLocaleString("en-US")} تومان\nBuyer chat: ${chatId}`,
+    reply_markup: { inline_keyboard: [[
+      { text: "Approve and send code", callback_data: `sale:ok:${order.id}` },
+      { text: "Reject", callback_data: `sale:no:${order.id}` },
+    ]] },
+  });
+  await send(env, chatId, "رسید دریافت شد؛ پس از تأیید مدیر کد فعال‌سازی ارسال می‌شود.");
+  return true;
+}
+
+async function saleCallback(query, env, now = Date.now()) {
+  const data = String(query.data || "");
+  if (!data.startsWith("sale:")) return false;
+  await telegram(env, "answerCallbackQuery", { callback_query_id: query.id });
+  if (!isAdmin(env, query.from?.id) || !env.VIP_DB) return true;
+  const [, action, orderId] = data.split(":");
+  const order = await d1First(env.VIP_DB, "SELECT * FROM vip_orders WHERE id = ? AND status = 'pending'", orderId);
+  if (!order) {
+    await send(env, query.message.chat.id, "That order is no longer pending.");
+    return true;
+  }
+  if (action === "ok" && order.method === "card" && cardComingSoon(env)) {
+    await send(env, query.message.chat.id, "Card-to-card is coming soon; card orders cannot be approved yet.");
+    return true;
+  }
+  if (action === "no") {
+    await env.VIP_DB.prepare("UPDATE vip_orders SET status = 'rejected' WHERE id = ?").bind(order.id).run();
+    await send(env, order.chat_id, "رسید پرداخت تأیید نشد. اگر پرداختی انجام داده‌اید با پشتیبانی در تماس باشید.");
+    await send(env, query.message.chat.id, `Order ${order.id} rejected.`);
+    return true;
+  }
+  await deliverOrder(env, order, now);
+  await send(env, query.message.chat.id, `Order ${order.id} approved; code sent to the buyer.`);
+  return true;
 }
