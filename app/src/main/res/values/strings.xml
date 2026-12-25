@@ -2363,6 +2363,13 @@
     <string name="vip_buy_method_ton">TON</string>
     <string name="vip_buy_method_card">Card-to-card</string>
     <string name="vip_buy_create_order">Create order</string>
+    <string name="vip_gift_buy">🎁 Buy for a friend · 3 devices, sharing allowed</string>
+    <string name="vip_gift_recipient_hint">Friend account ID (optional)</string>
+    <string name="vip_gift_recipient_note">Leave empty to get a one-time gift code you can send to your friend. With an account ID, only that account can use it.</string>
+    <string name="vip_gift_code_title">Gift code — save or share it now, shown once, valid 30 days</string>
+    <string name="vip_gift_copy">Copy code</string>
+    <string name="vip_gift_share">Share code</string>
+    <string name="vip_gift_share_text">MAXIMUS VIP gift code: %1$s</string>
     <string name="vip_buy_order_ready">Order ready. Pay the exact amount, then paste the transaction hash.</string>
     <string name="vip_buy_pay_exact">Send exactly %1$s on %2$s to:</string>
     <string name="vip_buy_tx_hint">Transaction hash</string>

@@ -2370,6 +2370,13 @@
     <string name="vip_buy_method_ton">TON</string>
     <string name="vip_buy_method_card">Перевод с карты</string>
     <string name="vip_buy_create_order">Создать заказ</string>
+    <string name="vip_gift_buy">🎁 Купить для друга · 3 устройства, можно делиться</string>
+    <string name="vip_gift_recipient_hint">ID аккаунта друга (необязательно)</string>
+    <string name="vip_gift_recipient_note">Оставьте пустым, чтобы получить одноразовый подарочный код для друга. С ID аккаунта код сможет использовать только этот аккаунт.</string>
+    <string name="vip_gift_code_title">Подарочный код — сохраните или отправьте сейчас, показывается один раз, действует 30 дней</string>
+    <string name="vip_gift_copy">Копировать код</string>
+    <string name="vip_gift_share">Отправить код</string>
+    <string name="vip_gift_share_text">Подарочный код MAXIMUS VIP: %1$s</string>
     <string name="vip_buy_order_ready">Заказ готов. Оплатите точную сумму и вставьте хэш транзакции.</string>
     <string name="vip_buy_pay_exact">Отправьте ровно %1$s в сети %2$s на адрес:</string>
     <string name="vip_buy_tx_hint">Хэш транзакции</string>

@@ -209,12 +209,13 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Creates the in-app purchase order for the chosen plan and payment method. */
     fun buy(plan: String, method: String) = buyInternal(plan, method, gift = false)
-    fun buyGift(plan: String, method: String) = buyInternal(plan, method, gift = true)
-    private fun buyInternal(plan: String, method: String, gift: Boolean) {
+    fun buyGift(plan: String, method: String, recipientAccountId: String = "") =
+        buyInternal(plan, method, gift = true, recipientAccountId = recipientAccountId)
+    private fun buyInternal(plan: String, method: String, gift: Boolean, recipientAccountId: String = "") {
         if (_state.value.account.buyBusy) return
-        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null)) }
+        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null, giftCode = null)) }
         viewModelScope.launch {
-            val r = accounts.createOrder(plan, method, gift = gift)
+            val r = accounts.createOrder(plan, method, gift = gift, recipientAccountId = recipientAccountId)
             val app = getApplication<Application>()
             _state.update {
                 it.copy(account = it.account.copy(
@@ -250,7 +251,8 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                         r.error == "tx_used" -> app.getString(R.string.vip_buy_tx_used)
                         else -> app.getString(R.string.vip_buy_failed, r.message.ifBlank { r.error })
                     },
-                    buyOk = r.ok
+                    buyOk = r.ok,
+                    giftCode = r.giftCode.ifBlank { null }
                 ))
             }
             if (r.ok) { refresh(); refreshAccount() }

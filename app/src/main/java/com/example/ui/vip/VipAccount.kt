@@ -3,6 +3,7 @@ package com.example.ui.vip
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.core.RepeatMode
@@ -463,6 +464,8 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
     var plan by rememberSaveable { mutableStateOf("vip_1m") }
     var method by rememberSaveable { mutableStateOf("usdt_bep20") }
     var tx by rememberSaveable { mutableStateOf("") }
+    var giftRecipient by rememberSaveable { mutableStateOf("") }
+    var giftCopied by rememberSaveable { mutableStateOf(false) }
     var addressCopied by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(addressCopied) { if (addressCopied) { delay(2_000); addressCopied = false } }
 
@@ -584,14 +587,34 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                         else VText(stringResource(R.string.vip_buy_create_order), c.onGold, 14.sp, FontWeight.ExtraBold)
                     }
                     if (store.giftAvailable) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            Modifier.fillMaxWidth().height(48.dp).clip(VipShapes.form).background(c.bg)
+                                .border(1.dp, c.surface3, VipShapes.form).padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Key, null, tint = c.text3, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (giftRecipient.isEmpty()) VText(stringResource(R.string.vip_gift_recipient_hint), c.text3, 13.sp)
+                                BasicTextField(
+                                    giftRecipient, { giftRecipient = it.take(80) }, singleLine = true,
+                                    cursorBrush = SolidColor(c.gold),
+                                    textStyle = TextStyle(color = c.text1, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        VText(stringResource(R.string.vip_gift_recipient_note), c.text2, 11.sp, maxLines = 3, lineHeight = 15.sp)
                         Spacer(Modifier.height(8.dp))
                         Box(
                             Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form).background(c.bg)
                                 .border(1.dp, c.gold, VipShapes.form)
-                                .clickable(enabled = !a.buyBusy, role = Role.Button) { actions.onBuyGift(plan, method) },
+                                .clickable(enabled = !a.buyBusy, role = Role.Button) { actions.onBuyGift(plan, method, giftRecipient.trim()) },
                             contentAlignment = Alignment.Center
                         ) {
-                            VText("🎁 Buy for a friend · 3 devices, sharing allowed", c.goldText, 13.sp, FontWeight.Bold)
+                            VText(stringResource(R.string.vip_gift_buy), c.goldText, 13.sp, FontWeight.Bold)
                         }
                     }
                 } else {
@@ -644,6 +667,24 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                         if (a.buyBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
                         else VText(stringResource(R.string.vip_buy_verify), c.onGold, 14.sp, FontWeight.ExtraBold)
                     }
+                }
+            }
+        }
+        a.giftCode?.let { code ->
+            Spacer(Modifier.height(10.dp))
+            VText(stringResource(R.string.vip_gift_code_title), c.goldText, 12.sp, FontWeight.Bold, maxLines = 2, lineHeight = 17.sp)
+            Spacer(Modifier.height(6.dp))
+            Ltr { VText(code, c.text1, 15.sp, FontWeight.ExtraBold, family = FontFamily.Monospace) }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(c, Icons.Rounded.ContentCopy,
+                    stringResource(if (giftCopied) R.string.vip_copied_short else R.string.vip_gift_copy), enabled = true) {
+                    copySensitive(context, code); giftCopied = true
+                }
+                Chip(c, Icons.Rounded.ShoppingBag, stringResource(R.string.vip_gift_share), enabled = true) {
+                    val shareText = context.getString(R.string.vip_gift_share_text, code)
+                    context.startActivity(Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText), null))
                 }
             }
         }

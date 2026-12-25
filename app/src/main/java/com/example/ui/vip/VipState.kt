@@ -38,7 +38,9 @@ data class VipAccountUi(
     val order: com.example.vpn.subscription.VipAccountProtocol.Order? = null,
     val buyBusy: Boolean = false,
     val buyMessage: String? = null,
-    val buyOk: Boolean? = null
+    val buyOk: Boolean? = null,
+    /** One-time gift code from a paid gift order; shown once, copy or share it now. */
+    val giftCode: String? = null
 ) {
     companion object {
         fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {

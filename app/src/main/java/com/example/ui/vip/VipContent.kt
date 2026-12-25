@@ -117,7 +117,8 @@ class VipActions(
     /** Create an in-app purchase order for a plan id and payment method. */
     val onBuy: (String, String) -> Unit = { _, _ -> },
     /** Create a gift order for a friend (one-time code, valid 30 days). */
-    val onBuyGift: (String, String) -> Unit = { _, _ -> },
+    /** Gift order; recipient account id is optional (empty = shareable one-time code). */
+    val onBuyGift: (String, String, String) -> Unit = { _, _, _ -> },
     /** Claim the current order with the payment's transaction hash. */
     val onClaimOrder: (String) -> Unit = {},
     /** "اتصال اولیه": fetch the VIP list once through the bootstrap connection (only offered when it can run). */
