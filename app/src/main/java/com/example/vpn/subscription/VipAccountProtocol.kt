@@ -130,7 +130,9 @@ object VipAccountProtocol {
         val planExpires: Long,
         val devices: Int,
         val deviceLimit: Int,
-        val signV2: Boolean = false
+        val signV2: Boolean = false,
+        val attested: Boolean = false,
+        val attestationReason: String = ""
     )
 
     fun parseIssued(json: String): Issued {
@@ -149,7 +151,9 @@ object VipAccountProtocol {
             planExpires = o.optLong("plan_expires", 0L),
             devices = o.optInt("devices", 1),
             deviceLimit = o.optInt("device_limit", 3),
-            signV2 = o.optBoolean("sign_v2", false)
+            signV2 = o.optBoolean("sign_v2", false),
+            attested = o.optBoolean("attested", false),
+            attestationReason = o.optString("attestation_reason")
         )
     }
 
