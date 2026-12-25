@@ -9,9 +9,9 @@ import org.json.JSONObject
  * Where the patterniha (PattN / Free-Configs) share-link fields stored in [ProfileExtras] go in an Xray outbound.
  *
  * Checked against the JSON names in infra/conf of XTLS/Xray-core v26.11.9 (the core in the bundled libXray) and of
- * patterniha/Xray-core be084ad (v26.12.15, the Serverless program; unchanged from 15494e0 / v26.12.1, 7131abd / v26.11.24, 40fd599 /
- * v26.11.23 and 41a9fa6 / v26.11.22 for these names, except that v26.12.1 adds the `ttl` dialMode family and v26.12.14 the
- * `Decoy222` dialMode option):
+ * patterniha/Xray-core ee532fc (v26.12.20, the Serverless program; unchanged from be084ad / v26.12.15, 15494e0 / v26.12.1,
+ * 7131abd / v26.11.24, 40fd599 / v26.11.23 and 41a9fa6 / v26.11.22 for these names, except that v26.12.1 adds the `ttl` dialMode
+ * family, v26.12.14 the `Decoy222` dialMode option and v26.12.20 rewrites the Decoy222 grammar, see [validDecoy]):
  * - `tut` → `sockopt.tcpUserTimeout`, `esr` → `tlsSettings.enableSessionResumption`, `cp` → `tlsSettings.curvePreferences`
  *   exist in both cores, so [applyStock] writes them on stock Xray too; they do not need the fork.
  * - `dialMode` → `sockopt.dialMode` exists only in the fork. The fork parses it before every dial and fails the dial
@@ -71,14 +71,14 @@ object PatternihaFields {
         ProfileExtras.read(profile).optString(ProfileExtras.PATT_DIAL_MODE).trim().takeIf { validDialMode(it) }
 
     /**
-     * The `dialMode` grammar of the fork (transport/internet/dialmode.go, v26.12.15): ';'-separated options from two
+     * The `dialMode` grammar of the fork (transport/internet/dialmode.go, v26.12.20): ';'-separated options from two
      * families, `oob` (`oob.`, `oob4.`, `oob6.` + a ',' list of bytes 0..255) and `ttl` (`ttl.`, `ttl4.`, `ttl6.` + a
      * ',' list of TTL / hop-limit values 1..255); `_` in a list passes that write through. Each option at most once,
      * and within a family the unfiltered form not together with the 4/6 forms. An `oob` and a `ttl` option may be
      * combined ("oob.9,8;ttl.1,10"). Before v26.12.1 only the `oob` family existed.
      *
-     * v26.12.14 adds `Decoy222.[strict.][<method>.]<drop>.<name>` ([validDecoy]), which stands alone (never with `oob`
-     * or `ttl`).
+     * v26.12.14 adds `Decoy222.…` ([validDecoy]), which stands alone (never with `oob` or `ttl`). Since v26.12.20 the fork
+     * checks it when the config is loaded, so an invalid one fails the whole config rather than each dial.
      */
     fun validDialMode(mode: String): Boolean {
         if (mode.isEmpty()) return false
@@ -110,25 +110,55 @@ object PatternihaFields {
     /** What precedes the decoy spec in a `dialMode` (case-sensitive in the fork). */
     const val DECOY_PREFIX = "Decoy222."
 
-    private val DECOY_METHODS = setOf("clienthello", "fullhello", "hellostart", "hostname", "hex")
-    private val DECOY_DROPS = setOf("auto", "auto-ipopt", "ipopt", "md5")
+    /** Method words of decoy.Parse (v26.12.20): `clienthello` and `fullhello` are the old names of `hello` and `swap`. */
+    private val DECOY_METHODS = setOf("hello", "clienthello", "swap", "fullhello", "hex", "get", "post", "embed")
+    /** Methods v26.12.20 removed; the fork rejects them when another word follows. */
+    private val DECOY_REMOVED_METHODS = setOf("hellostart", "hostname")
+    private val DECOY_DROP_WORDS = setOf("auto", "ipopt", "md5")
     private val HEX = Regex("^(?:[0-9a-fA-F]{2})+$")
 
     /**
-     * What follows [DECOY_PREFIX], as the fork's decoy.Parse reads it (transport/internet/decoy/decoy.go, v26.12.15):
-     * `[strict.][clienthello|fullhello|hellostart|hostname|hex.]<auto|auto-ipopt|1..255|ipopt|md5>.<name>`, where
-     * name is a DNS name ([validDecoyName]) or, with `hex`, more than 5 bytes in hex.
+     * What follows [DECOY_PREFIX], as the fork's decoy.Parse reads it (transport/internet/decoy/decoy.go, v26.12.20):
+     * `[strict.][transmitfile.][hello|swap|hex|get|post|embed.][1..255|auto|ipopt|md5.]<name or hex>`. The drop word is
+     * optional (default `auto`); without it the name must contain a dot. `embed` takes only `auto` or a TTL. With `hex`
+     * the rest is more than 5 bytes in hex (an optional `0x`). v26.12.15's `hellostart`, `hostname` and `auto-ipopt` are
+     * rejected. A word is only a method (or `transmitfile`) when more follows, so `Decoy222.swap.com` is the name
+     * swap.com, the way the fork reads it.
      */
     fun validDecoy(spec: String): Boolean {
-        var rest = spec
-        fun next(): String { val w = rest.substringBefore('.'); rest = if (rest.contains('.')) rest.substringAfter('.') else ""; return w }
-        var word = next()
-        if (word == "strict") word = next()
-        var method = "clienthello"
-        if (word in DECOY_METHODS) { method = word; word = next() }
-        val dropOk = word in DECOY_DROPS || (word.toIntOrNull()?.let { it in 1..255 && it.toString() == word } == true)
-        if (!dropOk) return false
-        return if (method == "hex") HEX.matches(rest) && rest.length / 2 > 5 else validDecoyName(rest)
+        fun cut(s: String): Pair<String, String> =
+            if ('.' in s) s.substringBefore('.') to s.substringAfter('.') else s to ""
+        var (word, rest) = cut(spec)
+        if (word == "strict") cut(rest).let { word = it.first; rest = it.second }
+        if (word == "transmitfile" && '.' in rest) cut(rest).let { word = it.first; rest = it.second }
+        if (word in DECOY_REMOVED_METHODS && '.' in rest) return false
+        var method = "hello"
+        if (word in DECOY_METHODS && (word == "hex" || '.' in rest)) {
+            method = word
+            cut(rest).let { word = it.first; rest = it.second }
+        }
+        var name = word
+        var drop = "auto"
+        var explicitDrop = false
+        if (rest.isNotEmpty()) {
+            name = "$word.$rest"
+            if (word == "auto-ipopt") return false
+            val ttl = if (ATOI.matches(word)) word.toIntOrNull() else null
+            when {
+                word in DECOY_DROP_WORDS -> { drop = word; name = rest; explicitDrop = true }
+                ttl != null -> {
+                    // Go's strconv.Atoi took it, so it is a TTL: 1..255, written plainly ("07" and "+7" are refused).
+                    if (ttl !in 1..255 || ttl.toString() != word) return false
+                    drop = "ttl"; name = rest; explicitDrop = true
+                }
+            }
+        }
+        if (method == "embed" && drop != "auto" && drop != "ttl") return false
+        if (method == "hex") {
+            val hex = name.removePrefix("0x")
+            return HEX.matches(hex) && hex.length / 2 > 5
+        }
+        return validDecoyName(name) && (explicitDrop || '.' in name)
     }
 
     /** The fork's decoy.ValidName: a DNS name (letters, digits, '-', '.'), not an IP address, labels 1..63, at most 253. */
@@ -140,10 +170,11 @@ object PatternihaFields {
     }
 
     /**
-     * Rootless SNI spoofing in the fork (Linux and Android only): before the TLS ClientHello a decoy ClientHello with
-     * [sni] goes out with a TTL the fork measures per server ("auto"), so it reaches the firewall but dies before the
-     * server; the kernel's retransmission then carries the real ClientHello. Not "strict": when the decoy can't be
-     * sent the connection goes out unchanged, which the Serverless decoy variant then falls back from to OOB.
+     * Rootless SNI spoofing in the fork (Linux and Android; v26.12.20 adds Windows): before the TLS ClientHello a decoy
+     * ClientHello with [sni] goes out with a TTL the fork measures per server ("auto", still accepted by v26.12.20), so
+     * it reaches the firewall but dies before the server; the kernel's retransmission then carries the real ClientHello.
+     * Not "strict": when the decoy can't be sent the connection goes out unchanged, which the Serverless decoy variant
+     * then falls back from to OOB.
      */
     fun decoyDialMode(sni: String): String {
         require(validDecoyName(sni)) { "invalid decoy SNI" }

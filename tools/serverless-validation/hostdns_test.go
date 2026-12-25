@@ -104,8 +104,9 @@ func TestBuiltinHostDomainHandoff(t *testing.T) {
             if err != nil { t.Fatal(err) }
             defer outer.Close()
             start := time.Now()
-            client := outer.DNS()
-            ips, _, err := client.LookupIP("maximus-app.invalid", dns.IPOption{IPv4Enable:true, FakeEnable:true})
+            // v26.12.20 (new ctx mechanism, b813aa5): DNS is a field of the instance and LookupIP takes a context.
+            client := outer.DNS
+            ips, _, err := client.LookupIP(outer.Ctx, "maximus-app.invalid", dns.IPOption{IPv4Enable:true, FakeEnable:true})
             _, fakePool, _ := net.ParseCIDR("198.18.0.0/15")
             if err != nil || len(ips) == 0 || !fakePool.Contains(ips[0]) {
                 t.Fatalf("application DNS did not use the host FakeDNS pool: %v %v", ips, err)

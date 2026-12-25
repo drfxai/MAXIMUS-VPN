@@ -20,7 +20,7 @@ import org.junit.Test
 import java.io.File
 import java.net.URLEncoder
 
-/** patterniha/Xray-core v26.12.1 (still in v26.12.15): flat outbounds, ttl dialMode, TLS-complete racing, latency-exempt nodes. */
+/** patterniha/Xray-core v26.12.1 (still in v26.12.20): flat outbounds, ttl dialMode, TLS-complete racing, latency-exempt nodes. */
 class ForkCoreBumpTest {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun parse(uri: String): VlessProfile = (VlessParser.parse(uri) as AppResult.Success).data
@@ -102,17 +102,26 @@ class ForkCoreBumpTest {
         assertTrue(PatternihaFields.validDialMode(PatternihaFields.TTL_DIAL_MODE))
     }
 
-    /** patterniha/Xray-core v26.12.14+: the Decoy222 option, as transport/internet/decoy.Parse reads it. */
+    /** patterniha/Xray-core v26.12.20: the Decoy222 option, as transport/internet/decoy.Parse reads it. */
     @Test fun dialModeGrammarKnowsDecoy222() {
         for (ok in listOf("Decoy222.auto.chatgpt.com", "Decoy222.fullhello.17.chatgpt.com", "Decoy222.strict.auto.www.google.com",
-                "Decoy222.strict.hellostart.auto-ipopt.a-b.example", "Decoy222.md5.chatgpt.com", "Decoy222.ipopt.x.y",
-                "Decoy222.hex.auto.160301000100", "Decoy222.255.chatgpt.com")) {
+                "Decoy222.md5.chatgpt.com", "Decoy222.ipopt.x.y", "Decoy222.hex.auto.160301000100", "Decoy222.255.chatgpt.com",
+                // v26.12.20: the drop word is optional, new method names, transmitfile, embed and hex without a drop.
+                "Decoy222.chatgpt.com", "Decoy222.swap.17.chatgpt.com", "Decoy222.hello.chatgpt.com", "Decoy222.get.auth.vercel.com",
+                "Decoy222.post.md5.a.b", "Decoy222.strict.transmitfile.swap.ipopt.chatgpt.com", "Decoy222.embed.chatgpt.com",
+                "Decoy222.embed.9.chatgpt.com", "Decoy222.hex.160301000100", "Decoy222.hex.0x160301000100",
+                // The old method names still mean hello and swap; without a drop word what follows is the name.
+                "Decoy222.clienthello.chatgpt.com", "Decoy222.swap.com")) {
             assertTrue(ok, PatternihaFields.validDialMode(ok))
         }
         for (bad in listOf("Decoy222.auto", "Decoy222.auto.", "Decoy222.0.chatgpt.com", "Decoy222.256.chatgpt.com",
-                "Decoy222.07.chatgpt.com", "Decoy222.auto.1.2.3.4", "Decoy222.auto.chat_gpt.com", "Decoy222.auto.a..b",
-                "Decoy222.auto.chatgpt.com;oob.0", "oob.0;Decoy222.auto.chatgpt.com", "decoy222.auto.chatgpt.com",
-                "Decoy222.clienthello.chatgpt.com", "Decoy222.hex.auto.16030100", "Decoy222.strict.strict.auto.a.b")) {
+                "Decoy222.07.chatgpt.com", "Decoy222.+7.chatgpt.com", "Decoy222.auto.1.2.3.4", "Decoy222.auto.chat_gpt.com",
+                "Decoy222.auto.a..b", "Decoy222.auto.chatgpt.com;oob.0", "oob.0;Decoy222.auto.chatgpt.com", "decoy222.auto.chatgpt.com",
+                "Decoy222.hex.auto.16030100", "Decoy222.chatgpt", "Decoy222.hex.1603010001",
+                // Gone in v26.12.20: hellostart, hostname and auto-ipopt; embed with ipopt or md5.
+                "Decoy222.strict.hellostart.auto-ipopt.a-b.example", "Decoy222.hellostart.auto.chatgpt.com",
+                "Decoy222.hostname.17.chatgpt.com", "Decoy222.auto-ipopt.chatgpt.com", "Decoy222.embed.md5.chatgpt.com",
+                "Decoy222.embed.ipopt.chatgpt.com")) {
             assertFalse(bad, PatternihaFields.validDialMode(bad))
         }
         for (sni in PatternihaFields.DECOY_SNIS) assertTrue(sni, PatternihaFields.validDialMode(PatternihaFields.decoyDialMode(sni)))

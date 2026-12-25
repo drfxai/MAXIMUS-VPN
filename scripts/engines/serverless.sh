@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Patterniha's separate Xray fork: v26.12.15 (be084ad; Decoy222 dialMode = rootless decoy-ClientHello SNI spoofing with a per-server TTL,
-# OOB fixes: urgent writes wait for the peer's ACK and a short urgent send fails instead of corrupting the stream; v26.12.1 added the ttl
-# dialMode; v65 profiles need >= v26.11.23 for TCP fallback semantics).
+# Patterniha's separate Xray fork: v26.12.20 (ee532fc; Decoy222 rewritten: methods hello|swap|hex|get|post|embed, the drop word is
+# optional, Windows support with an embedded WinDivert 2.2.2 driver (windows/amd64 and 386 builds only); hellostart, hostname and
+# auto-ipopt are gone. v26.12.14 added Decoy222, v26.12.1 the ttl dialMode; v65 profiles need >= v26.11.23 for TCP fallback semantics).
+# Still carries 65e506d (early merge of XTLS/Xray-core#7510, the VLESS Encryption handshake deadline for #7508).
 # Since v26.12.1 the fork accepts only the flat outbound form (no settings.vnext / settings.servers): app/.../vpn/sidecar/ForkConfigFormat.kt converts every config the app writes for it.
 set -euo pipefail
 export GOTOOLCHAIN=go1.27.0
 source "$(dirname "$0")/common.sh"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=be084ade21cd469ae036342107325a631ba23996
+REV=ee532fc6af51f5b05c38ca6ace641bfd169664f5
 source_dir="$TASK_ROOT/build/serverless-source-$REV"
 if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
  mkdir -p "$source_dir"
