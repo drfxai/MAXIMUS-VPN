@@ -155,6 +155,11 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
     }
 
     Box(Modifier.fillMaxSize().background(c.bg).nestedScroll(hideOnScroll)) {
+        if (c.dark) Box(
+            Modifier.fillMaxWidth().height(320.dp).background(
+                Brush.radialGradient(listOf(c.gold.copy(alpha = 0.14f), Color.Transparent))
+            )
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -464,7 +469,7 @@ private fun LocationCard(node: FreeNode, cs: CardState, c: VipPalette, persian: 
         CardState.CONNECTED -> BorderStroke(1.5.dp, c.success)
         CardState.TESTING -> BorderStroke(1.5.dp, c.gold)
         CardState.WAITING, CardState.OFFLINE -> BorderStroke(1.dp, c.surface3)
-        else -> null
+        else -> BorderStroke(1.dp, c.gold.copy(alpha = 0.18f))
     }
     val country = VipFormat.countryName(node.country, locale) ?: node.country ?: "VIP"
     val server = VipFormat.serverLabel(node.profile.name)
