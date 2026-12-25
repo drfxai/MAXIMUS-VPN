@@ -89,7 +89,13 @@ class SubscriptionManager(
     /** The base addresses of the VIP list, in order ([VipMirrors.BASES]; tests pass their own). */
     private val vipBases: List<String> = VipMirrors.BASES,
     /** How long one VIP address gets before the next one starts ([VipMirrors.ATTEMPT_TIMEOUT_MS]). */
-    private val vipStaggerMs: Long = VipMirrors.ATTEMPT_TIMEOUT_MS
+    private val vipStaggerMs: Long = VipMirrors.ATTEMPT_TIMEOUT_MS,
+    /** Active VIP plan: free configs are cut (hidden, not fetched) until the plan expires. */
+    private val vipActive: () -> Boolean = {
+        runCatching {
+            VipAccounts.get(com.example.RayApplication.instance).state.value.record?.isVipActive(clock()) == true
+        }.getOrDefault(false)
+    }
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
     private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, SubscriptionLink.Meta>()
@@ -147,6 +153,9 @@ class SubscriptionManager(
 
         /** The sync result while the user has the free list turned off. */
         const val FREE_OFF = "Free configs are off in Settings"
+
+        /** The sync result while an active VIP plan cuts the free list. */
+        const val FREE_HIDDEN_VIP = "Free configs are hidden while VIP is active"
 
         internal fun validateRedirectTarget(base: HttpUrl, location: String): HttpUrl {
             val target = base.resolve(location)
@@ -431,6 +440,12 @@ class SubscriptionManager(
             return@withContext SyncResult(subscription.id, 0, 0, 0, false, errMsg)
         }
 
+        if (FreeConfigList.isList(subscription.url) && vipActive()) {
+            // Active VIP: only the VIP configs show; slow free configs would confuse beginners.
+            deleteAllFree()
+            XrayLogManager.i("SUBSCRIPTION", "VIP is active; free configs are cut and '${subscription.name}' was not downloaded.")
+            return@withContext SyncResult(subscription.id, 0, 0, 0, false, FREE_HIDDEN_VIP)
+        }
         if (FreeConfigList.isList(subscription.url) && !freeListEnabled()) {
             XrayLogManager.i("SUBSCRIPTION", "Free configs are off in Settings; '${subscription.name}' was not downloaded.")
             return@withContext SyncResult(subscription.id, 0, 0, 0, false, FREE_OFF)
@@ -585,7 +600,19 @@ class SubscriptionManager(
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
         val downgrade = verified.account?.let { it.expired || it.tier == "free" } == true
-        return replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade)
+        val result = replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade)
+        if (result.isSuccess) {
+            val account = verified.account
+            if (account != null && account.tier == "vip" && !account.expired) {
+                // Active VIP: cut every free config (favourites too); they return automatically on expiry.
+                val cut = deleteAllFree()
+                if (cut > 0) XrayLogManager.i("VIP", "VIP active: $cut free configs cut from the list.")
+            } else if (downgrade && freeListEnabled()) {
+                // Expired VIP: free configs come back automatically.
+                subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)?.let { syncSubscription(it) }
+            }
+        }
+        return result
     }
 
     /**
@@ -783,7 +810,7 @@ class SubscriptionManager(
         if (!refreshing.compareAndSet(false, true)) return emptyList()
         try {
             val candidates = subscriptionRepository.getAllOnce().filter {
-                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && !freeListEnabled())
+                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && (!freeListEnabled() || vipActive()))
             }
             // A failed subscription is retried on its backoff, not after every connect (Build 190 diagnostic: HTTP 404).
             val due = candidates.filter { SubscriptionHealth.isDue(it, health.get(it.id), now) }
@@ -842,6 +869,10 @@ class SubscriptionManager(
             val saved = serverRepository.getProfilesBySubscription(FreeConfigList.URL).first()
             saved.filter { it.id != keepId }.forEach { serverRepository.delete(it.id) }
             XrayLogManager.i("SUBSCRIPTION", "Free configs turned off: ${saved.count { it.id != keepId }} free servers removed.")
+            return@withContext null
+        }
+        if (vipActive()) {
+            deleteAllFree()
             return@withContext null
         }
         val sub = subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)
