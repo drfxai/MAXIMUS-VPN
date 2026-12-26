@@ -6,11 +6,17 @@ import com.example.vpn.subscription.VipSubscription
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The six live VIP config shapes must all parse and survive a manual-refresh forced replace:
- * Locations shows exactly these six, never a stale subset.
+ * Locations shows exactly these six, never a stale subset. Robolectric for android.util.Base64,
+ * which the signed manifest payload decoding uses.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class VipSixConfigsTest {
     private val uuid = "11111111-1111-1111-1111-111111111111"
     // Exact live shapes (2026-12-26): hiddify=1 first, unencoded xhttp path, grpc authority/multigun,
