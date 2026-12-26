@@ -44,13 +44,13 @@ import com.example.R
 import com.example.ui.freeconfigs.FreeNode
 import java.util.Locale
 
-/** The land outline, parsed once per process from the bundled asset (about 30 KB of path data). */
+/** The world's land outline, parsed once per process from the bundled asset (about 60 KB of path data). */
 internal object VipMapData {
     @Volatile private var land: Path? = null
 
     fun land(context: Context): Path? = land ?: synchronized(this) {
         land ?: runCatching {
-            val text = context.assets.open("vip/vip_map.txt").bufferedReader().use { it.readText() }
+            val text = context.assets.open("vip/vip_world.txt").bufferedReader().use { it.readText() }
             PathParser().parsePathString(text.replace('\n', ' ')).toPath()
         }.getOrNull().also { land = it }
     }
@@ -65,7 +65,12 @@ private fun regionNames(): Map<VipGeo.Region, String> = mapOf(
     VipGeo.Region.SOUTH to stringResource(R.string.vip_region_south),
     VipGeo.Region.MIDDLE_EAST to stringResource(R.string.vip_region_middle_east),
     VipGeo.Region.ASIA to stringResource(R.string.vip_region_asia),
-    VipGeo.Region.AFRICA to stringResource(R.string.vip_region_africa)
+    VipGeo.Region.AFRICA to stringResource(R.string.vip_region_africa),
+    VipGeo.Region.NORTH_AMERICA to stringResource(R.string.vip_region_north_america),
+    VipGeo.Region.SOUTH_AMERICA to stringResource(R.string.vip_region_south_america),
+    VipGeo.Region.EAST_ASIA to stringResource(R.string.vip_region_east_asia),
+    VipGeo.Region.SOUTH_ASIA to stringResource(R.string.vip_region_south_asia),
+    VipGeo.Region.OCEANIA to stringResource(R.string.vip_region_oceania)
 )
 
 /** "38 ms" as one left-to-right unit: the number, then the unit at 82% size and 85% opacity. */
@@ -78,8 +83,10 @@ internal fun latencyText(ms: Long, persian: Boolean, color: Color): AnnotatedStr
 }
 
 /**
- * The dark map of Europe and the Middle East with a marker for every server's country (nearby ones merged into a
- * cluster with a count), the "you" dot, and, while connected, the route from you to the server.
+ * The dark world map with a marker for every server's country (nearby ones merged into a cluster with a count), the
+ * "you" dot, and, while connected, the route from you to the server. The frame fits the server pins and the "you" dot
+ * ([VipGeo.fitPoints]), so servers in the United States and Germany are both on screen; with nothing to place it
+ * shows Europe to the Gulf.
  */
 @Composable
 internal fun VipMapCanvas(state: VipUiState, c: VipPalette, persian: Boolean, locale: Locale, modifier: Modifier = Modifier) {
@@ -96,7 +103,12 @@ internal fun VipMapCanvas(state: VipUiState, c: VipPalette, persian: Boolean, lo
     } else remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
     Canvas(modifier.fillMaxSize().semantics { contentDescription = mapDescription }) {
-        val fit = VipGeo.fit(size.width, size.height)
+        // Frame every server pin plus the "you" dot, clear of the title on top and the fade (or banner) at the bottom.
+        val pins = state.nodes.mapNotNull { VipGeo.position(it.country) } + listOfNotNull(VipGeo.position(state.userCountry))
+        val insets = VipGeo.Insets(
+            left = 44.dp.toPx(), top = 104.dp.toPx(), right = 44.dp.toPx(), bottom = (if (connected) 84.dp else 40.dp).toPx()
+        )
+        val fit = VipGeo.fitPoints(pins, size.width, size.height, insets)
         if (land != null) {
             withTransform({
                 translate(fit.dx, fit.dy)

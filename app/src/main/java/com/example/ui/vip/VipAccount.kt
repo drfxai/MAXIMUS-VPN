@@ -107,7 +107,11 @@ internal fun planTimeOf(a: VipAccountUi, persian: Boolean, now: Long = System.cu
     return VipFormat.planTime(a.planExpires, a.expired, now, persian)
 }
 
-/** "3 days left • until 8 Dey 1405"; [short] drops the year for the collapsed strip. */
+/**
+ * The plan's time. On the full card ([short] false) it takes two lines, "30 days left" over "until 25 Jan 2027", so the
+ * end date is never cut off next to the chip; the collapsed strip keeps one line, "3 days left • until 8 Dey", without
+ * the year.
+ */
 @Composable
 private fun PlanTimeLine(t: VipFormat.PlanTime, persian: Boolean, color: Color, size: androidx.compose.ui.unit.TextUnit, short: Boolean) {
     val left = when (t.left) {
@@ -118,14 +122,20 @@ private fun PlanTimeLine(t: VipFormat.PlanTime, persian: Boolean, color: Color, 
         VipFormat.PlanLeft.EXPIRED -> stringResource(R.string.vip_plan_expired)
     }
     val date = if (short) t.shortDate else t.date
+    val until = if (date.isEmpty()) "" else
+        stringResource(if (t.left == VipFormat.PlanLeft.EXPIRED) R.string.vip_plan_ended_on else R.string.vip_plan_until, date)
+    if (!short) {
+        Column {
+            VText(left, color, size, FontWeight.SemiBold)
+            if (until.isNotEmpty()) VText(until, color.copy(alpha = color.alpha * 0.8f), size * 0.92f, FontWeight.Medium)
+        }
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         VText(left, color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false))
-        if (date.isNotEmpty()) {
+        if (until.isNotEmpty()) {
             Dot(color)
-            VText(
-                stringResource(if (t.left == VipFormat.PlanLeft.EXPIRED) R.string.vip_plan_ended_on else R.string.vip_plan_until, date),
-                color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false)
-            )
+            VText(until, color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false))
         }
     }
 }
@@ -355,7 +365,7 @@ private fun FullGoldCard(c: VipPalette, a: VipAccountUi, persian: Boolean, revea
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     VText(stringResource(R.string.vip_active_plan), c.goldLabel, 11.sp, FontWeight.Bold)
-                    VText(planName(a), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 36.sp)
+                    VText(planName(a), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 32.sp)
                     planTimeOf(a, persian)?.let { PlanTimeLine(it, persian, c.onGold, 13.sp, short = false) }
                 }
                 EmvChip(Modifier.size(36.dp, 28.dp))

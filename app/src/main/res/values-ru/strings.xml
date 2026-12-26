@@ -2299,6 +2299,11 @@
     <string name="vip_region_middle_east">Ближний Восток</string>
     <string name="vip_region_asia">Кавказ и Центральная Азия</string>
     <string name="vip_region_africa">Северная Африка</string>
+    <string name="vip_region_north_america">Северная Америка</string>
+    <string name="vip_region_south_america">Южная Америка</string>
+    <string name="vip_region_east_asia">Восточная Азия</string>
+    <string name="vip_region_south_asia">Южная и Юго-Восточная Азия</string>
+    <string name="vip_region_oceania">Океания</string>
     <string name="vip_online_of">В сети %1$s из %2$s серверов</string>
     <string name="vip_servers_untested">Серверов: %1$s, ещё не проверены</string>
     <string name="vip_refresh">Обновить список VIP</string>

@@ -1047,3 +1047,9 @@ repository.
   holds a sample Android Key Attestation certificate chain from https://github.com/google/android-key-attestation
   (`src/test/resources/der/algorithm_EC_SecurityLevel_TEE`), Copyright Google LLC, Apache License 2.0
   (https://www.apache.org/licenses/LICENSE-2.0).
+
+## VIP world map — Natural Earth (2026-12-26)
+
+The VIP map asset `app/src/main/assets/vip/vip_world.txt` (land outlines of the whole world) is derived from Natural
+Earth 1:50m Admin 0 – Countries (public domain, https://www.naturalearthdata.com/about/terms-of-use/), projected and
+simplified by `scripts/vip-map/gen_world_map.py`. It replaces the earlier Europe-only `vip_map.txt` from the same source.

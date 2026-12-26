@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -116,5 +119,58 @@ class VipScreenshotTest {
         shoot("vip-1-home-en") { VipContent(VipSamples.home, VipPalette.Dark, VipActions()) }
         compose.onNodeWithText("Locations").assertIsDisplayed()
         compose.onNodeWithText("6 online of 8 servers").assertIsDisplayed()
+    }
+
+    /** Every copy of the text (strip and card) is on screen in full: not ellipsized. */
+    private fun assertFits(text: String) {
+        val nodes = compose.onAllNodesWithText(text).fetchSemanticsNodes()
+        assertTrue("\"$text\" is shown", nodes.isNotEmpty())
+        nodes.forEach { node ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val l = layouts.firstOrNull()
+            assertTrue("no text layout for \"$text\"", l != null)
+            // The field bug was an ellipsis ("until 25 Jan 20…"). didOverflowWidth is not used: Compose reports it for
+            // single-line text in a weighted Row even when every glyph is drawn.
+            assertTrue("\"$text\" is ellipsized", (0 until l!!.lineCount).none { l.isLineEllipsized(it) })
+        }
+    }
+
+    /** The account card and the collapsed strip with a month's plan; both parts of the time line fit. */
+    private fun planCard(name: String, persian: Boolean, daysLeft: String, until: String, untilShort: String) {
+        val a = VipSamples.account30
+        val t = VipFormat.planTime(a.planExpires, a.expired, System.currentTimeMillis(), persian)
+        shoot(name) {
+            Box(Modifier.fillMaxSize().background(VipPalette.Dark.surface1)) {
+                androidx.compose.foundation.layout.Column {
+                    AccountPeek(VipPalette.Dark, a, persian, Modifier, onOpen = {})
+                    AccountSheetContent(VipPalette.Dark, a, persian = persian, actions = VipActions(), onClose = {})
+                }
+            }
+        }
+        assertFits(daysLeft)
+        assertFits(until.format(t.date))
+        assertFits(untilShort.format(t.shortDate))
+    }
+
+    @Test
+    fun plan_month_en() = planCard("vip-5-plan-month-en", false, "30 days left", "until %s", "until %s")
+
+    @Test @Config(qualifiers = "+ru")
+    fun plan_month_ru() = planCard("vip-5-plan-month-ru", false, "Осталось дней: 30", "до %s", "до %s")
+
+    @Test @Config(qualifiers = "+fa-ldrtl")
+    fun plan_month_fa() = planCard("vip-5-plan-month-fa", true, "۳۰ روز مانده", "تا %s", "تا %s")
+
+    @Test
+    fun map_us_en() {
+        shoot("vip-6-map-us-en") { VipContent(VipSamples.homeUs, VipPalette.Dark, VipActions()) }
+        compose.onNodeWithText("Locations").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "+fa-ldrtl")
+    fun map_us_europe_fa() {
+        shoot("vip-6-map-us-europe-fa") { VipContent(VipSamples.homeUsAndEurope, VipPalette.Dark, VipActions()) }
+        compose.onNodeWithText("لوکیشن‌ها").assertIsDisplayed()
     }
 }

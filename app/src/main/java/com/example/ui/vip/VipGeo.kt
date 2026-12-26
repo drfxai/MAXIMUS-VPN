@@ -7,16 +7,28 @@ import kotlin.math.tan
 /**
  * Where VIP servers sit on the hero map. Pure code, shared by the map and its tests.
  *
- * The map asset (`assets/vip/vip_map.txt`) is Natural Earth 1:50m admin-0 countries (public domain), clipped to
- * lon -15..68 / lat 8..74, drawn in the Miller projection and simplified; one SVG path per line, in map units
- * (1 unit = 0.001 rad). [project] puts a longitude/latitude in the same units, so markers and land line up.
+ * The map assets are built from Natural Earth 1:50m admin-0 countries (public domain) by
+ * `scripts/vip-map/gen_world_map.py`: `assets/vip/vip_world.txt` holds the land outlines of the whole world (lat -58..84,
+ * Antarctica left out) in the Miller projection, one SVG path per line, in map units (1 unit = 0.001 rad). [project]
+ * puts a longitude/latitude in the same units, so markers and land line up.
+ *
+ * The visible part of the map follows the servers: [fitPoints] frames every server and the "you" dot (a server in the
+ * United States and one in Germany show the Atlantic between them), and falls back to [VIEW] (Europe to the Gulf) when
+ * there is nothing to place.
  */
 object VipGeo {
-    private const val LON0 = -15.0
-    private const val LAT_TOP = 74.0
+    private const val LON0 = -180.0
+    private const val LAT_TOP = 84.0
+    private const val LAT_BOTTOM = -58.0
 
-    /** The part of the map the hero frames (Europe to the Gulf): lon -8..62, lat 21..66, in map units. */
+    /** The whole map: lon -180..180, lat -58..84. */
+    val WORLD: MapRect = MapRect(MapPoint(0f, 0f), project(180.0, LAT_BOTTOM))
+
+    /** The part of the map the hero frames when nothing is placed (Europe to the Gulf): lon -8..62, lat 21..66. */
     val VIEW: MapRect = MapRect(project(-8.0, 66.0), project(62.0, 21.0))
+
+    /** The smallest area [fitPoints] zooms to, so one server never fills the screen: about 40 degrees of longitude. */
+    const val MIN_SPAN = 700f
 
     data class MapPoint(val x: Float, val y: Float)
 
@@ -25,37 +37,69 @@ object VipGeo {
         val height: Float get() = bottomRight.y - topLeft.y
     }
 
-    enum class Region { WEST, NORTH, EAST, SOUTH, MIDDLE_EAST, ASIA, AFRICA }
+    enum class Region { WEST, NORTH, EAST, SOUTH, MIDDLE_EAST, ASIA, AFRICA, NORTH_AMERICA, SOUTH_AMERICA, EAST_ASIA, SOUTH_ASIA, OCEANIA }
 
     /** A country's marker position (its main server hub or capital, otherwise Natural Earth's label point). */
     data class Anchor(val lon: Double, val lat: Double, val region: Region)
 
-    private fun miller(latDeg: Double): Double = 1.25 * ln(tan(PI / 4 + 0.4 * Math.toRadians(latDeg)))
+    private fun miller(latDeg: Double): Double = 1.25 * ln(tan(PI / 4 + 0.4 * Math.toRadians(latDeg.coerceIn(LAT_BOTTOM, LAT_TOP))))
 
     fun project(lon: Double, lat: Double): MapPoint =
         MapPoint(((Math.toRadians(lon) - Math.toRadians(LON0)) * 1000).toFloat(), ((miller(LAT_TOP) - miller(lat)) * 1000).toFloat())
 
-    fun anchor(country: String?): Anchor? = country?.uppercase(java.util.Locale.ROOT)?.let { ANCHORS[it] }
+    fun anchor(country: String?): Anchor? = country?.trim()?.uppercase(java.util.Locale.ROOT)?.let { ANCHORS[if (it == "UK") "GB" else it] }
 
-    /** The map position of [country], or null when it is not on this map (the card list still shows it). */
+    /** The map position of [country], or null when the country is unknown (the card list still shows it). */
     fun position(country: String?): MapPoint? = anchor(country)?.let { project(it.lon, it.lat) }
 
     fun region(country: String?): Region? = anchor(country)?.region
 
     /**
-     * How the [VIEW] is scaled into a canvas of [width] x [height] pixels: it covers the canvas (no empty bands)
-     * and stays centred, so a wider phone shows more of the sides and a taller one more north and south.
+     * How the map is scaled into a canvas of [width] x [height] pixels: [toScreen] maps map units to pixels.
      */
     data class Fit(val scale: Float, val dx: Float, val dy: Float) {
         fun toScreen(p: MapPoint): Pair<Float, Float> = (p.x * scale + dx) to (p.y * scale + dy)
     }
 
+    /** [view] covers the canvas (no empty bands) and stays centred. */
     fun fit(width: Float, height: Float, view: MapRect = VIEW): Fit {
         val scale = maxOf(width / view.width, height / view.height)
         val dx = (width - view.width * scale) / 2f - view.topLeft.x * scale
         val dy = (height - view.height * scale) / 2f - view.topLeft.y * scale
         return Fit(scale, dx, dy)
     }
+
+    /** The pixels around the map's edges that markers should stay out of (the title on top, the fade at the bottom). */
+    data class Insets(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f)
+
+    /**
+     * Frames [points] (servers and the "you" dot) inside the canvas minus [insets], keeping at least [MIN_SPAN] map
+     * units across so a single country does not fill the screen. The world always spans the canvas's width (no empty
+     * band past the date line) and the frame never zooms out further than that. No points: the default [VIEW].
+     */
+    fun fitPoints(points: List<MapPoint>, width: Float, height: Float, insets: Insets = Insets(), minSpan: Float = MIN_SPAN): Fit {
+        if (points.isEmpty() || width <= 0f || height <= 0f) return fit(width, height)
+        val minX = points.minOf { it.x }
+        val maxX = points.maxOf { it.x }
+        val minY = points.minOf { it.y }
+        val maxY = points.maxOf { it.y }
+        val spanX = maxOf(maxX - minX, minSpan)
+        val spanY = maxOf(maxY - minY, minSpan * 0.5f)
+        val safeW = (width - insets.left - insets.right).coerceAtLeast(width * 0.3f)
+        val safeH = (height - insets.top - insets.bottom).coerceAtLeast(height * 0.3f)
+        // Contain the points in the safe area, but never so far out that the world is narrower than the canvas.
+        val scale = minOf(safeW / spanX, safeH / spanY).coerceAtLeast(width / WORLD.width)
+        val cx = (minX + maxX) / 2f
+        val cy = (minY + maxY) / 2f
+        // Left to right the world stays under the whole canvas. Top to bottom the pins win: past the Arctic edge of the
+        // asset there is only the dark sea, so a pin near the top never hides under the title to fill that band.
+        val dx = clamp(insets.left + safeW / 2f - cx * scale, width - WORLD.bottomRight.x * scale, -WORLD.topLeft.x * scale)
+        val dy = insets.top + safeH / 2f - cy * scale
+        return Fit(scale, dx, dy)
+    }
+
+    /** [v] within lo..hi; when float rounding leaves the range empty (the world exactly as wide as the canvas), the middle. */
+    private fun clamp(v: Float, lo: Float, hi: Float): Float = if (lo > hi) (lo + hi) / 2f else v.coerceIn(lo, hi)
 
     /** One map marker: everything within [radius] pixels of each other, so nearby servers do not overlap. */
     data class Cluster<T>(val items: List<T>, val x: Float, val y: Float) {
@@ -165,6 +209,39 @@ object VipGeo {
         "UZ" to Anchor(64.01, 41.69, Region.ASIA),
         "VA" to Anchor(12.45, 41.90, Region.SOUTH),
         "XK" to Anchor(20.86, 42.59, Region.SOUTH),
+        "US" to Anchor(-96.80, 37.50, Region.NORTH_AMERICA),
+        "CA" to Anchor(-79.38, 43.65, Region.NORTH_AMERICA),
+        "MX" to Anchor(-99.13, 19.43, Region.NORTH_AMERICA),
+        "PA" to Anchor(-79.52, 8.98, Region.NORTH_AMERICA),
+        "CR" to Anchor(-84.09, 9.93, Region.NORTH_AMERICA),
+        "BR" to Anchor(-46.63, -23.55, Region.SOUTH_AMERICA),
+        "AR" to Anchor(-58.38, -34.60, Region.SOUTH_AMERICA),
+        "CL" to Anchor(-70.67, -33.45, Region.SOUTH_AMERICA),
+        "CO" to Anchor(-74.07, 4.71, Region.SOUTH_AMERICA),
+        "PE" to Anchor(-77.04, -12.05, Region.SOUTH_AMERICA),
+        "JP" to Anchor(139.69, 35.69, Region.EAST_ASIA),
+        "KR" to Anchor(126.98, 37.57, Region.EAST_ASIA),
+        "CN" to Anchor(116.40, 39.90, Region.EAST_ASIA),
+        "HK" to Anchor(114.17, 22.32, Region.EAST_ASIA),
+        "TW" to Anchor(121.56, 25.04, Region.EAST_ASIA),
+        "MN" to Anchor(106.92, 47.92, Region.EAST_ASIA),
+        "SG" to Anchor(103.82, 1.35, Region.SOUTH_ASIA),
+        "MY" to Anchor(101.69, 3.14, Region.SOUTH_ASIA),
+        "TH" to Anchor(100.50, 13.76, Region.SOUTH_ASIA),
+        "VN" to Anchor(106.63, 10.82, Region.SOUTH_ASIA),
+        "ID" to Anchor(106.85, -6.21, Region.SOUTH_ASIA),
+        "PH" to Anchor(120.98, 14.60, Region.SOUTH_ASIA),
+        "IN" to Anchor(72.88, 19.08, Region.SOUTH_ASIA),
+        "BD" to Anchor(90.41, 23.81, Region.SOUTH_ASIA),
+        "LK" to Anchor(79.86, 6.93, Region.SOUTH_ASIA),
+        "NP" to Anchor(85.32, 27.72, Region.SOUTH_ASIA),
+        "AU" to Anchor(151.21, -33.87, Region.OCEANIA),
+        "NZ" to Anchor(174.76, -36.85, Region.OCEANIA),
+        "ZA" to Anchor(28.05, -26.20, Region.AFRICA),
+        "NG" to Anchor(3.38, 6.52, Region.AFRICA),
+        "KE" to Anchor(36.82, -1.29, Region.AFRICA),
+        "ET" to Anchor(38.75, 9.03, Region.AFRICA),
+        "GH" to Anchor(-0.19, 5.60, Region.AFRICA),
         "YE" to Anchor(45.87, 15.33, Region.MIDDLE_EAST)
     )
 }
