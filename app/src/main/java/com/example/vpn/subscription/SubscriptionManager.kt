@@ -611,6 +611,15 @@ class SubscriptionManager(
             subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
             return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
+        if (importResult.invalidCount > 0) {
+            // Never silently apply a partial list: if some signed configs do not parse here, keep the
+            // servers already on the phone and say exactly why (reasons only, never the links).
+            val reasons = importResult.invalidEntries.map { it.substringBefore(":") }.distinct().joinToString("; ")
+            val message = "VIP list had ${importResult.invalidCount} config(s) this app could not read ($reasons); the previous list stays in use"
+            XrayLogManager.w("VIP", message)
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, importResult.configurationsFound, 0, 0, false, message)
+        }
         recordSuccess(subscription, subscription.url, importResult.configurationsFound, 0)
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
@@ -650,7 +659,9 @@ class SubscriptionManager(
     ): SyncResult {
         val saved = serverRepository.getProfilesBySubscription(subscription.url).first()
         val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds(), forceReplace)
-        serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert)
+        // Updates ride the same transaction (insert replaces by id): kept servers get the fresh
+        // name/fields, so a server-side rename is visible after refresh.
+        serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert + plan.update)
         sequence?.let { officialSequences.record(officialId, it) }
         snapshots?.runCatching { save(subscription.id, outcome.url, outcome.payload) }
         val viaMirror = outcome.url.takeIf { it != subscription.url }

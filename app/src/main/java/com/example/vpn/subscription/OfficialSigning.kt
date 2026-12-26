@@ -178,7 +178,9 @@ object OfficialSwap {
         val delete: List<com.example.data.model.VlessProfile>,
         val insert: List<com.example.data.model.VlessProfile>,
         val kept: Int,
-        val retained: Int
+        val retained: Int,
+        /** Saved servers still in the fresh list, refreshed from it (new name/fields, same id and test results). */
+        val update: List<com.example.data.model.VlessProfile> = emptyList()
     )
 
     /**
@@ -204,6 +206,24 @@ object OfficialSwap {
             else dropped.partition { it.isFavorite || it.id in protectedIds }
         val savedKeys = saved.map { it.effectiveFingerprint }.toSet()
         val insert = fresh.filter { it.effectiveFingerprint !in savedKeys }.distinctBy { it.effectiveFingerprint }
-        return Plan(delete, insert, saved.size - dropped.size, retained.size)
+        // A kept server takes the fresh copy's name and fields: a server-side rename (for example a
+        // country prefix for the map) must reach the phone instead of the stale saved name staying
+        // forever, which also made a successful refresh look like it never happened. Identity,
+        // favourite flag and measured results stay with the saved row.
+        val freshByKey = fresh.associateBy { it.effectiveFingerprint }
+        val update = saved.mapNotNull { old ->
+            val new = freshByKey[old.effectiveFingerprint] ?: return@mapNotNull null
+            val refreshed = new.copy(
+                id = old.id, isFavorite = old.isFavorite, createdAt = old.createdAt,
+                lastLatencyMs = old.lastLatencyMs, downloadMbps = old.downloadMbps, uploadMbps = old.uploadMbps,
+                jitterMs = old.jitterMs, packetLoss = old.packetLoss, handshakeMs = old.handshakeMs,
+                stability = old.stability, successRate = old.successRate, speedScore = old.speedScore,
+                latencyScore = old.latencyScore, stabilityScore = old.stabilityScore,
+                reliabilityScore = old.reliabilityScore, overallScore = old.overallScore,
+                category = old.category, lastTestedTimestamp = old.lastTestedTimestamp
+            )
+            refreshed.takeIf { it != old }
+        }
+        return Plan(delete, insert, saved.size - dropped.size, retained.size, update)
     }
 }

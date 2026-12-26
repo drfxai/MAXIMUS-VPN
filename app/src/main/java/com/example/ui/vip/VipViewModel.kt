@@ -287,28 +287,39 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         if (accounts.state.value.record == null) setUpAccountOnce()
         _state.update { it.copy(syncing = true, message = if (quiet) it.message else null) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val sub = subscriptionRepository.getSubscriptionByUrl(VipSubscription.URL)
-                    // A manual refresh replaces the whole VIP list with the verified one: stale
-                    // servers (even favourites) never survive it, so Locations always shows
-                    // exactly the configs the server sent.
-                    if (sub != null) subscriptionManager.syncSubscription(sub, forceVipReplace = !quiet)
-                    else subscriptionManager.addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val sub = subscriptionRepository.getSubscriptionByUrl(VipSubscription.URL)
+                        // A manual refresh replaces the whole VIP list with the verified one: stale
+                        // servers (even favourites) never survive it, so Locations always shows
+                        // exactly the configs the server sent.
+                        if (sub != null) subscriptionManager.syncSubscription(sub, forceVipReplace = !quiet)
+                        else subscriptionManager.addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+                    }
                 }
-            }
-            loadSubscription()
-            val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
-            if (failed != null) {
-                XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
-                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list: $failed. The last one stays in use.") }
+                loadSubscription()
+                val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
+                if (failed != null) {
+                    XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
+                    if (!quiet) _state.update { it.copy(message = "Could not update the VIP list: $failed. The last one stays in use.") }
+                    scheduleRetry()
+                } else {
+                    failedRefreshes = 0
+                    // Verified and applied, with a note worth seeing (the plan has ended, so the free configs came).
+                    result.getOrNull()?.errorMessage?.let { note -> if (!quiet) _state.update { it.copy(message = note) } }
+                }
+                _state.update { it.copy(listFailed = failed != null) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A refresh must never die silently or leave the button busy forever.
+                XrayLogManager.w("VIP", "VIP list refresh failed: ${e.message}")
+                if (!quiet) _state.update { it.copy(message = "Could not update the VIP list: ${e.message ?: e.javaClass.simpleName}. The last one stays in use.") }
                 scheduleRetry()
-            } else {
-                failedRefreshes = 0
-                // Verified and applied, with a note worth seeing (the plan has ended, so the free configs came).
-                result.getOrNull()?.errorMessage?.let { note -> if (!quiet) _state.update { it.copy(message = note) } }
+            } finally {
+                _state.update { it.copy(syncing = false) }
             }
-            _state.update { it.copy(syncing = false, listFailed = failed != null) }
         }
     }
 
