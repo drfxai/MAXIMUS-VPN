@@ -133,6 +133,14 @@ object VlessParser {
             val rawUuid = mainPart.substring(0, atIndex).trim()
             val uuid = (if (rawUuid.contains('%')) decodeUrl(rawUuid) else rawUuid).trim()
             val hostPort = mainPart.substring(atIndex + 1).substringBefore('/').trim()
+            if (uuid.isNotEmpty() && !VlessValidator.isValidUuid(uuid)) {
+                // Name the field and a short, masked preview so a report pinpoints it without leaking the id.
+                val preview = if (uuid.length <= 4) "'$uuid'" else "'${uuid.take(4)}…' (${uuid.length} chars)"
+                return AppResult.Error(
+                    VpnException.InvalidUuid(uuid),
+                    "Invalid VLESS configuration: user id $preview is not a UUID"
+                )
+            }
 
             val host: String
             val port: Int
@@ -256,7 +264,8 @@ object VlessParser {
 
             return AppResult.Success(profile)
         } catch (e: VpnException) {
-            return AppResult.Error(e, e.message ?: "Validation error")
+            // Which field failed, e.g. "Unsupported transport type: foo." or "REALITY security requires a Public Key (pbk)."
+            return AppResult.Error(e, "Invalid VLESS configuration: ${e.message ?: "validation error"}")
         } catch (e: Exception) {
             return AppResult.Error(
                 VpnException.InvalidVlessUrl(e.message ?: "Failed to parse URI"),

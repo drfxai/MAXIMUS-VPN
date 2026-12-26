@@ -109,4 +109,14 @@ class VipVlessLinkShapesTest {
             VipListNote.reasons(listOf("Invalid UUID format: '3f1c2a4e-9b7d-4c21-8e5f-0a1b2c3d4e5'. Must be a 36-character canonical UUID.")).single())
         assertEquals(1, VipListNote.reasons(listOf("same", "same", " same ")).size)
     }
+
+    @Test fun eachRejectionNamesTheFieldThatFailed() {
+        fun why(link: String) = (VlessParser.parse(link) as AppResult.Error).userFriendlyMessage
+        assertEquals("Invalid VLESS configuration: user id 'not-…' (17 chars) is not a UUID",
+            why("vless://not-a-uuid-123456@relay.example.com:443?security=tls#x").let { it })
+        assertTrue(why("vless://$uuid@relay.example.com:443?security=tls&type=carrier-pigeon#x"),
+            why("vless://$uuid@relay.example.com:443?security=tls&type=carrier-pigeon#x").contains("Unsupported transport type: carrier-pigeon"))
+        assertTrue(why("vless://$uuid@relay.example.com:443?security=reality&sni=a.example.com#x").contains("Public Key (pbk)"))
+        assertTrue(why("vless://$uuid@relay.example.com:44x?security=tls#x").contains("Port '44x' is not a valid number"))
+    }
 }
