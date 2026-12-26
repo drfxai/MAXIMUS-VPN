@@ -8,7 +8,7 @@ import worker, { vipRoute, vipSigningString, powHash, syncPanelsSweep, vipStatsT
 import {
   verifyAndroidAttestation, attestationChallengeFor, GOOGLE_ATTESTATION_ROOTS, resetRevocationCache, clientBucket,
   vipSigningStringV2, uniqueAmount, verifyTrc20, verifyBep20, verifyTon, tronToHex, tonRaw, accountCredentials,
-  USDT_TRC20_CONTRACT, USDT_BEP20_CONTRACT,
+  USDT_TRC20_CONTRACT, USDT_BEP20_CONTRACT, isTemplateLink, personalizeLinks,
 } from "./vip-guard.js";
 
 const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql", "0007_vip_referral.sql"]
@@ -352,6 +352,22 @@ console.log("vip guard: device-add budget passed");
   const np = `/vip/${nr.data.token}.signed`;
   const nm = await call(n, "GET", np, { headers: signed(nr.device, "GET", np) });
   assert.equal(Buffer.from(nm.data.payload, "base64").toString(), SHARED);
+}
+// Placeholders in other spellings (percent-encoded, spaced, {{password}}) are filled too, and a link
+// that would still carry one is never sent.
+{
+  assert.ok(isTemplateLink("vless://%7B%7Buuid%7D%7D@203.0.113.7:443?security=tls#x"));
+  assert.ok(isTemplateLink("trojan://{{ pass }}@203.0.113.7:443#x"));
+  assert.ok(isTemplateLink("hy2://{{password}}@203.0.113.7:36099#x"));
+  assert.ok(!isTemplateLink("vless://11111111-1111-1111-1111-111111111111@203.0.113.7:443#x"));
+  const e = { VIP_CRED_SECRET: "test-cred-secret" };
+  const raw = ["vless://%7B%7Buuid%7D%7D@203.0.113.7:443?security=tls#a", "trojan://{{ pass }}@203.0.113.8:443#b", "hy2://{{password}}@203.0.113.9:36099#c"];
+  const out = await personalizeLinks(e, raw, "0123456789abcdef0123456789abcdef");
+  const c = await accountCredentials(e, "0123456789abcdef0123456789abcdef");
+  assert.equal(out.length, 3);
+  assert.ok(out[0].startsWith(`vless://${c.uuid}@`), out[0]);
+  assert.ok(out.every((l) => !isTemplateLink(l) && !l.includes("{{")), out.join("\n"));
+  assert.deepEqual(await personalizeLinks({}, raw, "0123456789abcdef0123456789abcdef"), []);
 }
 console.log("vip guard: shared list and per-account links passed");
 

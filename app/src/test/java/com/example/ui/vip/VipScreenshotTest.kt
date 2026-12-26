@@ -78,6 +78,8 @@ class VipScreenshotTest {
             }
         }
         compose.onNodeWithText("حساب VIP").assertIsDisplayed()
+        // The plan's time: days left and the end date (Solar Hijri) under the plan name.
+        compose.onNodeWithText("۳ روز مانده").assertIsDisplayed()
         compose.onNodeWithText("همین دستگاه").assertIsDisplayed()
         // The extra device can be removed, and the neon buy button opens the live store.
         compose.onNodeWithText("حذف").assertIsDisplayed()

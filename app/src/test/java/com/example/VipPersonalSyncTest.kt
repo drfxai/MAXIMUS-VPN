@@ -48,8 +48,11 @@ class VipPersonalSyncTest {
     private fun link(n: Int) =
         "vless://11111111-1111-1111-1111-111111111111@198.51.100.$n:443?security=reality&sni=www.example.com&pbk=abc&sid=ab&type=tcp#VIP%20$n"
 
-    private fun envelope(range: IntRange, id: String, accountId: String? = null, tier: String = "", expired: Boolean = false): String {
-        val payload = java.util.Base64.getEncoder().encodeToString(range.joinToString("\n") { link(it) }.toByteArray())
+    private fun envelope(range: IntRange, id: String, accountId: String? = null, tier: String = "", expired: Boolean = false): String =
+        envelopeOf(range.map { link(it) }, id, accountId, tier, expired)
+
+    private fun envelopeOf(lines: List<String>, id: String, accountId: String? = null, tier: String = "", expired: Boolean = false): String {
+        val payload = java.util.Base64.getEncoder().encodeToString(lines.joinToString("\n").toByteArray())
         val manifest = JSONObject().put("version", 1).put("id", id).put("sequence", now).put("expires", now + 86_400_000L)
             .put("sha256", OfficialSigning.sha256(payload)).apply {
                 accountId?.let { put("account", JSONObject().put("id", it).put("plan", "launch_free").put("mode", "free").put("devices", 2).put("device_limit", 3).put("tier", tier).put("expired", expired)) }
@@ -201,5 +204,41 @@ class VipPersonalSyncTest {
         assertTrue(r.errorMessage, r.isSuccess)
         assertEquals(SubscriptionManager.VIP_PLAN_ENDED, r.errorMessage)
         assertEquals(3, vip().size)
+    }
+
+    // ---- build 216 report: 4 unreadable VLESS configs threw away the whole verified VIP list
+
+    private val template = "vless://{{uuid}}@198.51.100.99:443?security=tls&sni=www.example.com&type=ws#VIP%20Template"
+
+    @Test fun readableConfigsAreAppliedAndUnreadableOnesSkippedWithANote() = runBlocking {
+        seedFour()
+        val lines = listOf(link(5), link(6), template, template.replace("198.51.100.99", "198.51.100.98"), "vless://broken@:443#VIP%20Broken")
+        val r = manager(FakeSource { account to envelopeOf(lines, OfficialSigning.personalId(account), account, tier = "vip") })
+            .syncSubscription(sub(), forceVipReplace = true)
+        assertTrue(r.errorMessage, r.isSuccess)
+        assertEquals(setOf("VIP 5", "VIP 6"), vip().map { it.name }.toSet())
+        val note = r.errorMessage.orEmpty()
+        assertTrue(note, note.startsWith("VIP list updated; 3 config(s) skipped"))
+        assertTrue(note, note.contains("{{uuid}}"))
+        assertFalse(note, note.contains("198.51.100"))
+    }
+
+    @Test fun aListWithNothingReadableKeepsThePreviousServers() = runBlocking {
+        seedFour()
+        val r = manager(FakeSource { account to envelopeOf(listOf(template), OfficialSigning.personalId(account), account, tier = "vip") })
+            .syncSubscription(sub(), forceVipReplace = true)
+        assertFalse(r.isSuccess)
+        assertTrue(r.errorMessage, r.errorMessage.orEmpty().contains("could read none"))
+        assertEquals(4, vip().size)
+    }
+
+    @Test fun skippingNeverRelaxesSignatureChecks() = runBlocking {
+        seedFour()
+        // A mixed list whose signature does not verify (tampered payload) is refused whole, as before.
+        val good = JSONObject(envelopeOf(listOf(link(7), template), OfficialSigning.personalId(account), account, tier = "vip"))
+        good.put("payload", java.util.Base64.getEncoder().encodeToString(link(8).toByteArray()))
+        val r = manager(FakeSource { account to good.toString() }).syncSubscription(sub(), forceVipReplace = true)
+        assertFalse(r.isSuccess)
+        assertEquals(4, vip().size)
     }
 }

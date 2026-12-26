@@ -555,7 +555,7 @@ private fun ProtocolTag(node: FreeNode, c: VipPalette) {
     val icon = when {
         tag == "Hysteria2" || tag == "TUIC" -> Icons.Rounded.Bolt
         tag == "WireGuard" -> Icons.Rounded.VpnKey
-        tag == "REALITY" -> Icons.Rounded.Shield
+        node.secureLabel() == "REALITY" -> Icons.Rounded.Shield
         !secure -> Icons.Rounded.WarningAmber
         else -> Icons.Rounded.Lock
     }

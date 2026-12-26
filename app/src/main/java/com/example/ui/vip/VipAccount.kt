@@ -101,6 +101,35 @@ private fun planName(a: VipAccountUi): String = when (a.plan) {
     else -> a.plan
 }
 
+/** The plan's remaining time, or null while setting up or in free (launch) mode, where no end is enforced. */
+internal fun planTimeOf(a: VipAccountUi, persian: Boolean, now: Long = System.currentTimeMillis()): VipFormat.PlanTime? {
+    if (a.freeMode || a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE) return null
+    return VipFormat.planTime(a.planExpires, a.expired, now, persian)
+}
+
+/** "3 days left • until 8 Dey 1405"; [short] drops the year for the collapsed strip. */
+@Composable
+private fun PlanTimeLine(t: VipFormat.PlanTime, persian: Boolean, color: Color, size: androidx.compose.ui.unit.TextUnit, short: Boolean) {
+    val left = when (t.left) {
+        VipFormat.PlanLeft.NO_EXPIRY -> stringResource(R.string.vip_plan_no_expiry)
+        VipFormat.PlanLeft.DAYS -> stringResource(R.string.vip_plan_days_left, VipFormat.num(t.days, persian))
+        VipFormat.PlanLeft.ONE_DAY -> stringResource(R.string.vip_plan_one_day_left)
+        VipFormat.PlanLeft.UNDER_A_DAY -> stringResource(R.string.vip_plan_under_a_day)
+        VipFormat.PlanLeft.EXPIRED -> stringResource(R.string.vip_plan_expired)
+    }
+    val date = if (short) t.shortDate else t.date
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        VText(left, color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false))
+        if (date.isNotEmpty()) {
+            Dot(color)
+            VText(
+                stringResource(if (t.left == VipFormat.PlanLeft.EXPIRED) R.string.vip_plan_ended_on else R.string.vip_plan_until, date),
+                color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false)
+            )
+        }
+    }
+}
+
 /** "MXR-ABCDE-…-WXYZ" shown like a card number: the first group, two masked groups, the last four characters. */
 internal fun maskRecoveryCode(code: String): String {
     val groups = code.trim().split('-').filter { it.isNotEmpty() }
@@ -127,9 +156,11 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
         ) {
             EmvChip(Modifier.size(30.dp, 22.dp))
             Spacer(Modifier.width(10.dp))
+            val time = planTimeOf(a, persian)
             Column(Modifier.weight(1f)) {
                 VText(planName(a), c.onGold, 15.sp, FontWeight.ExtraBold)
-                VText(
+                if (time != null) PlanTimeLine(time, persian, c.goldLabel, 12.sp, short = true)
+                else VText(
                     when {
                         a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE -> stringResource(R.string.vip_account_setting_up)
                         a.freeMode -> stringResource(R.string.vip_account_free_badge)
@@ -139,7 +170,8 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
                 )
             }
             if (a.status == VipAccounts.Status.READY) {
-                DeviceCount(a, persian, c.onGold)
+                // With the plan's time on the strip, the device count drops its pips to leave room.
+                DeviceCount(a, persian, c.onGold, pips = time == null)
                 Spacer(Modifier.width(10.dp))
             }
             Box(Modifier.size(32.dp).clip(CircleShape).background(c.onGold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -151,13 +183,15 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
 
 /** "2 of 3" and three pips (filled = used). */
 @Composable
-private fun DeviceCount(a: VipAccountUi, persian: Boolean, color: Color) {
+private fun DeviceCount(a: VipAccountUi, persian: Boolean, color: Color, pips: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         VText(stringResource(R.string.vip_x_of_y, VipFormat.num(a.devices, persian), VipFormat.num(a.deviceLimit, persian)), color, 13.sp, FontWeight.Bold)
-        Spacer(Modifier.width(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            repeat(a.deviceLimit.coerceIn(1, 6)) { i ->
-                Box(Modifier.size(16.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < a.devices) color else color.copy(alpha = 0.22f)))
+        if (pips) {
+            Spacer(Modifier.width(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(a.deviceLimit.coerceIn(1, 6)) { i ->
+                    Box(Modifier.size(16.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < a.devices) color else color.copy(alpha = 0.22f)))
+                }
             }
         }
     }
@@ -322,6 +356,7 @@ private fun FullGoldCard(c: VipPalette, a: VipAccountUi, persian: Boolean, revea
                 Column(Modifier.weight(1f)) {
                     VText(stringResource(R.string.vip_active_plan), c.goldLabel, 11.sp, FontWeight.Bold)
                     VText(planName(a), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 36.sp)
+                    planTimeOf(a, persian)?.let { PlanTimeLine(it, persian, c.onGold, 13.sp, short = false) }
                 }
                 EmvChip(Modifier.size(36.dp, 28.dp))
                 Spacer(Modifier.width(6.dp))

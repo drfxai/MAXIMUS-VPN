@@ -25,6 +25,10 @@ data class VipAccountUi(
     val freeMode: Boolean = true,
     val devices: Int = 0,
     val deviceLimit: Int = 3,
+    /** The plan's end (epoch ms) from the account/manifest `plan_expires`; 0 when it has none. */
+    val planExpires: Long = 0L,
+    /** The server says this account's VIP time is over. */
+    val expired: Boolean = false,
     val recoveryCode: String? = null,
     val codeBusy: Boolean = false,
     val codeMessage: String? = null,
@@ -52,6 +56,8 @@ data class VipAccountUi(
                 codeMessage = s.error ?: previous.codeMessage,
                 codeOk = if (s.error != null) false else previous.codeOk,
                 devices = r?.devices ?: 0,
+                planExpires = r?.planExpires ?: previous.planExpires,
+                expired = r?.expired ?: previous.expired,
                 deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
                 recoveryCode = r?.recoveryCode
             )

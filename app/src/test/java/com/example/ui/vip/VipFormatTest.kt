@@ -57,9 +57,9 @@ class VipFormatTest {
     @Test fun protocolTags() {
         val tags = VipSamples.nodes.associate { it.profile.id to VipFormat.protocolTag(it) }
         assertEquals("Hysteria2", tags["ams"])
-        assertEquals("REALITY", tags["fra"])
+        assertEquals("VLESS · REALITY", tags["fra"])
         assertEquals("WireGuard", tags["hel"])
-        assertEquals("TLS", tags["ist"])
+        assertEquals("Trojan · TLS", tags["ist"])
     }
 
     @Test fun cardStates() {
@@ -72,5 +72,61 @@ class VipFormatTest {
         assertEquals(CardState.TESTING, state(VipSamples.testing, "rtm"))
         assertEquals(CardState.WAITING, state(VipSamples.testing, "nue"))
         assertEquals(NodeHealth.OFFLINE, VipSamples.testing.nodes.first { it.profile.id == "par" }.health)
+    }
+
+    // ---- plan name + days left + end date on the account card (build 216 report)
+
+    private val tehran = TimeZone.getTimeZone("Asia/Tehran")
+    private val day = 86_400_000L
+
+    @Test fun solarHijriDates() {
+        assertEquals(Triple(1405, 10, 5), VipFormat.gregorianToJalali(2026, 12, 26))
+        assertEquals(Triple(1403, 1, 1), VipFormat.gregorianToJalali(2024, 3, 20))
+        assertEquals(Triple(1403, 12, 30), VipFormat.gregorianToJalali(2025, 3, 20))
+        assertEquals(Triple(1405, 1, 1), VipFormat.gregorianToJalali(2026, 3, 21))
+    }
+
+    @Test fun planTimeDaysLeftAndEndDate() {
+        // 2026-12-26 10:00 UTC (13:30 Tehran); a 3-day trial started now ends 2026-12-29.
+        val now = 1_798_279_200_000L
+        val t = VipFormat.planTime(now + 3 * day, expired = false, now = now, persian = true, zone = tehran)
+        assertEquals(VipFormat.PlanLeft.DAYS, t.left)
+        assertEquals(3, t.days)
+        assertEquals("۸ دی ۱۴۰۵", t.date)
+        assertEquals("۸ دی", t.shortDate)
+        val en = VipFormat.planTime(now + 3 * day - 1, expired = false, now = now, persian = false, locale = java.util.Locale.US, zone = tehran)
+        assertEquals(3, en.days)
+        assertEquals("29 Dec 2026", en.date)
+        assertEquals("29 Dec", en.shortDate)
+        assertEquals(VipFormat.PlanLeft.ONE_DAY, VipFormat.planTime(now + day, false, now, false, zone = tehran).left)
+        assertEquals(VipFormat.PlanLeft.UNDER_A_DAY, VipFormat.planTime(now + 3_600_000L, false, now, false, zone = tehran).left)
+        assertEquals(2, VipFormat.planTime(now + day + 1, false, now, false, zone = tehran).days)
+    }
+
+    @Test fun planTimeWithoutAnEndOrAlreadyOver() {
+        val now = 1_798_279_200_000L
+        val none = VipFormat.planTime(0L, expired = false, now = now, persian = true)
+        assertEquals(VipFormat.PlanLeft.NO_EXPIRY, none.left)
+        assertEquals("", none.date)
+        val over = VipFormat.planTime(now - day, expired = false, now = now, persian = false, locale = java.util.Locale.US, zone = tehran)
+        assertEquals(VipFormat.PlanLeft.EXPIRED, over.left)
+        assertEquals("25 Dec 2026", over.date)
+        // The server's own expired flag wins over a clock that says time is left.
+        assertEquals(VipFormat.PlanLeft.EXPIRED, VipFormat.planTime(now + day, expired = true, now = now, persian = false).left)
+    }
+
+    @Test fun planTimeIsHiddenInFreeModeAndWhileSettingUp() {
+        val now = 1_798_279_200_000L
+        val ready = VipAccountUi(status = com.example.vpn.subscription.VipAccounts.Status.READY, plan = "trial", freeMode = false, planExpires = now + 2 * day)
+        assertEquals(2, planTimeOf(ready, persian = false, now = now)?.days)
+        assertEquals(null, planTimeOf(ready.copy(freeMode = true), persian = false, now = now))
+        assertEquals(null, planTimeOf(ready.copy(status = com.example.vpn.subscription.VipAccounts.Status.REGISTERING), persian = false, now = now))
+        assertEquals(VipFormat.PlanLeft.NO_EXPIRY, planTimeOf(ready.copy(planExpires = 0L), persian = false, now = now)?.left)
+    }
+
+    @Test fun trojanRealityTagNamesTheProtocol() {
+        val p = com.example.data.model.VlessProfile(id = "t", name = "VIP Trojan Fast", address = "203.0.113.1", port = 443, uuid = "x",
+            security = "reality", protocolType = com.example.data.model.ProtocolType.TROJAN)
+        assertEquals("Trojan · REALITY", VipFormat.protocolTag(com.example.ui.freeconfigs.FreeNode(profile = p, country = "US", latencyMs = null, health = NodeHealth.QUEUED)))
     }
 }

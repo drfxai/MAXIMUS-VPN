@@ -2347,6 +2347,13 @@
     <string name="vip_plan_trial">Пробный</string>
     <string name="vip_plan_vip_1m">VIP на 1 месяц</string>
     <string name="vip_plan_vip_3m">VIP на 3 месяца</string>
+    <string name="vip_plan_days_left">Осталось дней: %1$s</string>
+    <string name="vip_plan_one_day_left">Остался 1 день</string>
+    <string name="vip_plan_under_a_day">Меньше суток</string>
+    <string name="vip_plan_expired">Истёк</string>
+    <string name="vip_plan_no_expiry">Без срока</string>
+    <string name="vip_plan_until">до %1$s</string>
+    <string name="vip_plan_ended_on">истёк %1$s</string>
     <string name="vip_account_already_this_device">Этот аккаунт уже на этом телефоне. Лишнее устройство не добавлено.</string>
     <string name="vip_account_activated">Подписка активирована на этом аккаунте.</string>
     <string name="vip_other_device">Другое устройство · %1$s</string>

@@ -2340,6 +2340,13 @@
     <string name="vip_plan_trial">Trial</string>
     <string name="vip_plan_vip_1m">VIP 1 month</string>
     <string name="vip_plan_vip_3m">VIP 3 months</string>
+    <string name="vip_plan_days_left">%1$s days left</string>
+    <string name="vip_plan_one_day_left">1 day left</string>
+    <string name="vip_plan_under_a_day">Less than a day left</string>
+    <string name="vip_plan_expired">Expired</string>
+    <string name="vip_plan_no_expiry">No end date</string>
+    <string name="vip_plan_until">until %1$s</string>
+    <string name="vip_plan_ended_on">ended %1$s</string>
     <string name="vip_account_already_this_device">This account is already on this phone. No extra device was added.</string>
     <string name="vip_account_activated">Subscription activated on this account.</string>
     <string name="vip_other_device">Other device · %1$s</string>

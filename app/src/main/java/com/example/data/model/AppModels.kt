@@ -115,7 +115,9 @@ data class UniversalImportResult(
     val unsupportedCount: Int = 0,
     val validProfiles: List<VlessProfile> = emptyList(),
     val duplicateProfiles: List<VlessProfile> = emptyList(),
-    val invalidEntries: List<String> = emptyList()
+    val invalidEntries: List<String> = emptyList(),
+    /** Why each invalid or unsupported entry failed, without the link itself (safe to show and log). */
+    val invalidReasons: List<String> = emptyList()
 )
 
 data class BenchmarkProgress(
