@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #446 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 216) so installed V1.0.8 apps are offered the update.
+V1.0.8 rebuild (#446): VIP refresh kept servers take the fresh name/fields (country prefix for the map reaches the phone), a partial VIP list is never silently applied (previous list stays with the exact reason shown), and a failed refresh always resets and messages instead of leaving Locations stuck on stale configs.
+FILESHA=986f90110bfa37141969c75477cb29c4798d0658
 V1.0.8 signed Android rebuild after #444 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 215) so installed V1.0.8 apps are offered the update.
 V1.0.8 rebuild (#444): VIP list is refreshed first with the current device key and re-attestation runs afterwards, so it can never block or race the list; a key rotation never makes the phone forget its VIP account; with no account on the phone the VIP servers already there are kept; a failed manual refresh keeps the cached list and shows the real reason (also on an empty VIP screen); an ended plan says so instead of silently showing free servers.
 FILESHA=94c51ee1568d0b41a30a32e004a3242ebe5ee0b0
