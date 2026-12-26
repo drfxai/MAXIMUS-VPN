@@ -2255,6 +2255,8 @@
     <string name="home_conn_chip_leak_on">Leak protection on</string>
     <string name="home_conn_chip_leak_off">Leak protection off</string>
     <string name="home_conn_leak_on_detail">Always-on VPN and “Block connections without VPN” are on for Maximus: apps cannot reach the internet outside the tunnel, even while it restarts.</string>
+    <string name="leak_advice_always_on_only">Always-on is set, but traffic still goes direct while the tunnel restarts. Turn on \u201cBlock connections without VPN\u201d for Maximus.</string>
+    <string name="leak_advice_off">If Android stops Maximus or the network switches, apps could briefly reach the internet without the VPN. Turn on Always-on VPN and \u201cBlock connections without VPN\u201d for Maximus.</string>
     <string name="home_conn_chip_partial">Some sites partial</string>
     <string name="home_conn_chip_bulk">Large downloads stalling</string>
     <string name="home_conn_chip_decoy">Decoy: some sites only</string>
