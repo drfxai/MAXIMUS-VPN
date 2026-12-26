@@ -606,20 +606,18 @@ class SubscriptionManager(
         }
         verified.account?.let { runCatching { source.verified(it) } }
         val importResult = parse(verified.payload, subscription)
+        // Signature and manifest checks above are strict. Past them, one config this app cannot read never
+        // throws away the rest: the readable ones are applied and the skipped ones are counted in a note.
+        val skippedReasons = importResult.invalidReasons
         if (importResult.validProfiles.isEmpty()) {
-            val message = "VIP list was empty; free and no-config modes remain available"
-            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
-            return SyncResult(subscription.id, 0, 0, 0, false, message)
-        }
-        if (importResult.invalidCount > 0) {
-            // Never silently apply a partial list: if some signed configs do not parse here, keep the
-            // servers already on the phone and say exactly why (reasons only, never the links).
-            val reasons = importResult.invalidEntries.map { it.substringBefore(":") }.distinct().joinToString("; ")
-            val message = "VIP list had ${importResult.invalidCount} config(s) this app could not read ($reasons); the previous list stays in use"
+            val message = if (skippedReasons.isNotEmpty()) VipListNote.noneReadable(skippedReasons.size, skippedReasons)
+                else "VIP list was empty; free and no-config modes remain available"
             XrayLogManager.w("VIP", message)
             subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
             return SyncResult(subscription.id, importResult.configurationsFound, 0, 0, false, message)
         }
+        val skippedNote = if (skippedReasons.isNotEmpty()) VipListNote.skipped(skippedReasons.size, skippedReasons) else null
+        skippedNote?.let { XrayLogManager.w("VIP", it) }
         recordSuccess(subscription, subscription.url, importResult.configurationsFound, 0)
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
@@ -641,7 +639,9 @@ class SubscriptionManager(
                 subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)?.let { syncSubscription(it) }
             }
         }
-        return if (result.isSuccess && downgrade) result.copy(errorMessage = VIP_PLAN_ENDED) else result
+        if (!result.isSuccess) return result
+        val note = listOfNotNull(if (downgrade) VIP_PLAN_ENDED else null, skippedNote).joinToString(" ").ifBlank { null }
+        return if (note != null) result.copy(errorMessage = note) else result
     }
 
     /**

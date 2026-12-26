@@ -674,18 +674,29 @@ export async function accountCredentials(env, accountId) {
   return { uuid, pass, email: `mx-${accountId.slice(0, 16)}` };
 }
 
+// {{uuid}} / {{pass}} (also {{id}}, {{password}}), raw or percent-encoded (%7B%7Buuid%7D%7D) as some editors
+// and URL parsers rewrite them, with optional spaces inside the braces.
+const TEMPLATE_RE = /(?:\{\{|%7B%7B)(?:\s|%20)*(uuid|id|pass|password)(?:\s|%20)*(?:\}\}|%7D%7D)/gi;
+
 export function isTemplateLink(link) {
-  return /\{\{(uuid|pass)\}\}/.test(link);
+  TEMPLATE_RE.lastIndex = 0;
+  const hit = TEMPLATE_RE.test(String(link || ""));
+  TEMPLATE_RE.lastIndex = 0;
+  return hit;
 }
 
-/** Fills the placeholders; a template link is dropped when no credential secret is set. */
+/**
+ * Fills the placeholders; a template link is dropped when no credential secret is set. Whatever happens,
+ * no link that still holds a placeholder leaves here: the app could not read it and would only report it.
+ */
 export async function personalizeLinks(env, links, accountId) {
   const cred = await accountCredentials(env, accountId);
   const out = [];
   for (const l of links) {
     if (!isTemplateLink(l)) { out.push(l); continue; }
     if (!cred) continue;
-    out.push(l.replace(/\{\{uuid\}\}/g, cred.uuid).replace(/\{\{pass\}\}/g, encodeURIComponent(cred.pass)));
+    const filled = l.replace(TEMPLATE_RE, (_, name) => (/^(uuid|id)$/i.test(name) ? cred.uuid : encodeURIComponent(cred.pass)));
+    if (!isTemplateLink(filled)) out.push(filled);
   }
   return out;
 }

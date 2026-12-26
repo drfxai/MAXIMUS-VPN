@@ -69,6 +69,19 @@ data class FailedEntry(
 
 object VlessParser {
 
+    /** The reason given for a link whose {{uuid}} / {{pass}} placeholder reached the app unfilled. */
+    const val UNFILLED_TEMPLATE =
+        "Unfilled VIP template link ({{uuid}}/{{pass}} not replaced by the server; per-account credentials such as VIP_CRED_SECRET are not set)"
+
+    private val TEMPLATE_REGEX = Regex("""\{\{\s*(uuid|pass|password|id)\s*\}\}""", RegexOption.IGNORE_CASE)
+
+    /** True when [text] still holds a {{uuid}}-style placeholder, raw or percent-encoded (%7B%7Buuid%7D%7D). */
+    fun isUnfilledTemplate(text: String): Boolean {
+        if (TEMPLATE_REGEX.containsMatchIn(text)) return true
+        if (!text.contains("%7B", ignoreCase = true)) return false
+        return TEMPLATE_REGEX.containsMatchIn(runCatching { URLDecoder.decode(text.replace("+", "%2B"), "UTF-8") }.getOrDefault(text))
+    }
+
     /**
      * Parses a single VLESS URI string into a VlessProfile.
      */
@@ -98,8 +111,18 @@ object VlessParser {
             val mainPart = if (queryIndex != -1) beforeFragment.substring(0, queryIndex) else beforeFragment
             val queryString = if (queryIndex != -1) beforeFragment.substring(queryIndex + 1) else ""
 
-            // Main part: uuid@host:port
-            val atIndex = mainPart.indexOf('@')
+            // A server-side template the server never filled ({{uuid}}), raw or percent-encoded: say so, since
+            // "invalid UUID" would hide that the fix is on the server (per-account credentials not configured).
+            if (isUnfilledTemplate(mainPart)) {
+                return AppResult.Error(
+                    VpnException.MissingUuid(),
+                    UNFILLED_TEMPLATE
+                )
+            }
+
+            // Main part: uuid@host:port, optionally followed by a path ("host:443/?type=ws", as sing-box,
+            // Hiddify and v2rayN exports write it). The path in the authority carries nothing for VLESS.
+            val atIndex = mainPart.lastIndexOf('@')
             if (atIndex == -1) {
                 return AppResult.Error(
                     VpnException.MissingUuid(),
@@ -107,8 +130,17 @@ object VlessParser {
                 )
             }
 
-            val uuid = mainPart.substring(0, atIndex).trim()
-            val hostPort = mainPart.substring(atIndex + 1).trim()
+            val rawUuid = mainPart.substring(0, atIndex).trim()
+            val uuid = (if (rawUuid.contains('%')) decodeUrl(rawUuid) else rawUuid).trim()
+            val hostPort = mainPart.substring(atIndex + 1).substringBefore('/').trim()
+            if (uuid.isNotEmpty() && !VlessValidator.isValidUuid(uuid)) {
+                // Name the field and a short, masked preview so a report pinpoints it without leaking the id.
+                val preview = if (uuid.length <= 4) "'$uuid'" else "'${uuid.take(4)}…' (${uuid.length} chars)"
+                return AppResult.Error(
+                    VpnException.InvalidUuid(uuid),
+                    "Invalid VLESS configuration: user id $preview is not a UUID"
+                )
+            }
 
             val host: String
             val port: Int
@@ -232,7 +264,8 @@ object VlessParser {
 
             return AppResult.Success(profile)
         } catch (e: VpnException) {
-            return AppResult.Error(e, e.message ?: "Validation error")
+            // Which field failed, e.g. "Unsupported transport type: foo." or "REALITY security requires a Public Key (pbk)."
+            return AppResult.Error(e, "Invalid VLESS configuration: ${e.message ?: "validation error"}")
         } catch (e: Exception) {
             return AppResult.Error(
                 VpnException.InvalidVlessUrl(e.message ?: "Failed to parse URI"),

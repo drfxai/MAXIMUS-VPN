@@ -2329,6 +2329,13 @@
     <string name="vip_plan_trial">آزمایشی</string>
     <string name="vip_plan_vip_1m">VIP یک‌ماهه</string>
     <string name="vip_plan_vip_3m">VIP سه‌ماهه</string>
+    <string name="vip_plan_days_left">%1$s روز مانده</string>
+    <string name="vip_plan_one_day_left">۱ روز مانده</string>
+    <string name="vip_plan_under_a_day">کمتر از یک روز مانده</string>
+    <string name="vip_plan_expired">منقضی شده</string>
+    <string name="vip_plan_no_expiry">بدون تاریخ پایان</string>
+    <string name="vip_plan_until">تا %1$s</string>
+    <string name="vip_plan_ended_on">پایان %1$s</string>
     <string name="vip_account_already_this_device">این حساب همین حالا روی این گوشی است؛ دستگاه اضافه‌ای ساخته نشد.</string>
     <string name="vip_account_activated">اشتراک روی همین حساب فعال شد.</string>
     <string name="vip_other_device">دستگاه دیگر · %1$s</string>

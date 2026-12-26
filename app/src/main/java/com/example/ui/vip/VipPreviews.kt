@@ -34,6 +34,7 @@ internal object VipSamples {
 
     val account = VipAccountUi(
         status = VipAccounts.Status.READY, plan = "trial", freeMode = false, devices = 2, deviceLimit = 3,
+        planExpires = System.currentTimeMillis() + 60L * 3_600_000L,
         recoveryCode = "MXR-7K2QD-H4M9P-X8V3N-W5T6K",
         deviceItems = listOf(
             com.example.vpn.subscription.VipAccountProtocol.DeviceInfo("a".repeat(32), 1L, 2L, true),
