@@ -6,7 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.RayApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +26,9 @@ data class AiAgentUiState(
     val showSetupDialog: Boolean = false,
     val showTokenStatsModal: Boolean = false,
     val testKeyStatus: String? = null,
-    val isTestingKey: Boolean = false
+    val isTestingKey: Boolean = false,
+    /** A one-off note for a toast (attachment refused, voice input missing); cleared once shown. */
+    val notice: String? = null
 )
 
 class AiAgentViewModel(
@@ -38,26 +44,14 @@ class AiAgentViewModel(
     private val _uiState = MutableStateFlow(AiAgentUiState())
     val uiState: StateFlow<AiAgentUiState> = _uiState.asStateFlow()
 
+    private val res get() = RayApplication.instance
+    private var requestJob: Job? = null
+
     init {
-        // Welcome message
-        val welcomeMsg = ChatMessage(
-            sender = MessageSender.AGENT,
-            text = """
-                👋 **Hello! I'm Maximus AI Agent**, your intelligent network & VPN co-pilot.
-
-                I can explain privacy-filtered connection health and suggest VPN changes. Apply suggested changes manually in the app. AI tool access is read-only.
-
-                🎯 **Tap any preset below or tell me what you need:**
-                • 🎮 **Gaming** (Low ping, UDP direct, MTU 1400)
-                • 🎬 **Streaming** (4K buffer, Unblock video CDNs)
-                • 🤖 **AI Tasks** (direct TLS to AI services)
-                • 📺 **YouTube** (QUIC/UDP fast stream acceleration)
-                • ⚡ **Downloading** (High-throughput multi-stream)
-                • 🔍 **Diagnose My Connection** (Review a privacy-filtered health summary)
-            """.trimIndent()
-        )
-        _uiState.value = _uiState.value.copy(messages = listOf(welcomeMsg))
+        _uiState.value = _uiState.value.copy(messages = listOf(welcome(res.getString(R.string.ai_chat_welcome))))
     }
+
+    private fun welcome(text: String) = ChatMessage(sender = MessageSender.AGENT, text = text, localOnly = true)
 
     fun sendMessage(inputText: String) {
         val text = inputText.trim()
@@ -66,6 +60,8 @@ class AiAgentViewModel(
         val fileName = _uiState.value.attachedFileName
 
         if (text.isBlank() && bitmap == null && fileContent == null) return
+        // One question at a time: a second tap while a reply is on its way would interleave the answers.
+        if (_uiState.value.isProcessing) return
 
         val userMessage = ChatMessage(
             sender = MessageSender.USER,
@@ -75,30 +71,38 @@ class AiAgentViewModel(
         )
 
         val previousMessages = _uiState.value.messages
-        val updatedMessages = previousMessages + userMessage
         _uiState.value = _uiState.value.copy(
-            messages = updatedMessages,
+            messages = AiChatPolicy.trim(previousMessages + userMessage),
             isProcessing = true,
             attachedBitmap = null,
             attachedFileName = null,
             attachedFileContent = null
         )
 
-        viewModelScope.launch {
-            val response = agentManager.sendMessage(
-                userText = text,
-                imageBitmap = bitmap,
-                fileContent = fileContent,
-                conversationHistory = previousMessages
-            )
+        requestJob = viewModelScope.launch {
+            val response = try {
+                agentManager.sendMessage(
+                    userText = text,
+                    imageBitmap = bitmap,
+                    fileContent = fileContent,
+                    conversationHistory = previousMessages
+                )
+            } catch (e: CancellationException) {
+                _uiState.value = _uiState.value.copy(
+                    messages = AiChatPolicy.trim(_uiState.value.messages +
+                        ChatMessage(sender = MessageSender.AGENT, text = res.getString(R.string.ai_chat_stopped), localOnly = true)),
+                    isProcessing = false
+                )
+                throw e
+            }
 
             _uiState.value = _uiState.value.copy(
-                messages = _uiState.value.messages + response,
+                messages = AiChatPolicy.trim(_uiState.value.messages + response),
                 isProcessing = false
             )
 
             // Auto-speak if enabled
-            if (config.value.autoVoiceEnabled && response.text.isNotBlank()) {
+            if (config.value.autoVoiceEnabled && response.text.isNotBlank() && !response.isError) {
                 voiceManager.speak(
                     text = response.text,
                     pitch = config.value.voicePitch,
@@ -108,13 +112,27 @@ class AiAgentViewModel(
         }
     }
 
+    /** Stops waiting for the reply on its way (the send button turns into stop while it waits). */
+    fun stopRequest() {
+        requestJob?.cancel()
+    }
+
+    /**
+     * A usage guide: the AI is read-only, so this asks which settings suit [mode] and how to change them by hand.
+     * The prompt is in the app's language so the answer is too.
+     */
     fun applyUsageMode(mode: UsageMode) {
         preferences.setUsageMode(mode)
-        sendMessage("Configure my VPN for ${mode.displayName} (${mode.description}) and connect to the best node.")
+        sendMessage(res.getString(R.string.ai_prompt_usage_mode, res.getString(mode.nameRes)))
     }
 
     fun runDiagnostics() {
-        sendMessage("Review my privacy-filtered connection health summary and suggest troubleshooting steps.")
+        sendMessage(res.getString(R.string.ai_prompt_diagnose))
+    }
+
+    /** Asks how to find a clean IP for an operator; nothing is changed by the AI. */
+    fun askCleanIp(operator: String) {
+        sendMessage(res.getString(R.string.ai_prompt_clean_ip, operator))
     }
 
     fun toggleVoiceSpeaking(text: String) {
@@ -129,46 +147,75 @@ class AiAgentViewModel(
         }
     }
 
-    fun startVoiceInput() {
-        voiceManager.startListening { dictatedText ->
-            if (dictatedText.isNotBlank()) {
-                sendMessage(dictatedText)
+    /** The phone's speech recogniser could not be opened (none installed). */
+    fun voiceUnavailable() {
+        _uiState.value = _uiState.value.copy(notice = res.getString(R.string.ai_voice_unavailable))
+    }
+
+    fun clearNotice() {
+        _uiState.value = _uiState.value.copy(notice = null)
+    }
+
+    /**
+     * Decodes the photo at most [AiChatPolicy.MAX_IMAGE_SIDE] on its long side (a 50 MP photo decoded whole would
+     * need hundreds of MB and crash the app). Runs off the main thread.
+     */
+    fun attachImage(context: Context, uri: Uri) {
+        val app = context.applicationContext
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = AiChatPolicy.sampleSize(bounds.outWidth, bounds.outHeight) }
+                    app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                }.getOrNull()
+            }
+            _uiState.value = if (bitmap != null) {
+                _uiState.value.copy(attachedBitmap = bitmap, attachedFileName = displayName(app, uri) ?: "image.jpg", attachedFileContent = null)
+            } else {
+                _uiState.value.copy(notice = res.getString(R.string.ai_attach_image_failed))
             }
         }
     }
 
-    fun stopVoiceInput() {
-        voiceManager.stopListening()
-    }
-
-    fun attachImage(context: Context, uri: Uri) {
-        try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val bitmap = BitmapFactory.decodeStream(stream)
-                _uiState.value = _uiState.value.copy(
-                    attachedBitmap = bitmap,
-                    attachedFileName = "image_${System.currentTimeMillis()}.jpg"
-                )
-            }
-        } catch (_: Exception) {}
-    }
-
+    /** Attaches the start of a text file (logs, configs); binary files are refused with a note. */
     fun attachFile(context: Context, uri: Uri) {
-        try {
-            val name = uri.lastPathSegment ?: "document.txt"
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val content = stream.bufferedReader().use { reader ->
-                    val chars = CharArray(15000)
-                    val count = reader.read(chars)
-                    if (count > 0) String(chars, 0, count) else ""
-                }
-                _uiState.value = _uiState.value.copy(
-                    attachedFileName = name,
-                    attachedFileContent = content.take(15000)
+        val app = context.applicationContext
+        viewModelScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                        val reader = stream.bufferedReader()
+                        val buf = CharArray(AiChatPolicy.MAX_FILE_CHARS)
+                        var total = 0
+                        while (total < buf.size) {
+                            val n = reader.read(buf, total, buf.size - total)
+                            if (n < 0) break
+                            total += n
+                        }
+                        String(buf, 0, total)
+                    }
+                }.getOrNull()
+            }
+            _uiState.value = when {
+                content == null -> _uiState.value.copy(notice = res.getString(R.string.ai_attach_file_failed))
+                content.isBlank() || AiChatPolicy.looksBinary(content) -> _uiState.value.copy(notice = res.getString(R.string.ai_attach_not_text))
+                else -> _uiState.value.copy(
+                    attachedFileName = displayName(app, uri) ?: "document.txt",
+                    attachedFileContent = content,
+                    attachedBitmap = null
                 )
             }
-        } catch (_: Exception) {}
+        }
     }
+
+    /** The file's own name from the picker, not the content URI's id ("document:1234"). */
+    private fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }?.take(80)
 
     fun clearAttachment() {
         _uiState.value = _uiState.value.copy(
@@ -218,31 +265,30 @@ class AiAgentViewModel(
                     _uiState.value = _uiState.value.copy(isTestingKey = false, testKeyStatus = "❌ $refused")
                     return@launch
                 }
+                if (apiKey.isBlank()) {
+                    _uiState.value = _uiState.value.copy(isTestingKey = false, testKeyStatus = res.getString(R.string.ai_key_removed))
+                    return@launch
+                }
                 val result = com.example.ai.gateway.AiGatewayHolder.get().testConnection(com.example.ai.gateway.AiProviderKind.GEMINI.id)
                 preferences.refreshGateway()
                 _uiState.value = _uiState.value.copy(
                     isTestingKey = false,
-                    testKeyStatus = if (result.ok) "✅ API key is valid and saved" else "❌ ${result.message}"
+                    testKeyStatus = if (result.ok) "✅ " + res.getString(R.string.ai_key_valid) else "❌ ${result.message}"
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(isTestingKey = false, testKeyStatus = "❌ Test failed")
+                _uiState.value = _uiState.value.copy(isTestingKey = false, testKeyStatus = "❌ " + res.getString(R.string.ai_key_test_failed))
             }
         }
     }
 
     fun clearHistory() {
-        val welcomeMsg = ChatMessage(
-            sender = MessageSender.AGENT,
-            text = """
-                👋 **Maximus AI Agent Ready**
-
-                Session cleared. I am ready to optimize your tunnel, switch routing modes, or diagnose connection issues.
-            """.trimIndent()
-        )
+        requestJob?.cancel()
+        voiceManager.stopSpeaking()
         _uiState.value = _uiState.value.copy(
-            messages = listOf(welcomeMsg),
+            messages = listOf(welcome(res.getString(R.string.ai_chat_cleared))),
+            isProcessing = false,
             attachedBitmap = null,
             attachedFileName = null,
             attachedFileContent = null
