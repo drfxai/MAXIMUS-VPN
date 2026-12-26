@@ -69,9 +69,9 @@ class VipGeoTest {
     }
 
     private fun coversCanvas(fit: VipGeo.Fit) {
-        val (x0, y0) = fit.toScreen(VipGeo.WORLD.topLeft)
-        val (x1, y1) = fit.toScreen(VipGeo.WORLD.bottomRight)
-        assertTrue("the world covers the canvas", x0 <= 0.5f && y0 <= 0.5f && x1 >= w - 0.5f && y1 >= h - 0.5f)
+        val (x0, _) = fit.toScreen(VipGeo.WORLD.topLeft)
+        val (x1, _) = fit.toScreen(VipGeo.WORLD.bottomRight)
+        assertTrue("the world spans the canvas's width", x0 <= 0.5f && x1 >= w - 0.5f)
     }
 
     @Test fun usServersAndTheUserInIranAreBothFramed() {

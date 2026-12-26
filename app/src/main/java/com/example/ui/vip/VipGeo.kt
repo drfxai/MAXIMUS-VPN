@@ -74,9 +74,8 @@ object VipGeo {
 
     /**
      * Frames [points] (servers and the "you" dot) inside the canvas minus [insets], keeping at least [MIN_SPAN] map
-     * units across so a single country does not fill the screen. The world always covers the whole canvas (no empty
-     * bands above the Arctic or past the date line): the frame is shifted back inside it, and it never zooms out
-     * further than the world's height. No points: the default [VIEW].
+     * units across so a single country does not fill the screen. The world always spans the canvas's width (no empty
+     * band past the date line) and the frame never zooms out further than that. No points: the default [VIEW].
      */
     fun fitPoints(points: List<MapPoint>, width: Float, height: Float, insets: Insets = Insets(), minSpan: Float = MIN_SPAN): Fit {
         if (points.isEmpty() || width <= 0f || height <= 0f) return fit(width, height)
@@ -88,20 +87,18 @@ object VipGeo {
         val spanY = maxOf(maxY - minY, minSpan * 0.5f)
         val safeW = (width - insets.left - insets.right).coerceAtLeast(width * 0.3f)
         val safeH = (height - insets.top - insets.bottom).coerceAtLeast(height * 0.3f)
-        // Contain the points in the safe area, but never so far out that the world stops covering the canvas.
-        val cover = maxOf(width / WORLD.width, height / WORLD.height)
-        val scale = minOf(safeW / spanX, safeH / spanY).coerceAtLeast(cover)
+        // Contain the points in the safe area, but never so far out that the world is narrower than the canvas.
+        val scale = minOf(safeW / spanX, safeH / spanY).coerceAtLeast(width / WORLD.width)
         val cx = (minX + maxX) / 2f
         val cy = (minY + maxY) / 2f
-        var dx = insets.left + safeW / 2f - cx * scale
-        var dy = insets.top + safeH / 2f - cy * scale
-        // Keep the world under the whole canvas.
-        dx = clamp(dx, width - WORLD.bottomRight.x * scale, -WORLD.topLeft.x * scale)
-        dy = clamp(dy, height - WORLD.bottomRight.y * scale, -WORLD.topLeft.y * scale)
+        // Left to right the world stays under the whole canvas. Top to bottom the pins win: past the Arctic edge of the
+        // asset there is only the dark sea, so a pin near the top never hides under the title to fill that band.
+        val dx = clamp(insets.left + safeW / 2f - cx * scale, width - WORLD.bottomRight.x * scale, -WORLD.topLeft.x * scale)
+        val dy = insets.top + safeH / 2f - cy * scale
         return Fit(scale, dx, dy)
     }
 
-    /** [v] within lo..hi; when float rounding leaves the range empty (the world exactly as tall as the canvas), the middle. */
+    /** [v] within lo..hi; when float rounding leaves the range empty (the world exactly as wide as the canvas), the middle. */
     private fun clamp(v: Float, lo: Float, hi: Float): Float = if (lo > hi) (lo + hi) / 2f else v.coerceIn(lo, hi)
 
     /** One map marker: everything within [radius] pixels of each other, so nearby servers do not overlap. */

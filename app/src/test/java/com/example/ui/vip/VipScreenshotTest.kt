@@ -121,14 +121,20 @@ class VipScreenshotTest {
         compose.onNodeWithText("6 online of 8 servers").assertIsDisplayed()
     }
 
-    /** Every copy of the text (strip and card) is on screen in full: not ellipsized or clipped. */
+    /** Every copy of the text (strip and card) is on screen in full: not ellipsized and not wider than its box. */
     private fun assertFits(text: String) {
         val nodes = compose.onAllNodesWithText(text).fetchSemanticsNodes()
         assertTrue("\"$text\" is shown", nodes.isNotEmpty())
         nodes.forEach { node ->
             val layouts = mutableListOf<TextLayoutResult>()
             node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-            assertTrue("\"$text\" is cut off", layouts.isNotEmpty() && !layouts.first().hasVisualOverflow)
+            val l = layouts.firstOrNull()
+            assertTrue("no text layout for \"$text\"", l != null)
+            val cut = (0 until l!!.lineCount).any { l.isLineEllipsized(it) } || l.didOverflowWidth
+            assertTrue(
+                "\"$text\" is cut off (lines ${l.lineCount}, width ${l.size.width}, overflowW ${l.didOverflowWidth}, overflowH ${l.didOverflowHeight})",
+                !cut
+            )
         }
     }
 

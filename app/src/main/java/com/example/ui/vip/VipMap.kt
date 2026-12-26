@@ -106,7 +106,7 @@ internal fun VipMapCanvas(state: VipUiState, c: VipPalette, persian: Boolean, lo
         // Frame every server pin plus the "you" dot, clear of the title on top and the fade (or banner) at the bottom.
         val pins = state.nodes.mapNotNull { VipGeo.position(it.country) } + listOfNotNull(VipGeo.position(state.userCountry))
         val insets = VipGeo.Insets(
-            left = 32.dp.toPx(), top = 104.dp.toPx(), right = 32.dp.toPx(), bottom = (if (connected) 84.dp else 40.dp).toPx()
+            left = 44.dp.toPx(), top = 104.dp.toPx(), right = 44.dp.toPx(), bottom = (if (connected) 84.dp else 40.dp).toPx()
         )
         val fit = VipGeo.fitPoints(pins, size.width, size.height, insets)
         if (land != null) {
