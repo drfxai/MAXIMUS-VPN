@@ -50,12 +50,27 @@ internal object VipSamples {
         )
     )
 
+    /** A paid month with 30 days left, the case whose end date used to be cut off on the card. */
+    val account30 = account.copy(plan = "vip_1m", planExpires = System.currentTimeMillis() + 30L * 86_400_000L - 3_600_000L)
+
+    /** Six servers in the United States (country from the "US · " name prefix), seen from Iran. */
+    val usNodes = listOf(
+        node("us1", "US", "US · VIP Reality Fast", ProtocolType.VLESS, "reality", 182, NodeHealth.FAST),
+        node("us2", "US", "US · VIP Reality 2", ProtocolType.VLESS, "reality", 195, NodeHealth.FAST),
+        node("us3", "US", "US · VIP Trojan", ProtocolType.TROJAN, "tls", 210, NodeHealth.FAST),
+        node("us4", "US", "US · VIP Hysteria", ProtocolType.HYSTERIA2, "none", 240, NodeHealth.FAST),
+        node("us5", "US", "US · VIP WireGuard", ProtocolType.WIREGUARD, "none", null, NodeHealth.QUEUED),
+        node("us6", "US", "US · VIP Reality 3", ProtocolType.VLESS, "reality", null, NodeHealth.OFFLINE)
+    )
+
     private val base = VipUiState(
         subscribed = true, loading = false, nodes = nodes, account = account, userCountry = "IR",
         lastUpdated = 1_766_500_920_000L, refreshIntervalMinutes = 60
     )
 
     val home = base
+    val homeUs = base.copy(nodes = usNodes, account = account30)
+    val homeUsAndEurope = base.copy(nodes = usNodes.take(3) + nodes.take(3), account = account30)
     val connected = base.copy(connectedHere = true, connectedId = "ams", connectedSeconds = 252, connectedPingMs = 38)
     val testing = base.copy(
         testing = true, testingId = "rtm", testDone = 6, testTotal = 8,
