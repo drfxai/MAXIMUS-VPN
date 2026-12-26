@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #448 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 217) so installed V1.0.8 apps are offered the update.
+V1.0.8 rebuild (#448): VLESS links with a path after the port are accepted; an unreadable VIP config is skipped instead of blocking the update, with the exact reason shown; protocol·security badge on each config; plan name, days left and end date on the VIP card.
+FILESHA=a3abba80080c8258d098df11d8942701e8086e2d
 V1.0.8 signed Android rebuild after #446 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 216) so installed V1.0.8 apps are offered the update.
 V1.0.8 rebuild (#446): VIP refresh kept servers take the fresh name/fields (country prefix for the map reaches the phone), a partial VIP list is never silently applied (previous list stays with the exact reason shown), and a failed refresh always resets and messages instead of leaving Locations stuck on stale configs.
 FILESHA=986f90110bfa37141969c75477cb29c4798d0658
