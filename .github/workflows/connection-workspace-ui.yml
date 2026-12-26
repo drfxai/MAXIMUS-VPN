@@ -18,7 +18,7 @@ concurrency:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -52,15 +52,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # TODO(connection-workspace-ui): make this blocking again once scripts/capture-connection-workspaces.py follows
-      # the redesigned Home (#406/#407). It has failed on every PR run since Dec 9 (workflow runs #246-#281), first with
-      # "Android UI hierarchy unavailable" (uiautomator could not dump the screen) and by Dec 19 with
-      # "Navigation missing visible text: Tunnel" on the first screen, so it said nothing about the change under review.
-      # Until then the capture still runs and uploads its screenshots, failure.png/failure.xml and logcat, but a
-      # failure only leaves a warning instead of a red check.
-      - name: Navigate connection workspaces in both themes
-        id: capture
-        continue-on-error: true
+      # Walks the current Home (#406/#407/#411: routing chips, Fast anti-sanction row, hero card off while
+      # disconnected, no Secret Chat entry) and the connection workspaces in both themes. A failure blocks the PR.
+      # The emulator on hosted runners sometimes stops answering uiautomator for a minute; the walk starts once more
+      # from a cleared app before the check fails, so a UI regression still fails both attempts.
+      - name: Navigate Home and connection workspaces in both themes
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -70,12 +66,7 @@ jobs:
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             mkdir -p app/build/workspace-captures && (nohup adb logcat -v threadtime > app/build/workspace-captures/logcat.txt 2>&1 &)
-            python3 scripts/capture-connection-workspaces.py || (free -m; sudo dmesg | grep -iE 'oom|killed process|qemu|segfault' | tail -20; tail -80 app/build/workspace-captures/logcat.txt; exit 1)
-
-      - name: Report a failed capture without blocking the pull request
-        if: steps.capture.outcome == 'failure'
-        run: |
-          echo "::warning title=Connection workspace capture failed (non-blocking)::See the connection-workspace-screenshots artifact (failure.png, failure.xml, logcat.txt). The script still expects the Home layout from before PR 406/407."
+            python3 scripts/capture-connection-workspaces.py || (echo "::warning title=Connection workspace capture::first attempt failed; retrying once from a cleared app" && mv app/build/workspace-captures/failure.png app/build/workspace-captures/failure-attempt1.png 2>/dev/null; mv app/build/workspace-captures/failure.xml app/build/workspace-captures/failure-attempt1.xml 2>/dev/null; python3 scripts/capture-connection-workspaces.py) || (free -m; sudo dmesg | grep -iE 'oom|killed process|qemu|segfault' | tail -20; tail -80 app/build/workspace-captures/logcat.txt; exit 1)
 
       - name: Save raw screenshots as downloadable run artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

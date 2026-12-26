@@ -1,123 +1,424 @@
 #!/usr/bin/env python3
-"""Exercise the real connection tabs and app theme on a clean emulator; no VPN/VPS mutations."""
-import importlib.util
+"""Walk the current Home and the connection workspaces in both themes on a clean emulator.
+
+Covers the Home of #406/#407/#411: the Routing chips (Global / Iran mode), the "Fast anti-sanction" row
+and its setup wizard, the disconnected state of the hero active-connection card, and Secret Chat staying
+off Home (LAB flag, off by default). Then the workspaces reached from Home: Connection analytics,
+Advanced options (methods, Aether & chains), Protocols, the LAB built-in connections (Aether / WARP,
+Serverless Direct), the connection chain builder and Panels -> Smart Manager.
+
+No VPN is started and nothing remote is touched: CI must never fake a connected state, so the hero card is
+checked as absent while disconnected (its connected layout is covered by ActiveConnectionHeroTest). The
+only settings changed are local to the emulator's fresh install (routing mode, restored afterwards; theme).
+"""
+import hashlib
 import json
+import re
+import subprocess
+import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location('capture_helpers', Path(__file__).with_name('capture-smart-psiphon.py'))
-ui = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ui)
-ui.OUT = Path('app/build/workspace-captures')
-ui.OUT.mkdir(parents=True, exist_ok=True)
+PACKAGE = 'com.drfxai.maximusvpn.debug'  # applicationIdSuffix of :app:assembleDebug
+ACTIVITY = PACKAGE + '/com.example.MainActivity'
+OUT = Path('app/build/workspace-captures')
+OUT.mkdir(parents=True, exist_ok=True)
+DUMP = '/sdcard/maximus-capture.xml'
+_last_root = None
 
 
-def scroll_to(label):
-    for _ in range(8):
-        if ui.locate(label):
-            return
-        bounds = [list(map(int, ui.re.findall(r'\d+', n.get('bounds', ''))))
-                  for n in ui.hierarchy().iter('node')]
-        width = max(b[2] for b in bounds if len(b) == 4)
-        height = max(b[3] for b in bounds if len(b) == 4)
-        ui.adb('shell', 'input', 'swipe', str(width // 2), str(int(height * .80)),
-               str(width // 2), str(int(height * .42)), '350')
-        time.sleep(.8)
+def log(msg):
+    print(time.strftime('%H:%M:%S'), msg, flush=True)
+
+
+def adb(*args, binary=False, check=True, timeout=90):
+    p = subprocess.run(['adb', *args], capture_output=True, text=not binary, timeout=timeout)
+    if check and p.returncode:
+        raise RuntimeError(f'adb {args[:4]} exit {p.returncode}: {(p.stderr or p.stdout)[:400]!r}')
+    return p.stdout
+
+
+def hierarchy(attempts=20):
+    """A fresh dump of the screen. The old file is deleted first, so a failed dump can never return a stale screen.
+
+    `uiautomator dump` fails with "could not get idle state" while the app keeps sending accessibility events
+    (the animated globe, a ticking status); it usually succeeds a moment later, so it is retried for ~40 s.
+    """
+    global _last_root
+    out = ''
+    for i in range(attempts):
+        adb('shell', 'rm', '-f', DUMP, check=False)
+        out = adb('shell', 'uiautomator', 'dump', '--compressed', DUMP, check=False, timeout=60)
+        raw = adb('shell', 'cat', DUMP, check=False)
+        if '<hierarchy' in raw:
+            _last_root = ET.fromstring(raw[raw.index('<?xml'):] if '<?xml' in raw else raw)
+            return _last_root
+        time.sleep(1 + (i % 3))
+    raise RuntimeError('Android UI hierarchy unavailable: ' + (out or '').strip()[:300])
+
+
+def nodes(root=None):
+    return list((root if root is not None else hierarchy()).iter('node'))
+
+
+def bounds(node):
+    c = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+    return c if len(c) == 4 and c[2] > c[0] and c[3] > c[1] else None
+
+
+def label_of(node):
+    return (node.get('text') or '', node.get('content-desc') or '')
+
+
+def match(node, label, mode):
+    text, desc = label_of(node)
+    if mode == 'exact':
+        return label in (text, desc)
+    if mode == 'prefix':
+        return text.startswith(label) or desc.startswith(label)
+    return label in text or label in desc
+
+
+def find(label, mode='exact', root=None):
+    for node in nodes(root):
+        if match(node, label, mode) and bounds(node):
+            return node
+    return None
+
+
+def center(node):
+    b = bounds(node)
+    return (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+
+
+def contains(label):
+    return find(label, mode='contains') is not None
+
+
+def tap_node(node, settle=2.0):
+    x, y = center(node)
+    adb('shell', 'input', 'tap', str(x), str(y))
+    time.sleep(settle)
+
+
+def dismiss_popups(root=None):
+    """Close the launch pop-ups (language picker, community, update) wherever they show. True if one was closed."""
+    root = root if root is not None else hierarchy()
+    # ElementTree nodes without children are falsy: always compare with None.
+    if find('Choose your language', 'contains', root) is not None or find('Выберите язык', 'contains', root) is not None:
+        english = find('English', root=root)
+        if english is not None:
+            tap_node(english)
+        # "Continue" sits at the end of the picker's scrolling column and can be cut off by the screen edge
+        # (a sliver a few pixels high that does not take a tap): scroll until the whole button shows.
+        for _ in range(5):
+            root = hierarchy()
+            cont = find('Continue', root=root)
+            if cont is not None and bounds(cont)[3] - bounds(cont)[1] >= 40:
+                tap_node(cont, 3)
+                break
+            swipe(root, fraction=.35)
+        return True
+    for label in ("Don't show again", 'Later'):
+        node = find(label, root=root)
+        if node is not None and (label != 'Later' or find('New update available', 'contains', root) is not None):
+            log('closing launch pop-up: ' + label)
+            tap_node(node)
+            return True
+    return False
+
+
+def wait_for(label, mode='exact', timeout=25):
+    """The node for [label], closing launch pop-ups that cover it; they can open several seconds after launch."""
+    deadline = time.time() + timeout
+    while True:
+        root = hierarchy()
+        node = find(label, mode, root)
+        if node is not None and not dismiss_popups(root):
+            return node
+        if time.time() > deadline:
+            raise AssertionError(f'Missing visible text: {label!r} ({mode})')
+        if node is None and dismiss_popups(root):
+            continue
+        time.sleep(1.5)
+
+
+def require(label, mode='exact', settle=2.0):
+    tap_node(wait_for(label, mode), settle)
+
+
+def screen_size(root):
+    bs = [bounds(n) for n in root.iter('node')]
+    bs = [b for b in bs if b]
+    return max(b[2] for b in bs), max(b[3] for b in bs)
+
+
+def swipe(root, up=True, fraction=.28):
+    w, h = screen_size(root)
+    a, b = int(h * .70), int(h * (.70 - fraction))
+    if not up:
+        a, b = b, a
+    adb('shell', 'input', 'swipe', str(w // 2), str(a), str(w // 2), str(b), '400')
+    time.sleep(1)
+
+
+def scroll_to(label, mode='exact', ups=14, downs=6):
+    """Scroll in short steps until [label] is on screen: down the page first, then back up if it was passed.
+
+    Short steps, because a long swipe can carry a row from below the fold straight under a sticky header.
+    """
+    for direction, steps in ((True, ups), (False, downs)):
+        for _ in range(steps):
+            root = hierarchy()
+            node = find(label, mode, root)
+            if node is not None:
+                _, y = center(node)
+                _, h = screen_size(root)
+                if y < h * .86:  # not under the bottom navigation bar
+                    return node
+            if dismiss_popups(root):
+                continue
+            swipe(root, up=direction)
     raise AssertionError('Missing control: ' + label)
+
+
+def scroll_top():
+    for _ in range(6):
+        root = hierarchy()
+        swipe(root, up=False, fraction=.55)
+
+
+def back(settle=1.5):
+    adb('shell', 'input', 'keyevent', '4')
+    time.sleep(settle)
+
+
+def capture(name, verified_label, mode='contains'):
+    if find(verified_label, mode) is None:
+        raise AssertionError(f'Target view does not contain {verified_label!r}: {name}')
+    time.sleep(1.5)
+    png = adb('exec-out', 'screencap', '-p', binary=True)
+    if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('ADB screencap failed for ' + name)
+    path = OUT / (name + '.png')
+    path.write_bytes(png)
+    log('captured ' + name)
+    return {'screen': name, 'file': path.name, 'sha256': hashlib.sha256(png).hexdigest(),
+            'bytes': len(png), 'verified_label': verified_label}
+
+
+def relaunch():
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    adb('shell', 'am', 'start', '-W', '-n', ACTIVITY)
+    time.sleep(6)
+    # The bottom bar's "Tunnel" item is Home; wait_for closes the language picker and launch pop-ups first.
+    require('Tunnel')
+
+
+def is_on(node):
+    return node.get('checked') == 'true' or node.get('selected') == 'true'
+
+
+def routing_chips():
+    root = hierarchy()
+    chips = {}
+    for key, prefix in (('global', 'Global. '), ('iran', 'Iran mode. ')):
+        node = find(prefix, 'prefix', root)
+        if node is None:
+            raise AssertionError('Routing chip missing: ' + key)
+        chips[key] = node
+    return chips
+
+
+def check_home(theme, captures, seen_text):
+    # Top of Home, disconnected: globe, status, power button.
+    wait_for('Not connected')
+    wait_for('Connect or disconnect')
+    captures.append(capture('home-top-' + theme, 'Not connected', 'exact'))
+    scroll_to('Tap the button to connect')
+
+    # Routing chips (#406): both present, exactly one on; switching flips them, then the original is restored.
+    scroll_to('ROUTING')
+    # Bring the panel to mid-screen so the chips below the heading are clear of the bottom navigation bar.
+    for _ in range(3):
+        root = hierarchy()
+        heading = find('ROUTING', root=root)
+        if heading is not None and center(heading)[1] < screen_size(root)[1] * .5:
+            break
+        swipe(root, fraction=.25)
+    wait_for('tap to switch')
+    chips = routing_chips()
+    on = [k for k, n in chips.items() if is_on(n)]
+    if len(on) != 1:
+        raise AssertionError(f'Exactly one routing chip must be on, found {on}')
+    original = on[0]
+    other = 'iran' if original == 'global' else 'global'
+    tap_node(chips[other])
+    chips = routing_chips()
+    if not is_on(chips[other]) or is_on(chips[original]):
+        raise AssertionError(f'Routing chip {other} did not take the selection')
+    tap_node(chips[original])
+    if not is_on(routing_chips()[original]):
+        raise AssertionError(f'Routing chip {original} could not be restored')
+
+    # Fast anti-sanction row (#406): title, services, its switch (off until set up) and the setup call to action.
+    scroll_to('Other apps untouched')
+    for label in ('Fast anti-sanction', 'AI apps through a clean exit', 'ChatGPT', 'Claude', 'Gemini'):
+        wait_for(label)
+    captures.append(capture('home-routing-anti-sanction-' + theme, 'Fast anti-sanction', 'exact'))
+    # "Set up in 3 steps", or "Continue setup (step N of 3)" once the first theme's pass opened the wizard.
+    setup = None
+    for _ in range(4):
+        root = hierarchy()
+        setup = find('Set up in 3 steps', 'prefix', root)
+        if setup is None:
+            setup = find('Continue setup', 'prefix', root)
+        if setup is not None and center(setup)[1] < screen_size(root)[1] * .86:
+            break
+        setup = None
+        swipe(root, fraction=.2)
+    if setup is None:
+        raise AssertionError('Fast anti-sanction setup button missing')
+    tap_node(setup)
+    wait_for('This mode sends only AI apps', 'prefix')
+    captures.append(capture('anti-sanction-setup-' + theme, 'This mode sends only AI apps'))
+    require('Cancel')
+    if contains('This mode sends only AI apps'):
+        raise AssertionError('Anti-sanction setup did not close')
+
+    # Hero active-connection card (#407) is only drawn while connected; disconnected Home shows the plain
+    # "Connection analytics" row in its place.
+    scroll_to('Connection analytics')
+    for label in ('ACTIVE CONNECTION PATH', 'CONNECTED · ', 'Protected by post-quantum encryption'):
+        if contains(label):
+            raise AssertionError('Hero active-connection card shown while disconnected: ' + label)
+
+    # Secret Chat stays off Home unless LAB -> Developer turns it on (#411). Read the whole page once.
+    scroll_top()
+    for _ in range(14):
+        root = hierarchy()
+        for node in root.iter('node'):
+            seen_text.update(t for t in label_of(node) if t)
+        if find('Advanced options', root=root) is not None:
+            break
+        swipe(root, fraction=.45)
+    leaked = sorted(t for t in seen_text if 'Secret Chat' in t)
+    if leaked:
+        raise AssertionError(f'Secret Chat is reachable from Home with the LAB flag off: {leaked}')
+
+
+def main():
+    adb('shell', 'pm', 'clear', PACKAGE, check=False)
+    adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS', check=False)
+    adb('shell', 'wm', 'size', '1080x2400')
+    adb('shell', 'wm', 'density', '420')
+    for key in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+        adb('shell', 'settings', 'put', 'global', key, '0', check=False)
+    captures = []
+    seen_text = set()
+    for theme_title in ('Dark', 'Light'):
+        theme = theme_title.lower()
+        log('== ' + theme_title)
+        # Start at the top of Home instead of restoring its previous scroll position.
+        relaunch()
+        root = hierarchy()
+        active = any((n.get('content-desc') or '').startswith(theme_title + ' mode active.') for n in root.iter('node'))
+        if not active:
+            require(theme_title + ' Theme')
+            wait_for(theme_title + ' mode active.', 'prefix')
+
+        check_home(theme, captures, seen_text)
+
+        relaunch()
+        tap_node(scroll_to('Connection analytics'))
+        captures.append(capture('connection-analytics-' + theme, 'Connection latency'))
+        back()
+
+        tap_node(scroll_to('Advanced options'))
+        wait_for('Choose a built-in connection method.')
+        captures.append(capture('config-free-methods-' + theme, 'Choose a built-in connection method.'))
+        require('Aether & chains')
+        captures.append(capture('config-free-transports-' + theme, 'Build a connection chain'))
+        require('Close')
+
+        require('Nodes')
+        require('Protocols')
+        captures.append(capture('protocols-' + theme, 'Network check'))
+        back()
+
+        for link, title, name in (('Aether / WARP', 'Aether WARP', 'aether'),
+                                  ('Serverless Direct', 'Serverless Direct', 'direct')):
+            require('LAB')
+            tap_node(scroll_to(link))
+            captures.append(capture(name + '-' + theme, title))
+            require('Advanced')
+            scroll_to('Outbound', 'contains')
+            require('Diagnostics')
+            scroll_to('HTTPS traffic')
+            if not contains('Pending'):
+                raise AssertionError('Unmeasured access must not appear verified')
+            require('Connect')
+            back(2)
+
+        require('LAB')
+        tap_node(scroll_to('Connection chain'))
+        captures.append(capture('connection-chain-' + theme, 'Traffic route'))
+        tap_node(scroll_to('Compatibility'))
+        require('Done')
+        scroll_to('Save chain')
+        if not contains('Test chain'):
+            raise AssertionError('Chain test action is missing')
+        captures.append(capture('connection-chain-actions-' + theme, 'Save chain'))
+        back()
+
+        require('Panels')
+        wait_for('Server + Cloudflare + Tunnel control center', 'contains')
+        open_manager()
+        captures.append(capture('smart-manager-' + theme, 'Connect your first VPS'))
+        # The form must be reachable; credentials are never filled and no remote host is inspected.
+        require('Add VPS')
+        back()
+        back()
+    (OUT / 'captures.json').write_text(json.dumps(captures, indent=2))
+    log('PASS: Home (routing, Fast anti-sanction, hero card off while disconnected, no Secret Chat), '
+        'Analytics, connection methods, Protocols and LAB workspaces in both themes')
 
 
 def open_manager():
     for _ in range(7):
-        if ui.tap('Smart Manager'):
+        node = find('Smart Manager')
+        if node is not None:
+            tap_node(node)
             return
-        position = next((ui.locate(label) for label in ('Install', 'Cloudflare', 'Clean IP', 'Servers')
-                         if ui.locate(label)), None)
-        if position is None:
+        tab = next((n for n in (find(t) for t in ('Install', 'Cloudflare', 'Clean IP', 'Servers')) if n is not None), None)
+        if tab is None:
             raise AssertionError('Panels navigation is missing')
-        ui.adb('shell', 'input', 'swipe', '900', str(position[1]), '130', str(position[1]), '350')
+        _, y = center(tab)
+        adb('shell', 'input', 'swipe', '900', str(y), '130', str(y), '350')
         time.sleep(1)
     raise AssertionError('Smart Manager navigation is missing')
-
-
-def main():
-    ui.adb('shell', 'pm', 'clear', ui.PACKAGE, check=False)
-    ui.adb('shell', 'pm', 'grant', ui.PACKAGE, 'android.permission.POST_NOTIFICATIONS', check=False)
-    ui.adb('shell', 'wm', 'size', '1080x2400')
-    ui.adb('shell', 'wm', 'density', '420')
-    captures = []
-    for theme in ('Dark', 'Light'):
-        # Start at the top of Home instead of restoring its previous scroll position.
-        ui.relaunch()
-        ui.require('Tunnel')
-        active = any((node.get('content-desc') or '').startswith(theme + ' mode active.')
-                     for node in ui.hierarchy().iter('node'))
-        if not active:
-            ui.require(theme + ' Theme')
-        scroll_to('Connection analytics')
-        ui.require('Connection analytics')
-        captures.append(ui.capture('connection-analytics-' + theme.lower(), 'Connection latency'))
-        ui.adb('shell', 'input', 'keyevent', '4')
-        time.sleep(1)
-        scroll_to('Advanced options')
-        ui.require('Advanced options')
-        captures.append(ui.capture('config-free-methods-' + theme.lower(), 'Choose a built-in connection method.'))
-        ui.require('Aether & chains')
-        captures.append(ui.capture('config-free-transports-' + theme.lower(), 'Build a connection chain'))
-        ui.require('Close')
-        ui.require('Nodes')
-        ui.require('Protocols')
-        captures.append(ui.capture('protocols-' + theme.lower(), 'Network check'))
-        ui.adb('shell', 'input', 'keyevent', '4')
-        time.sleep(1)
-        for link, title, name in [('Aether / WARP', 'Aether WARP', 'aether'),
-                                  ('Serverless Direct', 'Serverless Direct', 'direct')]:
-            ui.require('LAB')
-            scroll_to(link)
-            ui.require(link)
-            captures.append(ui.capture(name + '-' + theme.lower(), title))
-            ui.require('Advanced')
-            scroll_to('Outbound')
-            if not ui.contains('Outbound'):
-                raise AssertionError('Exit-node controls missing')
-            ui.require('Diagnostics')
-            scroll_to('HTTPS traffic')
-            if not ui.contains('Pending'):
-                raise AssertionError('Unmeasured access must not appear verified')
-            ui.require('Connect')
-            ui.adb('shell', 'input', 'keyevent', '4')
-            time.sleep(2)
-        ui.require('LAB')
-        scroll_to('Connection chain')
-        ui.require('Connection chain')
-        captures.append(ui.capture('connection-chain-' + theme.lower(), 'Traffic route'))
-        scroll_to('Compatibility')
-        ui.require('Compatibility')
-        ui.require('Done')
-        scroll_to('Save chain')
-        if not ui.contains('Test chain'):
-            raise AssertionError('Chain test action is missing')
-        captures.append(ui.capture('connection-chain-actions-' + theme.lower(), 'Save chain'))
-        ui.adb('shell', 'input', 'keyevent', '4')
-        time.sleep(1)
-        ui.goto_panels()
-        open_manager()
-        captures.append(ui.capture('smart-manager-' + theme.lower(), 'Connect your first VPS'))
-        ui.require('Add VPS')
-        # The form must be reachable; do not populate credentials or inspect a remote host.
-        time.sleep(1)
-        ui.adb('shell', 'input', 'keyevent', '4')
-        time.sleep(1)
-        ui.adb('shell', 'input', 'keyevent', '4')
-        time.sleep(1)
-    (ui.OUT / 'captures.json').write_text(json.dumps(captures, indent=2))
-    print('PASS: Analytics, connection methods, Protocols and LAB workspaces in both themes')
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception:
-        (ui.OUT / 'failure.png').write_bytes(ui.adb('exec-out', 'screencap', '-p', binary=True, check=False))
-        (ui.OUT / 'failure.xml').write_text(ui.ET.tostring(ui.hierarchy(), encoding='unicode'))
-        print(ui.adb('logcat', '-d', '-b', 'crash', check=False)[-3500:])
+        try:
+            (OUT / 'failure.png').write_bytes(adb('exec-out', 'screencap', '-p', binary=True, check=False))
+            root = _last_root
+            try:
+                root = hierarchy(attempts=5)
+            except Exception:
+                pass
+            if root is not None:
+                (OUT / 'failure.xml').write_text(ET.tostring(root, encoding='unicode'))
+                print('--- last screen (text | content-desc | bounds):')
+                for node in root.iter('node'):
+                    text, desc = label_of(node)
+                    if text or desc:
+                        print(f'  {text[:70]!r} | {desc[:50]!r} | {node.get("bounds")}')
+            print(adb('logcat', '-d', '-b', 'crash', check=False)[-3500:])
+        except Exception as e:  # never hide the original failure
+            print('failure report incomplete:', e, file=sys.stderr)
         raise
