@@ -346,6 +346,60 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
         emit(ServersEvent.Message("Operation acknowledged after SSH inspection; check installed services and profiles before retrying."))
     }
 
+    /** The tunnel web panel's files from assets/tunnel-web; null when one of them cannot be read. */
+    private fun tunnelWebFiles(): Map<String, String>? = runCatching {
+        val assets = getApplication<Application>().assets
+        com.example.panels.servers.tunnel.TunnelWeb.FILES.associateWith { name ->
+            assets.open("tunnel-web/$name").use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+    }.getOrNull()
+
+    /**
+     * The phone's own key for tunnel backups made without a passphrase, kept in the Android Keystore.
+     * The backup format picks its own random IV per file, so the key allows a caller-provided IV.
+     */
+    private fun tunnelBackupKey(): javax.crypto.SecretKey? = runCatching {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(TUNNEL_BACKUP_KEY, null) as? javax.crypto.SecretKey) ?: run {
+            val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            gen.init(
+                android.security.keystore.KeyGenParameterSpec.Builder(TUNNEL_BACKUP_KEY,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .setRandomizedEncryptionRequired(false)
+                    .build()
+            )
+            gen.generateKey()
+        }
+    }.getOrNull()
+
+    private val tunnelManager = TunnelManager(fetchProgram = ::downloadProgram, webFiles = ::tunnelWebFiles)
+
+    private val tunnelDashboard = TunnelDashboardController(
+        scope = viewModelScope,
+        servers = { _state.value.servers },
+        save = ::save,
+        message = { emit(ServersEvent.Message(it)) },
+        manager = tunnelManager,
+        history = com.example.panels.servers.tunnel.TunnelHistoryStore(java.io.File(getApplication<Application>().filesDir, "tunnel-history")),
+        backups = com.example.panels.servers.tunnel.TunnelBackupStore(java.io.File(getApplication<Application>().filesDir, "tunnel-backups")),
+        keystoreKey = ::tunnelBackupKey,
+        openUrl = { url ->
+            runCatching {
+                getApplication<Application>().startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { emit(ServersEvent.Message("No browser could open the web panel")) }
+        },
+        restoreProfile = { iran, spec, abroad ->
+            val old = iran.tool(com.example.panels.servers.ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId
+            storeProfile(old, com.example.panels.servers.tunnel.TunnelConfigs.entryProfile(spec, iran, abroad))
+        }
+    )
+
     /** Maximus Tunnel: the Tunnel tab, its setup and the tunnel page. */
     val tunnel = TunnelController(
         scope = viewModelScope,
@@ -357,8 +411,9 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
         testProfile = ::testProfile,
         storeProfile = ::storeProfile,
         deleteProfile = { RayApplication.instance.serverRepository.delete(it) },
-        manager = TunnelManager(fetchProgram = ::downloadProgram),
-        backpack = com.example.panels.servers.tunnel.BackPackManager(fetchProgram = ::downloadProgram)
+        manager = tunnelManager,
+        backpack = com.example.panels.servers.tunnel.BackPackManager(fetchProgram = ::downloadProgram),
+        dashboard = tunnelDashboard
     )
 
     private fun server(id: String?) = _state.value.servers.firstOrNull { it.id == id }
@@ -1469,6 +1524,7 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val TUNNEL_BACKUP_KEY = "maximus_tunnel_backup_v1"
         fun locationLabel(l: ServerLocation) = if (l == ServerLocation.IRAN) "Iran" else "Abroad"
     }
 }

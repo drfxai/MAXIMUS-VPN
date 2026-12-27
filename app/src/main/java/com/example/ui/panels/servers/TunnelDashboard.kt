@@ -240,7 +240,7 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
         }
 
         // ---------------------------------------------------------- paths
-        SectionLabel(stringResource(R.string.tp_paths)) { TextAction(stringResource(R.string.ui_check_now), actions.onCheck, enabled = !ui.checking, icon = Icons.Rounded.NetworkCheck) }
+        SectionLabel(stringResource(R.string.tp_paths)) { TextAction(stringResource(R.string.tp_check_now), actions.onCheck, enabled = !ui.checking, icon = Icons.Rounded.NetworkCheck) }
         GroupCard {
             Rows(ui.paths, 14.dp) { p ->
                 val tag = if (p.transport in TunnelTransport.ROTATING && p.port != null) TunnelConfigs.pathTag(p.transport, p.port) else p.transport.tagPrefix
@@ -464,7 +464,7 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
         }
 
         // ---------------------------------------------------------- actions
-        SectionLabel(stringResource(R.string.ui_manage))
+        SectionLabel(stringResource(R.string.tp_manage))
         GroupCard {
             ListRow(stringResource(R.string.ui_restart), subtitle = stringResource(R.string.ui_both_servers),
                 leading = { IconTile(Icons.Rounded.RestartAlt, 32.dp) }, onClick = actions.onRestart, enabled = st.busy.isBlank())
