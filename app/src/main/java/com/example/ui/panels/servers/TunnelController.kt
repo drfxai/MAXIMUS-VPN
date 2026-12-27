@@ -35,6 +35,8 @@ sealed interface TunnelRoute {
     data class Detail(val iranId: String) : TunnelRoute
     /** A BackPack tunnel: a new one, or the one [TunnelState.backpack] manages. */
     data object BackPack : TunnelRoute
+    /** The dashboard of one tunnel (see [TunnelDashboardController]). */
+    data class Dashboard(val iranId: String) : TunnelRoute
 }
 
 data class TunnelState(
@@ -73,7 +75,8 @@ class TunnelController(
     private val storeProfile: suspend (String?, VlessProfile) -> String?,
     private val deleteProfile: suspend (String) -> Unit,
     private val manager: TunnelManager,
-    private val backpack: BackPackManager = BackPackManager()
+    private val backpack: BackPackManager = BackPackManager(),
+    val dashboard: TunnelDashboardController = TunnelDashboardController(scope, servers, save, message, manager, null, null)
 ) {
     private val _state = MutableStateFlow(TunnelState())
     val state: StateFlow<TunnelState> = _state.asStateFlow()
@@ -158,6 +161,27 @@ class TunnelController(
         if (known == null || System.currentTimeMillis() - known.checkedAt > 60_000) check(iranId)
     }
 
+    fun openDashboard(iranId: String) {
+        _state.update { it.copy(route = TunnelRoute.Dashboard(iranId), error = "") }
+        dashboard.open(iranId)
+    }
+
+    /** Back from the dashboard to the tunnel page. */
+    fun closeDashboard() {
+        val id = (_state.value.route as? TunnelRoute.Dashboard)?.iranId
+        dashboard.close()
+        if (id != null) _state.update { it.copy(route = TunnelRoute.Detail(id)) } else close()
+    }
+
+    /** Turns one way across on or off: opens the update with that change, the user confirms it there. */
+    fun togglePath(iranId: String, t: TunnelTransport) {
+        val spec = specOf(server(iranId)) ?: return
+        val next = if (t in spec.transports) spec.transports - t else spec.transports + t
+        if (next.isEmpty()) { message("Keep at least one way across"); return }
+        dashboard.close()
+        openSetup(iranId, next)
+    }
+
     fun detailUi(iranId: String): TunnelDetailUi? {
         val iran = server(iranId) ?: return null
         val spec = specOf(iran) ?: return null
@@ -193,6 +217,7 @@ class TunnelController(
         _state.update { it.copy(checking = it.checking + iranId, error = "") }
         scope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { manager.status(iran) } }
+            r.getOrNull()?.let { status -> withContext(Dispatchers.IO) { dashboard.record(iranId, status) } }
             _state.update { st ->
                 st.copy(
                     checking = st.checking - iranId,
@@ -260,12 +285,13 @@ class TunnelController(
         save(withContext(Dispatchers.IO) { manager.uninstall(iran, spec) })
         iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId?.let { runCatching { deleteProfile(it) } }
         _state.update { it.copy(route = TunnelRoute.None, status = it.status - iranId) }
+        dashboard.close()
         message(if (abroadResult.isSuccess) "Tunnel removed from both servers" else "Removed in Iran; the server abroad did not answer, remove it there later")
     }
 
     // ------------------------------------------------------------------ setup
 
-    fun openSetup(editIranId: String? = null) {
+    fun openSetup(editIranId: String? = null, transports: Set<TunnelTransport>? = null) {
         val all = rows()
         val iranRows = all.filter { it.location == ServerLocation.IRAN }
         val abroadRows = all.filter { it.location == ServerLocation.ABROAD }
@@ -285,7 +311,9 @@ class TunnelController(
             tuning = editSpec?.takeIf { it.watchPort > 0 || it.tuning }?.tuning ?: true,
             watchdog = editSpec?.takeIf { it.watchPort > 0 || it.tuning }?.watchdog ?: true,
             forwardsText = editSpec?.forwards?.joinToString("\n").orEmpty(),
-            transports = editSpec?.transports ?: TunnelTransport.entries.toSet(),
+            transports = transports ?: editSpec?.transports ?: TunnelTransport.entries.toSet(),
+            // On for every new tunnel; an update keeps the tunnel's own choice once it has one.
+            webPanel = editSpec?.takeIf { it.webPort > 0 }?.webPanel ?: true,
             rotationHours = editSpec?.rotationHours ?: 24,
             entrySni = editSpec?.entrySni.orEmpty(), exitSni = editSpec?.exitSni.orEmpty(),
             steps = manager.steps
@@ -362,7 +390,7 @@ class TunnelController(
             try {
                 val selected = if (ui.spoofEnabled) setOf(TunnelTransport.HYSTERIA2) else ui.transports
                 val forwards = PortForward.parseUser(ui.forwardsText)
-                val planned = manager.plan(c, selected, ui.rotationHours, previous, ui.tuning, ui.watchdog, forwards).let { p ->
+                val planned = manager.plan(c, selected, ui.rotationHours, previous, ui.tuning, ui.watchdog, forwards, webPanel = ui.webPanel).let { p ->
                     val carrier = if (ui.spoofEnabled) {
                         val old = previous?.spoof
                         val ports = c.iran.facts!!.tcpPorts + c.iran.facts!!.udpPorts + c.abroad.facts!!.tcpPorts + c.abroad.facts!!.udpPorts +
@@ -425,6 +453,7 @@ class TunnelController(
 
     fun close() {
         if (_state.value.setup?.stage == TunnelStage.RUNNING) return
+        if (_state.value.route is TunnelRoute.Dashboard) dashboard.close()
         _state.update { it.copy(route = TunnelRoute.None, setup = null, logs = null, error = "", busy = "") }
     }
 

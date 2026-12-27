@@ -82,8 +82,14 @@ object TunnelScripts {
         if (TunnelTransport.REVERSE in spec.transports) require(UUID.matches(spec.reverseUuid) && spec.reverseUuid != spec.entryUuid) { "Invalid reverse id" }
         if (spec.rotationHours == 0) require(TunnelTransport.ROTATING.filter { it in spec.transports }.all { it in spec.fixedPorts }) { "Missing a fixed port" }
         if (spec.watchdog) ToolScripts.port(spec.watchPort, "watchdog")
+        if (spec.webPanel) {
+            ToolScripts.port(spec.webPort, "web panel")
+            TunnelWeb.tokenHash(spec.webToken)
+            require(spec.webCertSha256.isEmpty() || spec.webCertSha256.matches(Regex("^[0-9A-Fa-f:]{64,95}$"))) { "Invalid web panel certificate" }
+        }
         require(spec.forwards.size <= MAX_FORWARDS) { "At most $MAX_FORWARDS forwarded ports" }
-        val own = setOf(spec.entryPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort).filter { it > 0 }
+        val own = setOf(spec.entryPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort,
+            if (spec.webPanel) spec.webPort else 0).filter { it > 0 }
         val taken = mutableSetOf<Int>()
         spec.forwards.forEach { f ->
             require(f.network in PortForward.NETWORKS) { "Invalid forward network ${f.network}" }
@@ -520,10 +526,12 @@ object TunnelScripts {
         FRESH=1
         if §SUDO test -f /etc/systemd/system/maximus-tunnel.service; then FRESH=0; fi
         rollback() {
-          §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer >/dev/null 2>&1 || true
+          §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer ${TunnelWeb.UNIT} >/dev/null 2>&1 || true
           §SUDO rm -f /etc/systemd/system/maximus-tunnel.service /etc/systemd/system/maximus-tunnel-hy.service \
             /etc/systemd/system/maximus-tunnel-rotate.service /etc/systemd/system/maximus-tunnel-rotate.timer $ROTATE \
-            /etc/systemd/system/maximus-tunnel-watch.service /etc/systemd/system/maximus-tunnel-watch.timer $WATCH
+            /etc/systemd/system/maximus-tunnel-watch.service /etc/systemd/system/maximus-tunnel-watch.timer $WATCH \
+            /etc/systemd/system/${TunnelWeb.UNIT}.service
+          §SUDO rm -rf ${TunnelWeb.LIB} ${TunnelWeb.CONF_DIR} ${TunnelWeb.STATE_DIR}
           @@UNTUNE@@
           §SUDO rm -rf "$DIR" "$BIN"
           §SUDO systemctl daemon-reload >/dev/null 2>&1 || true
@@ -789,7 +797,8 @@ object TunnelScripts {
     val IRAN_STEPS = listOf("Prepare", "Download verified programs", "Write the configs", "Create keys", "Open the phone's port", "Start and verify")
 
     /** Sets up (or updates) the Iran server. Results: PUBKEY (the phone's REALITY public key), PORTS. */
-    fun iranInstall(spec: TunnelSpec, arch: String, abroadHost: String, renewKeys: Boolean, oldEntryPort: Int?): ToolScript {
+    fun iranInstall(spec: TunnelSpec, arch: String, abroadHost: String, renewKeys: Boolean, oldEntryPort: Int?,
+                    iranHost: String = "127.0.0.1", webFiles: Map<String, String>? = null): ToolScript {
         validate(spec)
         require(ToolScripts.HOST.matches(abroadHost)) { "Invalid address of the server abroad" }
         require(spec.exitPublicKey.isNotEmpty()) { "Set up the server abroad first" }
@@ -806,6 +815,9 @@ object TunnelScripts {
         files["HY_OUT"] = TunnelConfigs.iranHysteriaOutbound(spec)
         files["HY_CLIENT"] = TunnelConfigs.iranHysteriaClient(spec, abroadHost, "$DIR/hy")
         files["HY_CERT"] = spec.hyCertPem.trim()
+        // The web panel is optional: if it cannot be set up (no python3 with ssl), the tunnel stays installed.
+        files["WEB"] = "(\n" + TunnelWeb.block(spec, iranHost, webFiles) +
+            "\n) || { echo 'The web panel could not be set up; the tunnel itself is fine' >&2; result WEB failed; }"
         val closeOld = if (oldEntryPort != null && oldEntryPort != spec.entryPort) "fw_close $oldEntryPort tcp" else ":"
         return assemble(
             """
@@ -871,6 +883,7 @@ object TunnelScripts {
             step 6
             @@START@@
             @@WATCHON@@
+            @@WEB@@
             """,
             IRAN_STEPS, spec, TunnelSpec.ROLE_IRAN, a,
             "$DIR/entry.key", "$DIR/conf.d/00-base.json", renewKeys, files
@@ -1055,7 +1068,12 @@ object TunnelScripts {
         return ToolScripts.script(
             """
             step 1
-            §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer >/dev/null 2>&1 || true
+            §SUDO systemctl disable --now maximus-tunnel maximus-tunnel-hy maximus-tunnel-rotate.timer maximus-tunnel-watch.timer ${TunnelWeb.UNIT} >/dev/null 2>&1 || true
+            if §SUDO test -f ${TunnelWeb.CONF_DIR}/panel.env; then
+              wp=§(§SUDO sed -n 's/^PORT=//p' ${TunnelWeb.CONF_DIR}/panel.env)
+              if [ -n "§wp" ]; then fw_close "§wp" tcp; fi
+            fi
+            §SUDO rm -rf /etc/systemd/system/${TunnelWeb.UNIT}.service ${TunnelWeb.LIB} ${TunnelWeb.CONF_DIR} ${TunnelWeb.STATE_DIR}
             @@CLOSE@@
             for e in §(§SUDO cat $DIR/forwards.fw 2>/dev/null || true); do
               r=§(echo "§e" | cut -d/ -f1); p=§(echo "§e" | cut -d/ -f2)

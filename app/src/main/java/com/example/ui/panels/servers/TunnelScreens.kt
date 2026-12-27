@@ -143,6 +143,8 @@ data class TunnelSetupUi(
     /** Link tuning and the watchdog (TunnelSpec.tuning / watchdog); on for every new or updated tunnel. */
     val tuning: Boolean = true,
     val watchdog: Boolean = true,
+    /** The web panel on the Iran server (TunnelSpec.webPanel); on for every new tunnel, loopback only. */
+    val webPanel: Boolean = true,
     /** Forwarded ports as typed, one per line: 8443=203.0.113.7:443. */
     val forwardsText: String = "",
     val steps: List<String> = emptyList(),
@@ -214,7 +216,9 @@ data class TunnelActions(
     val onRemove: () -> Unit = {},
     /** BackPack: from the tab, open a tunnel (iranId, role); from a tunnel page, add a backup link. */
     val onBackPack: () -> Unit = {},
-    val onOpenBackPack: (String, com.example.panels.servers.tunnel.BackPackRole) -> Unit = { _, _ -> }
+    val onOpenBackPack: (String, com.example.panels.servers.tunnel.BackPackRole) -> Unit = { _, _ -> },
+    /** Opens the tunnel's dashboard. */
+    val onDashboard: () -> Unit = {}
 )
 
 internal fun transportShort(t: TunnelTransport) = when (t) {
@@ -554,6 +558,11 @@ private fun OptionsStage(ui: TunnelSetupUi, actions: TunnelActions) {
             Switch(ui.watchdog, { actions.onChange(ui.copy(watchdog = it)) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
         })
+        RowDivider(14.dp)
+        ListRow(stringResource(R.string.tp_web_panel), subtitle = stringResource(R.string.tp_web_setup_sub), trailing = {
+            Switch(ui.webPanel, { actions.onChange(ui.copy(webPanel = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
+        })
     }
 
     SectionLabel(stringResource(R.string.ui_tunnel_forwards))
@@ -872,6 +881,8 @@ internal fun TunnelDetailScreen(ui: TunnelDetailUi, actions: TunnelActions) {
             Text(ui.busy, color = Sv.Muted, fontSize = 13.sp)
         }
         if (ui.error.isNotBlank()) Notice(ui.error, NoticeKind.ERROR)
+
+        PrimaryButton(stringResource(R.string.tp_open_dashboard), actions.onDashboard, Modifier.fillMaxWidth(), Icons.Rounded.NetworkCheck)
 
         SectionLabel("Paths abroad") { TextAction("Check now", actions.onCheck, enabled = !ui.checking, icon = Icons.Rounded.NetworkCheck) }
         PathsCard(ui.paths)

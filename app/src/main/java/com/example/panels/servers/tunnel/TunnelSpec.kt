@@ -128,6 +128,18 @@ data class TunnelSpec(
      * false on tunnels set up before it.
      */
     val hardened: Boolean = false,
+    /**
+     * The tunnel's web panel on the Iran server (see [TunnelWeb]): off on tunnels set up before it. It
+     * listens on 127.0.0.1:[webPort] (reached through an SSH tunnel from this phone) unless [webPublic],
+     * which serves HTTPS with a self-signed certificate on [webPort] to everyone who has [webToken].
+     */
+    val webPanel: Boolean = false,
+    val webPort: Int = 0,
+    val webPublic: Boolean = false,
+    /** The web panel's sign-in token. Only its SHA-256 is written to the server. */
+    val webToken: String = "",
+    /** SHA-256 fingerprint of the public web panel's self-signed certificate, as the server reported it. */
+    val webCertSha256: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
     /** Whether the rotating ways take turns with several camouflage sites. */
@@ -165,6 +177,9 @@ data class TunnelSpec(
         put("forwards", PortForward.format(forwards))
         put("exitSnis", exitSnis.joinToString(","))
         put("hardened", if (hardened) "1" else "0")
+        put("webPanel", if (webPanel) "1" else "0"); put("webPort", webPort.toString())
+        put("webPublic", if (webPublic) "1" else "0"); put("webToken", webToken)
+        put("webCertSha256", webCertSha256)
         put("createdAt", createdAt.toString())
         spoof?.let { putAll(it.settings()) }
     }
@@ -203,6 +218,8 @@ data class TunnelSpec(
                 forwards = PortForward.parseList(s["forwards"].orEmpty()),
                 exitSnis = s["exitSnis"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 hardened = s["hardened"] == "1",
+                webPanel = s["webPanel"] == "1", webPort = s["webPort"]?.toIntOrNull() ?: 0,
+                webPublic = s["webPublic"] == "1", webToken = s["webToken"].orEmpty(), webCertSha256 = s["webCertSha256"].orEmpty(),
                 createdAt = s["createdAt"]?.toLongOrNull() ?: 0L
             ).takeIf { it.transports.isNotEmpty() }
         }.getOrNull()
