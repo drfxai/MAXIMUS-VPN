@@ -228,6 +228,35 @@ class RayApplication : Application() {
         )
     }
 
+    /** Clean-IP scanner v2: the automatic mode's per-network overrides (never an edit of the config itself). */
+    val cleanIpOverrides: com.example.vpn.cleanip.CleanIpOverrides by lazy {
+        val prefs = getSharedPreferences("clean_ip_overrides", MODE_PRIVATE)
+        com.example.vpn.cleanip.CleanIpOverrides(
+            load = { prefs.getString("v1", null) },
+            save = { prefs.edit().putString("v1", it).apply() }
+        )
+    }
+
+    /**
+     * Overrides in force on [network]: those whose remembered route still stands ([com.example.vpn.cleanip.AutoCleanIp.active]).
+     */
+    fun activeCleanIpOverrides(network: String): List<com.example.vpn.cleanip.CleanIpOverrides.Override> = runCatching {
+        com.example.vpn.cleanip.AutoCleanIp.active(cleanIpOverrides.forNetwork(network), networkMemory.routes.forNetwork(network))
+    }.getOrDefault(emptyList())
+
+    /**
+     * Reset of the automatic clean-IP mode: forgets the overrides on [network] (null: every network) and their
+     * remembered routes, so the next connect dials each config's own address again. Returns how many were removed.
+     */
+    fun resetCleanIpOverrides(network: String?, profileId: String? = null): Int = runCatching {
+        val gone = when {
+            network != null && profileId != null -> listOfNotNull(cleanIpOverrides.remove(network, profileId))
+            else -> cleanIpOverrides.clear(network)
+        }
+        gone.forEach { networkMemory.routes.drop(it.network, com.example.vpn.cleanip.AutoCleanIp.routeId(it.profileId, it.ip)) }
+        gone.size
+    }.getOrDefault(0)
+
     /** Clean-IP scans for every CDN transport and CDN, used by config revival. */
     val cdnCleanIps: com.example.vpn.cleanip.CdnCleanIpFinder by lazy {
         com.example.vpn.cleanip.CdnCleanIpFinder(cleanIpCache, resolve = { name ->

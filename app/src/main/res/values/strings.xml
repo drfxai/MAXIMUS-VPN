@@ -2397,4 +2397,24 @@
     <string name="vip_help_enter_code">Enter code</string>
     <string name="vip_bootstrap_body">Your network cannot reach the VIP list. A short first connection can fetch it; after that you connect to a VIP server.</string>
     <string name="vip_bootstrap_action">First connection</string>
+    <string name="ui_clean_ip_stage_handshake">TCP + TLS handshake with the config name</string>
+    <string name="ui_clean_ip_stage_narrow">Narrowing around the best subnets</string>
+    <string name="ui_clean_ip_stage_trace">HTTP check and data centre</string>
+    <string name="ui_clean_ip_stage_speed">Speed sample</string>
+    <string name="ui_clean_ip_stage_verify">Real request through the config</string>
+    <string name="ui_clean_ip_ipv6">Include IPv6</string>
+    <string name="ui_clean_ip_ipv6_hint">Also scan Cloudflare IPv6 ranges; each address is verified through the config</string>
+    <string name="ui_clean_ip_copy_all">Copy IPs</string>
+    <string name="ui_clean_ip_share_csv">Share list</string>
+    <string name="ui_clean_ip_share_chooser">Share clean IPs</string>
+    <string name="ui_clean_ip_list_label">Clean IP list</string>
+    <string name="ui_clean_ip_apply_matching">Apply to %1$d matching configs</string>
+    <string name="ui_clean_ip_apply_matching_desc">Saves a copy of every config on the same server and host on one of the verified IPs. Originals stay unchanged.</string>
+    <string name="ui_clean_ip_apply">Apply</string>
+    <string name="ui_auto_clean_ip">Automatic clean IP for configs</string>
+    <string name="ui_auto_clean_ip_hint">When a CDN config is slow or blocked on this network, a verified clean IP is used for it automatically. SNI and Host stay the same and the original address remains the fallback.</string>
+    <string name="ui_auto_clean_ip_badge">IP optimized</string>
+    <string name="ui_auto_clean_ip_status">%1$d configs use a verified clean IP on this network</string>
+    <string name="ui_auto_clean_ip_reset">Reset</string>
+    <string name="ui_auto_clean_ip_reset_done">Automatic clean IP reset for %1$d configs on this network</string>
 </resources>

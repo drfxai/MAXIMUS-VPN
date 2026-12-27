@@ -2404,4 +2404,24 @@
     <string name="vip_help_enter_code">Ввести код</string>
     <string name="vip_bootstrap_body">Ваша сеть не может получить список VIP. Короткое первое подключение загрузит его, затем вы подключитесь к VIP-серверу.</string>
     <string name="vip_bootstrap_action">Первое подключение</string>
+    <string name="ui_clean_ip_stage_handshake">Рукопожатие TCP и TLS с именем конфига</string>
+    <string name="ui_clean_ip_stage_narrow">Уточнение вокруг лучших подсетей</string>
+    <string name="ui_clean_ip_stage_trace">Проверка HTTP и дата-центра</string>
+    <string name="ui_clean_ip_stage_speed">Замер скорости</string>
+    <string name="ui_clean_ip_stage_verify">Реальный запрос через конфиг</string>
+    <string name="ui_clean_ip_ipv6">Включить IPv6</string>
+    <string name="ui_clean_ip_ipv6_hint">Сканировать и IPv6-диапазоны Cloudflare; каждый адрес проверяется через конфиг</string>
+    <string name="ui_clean_ip_copy_all">Копировать IP</string>
+    <string name="ui_clean_ip_share_csv">Поделиться списком</string>
+    <string name="ui_clean_ip_share_chooser">Поделиться чистыми IP</string>
+    <string name="ui_clean_ip_list_label">Список чистых IP</string>
+    <string name="ui_clean_ip_apply_matching">Применить к %1$d похожим конфигам</string>
+    <string name="ui_clean_ip_apply_matching_desc">Сохраняет копию каждого конфига с тем же сервером и хостом на одном из проверенных IP. Оригиналы не меняются.</string>
+    <string name="ui_clean_ip_apply">Применить</string>
+    <string name="ui_auto_clean_ip">Автоматический чистый IP для конфигов</string>
+    <string name="ui_auto_clean_ip_hint">Если CDN-конфиг медленный или заблокирован в этой сети, для него автоматически используется проверенный чистый IP. SNI и Host не меняются, исходный адрес остаётся запасным.</string>
+    <string name="ui_auto_clean_ip_badge">IP оптимизирован</string>
+    <string name="ui_auto_clean_ip_status">Конфигов с проверенным чистым IP в этой сети: %1$d</string>
+    <string name="ui_auto_clean_ip_reset">Сбросить</string>
+    <string name="ui_auto_clean_ip_reset_done">Автоматический чистый IP сброшен для конфигов в этой сети: %1$d</string>
 </resources>

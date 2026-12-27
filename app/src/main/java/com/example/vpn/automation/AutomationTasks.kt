@@ -175,7 +175,8 @@ class AutomationTasks(
         val notes = mutableListOf<String>()
         for (p in targets) {
             if (stopped() || !windowIntact()) break
-            val f = runCatching { finder.find(p, env.network, country, speedTop = budget.speedTop, samples = budget.samples) }.getOrNull() ?: continue
+            val f = runCatching { finder.find(p, env.network, country, speedTop = budget.speedTop, samples = budget.samples,
+                narrow = budget.narrow, traceTop = budget.traceTop) }.getOrNull() ?: continue
             found += f.ips.size
             f.skipped?.let { notes += it }
             // A real request through the config at the best edges (address swapped; SNI, Host, path and credentials kept):
@@ -192,6 +193,10 @@ class AutomationTasks(
             }
         }
         sameNetwork(env)
+        // Scanner v2 automatic mode: slow or failing fronted configs get a verified clean edge as a per-network override.
+        val optimized = if (com.example.vpn.smartsni.SmartSniSettings.autoCleanIp && budget.verifyTop > 0 && !stopped() && windowIntact())
+            runCatching { autoOptimize(env, profiles, budget, country) }.getOrDefault(0) else 0
+        sameNetwork(env)
         // Build 181 Phase 5: Smart SNI / clean-IP / ECH key refresh while idle on this network, at most every 30 min.
         val smart = if (budget.smartScan && !stopped() && windowIntact() && com.example.vpn.cleanip.SmartIpScan.mayRefresh(
                 com.example.vpn.smartsni.SmartSniSettings.cleanIpScan, idle = !env.vpnActive,
@@ -205,8 +210,60 @@ class AutomationTasks(
         }.getOrNull() else null
         sameNetwork(env)
         TaskResult(found + (smart?.count ?: 0), (listOf("${targets.size} fronted configs", "${budget.label} scan") +
-            listOfNotNull(verifiedCount.takeIf { budget.verifyTop > 0 }?.let { "$it carried a real request" }, smart?.let { "smart scan ${it.count}" }) +
+            listOfNotNull(verifiedCount.takeIf { budget.verifyTop > 0 }?.let { "$it carried a real request" }, smart?.let { "smart scan ${it.count}" },
+                optimized.takeIf { it > 0 }?.let { "$it IP optimized" }) +
             notes.distinct().take(1)).joinToString(" · "))
+    }
+
+    /**
+     * Scanner v2 automatic mode ([com.example.vpn.cleanip.AutoCleanIp]): for the configs the user is likely to connect
+     * with, one real request at the config's own address and one through each of the best clean edges of its CDN; a
+     * clear winner becomes this network's override (a remembered route Smart Connect verifies before use, the config
+     * itself untouched), and an override whose config is fine on its own address again is removed. Returns how many
+     * configs now use an optimized IP here.
+     */
+    private suspend fun autoOptimize(env: AutomationEnv, profiles: List<VlessProfile>,
+                                     budget: com.example.vpn.cleanip.CleanScanBudget.Budget, country: String?): Int {
+        val auto = com.example.vpn.cleanip.AutoCleanIp
+        val selected = runCatching { app.settingsRepository.settingsFlow.value.selectedProfileId }.getOrNull()
+        val targets = auto.targets(profiles, selected, minOf(budget.configs, auto.MAX_CONFIGS),
+            isCopy = { com.example.panels.CleanIpOptimizer.isCleanIpCopy(it) })
+        var optimized = 0
+        for (p in targets) {
+            if (stopped() || !windowIntact()) break
+            val name = CdnEdgeScanner.tlsName(p) ?: continue
+            val f = app.cdnCleanIps.find(p, env.network, country, speedTop = 0, samples = budget.samples,
+                narrow = budget.narrow, traceTop = budget.traceTop)
+            val cdn = f.cdn ?: continue
+            val edges = f.ips.filter { it != p.address.trim().removePrefix("[").removeSuffix("]") }.take(budget.verifyTop)
+            if (edges.isEmpty()) continue
+            if (stopped() || !windowIntact()) break
+            // Index 0: the config at its own address; then each edge with the address swapped (identity kept).
+            val outcomes = com.example.xray.RealDelayProbe.measure(listOf(p) + edges.map { auto.pin(p, it) }, CLEAN_IP_VERIFY_SEC)
+            sameNetwork(env)
+            val own = outcomes.getOrNull(0)
+            if (own == null || own is com.example.xray.RealDelayProbe.Outcome.NotRun) continue
+            val ownMs = (own as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs
+            val verified = edges.indices.filter { i -> outcomes.getOrNull(i + 1).let { it != null && it !is com.example.xray.RealDelayProbe.Outcome.NotRun } }
+                .associate { i -> edges[i] to (outcomes[i + 1] as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+            app.cleanIpCache.put(env.network, cdn, name, com.example.vpn.cleanip.CleanScanBudget.verifiedFirst(f.ips, verified))
+            val choice = auto.choose(ownMs, verified, p.address)
+            val now = System.currentTimeMillis()
+            if (choice != null) {
+                val old = app.cleanIpOverrides.get(env.network, p.id)
+                if (old != null && old.ip != choice.ip) app.networkMemory.routes.drop(env.network, auto.routeId(p.id, old.ip))
+                app.networkMemory.routes.recordVerified(auto.recipe(env.network, p, choice.ip, choice.ms, now))
+                app.cleanIpOverrides.put(com.example.vpn.cleanip.CleanIpOverrides.Override(env.network, p.id, p.effectiveFingerprint,
+                    choice.ip, choice.ms, choice.originalMs, choice.reason.name, now))
+                optimized++
+                XrayLogManager.i("CLEANIP", "IP optimized for ${com.example.core.SecretRedactor.redact(p.name)} on this network (${cdn.label}): ${auto.describe(choice)}")
+            } else if (ownMs != null && !auto.needs(ownMs)) {
+                // Its own address is good here again: the config goes back to it.
+                if (app.resetCleanIpOverrides(env.network, p.id) > 0)
+                    XrayLogManager.i("CLEANIP", "${com.example.core.SecretRedactor.redact(p.name)} is fast on its own address again ($ownMs ms); override removed")
+            }
+        }
+        return optimized
     }
 
     private suspend fun revival(env: AutomationEnv, profiles: List<VlessProfile>): TaskResult = withContext(Dispatchers.IO) {

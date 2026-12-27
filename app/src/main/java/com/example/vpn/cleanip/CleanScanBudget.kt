@@ -11,6 +11,9 @@ package com.example.vpn.cleanip
  * - otherwise [FULL]: the handshake scan, a small download from the best two, and a real request through the config at
  *   the best four, which then lead the cache.
  *
+ * Scanner v2: [FULL] and [METERED] also narrow around the best edges' /24s and send one small HTTP request through the
+ * best few (data flow + colo); beside the tunnel neither runs.
+ *
  * Pure.
  */
 object CleanScanBudget {
@@ -25,13 +28,17 @@ object CleanScanBudget {
         /** Edges that get a real request through the config with the address swapped. */
         val verifyTop: Int,
         /** The idle Smart IP / SNI / ECH refresh may run. */
-        val smartScan: Boolean
+        val smartScan: Boolean,
+        /** Scanner v2: extra addresses drawn around the best edges' /24s (adaptive narrowing). */
+        val narrow: Int = 0,
+        /** Scanner v2: best edges that get one HTTP request for data flow and colo ([EdgeTrace]). */
+        val traceTop: Int = 0
     )
 
     const val LOW_BATTERY = 20
 
-    val FULL = Budget("full", configs = 3, samples = 48, speedTop = 2, verifyTop = 4, smartScan = true)
-    val METERED = Budget("metered: lighter", configs = 2, samples = 24, speedTop = 0, verifyTop = 2, smartScan = false)
+    val FULL = Budget("full", configs = 3, samples = 48, speedTop = 2, verifyTop = 4, smartScan = true, narrow = 12, traceTop = 4)
+    val METERED = Budget("metered: lighter", configs = 2, samples = 24, speedTop = 0, verifyTop = 2, smartScan = false, narrow = 6, traceTop = 2)
     val BESIDE_TUNNEL = Budget("beside the tunnel: light", configs = 1, samples = 16, speedTop = 0, verifyTop = 0, smartScan = false)
 
     /** The budget, or null when this run should not scan at all (low battery). */
