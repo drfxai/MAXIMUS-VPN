@@ -40,4 +40,12 @@
     <string name="ui_bp_add_backup">Добавить резервный канал BackPack</string>
     <string name="ui_bp_add_backup_sub">Резервный обратный канал к тому же зарубежному серверу</string>
     <string name="ui_bp_credit">BackPack %1$s от AminMGMT (AGPL-3.0), закреплённая версия, проверяется по SHA-256 перед установкой.</string>
+    <string name="ui_bp_t_pck">Сам собирает TCP-пакеты в обход ядра: переживает сбросы и замедление долгих TCP-соединений. Нужны Linux, root и iptables на обоих серверах.</string>
+    <string name="ui_bp_pck_notice">TCP + PCK отправляет сырые пакеты: на обоих серверах нужен Linux с root, iptables будет установлен при отсутствии (BackPack добавляет правила с меткой backpack-pck-&lt;port&gt;, отбрасывающие сбросы ядра для порта туннеля). Используйте, если TCP или TCP Mux подключается, а потом обрывается.</string>
+    <string name="ui_bp_options">Параметры</string>
+    <string name="ui_bp_proxy_protocol">PROXY protocol v2</string>
+    <string name="ui_bp_proxy_protocol_sub">По умолчанию выключено. Передаёт реальный адрес каждого пользователя сервису за границей.</string>
+    <string name="ui_bp_proxy_protocol_notice">Включайте, только если все сервисы за этими портами ждут заголовок PROXY (например, inbound x-ui с Proxy Protocol, nginx с proxy_protocol, HAProxy accept-proxy). Сервис, который его не ждёт, сбрасывает все соединения. Когда опция включена, канал не несёт выход туннеля: профиля для телефона и автоматического переключения через него не будет.</string>
+    <string name="ui_bp_failover_notice">Автоматическое переключение включено: когда все пути Maximus не проходят проверку, туннель переводит трафик на этот резервный канал и возвращается, когда путь снова работает. Также добавляется профиль для телефона.</string>
+    <string name="ui_bp_profile_notice">Добавляется профиль для телефона: вход через иранский сервер, выход через выход туннеля за границей.</string>
 </resources>

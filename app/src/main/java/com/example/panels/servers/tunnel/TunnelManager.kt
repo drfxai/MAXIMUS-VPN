@@ -272,7 +272,11 @@ class TunnelManager(
         forwards: List<PortForward> = previous?.forwards.orEmpty(),
         hardened: Boolean = tuning,
         webPanel: Boolean = true,
-        webPublic: Boolean = previous?.webPublic ?: false
+        webPublic: Boolean = previous?.webPublic ?: false,
+        /** BackPack failover: on for new tunnels and for old ones on their first update after it existed. */
+        bpFailover: Boolean = previous?.takeIf { it.bpExitPort > 0 }?.bpFailover ?: true,
+        /** Iran port of the BACKUP BackPack link that reaches the exit ([BackPackSpec.exitPort]); 0 when none. */
+        bpFailoverPort: Int = previous?.bpFailoverPort ?: 0
     ): TunnelSpec {
         val irFacts = checks.iran.facts!!
         val abFacts = checks.abroad.facts!!
@@ -302,6 +306,9 @@ class TunnelManager(
         // The web panel keeps its port and token across updates; it is on for every new tunnel (loopback only).
         val web = previous?.webPort?.takeIf { it > 0 }
             ?: ServerRandom.port(iranUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe, api, watch) + forwarded)
+        // The loopback REALITY exit abroad that BackPack links forward to; it keeps its port across updates.
+        val bpExit = previous?.bpExitPort?.takeIf { it > 0 }
+            ?: ServerRandom.port(abroadUsed, range = 10_000..19_999, exclude = avoid + setOf(api, hyPort) + fixed.values)
         val exitSni = previous?.exitSni ?: checks.abroadSites.firstOrNull() ?: TunnelScripts.ABROAD_SNI.first()
         // The sites the rotating ways take turns with: the tunnel's own and every other site the server abroad
         // just reached with TLS 1.3 + HTTP/2 (a site that stopped answering drops out on update), leaving out
@@ -341,6 +348,7 @@ class TunnelManager(
             webPanel = webPanel, webPort = web, webPublic = webPanel && webPublic,
             webToken = previous?.webToken?.takeIf { it.isNotBlank() } ?: TunnelRandom.hex(24),
             webCertSha256 = previous?.webCertSha256.orEmpty(),
+            bpFailover = bpFailover, bpExitPort = bpExit, bpFailoverPort = if (bpFailover) bpFailoverPort else 0,
             createdAt = previous?.createdAt ?: System.currentTimeMillis()
         ).also { TunnelScripts.validate(it) }
     }
@@ -560,6 +568,20 @@ class TunnelManager(
             abroad.withTool(abroad.tool(ServerToolCatalog.MAXIMUS_TUNNEL)!!.copy(settings = next.toSettings(TunnelSpec.ROLE_ABROAD)))
     }
 
+    /**
+     * Turns the balancer's BackPack fallback on ([port] > 0, the BACKUP link's Iran port) or off (0) on the
+     * Iran server without reinstalling; returns the Iran server with the updated spec. Does nothing when the
+     * tunnel predates the BackPack exit or has failover turned off.
+     */
+    fun bpLink(iran: ManagedServer, port: Int): ManagedServer {
+        val tool = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL) ?: return iran
+        val spec = TunnelSpec.fromSettings(tool.settings) ?: return iran
+        val next = spec.copy(bpFailoverPort = if (spec.bpFailover && spec.bpExitPort > 0) port else 0)
+        if (next.bpFailoverPort == spec.bpFailoverPort) return iran
+        connect(iran).use { run(it, TunnelScripts.bpLink(next), null, 2 * 60_000L) }
+        return iran.withTool(tool.copy(settings = next.toSettings(TunnelSpec.ROLE_IRAN)))
+    }
+
     fun restart(server: ManagedServer) {
         connect(server).use {
             if (TunnelSpec.fromSettings(server.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.settings.orEmpty())?.spoof != null)
@@ -659,7 +681,7 @@ private const val EXIT_SNI_COUNT = 4
 
 /** Every port the tunnel described by [spec] listens on or dials on either server, now and in the previous period. */
 internal fun ownPorts(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): Set<Int> = buildSet {
-    addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort, spec.webPort).filter { it > 0 })
+    addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort, spec.webPort, spec.bpExitPort).filter { it > 0 })
     addAll(spec.fixedPorts.values)
     spec.forwards.forEach { addAll(it.ports) }
     if (spec.rotationHours > 0) {
