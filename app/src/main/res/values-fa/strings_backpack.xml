@@ -40,4 +40,12 @@
     <string name="ui_bp_add_backup">افزودن لینک پشتیبان BackPack</string>
     <string name="ui_bp_add_backup_sub">لینک معکوس آماده‌به‌کار به همین سرور خارج</string>
     <string name="ui_bp_credit">BackPack %1$s از AminMGMT (مجوز AGPL-3.0)، نسخهٔ ثابت که پیش از نصب با SHA-256 بررسی می‌شود.</string>
+    <string name="ui_bp_t_pck">بسته‌های TCP را خودش زیر کرنل می‌سازد و در برابر ریست و کندسازی اتصال‌های طولانی TCP مقاوم است. روی هر دو سرور لینوکس، دسترسی root و iptables لازم است.</string>
+    <string name="ui_bp_pck_notice">TCP + PCK بسته خام می‌فرستد: هر دو سرور باید لینوکس با دسترسی root باشند و اگر iptables نصب نباشد نصب می‌شود (BackPack قوانینی با برچسب backpack-pck-&lt;port&gt; اضافه می‌کند که ریست کرنل را برای پورت تونل حذف می‌کند). وقتی TCP یا TCP Mux وصل می‌شود و بعد قطع می‌شود از آن استفاده کنید.</string>
+    <string name="ui_bp_options">گزینه‌ها</string>
+    <string name="ui_bp_proxy_protocol">پروتکل PROXY نسخه ۲</string>
+    <string name="ui_bp_proxy_protocol_sub">پیش‌فرض خاموش. آدرس واقعی هر کاربر را به سرویس خارج می‌فرستد.</string>
+    <string name="ui_bp_proxy_protocol_notice">فقط وقتی روشن کنید که همه سرویس‌های پشت این پورت‌ها هدر PROXY را انتظار دارند (مثلاً اینباند x-ui با Proxy Protocol روشن، nginx با proxy_protocol یا HAProxy با accept-proxy). سرویسی که انتظارش را ندارد همه اتصال‌ها را می‌بندد. وقتی روشن است، این لینک خروجی خود تونل را نمی‌برد و پروفایل گوشی یا جابه‌جایی خودکار از طریق آن نخواهد بود.</string>
+    <string name="ui_bp_failover_notice">جابه‌جایی خودکار روشن است: وقتی همه مسیرهای ماکسیموس در بررسی رد شوند، تونل ترافیک را به این لینک پشتیبان می‌برد و وقتی مسیری دوباره کار کرد برمی‌گردد. یک پروفایل گوشی هم برای این لینک اضافه می‌شود.</string>
+    <string name="ui_bp_profile_notice">یک پروفایل گوشی برای این لینک اضافه می‌شود که از سرور ایران وارد و از خروجی تونل در خارج خارج می‌شود.</string>
 </resources>

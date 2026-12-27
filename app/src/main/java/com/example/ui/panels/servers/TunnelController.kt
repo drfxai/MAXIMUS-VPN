@@ -390,7 +390,9 @@ class TunnelController(
             try {
                 val selected = if (ui.spoofEnabled) setOf(TunnelTransport.HYSTERIA2) else ui.transports
                 val forwards = PortForward.parseUser(ui.forwardsText)
-                val planned = manager.plan(c, selected, ui.rotationHours, previous, ui.tuning, ui.watchdog, forwards, webPanel = ui.webPanel).let { p ->
+                val bpBackup = bpSpec(iran, BackPackRole.BACKUP)?.takeIf { it.abroadId == abroad.id && it.hasExit }
+                val planned = manager.plan(c, selected, ui.rotationHours, previous, ui.tuning, ui.watchdog, forwards, webPanel = ui.webPanel,
+                    bpFailoverPort = bpBackup?.exitPort ?: 0).let { p ->
                     val carrier = if (ui.spoofEnabled) {
                         val old = previous?.spoof
                         val ports = c.iran.facts!!.tcpPorts + c.iran.facts!!.udpPorts + c.abroad.facts!!.tcpPorts + c.abroad.facts!!.udpPorts +
@@ -411,8 +413,11 @@ class TunnelController(
                 val out = withContext(Dispatchers.IO) { manager.install(iran, abroad, planned, ui.renewKeys, progress) }
                 val oldProfile = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId
                 val profileId = storeProfile(oldProfile, out.profile)
-                val savedIran = out.iran.withTool(out.iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)!!.copy(profileId = profileId))
+                var savedIran = out.iran.withTool(out.iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)!!.copy(profileId = profileId))
                 save(savedIran); save(out.abroad)
+                // BackPack links of this pair set up before the tunnel had its BackPack exit get it now.
+                savedIran = runCatching { syncBackPack(savedIran, out.abroad, progress) }
+                    .onFailure { progress.log("BackPack links were not updated: ${it.message.orEmpty().take(160)}") }.getOrDefault(savedIran)
                 val status = out.status
                 _state.update { st ->
                     st.copy(
@@ -512,9 +517,11 @@ class TunnelController(
             tunnelPortText = existing?.tunnelPort?.toString().orEmpty(),
             portsText = existing?.ports?.joinToString(", ").orEmpty(),
             existing = existing != null,
-            status = existing?.let { _state.value.bpStatus[bpKey(iran!!.id, it.role)] }
+            status = existing?.let { _state.value.bpStatus[bpKey(iran!!.id, it.role)] },
+            proxyProtocol = existing?.proxyProtocol ?: false
         )
         if (existing == null) ui = withDefaults(ui)
+        ui = withExit(ui)
         _state.update { it.copy(route = TunnelRoute.BackPack, backpack = ui, error = "") }
         if (existing != null && ui.status == null) checkBackPack(iran!!.id, existing.role)
     }
@@ -532,7 +539,13 @@ class TunnelController(
     fun changeBackPack(next: BackPackFormUi) = _state.update { st ->
         val old = st.backpack
         val moved = old != null && !next.existing && (old.iranId != next.iranId || old.abroadId != next.abroadId || old.role != next.role)
-        st.copy(backpack = if (moved) withDefaults(next) else next)
+        st.copy(backpack = withExit(if (moved) withDefaults(next) else next))
+    }
+
+    private fun withExit(ui: BackPackFormUi): BackPackFormUi {
+        val iran = server(ui.iranId)
+        val abroad = server(ui.abroadId)
+        return ui.copy(tunnelExit = iran != null && abroad != null && backpack.exitTargetOf(iran, abroad) > 0)
     }
 
     fun installBackPack() {
@@ -551,9 +564,11 @@ class TunnelController(
                 if (previous != null && previous.abroadId != abroad.id) error("This Iran server already has a BackPack ${ui.role.id} link to another server; remove it first")
                 val port = ui.tunnelPortText.trim().takeIf { it.isNotEmpty() }?.let { requireNotNull(it.toIntOrNull()) { "The tunnel port must be a number" } }
                 val ports = BackPackPort.parseUser(ui.portsText)
-                val planned = backpack.plan(iran, abroad, ui.role, ui.transport, ui.preset, port, ports, previous)
+                val planned = backpack.plan(iran, abroad, ui.role, ui.transport, ui.preset, port, ports, previous, ui.proxyProtocol)
                 val out = withContext(Dispatchers.IO) { backpack.install(iran, abroad, planned, progress) }
-                save(out.iran); save(out.abroad)
+                save(out.abroad)
+                val linked = afterBackPack(out.iran, out.spec, iran.tool(ui.role.toolId)?.profileId, progress)
+                save(linked)
                 val key = bpKey(out.iran.id, out.spec.role)
                 _state.update { st ->
                     st.copy(
@@ -619,13 +634,70 @@ class TunnelController(
     }
 
     /** Uninstalls the open BackPack tunnel from both servers (abroad first, so it stops dialling). */
-    fun removeBackPack() = bpAction("Removing the BackPack tunnel…") { iran, spec, abroad ->
+    fun removeBackPack() = bpAction("Removing the BackPack tunnel…") { iranNow, spec, abroad ->
+        var iran = iranNow
+        // The balancer stops falling back to this link before it goes away.
+        if (spec.role == BackPackRole.BACKUP) iran = runCatching { withContext(Dispatchers.IO) { manager.bpLink(iran, 0) } }.getOrDefault(iran)
+        iran.tool(spec.role.toolId)?.profileId?.let { runCatching { deleteProfile(it) } }
         val abroadResult = if (abroad.id == iran.id) Result.failure<ManagedServer>(IllegalStateException("server abroad not found"))
             else runCatching { withContext(Dispatchers.IO) { backpack.uninstall(abroad, spec.role) } }
         if (abroad.id != iran.id) save(abroadResult.getOrElse { abroad.withoutTool(spec.role.toolId) })
         save(withContext(Dispatchers.IO) { backpack.uninstall(iran, spec.role) })
         _state.update { it.copy(route = TunnelRoute.None, backpack = null, bpStatus = it.bpStatus - bpKey(iran.id, spec.role)) }
         message(if (abroadResult.isSuccess) "BackPack tunnel removed from both servers" else "Removed in Iran; the server abroad did not answer, remove it there later")
+    }
+
+    /**
+     * After a BackPack link was set up or changed: its phone profile (when it carries the tunnel's exit) and,
+     * for the BACKUP link, the balancer's failover. Returns the Iran server to save.
+     */
+    private suspend fun afterBackPack(iranOut: ManagedServer, spec: BackPackSpec, oldProfile: String?, progress: ActionProgress?): ManagedServer {
+        var iran = iranOut
+        val tunnel = specOf(iran)?.takeIf { it.abroadId == spec.abroadId && it.exitPublicKey.isNotEmpty() }
+        val tool = iran.tool(spec.role.toolId)
+        if (tool != null) {
+            if (spec.hasExit && tunnel != null) {
+                val pid = runCatching { storeProfile(oldProfile, com.example.panels.servers.tunnel.TunnelConfigs.backPackProfile(tunnel, iran, spec.exitPort, spec.role)) }
+                    .onFailure { progress?.log("The phone profile could not be saved: ${it.message.orEmpty().take(120)}") }.getOrNull()
+                if (pid != null) { iran = iran.withTool(tool.copy(profileId = pid)); progress?.log("Phone profile added for this BackPack link") }
+            } else if (oldProfile != null) runCatching { deleteProfile(oldProfile) }
+        }
+        if (spec.role == BackPackRole.BACKUP && tunnel != null) {
+            val port = if (spec.hasExit) spec.exitPort else 0
+            iran = runCatching { withContext(Dispatchers.IO) { manager.bpLink(iran, port) } }
+                .onSuccess { progress?.log(if (port > 0) "Automatic failover to this link is on" else "Automatic failover is off for this link") }
+                .onFailure { progress?.log("Automatic failover could not be set: ${it.message.orEmpty().take(160)}") }
+                .getOrDefault(iran)
+        }
+        return iran
+    }
+
+    /**
+     * After a tunnel install or update: BackPack links of the pair that do not carry the tunnel's exit yet
+     * (set up before it existed) are updated to carry it, then get their profile and failover.
+     */
+    private suspend fun syncBackPack(iranNow: ManagedServer, abroad: ManagedServer, setupProgress: ActionProgress): ManagedServer {
+        var iran = iranNow
+        // Log lines only: the tunnel setup's own steps stay as they are.
+        val progress = object : ActionProgress {
+            override fun step(index: Int) = Unit
+            override fun log(line: String) = setupProgress.log(line)
+        }
+        for (role in BackPackRole.entries) {
+            val bp = bpSpec(iran, role)?.takeIf { it.abroadId == abroad.id } ?: continue
+            if (bp.proxyProtocol) continue
+            val oldProfile = iran.tool(role.toolId)?.profileId
+            val spec = if (!bp.hasExit && backpack.exitTargetOf(iran, abroad) > 0) {
+                progress.log("Updating the BackPack ${role.id} link to carry the tunnel's exit")
+                val planned = backpack.plan(iran, abroad, role, bp.transport, bp.preset, bp.tunnelPort, bp.ports, bp)
+                val out = withContext(Dispatchers.IO) { backpack.install(iran, abroad, planned, progress) }
+                iran = out.iran; save(out.abroad)
+                out.spec
+            } else bp
+            iran = afterBackPack(iran, spec, oldProfile, progress)
+            save(iran)
+        }
+        return iran
     }
 
     fun closeBackPack() {

@@ -13,10 +13,21 @@ enum class BackPackTransport(val id: String, val title: String, val udp: Boolean
     TCPMUX("tcpmux", "TCP Mux", false),
     STEALTH("stealth", "TCP + Stealth", false),
     WSMUX("wsmux", "WS Mux", false),
-    KCP("kcp", "UDP + KCP + FEC", true);
+    KCP("kcp", "UDP + KCP + FEC", true),
+    /**
+     * BackPack's packet-level TCP carrier: it builds its own TCP segments and reads replies off the network
+     * device, upstream of conntrack and netfilter, with KCP on top for reliability. Linux only, needs root
+     * (CAP_NET_RAW) on both servers, and iptables: BackPack adds rules that drop the kernel's RST for the
+     * tunnel port and skip conntrack for it (tagged backpack-pck-<port>), without which the link is unstable.
+     */
+    PCK("pck", "TCP + PCK", false);
 
     /** Multiplexes over smux (BackPack's IsMux). */
-    val mux: Boolean get() = this == TCPMUX || this == WSMUX || this == KCP
+    val mux: Boolean get() = this == TCPMUX || this == WSMUX || this == KCP || this == PCK
+    /** Carried by KCP and tuned by its kcp_* knobs (BackPack's IsKCP). */
+    val kcp: Boolean get() = this == KCP || this == PCK
+    /** Needs root and iptables on both servers (raw packets). */
+    val raw: Boolean get() = this == PCK
     /** Runs BackPack's plain engine, whose defaults are its Turbo preset (BackPack's onPlainEngine). */
     val plain: Boolean get() = this == TCP || this == TCPMUX || this == WSMUX
     /** Takes `peer_auth = "required"` (BackPack's SupportsPeerAuth): the token never crosses the wire. */
@@ -94,9 +105,30 @@ data class BackPackSpec(
     /** Where the Iran server listens for the server abroad (TCP, or UDP for KCP). */
     val tunnelPort: Int,
     val ports: List<BackPackPort>,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * Iran port that reaches the Maximus Tunnel's BackPack exit abroad (127.0.0.1:[exitTarget], a REALITY
+     * inbound): the phone profile of this link connects to it, and on the BACKUP link the tunnel's balancer
+     * falls back to it ([TunnelSpec.failoverActive]). 0 when the pair has no such exit or [proxyProtocol] is on.
+     */
+    val exitPort: Int = 0,
+    val exitTarget: Int = 0,
+    /**
+     * Opt-in: BackPack prefixes every forwarded connection with a PROXY protocol v2 header naming the user's
+     * real address, so a service abroad that expects it (x-ui/3x-ui inbound "Proxy Protocol", nginx
+     * `proxy_protocol`, HAProxy `accept-proxy`) logs and limits per real user instead of seeing every user as
+     * 127.0.0.1. Off by default because a service that does not expect the header reads it as garbage and
+     * drops the connection, and the header applies to every port of this link.
+     */
+    val proxyProtocol: Boolean = false
 ) {
     val name: String get() = role.tunnelName
+
+    /** Whether this link carries the tunnel's REALITY exit (phone profile, and failover on BACKUP). */
+    val hasExit: Boolean get() = exitPort > 0 && exitTarget > 0 && !proxyProtocol
+
+    /** Every mapping BackPack forwards: the user's ports, then the exit. */
+    val allPorts: List<BackPackPort> get() = if (hasExit) ports + BackPackPort(exitPort, exitTarget) else ports
 
     fun toSettings(side: String): Map<String, String> = mapOf(
         TunnelSpec.K_ROLE to side,
@@ -104,7 +136,9 @@ data class BackPackSpec(
         "bpRole" to role.id, "transport" to transport.id, "preset" to preset.id,
         "token" to token, "tunnelPort" to tunnelPort.toString(),
         "ports" to BackPackPort.format(ports), "version" to BackPackScripts.VERSION,
-        "createdAt" to createdAt.toString()
+        "createdAt" to createdAt.toString(),
+        "exitPort" to exitPort.toString(), "exitTarget" to exitTarget.toString(),
+        "proxyProtocol" to if (proxyProtocol) "1" else "0"
     )
 
     companion object {
@@ -116,7 +150,10 @@ data class BackPackSpec(
                 preset = BackPackPreset.byId(s["preset"]) ?: BackPackPreset.DEFAULT,
                 token = s.getValue("token"), tunnelPort = s.getValue("tunnelPort").toInt(),
                 ports = s["ports"].orEmpty().split(',').mapNotNull { BackPackPort.parse(it) },
-                createdAt = s["createdAt"]?.toLongOrNull() ?: 0L
+                createdAt = s["createdAt"]?.toLongOrNull() ?: 0L,
+                exitPort = s["exitPort"]?.toIntOrNull() ?: 0,
+                exitTarget = s["exitTarget"]?.toIntOrNull() ?: 0,
+                proxyProtocol = s["proxyProtocol"] == "1"
             )
         }.getOrNull()
     }
@@ -160,7 +197,7 @@ data class BackPackTuning(
                     BackPackPreset.TURBO -> r
                 }
             }
-            if (t == BackPackTransport.KCP) r = when (p) {
+            if (t.kcp) r = when (p) {
                 BackPackPreset.BALANCE -> r.copy(kcpWindow = 512, kcpData = 10, kcpParity = 2)
                 BackPackPreset.TURBO -> r.copy(kcpWindow = 1024, kcpData = 10, kcpParity = 3)
                 BackPackPreset.AGGRESSIVE -> r.copy(kcpWindow = 2048, kcpData = 10, kcpParity = 4)
@@ -181,7 +218,7 @@ object BackPackConfigs {
         // the user already set on the server. The unit's LimitNOFILE already covers the file limit it skips.
         append("skip_optz = true\n")
         if (t.sockBuf > 0) { append("so_rcvbuf = ${t.sockBuf}\n"); append("so_sndbuf = ${t.sockBuf}\n") }
-        if (spec.transport == BackPackTransport.KCP) {
+        if (spec.transport.kcp) {
             append("kcp_mtu = 1250\n"); append("kcp_interval = 10\n"); append("kcp_resend = 2\n")
             append("kcp_nodelay = 1\n"); append("kcp_nocongestion = 1\n")
             append("kcp_sndwnd = ${t.kcpWindow}\n"); append("kcp_rcvwnd = ${t.kcpWindow}\n")
@@ -216,11 +253,11 @@ object BackPackConfigs {
             append("accept_udp = false\n")
             append("port_protocol = \"tcp\"\n")
             if (spec.transport.mux) mux(t, "mux_con")
-            // PROXY protocol stays off: the services abroad do not expect its header.
-            append("proxy_protocol = false\n")
+            // PROXY protocol v2 only when the user turned it on (see BackPackSpec.proxyProtocol).
+            append("proxy_protocol = ${spec.proxyProtocol}\n")
             append("sniffer = false\n")
             append("ports = [\n")
-            spec.ports.forEach { append("    \"${it.mapping}\",\n") }
+            spec.allPorts.forEach { append("    \"${it.mapping}\",\n") }
             append("]\n")
         }
     }

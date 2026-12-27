@@ -87,9 +87,11 @@ object TunnelScripts {
             TunnelWeb.tokenHash(spec.webToken)
             require(spec.webCertSha256.isEmpty() || spec.webCertSha256.matches(Regex("^[0-9A-Fa-f:]{64,95}$"))) { "Invalid web panel certificate" }
         }
+        if (spec.bpExitPort != 0) ToolScripts.port(spec.bpExitPort, "BackPack exit")
+        if (spec.bpFailoverPort != 0) ToolScripts.port(spec.bpFailoverPort, "BackPack failover")
         require(spec.forwards.size <= MAX_FORWARDS) { "At most $MAX_FORWARDS forwarded ports" }
         val own = setOf(spec.entryPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort,
-            if (spec.webPanel) spec.webPort else 0).filter { it > 0 }
+            if (spec.webPanel) spec.webPort else 0, spec.bpFailoverPort).filter { it > 0 }
         val taken = mutableSetOf<Int>()
         spec.forwards.forEach { f ->
             require(f.network in PortForward.NETWORKS) { "Invalid forward network ${f.network}" }
@@ -477,7 +479,8 @@ object TunnelScripts {
             "AVOID=\"${spec.avoidPorts.sorted().joinToString(" ")}\"",
             // Loopback port of the running Xray's API, for rotations without a restart (empty: restart).
             "API=${spec.apiPort.takeIf { it > 0 } ?: ""}",
-            "FALLBACK=${spec.balancerFallback.takeIf { role == TunnelSpec.ROLE_IRAN && it in TunnelTransport.ROTATING }?.id ?: ""}",
+            // With BackPack failover the fallback is the fixed BackPack link, which rotations leave alone.
+            "FALLBACK=${spec.balancerFallback.takeIf { role == TunnelSpec.ROLE_IRAN && it in TunnelTransport.ROTATING && !spec.failoverActive }?.id ?: ""}",
             // Camouflage sites the rotating ways take turns with (empty: one fixed site in the templates).
             "SNIS=\"${if (spec.rotatesSni) spec.exitSnis.joinToString(" ") else ""}\""
         ) + names.mapNotNull { t -> spec.fixedPorts[t]?.let { "FIXED_${t.id}=$it" } }).joinToString("\n")
@@ -730,6 +733,10 @@ object TunnelScripts {
         files["BASE"] = TunnelConfigs.abroadBase(spec)
         files["API"] = TunnelConfigs.api(spec)
         files["HY_SERVER"] = TunnelConfigs.abroadHysteria(spec, "$DIR/hy").trimEnd()
+        // The REALITY exit BackPack links forward to (loopback only); it takes the same key as the other exits.
+        val bpExit = if (spec.bpFailover && spec.bpExitPort > 0) 1 else 0
+        files["BP_EXIT"] = if (bpExit == 1) TunnelConfigs.abroadBpExit(spec) else "{}"
+        val keyTargets = rotating.map { "$DIR/tpl/${it.id}.json" } + if (bpExit == 1) listOf("$DIR/conf.d/${TunnelConfigs.BP_EXIT_FILE}") else emptyList()
         return assemble(
             """
             @@ROLLBACK@@
@@ -751,6 +758,14 @@ object TunnelScripts {
               §SUDO rm -f $DIR/conf.d/${TunnelConfigs.API_FILE}
             fi
             if [ ${if (TunnelTransport.REVERSE in spec.transports) 1 else 0} = 0 ]; then §SUDO rm -f $DIR/conf.d/${TunnelConfigs.REVERSE_FILE}; fi
+            if [ $bpExit = 1 ]; then
+              write_file $DIR/conf.d/${TunnelConfigs.BP_EXIT_FILE} 0640 <<'EOF_BPX'
+            @@BP_EXIT@@
+            EOF_BPX
+              §SUDO chgrp maximus $DIR/conf.d/${TunnelConfigs.BP_EXIT_FILE}
+            else
+              §SUDO rm -f $DIR/conf.d/${TunnelConfigs.BP_EXIT_FILE}
+            fi
             @@WRITE_TPL@@
             OLD_HY=§(§SUDO awk '/^listen:/{sub(/.*:/, ""); print}' $DIR/hy/server.yaml 2>/dev/null || true)
             if [ $hy = 1 ]; then
@@ -788,7 +803,7 @@ object TunnelScripts {
             fi
             """,
             ABROAD_STEPS, spec, TunnelSpec.ROLE_ABROAD, a,
-            "$DIR/reality.key", rotating.joinToString(" ") { "$DIR/tpl/${it.id}.json" }, renewKeys, files
+            "$DIR/reality.key", keyTargets.joinToString(" "), renewKeys, files
         )
     }
 
@@ -815,6 +830,7 @@ object TunnelScripts {
         files["HY_OUT"] = TunnelConfigs.iranHysteriaOutbound(spec)
         files["HY_CLIENT"] = TunnelConfigs.iranHysteriaClient(spec, abroadHost, "$DIR/hy")
         files["HY_CERT"] = spec.hyCertPem.trim()
+        files["BP_FO"] = bpFailoverBlock(spec)
         // The web panel is optional: if it cannot be set up (no python3 with ssl), the tunnel stays installed.
         files["WEB"] = "(\n" + TunnelWeb.block(spec, iranHost, webFiles) +
             "\n) || { echo 'The web panel could not be set up; the tunnel itself is fine' >&2; result WEB failed; }"
@@ -867,6 +883,7 @@ object TunnelScripts {
             else
               §SUDO rm -f $DIR/reverse.env
             fi
+            @@BP_FO@@
 
             step 4
             @@KEYS@@
@@ -887,6 +904,56 @@ object TunnelScripts {
             """,
             IRAN_STEPS, spec, TunnelSpec.ROLE_IRAN, a,
             "$DIR/entry.key", "$DIR/conf.d/00-base.json", renewKeys, files
+        )
+    }
+
+    /**
+     * Writes or removes the Iran server's outbound into the BackPack standby link ([TunnelConfigs.BP_TAG]),
+     * by [TunnelSpec.failoverActive]. The balancer's fallbackTag in 00-base.json comes from the same spec.
+     */
+    private fun bpFailoverBlock(spec: TunnelSpec): String = if (spec.failoverActive) """
+        write_file $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE} 0640 <<'EOF_BPFO'
+        ${TunnelConfigs.iranBpFailover(spec).replace("\n", "\n        ")}
+        EOF_BPFO
+        §SUDO chgrp maximus $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE}
+    """.trimIndent() else "§SUDO rm -f $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE}"
+
+    val BP_LINK_STEPS = listOf("Point the fallback", "Restart and verify")
+
+    /**
+     * On the Iran server, after a BackPack link was set up, changed or removed: turns the balancer's
+     * BackPack fallback on or off by [TunnelSpec.failoverActive] without reinstalling the tunnel. A
+     * failed restart puts the previous files back.
+     */
+    fun bpLink(spec: TunnelSpec): ToolScript {
+        validate(spec)
+        val tag = if (spec.failoverActive) TunnelConfigs.BP_TAG else TunnelConfigs.fallbackTag(spec)
+        require(Regex("^[a-z0-9-]{2,40}$").matches(tag)) { "Invalid fallback" }
+        return ToolScripts.script(
+            """
+            step 1
+            §SUDO test -f $DIR/conf.d/00-base.json || { echo 'Maximus Tunnel is not installed on this server' >&2; exit 22; }
+            bak=§(§SUDO mktemp -d)
+            §SUDO cp -p $DIR/conf.d/00-base.json "§bak/" 
+            if §SUDO test -f $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE}; then §SUDO cp -p $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE} "§bak/"; fi
+            @@BP_FO@@
+            §SUDO sed -i -E 's/"fallbackTag": *"[^"]*"/"fallbackTag": "$tag"/' $DIR/conf.d/00-base.json
+            §SUDO sed -i -E 's/^FALLBACK=.*/FALLBACK=${if (spec.failoverActive) "" else spec.balancerFallback.takeIf { it in TunnelTransport.ROTATING }?.id ?: ""}/' $DIR/rotate.env 2>/dev/null || true
+            step 2
+            §SUDO systemctl restart maximus-tunnel
+            sleep 3
+            if ! §SUDO systemctl is-active --quiet maximus-tunnel; then
+              echo 'Xray did not start with the change; putting the previous files back' >&2
+              §SUDO rm -f $DIR/conf.d/${TunnelConfigs.BP_FAILOVER_FILE}
+              §SUDO cp -p "§bak"/* $DIR/conf.d/ 2>/dev/null || true
+              §SUDO systemctl restart maximus-tunnel || true
+              §SUDO rm -rf "§bak"
+              exit 41
+            fi
+            §SUDO rm -rf "§bak"
+            result FAILOVER ${if (spec.failoverActive) "on" else "off"}
+            """,
+            BP_LINK_STEPS, mapOf("BP_FO" to bpFailoverBlock(spec))
         )
     }
 

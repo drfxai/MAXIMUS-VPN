@@ -67,7 +67,11 @@ data class BackPackFormUi(
     val error: String = "",
     val status: BackPackStatus? = null,
     val busy: String = "",
-    val logs: List<String>? = null
+    val logs: List<String>? = null,
+    /** PROXY protocol v2 on the forwarded ports (BackPackSpec.proxyProtocol); opt-in. */
+    val proxyProtocol: Boolean = false,
+    /** The pair has a Maximus Tunnel exit, so this link gets a phone profile (and failover on BACKUP). */
+    val tunnelExit: Boolean = false
 )
 
 /** One BackPack tunnel as the Tunnel tab lists it. */
@@ -220,6 +224,16 @@ internal fun BackPackScreen(ui: BackPackFormUi, actions: BackPackActions) {
                 Text(stringResource(R.string.ui_bp_ports_hint), color = Sv.Muted, fontSize = 12.sp, lineHeight = 17.sp)
             }
         }
+        if (ui.transport == BackPackTransport.PCK) Notice(stringResource(R.string.ui_bp_pck_notice), NoticeKind.WARN)
+        SectionLabel(stringResource(R.string.ui_bp_options))
+        GroupCard {
+            ListRow(stringResource(R.string.ui_bp_proxy_protocol), subtitle = stringResource(R.string.ui_bp_proxy_protocol_sub), trailing = {
+                androidx.compose.material3.Switch(ui.proxyProtocol, { actions.onChange(ui.copy(proxyProtocol = it)) },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
+            })
+        }
+        if (ui.proxyProtocol) Notice(stringResource(R.string.ui_bp_proxy_protocol_notice), NoticeKind.WARN)
+        else if (ui.tunnelExit) Notice(stringResource(if (ui.role == BackPackRole.BACKUP) R.string.ui_bp_failover_notice else R.string.ui_bp_profile_notice))
         Notice(stringResource(R.string.ui_bp_firewall_notice))
 
         PrimaryButton(
@@ -274,6 +288,7 @@ private fun transportHint(t: BackPackTransport) = when (t) {
     BackPackTransport.STEALTH -> stringResource(R.string.ui_bp_t_stealth)
     BackPackTransport.WSMUX -> stringResource(R.string.ui_bp_t_wsmux)
     BackPackTransport.KCP -> stringResource(R.string.ui_bp_t_kcp)
+    BackPackTransport.PCK -> stringResource(R.string.ui_bp_t_pck)
 }
 
 @Composable

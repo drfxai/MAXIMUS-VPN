@@ -48,36 +48,50 @@ class BackPackManager(
      */
     fun plan(
         iran: ManagedServer, abroad: ManagedServer, role: BackPackRole, transport: BackPackTransport, preset: BackPackPreset,
-        tunnelPort: Int?, ports: List<BackPackPort>, previous: BackPackSpec? = null
+        tunnelPort: Int?, ports: List<BackPackPort>, previous: BackPackSpec? = null,
+        proxyProtocol: Boolean = previous?.proxyProtocol ?: false
     ): BackPackSpec {
         require(iran.location == ServerLocation.IRAN && abroad.location == ServerLocation.ABROAD) { "Pick one server in Iran and one abroad" }
         val busy = iranBusy(iran, role, previous)
         val port = tunnelPort ?: previous?.tunnelPort ?: ServerRandom.port(busy)
         val forwards = ports.ifEmpty { defaultPorts(iran, abroad, role, previous, port) }
+        // The Maximus Tunnel exit abroad, when this pair has one: this link forwards a port to it for the
+        // phone profile and (BACKUP) the balancer's failover. PROXY protocol would put a header in front of
+        // REALITY, which the exit does not read, so with it on the link carries only the user's ports.
+        val exit = exitTargetOf(iran, abroad)
+        val exitPort = if (exit > 0 && !proxyProtocol) previous?.exitPort?.takeIf { it > 0 }
+            ?: ServerRandom.port(busy + port + forwards.map { it.listen }) else 0
         return BackPackSpec(
             iranId = iran.id, abroadId = abroad.id, role = role, transport = transport, preset = preset,
             token = previous?.token ?: TunnelRandom.hex(16),
             tunnelPort = port, ports = forwards,
-            createdAt = previous?.createdAt ?: System.currentTimeMillis()
+            createdAt = previous?.createdAt ?: System.currentTimeMillis(),
+            exitPort = exitPort, exitTarget = if (exitPort > 0) exit else 0,
+            proxyProtocol = proxyProtocol
         ).also { validatePorts(it, busy) }
     }
+
+    /** The loopback port of the Maximus Tunnel's BackPack exit on [abroad] for this pair; 0 when there is none. */
+    fun exitTargetOf(iran: ManagedServer, abroad: ManagedServer): Int =
+        iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.let { TunnelSpec.fromSettings(it.settings) }
+            ?.takeIf { it.abroadId == abroad.id && it.bpFailover && it.bpExitPort > 0 }?.bpExitPort ?: 0
 
     /** Validates [spec] and that none of its Iran ports is taken by anything but itself. */
     fun validatePorts(spec: BackPackSpec, busy: Set<Int>) {
         BackPackScripts.validate(spec)
         require(spec.tunnelPort !in busy) { "Port ${spec.tunnelPort} is already used on the Iran server; pick another tunnel port" }
-        spec.ports.firstOrNull { it.listen in busy }?.let { error("Port ${it.listen} is already used on the Iran server; map it to another port (e.g. ${it.listen + 10000}=${it.target})") }
+        spec.allPorts.firstOrNull { it.listen in busy }?.let { error("Port ${it.listen} is already used on the Iran server; map it to another port (e.g. ${it.listen + 10000}=${it.target})") }
     }
 
     /** Ports already taken on the Iran server, without the ones [previous] itself listens on. */
     fun iranBusy(iran: ManagedServer, role: BackPackRole, previous: BackPackSpec?): Set<Int> {
         val f = iran.facts
-        val own = previous?.let { setOf(it.tunnelPort) + it.ports.map { p -> p.listen } }.orEmpty()
+        val own = previous?.let { setOf(it.tunnelPort) + it.allPorts.map { p -> p.listen } }.orEmpty()
         val listening = (f?.tcpPorts.orEmpty() + f?.udpPorts.orEmpty()) - own
         // The other BackPack tunnel and Maximus Tunnel on this server keep their ports even when not listening right now.
         val others = BackPackRole.entries.filter { it != role }.mapNotNull { r ->
             iran.tool(r.toolId)?.let { BackPackSpec.fromSettings(it.settings) }
-        }.flatMap { listOf(it.tunnelPort) + it.ports.map { p -> p.listen } }
+        }.flatMap { listOf(it.tunnelPort) + it.allPorts.map { p -> p.listen } }
         val maximus = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.let { TunnelSpec.fromSettings(it.settings) }?.let { ownPorts(it) }.orEmpty()
         return listening + others + maximus + setOf(22, iran.sshPort)
     }

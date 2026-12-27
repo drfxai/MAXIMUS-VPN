@@ -235,7 +235,7 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
                 SparkChart(rates.map { it.second?.toFloat() }, Sv.Green)
                 val pick = m?.balancerPick
                 if (pick != null) Text(stringResource(R.string.tp_in_use, pick), color = Sv.TextSoft, fontSize = 12.sp, fontFamily = Mono)
-                if (m?.failover?.startsWith("on") == true) Notice(stringResource(R.string.tp_failover_active), NoticeKind.WARN)
+                if (m?.balancerPick == TunnelConfigs.BP_TAG || m?.failover?.startsWith("on") == true) Notice(stringResource(R.string.tp_failover_active), NoticeKind.WARN)
             }
         }
 

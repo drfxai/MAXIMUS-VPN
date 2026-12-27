@@ -40,4 +40,12 @@
     <string name="ui_bp_add_backup">Add a BackPack backup link</string>
     <string name="ui_bp_add_backup_sub">A standby reverse link to the same server abroad</string>
     <string name="ui_bp_credit">BackPack %1$s by AminMGMT (AGPL-3.0), pinned and checked against its SHA-256 before it is installed.</string>
+    <string name="ui_bp_t_pck">Builds its own TCP packets below the kernel: survives resets and throttling of long TCP flows. Linux, root and iptables on both servers.</string>
+    <string name="ui_bp_pck_notice">TCP + PCK sends raw packets: both servers must run Linux with root, and iptables is installed if missing (BackPack adds rules tagged backpack-pck-&lt;port&gt; that drop the kernel\'s resets for the tunnel port). Use it when plain TCP or TCP Mux connects and then dies.</string>
+    <string name="ui_bp_options">Options</string>
+    <string name="ui_bp_proxy_protocol">PROXY protocol v2</string>
+    <string name="ui_bp_proxy_protocol_sub">Off by default. Sends each user\'s real address to the service abroad.</string>
+    <string name="ui_bp_proxy_protocol_notice">Turn this on only if every service behind these ports expects the PROXY protocol header (for example an x-ui inbound with Proxy Protocol on, nginx with proxy_protocol, HAProxy accept-proxy). A service that does not expect it drops every connection. With it on, this link does not carry the tunnel\'s own exit, so there is no phone profile or automatic failover through it.</string>
+    <string name="ui_bp_failover_notice">Automatic failover is on: when every Maximus way fails its check, the tunnel moves its traffic to this backup link and comes back when a way works again. A phone profile for this link is added too.</string>
+    <string name="ui_bp_profile_notice">A phone profile for this link is added, entering on the Iran server and leaving through the tunnel\'s exit abroad.</string>
 </resources>

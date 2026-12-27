@@ -40,13 +40,15 @@ object BackPackScripts {
         require(TOKEN.matches(spec.token)) { "Invalid BackPack token" }
         ToolScripts.port(spec.tunnelPort, "BackPack tunnel")
         require(spec.tunnelPort != 22) { "The tunnel port cannot be 22" }
-        require(spec.ports.isNotEmpty()) { "Add at least one port to forward" }
+        require(spec.allPorts.isNotEmpty()) { "Add at least one port to forward" }
         require(spec.ports.size <= MAX_PORTS) { "At most $MAX_PORTS forwarded ports" }
         spec.ports.forEach { ToolScripts.port(it.listen, "forwarded"); ToolScripts.port(it.target, "target") }
-        require(spec.ports.map { it.listen }.distinct().size == spec.ports.size) { "Two forwarded ports use the same Iran port" }
-        require(spec.ports.none { it.listen == 22 }) { "Port 22 cannot be forwarded" }
+        if (spec.exitPort != 0 || spec.exitTarget != 0) { ToolScripts.port(spec.exitPort, "exit"); ToolScripts.port(spec.exitTarget, "exit target") }
+        val all = spec.allPorts
+        require(all.map { it.listen }.distinct().size == all.size) { "Two forwarded ports use the same Iran port" }
+        require(all.none { it.listen == 22 }) { "Port 22 cannot be forwarded" }
         // A UDP tunnel port (KCP) may share its number with a TCP forward; TCP may not.
-        if (!spec.transport.udp) require(spec.ports.none { it.listen == spec.tunnelPort }) { "A forwarded port uses the tunnel port ${spec.tunnelPort}" }
+        if (!spec.transport.udp) require(all.none { it.listen == spec.tunnelPort }) { "A forwarded port uses the tunnel port ${spec.tunnelPort}" }
     }
 
     // ---------------------------------------------------------------- shared parts
@@ -105,6 +107,17 @@ object BackPackScripts {
         }
     """.trimIndent()
 
+    /**
+     * TCP + PCK sends raw packets: Linux with root (BackPack runs as root from its unit) and iptables, which
+     * BackPack uses for its RST-drop and NOTRACK rules (tagged backpack-pck-<port>); without iptables the
+     * link connects and then drops under load, so it is installed here.
+     */
+    internal fun rawBlock(spec: BackPackSpec): String = if (!spec.transport.raw) ":" else """
+        [ "§(uname -s)" = Linux ] || { echo 'TCP + PCK needs Linux' >&2; exit 22; }
+        have iptables || pkg_install iptables
+        have iptables || { echo 'TCP + PCK needs iptables; install it and try again' >&2; exit 22; }
+    """.trimIndent()
+
     /** Waits until [unit] has stayed active for three seconds; prints its last log lines when it does not. */
     private fun waitBlock(unit: String) = """
         i=0; stable=0
@@ -145,7 +158,7 @@ object BackPackScripts {
 
     /** The firewall openings on the Iran server, one `proto port` line each. */
     internal fun openings(spec: BackPackSpec): List<String> =
-        listOf("${if (spec.transport.udp) "udp" else "tcp"} ${spec.tunnelPort}") + spec.ports.map { "tcp ${it.listen}" }
+        listOf("${if (spec.transport.udp) "udp" else "tcp"} ${spec.tunnelPort}") + spec.allPorts.map { "tcp ${it.listen}" }
 
     /**
      * The Iran side (BackPack server): writes the config and unit, opens the tunnel port and the forwarded
@@ -161,6 +174,7 @@ object BackPackScripts {
             step 1
             have tar || pkg_install tar
             have systemctl || { echo 'systemd is required' >&2; exit 22; }
+            @@RAW@@
             FRESH=1
             if §SUDO test -f /etc/systemd/system/$unit.service; then FRESH=0; fi
             @@FETCH@@
@@ -203,7 +217,8 @@ object BackPackScripts {
             IRAN_STEPS,
             mapOf("FETCH" to fetchBlock(arch), "FW" to FW_BLOCK, "REMOVE" to removeBlock(name),
                 "OPEN" to open.joinToString("\n") { "bp_fw allow ${it.substringAfter(' ')} ${it.substringBefore(' ')}" },
-                "CONF" to BackPackConfigs.server(spec).trimEnd(), "UNIT" to BackPackConfigs.unit(name).trimEnd(), "WAIT" to waitBlock(unit))
+                "CONF" to BackPackConfigs.server(spec).trimEnd(), "UNIT" to BackPackConfigs.unit(name).trimEnd(), "WAIT" to waitBlock(unit),
+                "RAW" to rawBlock(spec))
         )
     }
 
@@ -218,6 +233,7 @@ object BackPackScripts {
             step 1
             have tar || pkg_install tar
             have systemctl || { echo 'systemd is required' >&2; exit 22; }
+            @@RAW@@
             FRESH=1
             if §SUDO test -f /etc/systemd/system/$unit.service; then FRESH=0; fi
             @@FETCH@@
@@ -250,7 +266,8 @@ object BackPackScripts {
             """,
             ABROAD_STEPS,
             mapOf("FETCH" to fetchBlock(arch), "FW" to FW_BLOCK, "REMOVE" to removeBlock(name),
-                "CONF" to BackPackConfigs.client(spec, iranHost).trimEnd(), "UNIT" to BackPackConfigs.unit(name).trimEnd(), "WAIT" to waitBlock(unit))
+                "CONF" to BackPackConfigs.client(spec, iranHost).trimEnd(), "UNIT" to BackPackConfigs.unit(name).trimEnd(), "WAIT" to waitBlock(unit),
+                "RAW" to rawBlock(spec))
         )
     }
 
