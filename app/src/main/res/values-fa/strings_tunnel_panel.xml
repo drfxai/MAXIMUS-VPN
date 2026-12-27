@@ -106,4 +106,25 @@
     <string name="tp_backpack_main">لینک اصلی BackPack</string>
     <string name="tp_backpack_backup">لینک پشتیبان BackPack</string>
     <string name="tp_backpack_sub">باز کردن صفحه آن</string>
+    <string name="ta_section">هشدارها</string>
+    <string name="ta_switch">هشدار قطعی سرور</string>
+    <string name="ta_switch_sub">بعد از %1$d بررسی ناموفق پشت سر هم: پنجره در برنامه، وگرنه اعلان. برای همه تونل‌ها روشن است.</string>
+    <string name="ta_channel">هشدارهای سرور تونل</string>
+    <string name="ta_ok">باشه</string>
+    <string name="ta_back_title">%1$s دوباره در دسترس است</string>
+    <string name="ta_back_text">دوباره جواب می‌دهد و تونل می‌تواند از آن ترافیک عبور دهد.</string>
+    <string name="ta_iran_down_title">سرور ایران %1$s در دسترس نیست</string>
+    <string name="ta_abroad_down_title">سرور خارج %1$s در دسترس نیست</string>
+    <string name="ta_panel_down_title">پنل %1$s در دسترس نیست</string>
+    <string name="ta_iran_down_text">%1$d بار پشت سر هم به SSH جواب نداد. سرور را در پنل ارائه‌دهنده بررسی کنید؛ اگر از دست رفته، از داشبورد تونل جایگزینش کنید.</string>
+    <string name="ta_abroad_down_text">سرور ایران %1$d بار پشت سر هم به آن نرسید. ممکن است خاموش یا مسدود باشد؛ اگر از دست رفته، از داشبورد تونل جایگزینش کنید.</string>
+    <string name="ta_panel_down_text">پورت آن %1$d بار پشت سر هم جواب نداد. ممکن است سرویس پنل متوقف شده باشد.</string>
+    <string name="tr_replace_iran">جایگزینی سرور ایران</string>
+    <string name="tr_replace_abroad">جایگزینی سرور خارج</string>
+    <string name="tr_replace_sub">انتقال تونل به سرور جدید با حفظ تنظیمات</string>
+    <string name="tr_replace_text">اول سرور جدید را در بخش سرورها اضافه کنید (آدرس و ورود جدید). تونل با کلیدها، شناسه‌ها، پورت‌ها، فورواردها، لینک‌های BackPack و تاریخچه منتقل می‌شود و سرور دیگر به سرور جدید وصل می‌شود. اگر چیزی شکست بخورد، تنظیمات قبلی برمی‌گردد.</string>
+    <string name="tr_replace_none">هنوز سرور آزاد و واردشده‌ای در این محل نیست. یکی در بخش سرورها اضافه کنید.</string>
+    <string name="tr_pick">انتخاب</string>
+    <string name="tr_remove_old">حذف تونل از سرور قدیمی</string>
+    <string name="tr_replace_go">جایگزینی</string>
 </resources>

@@ -106,4 +106,25 @@
     <string name="tp_backpack_main">BackPack main link</string>
     <string name="tp_backpack_backup">BackPack backup link</string>
     <string name="tp_backpack_sub">Open its page</string>
+    <string name="ta_section">Alerts</string>
+    <string name="ta_switch">Server-down alerts</string>
+    <string name="ta_switch_sub">After %1$d failed checks in a row: a popup in the app, a notification otherwise. On for every tunnel.</string>
+    <string name="ta_channel">Tunnel server alerts</string>
+    <string name="ta_ok">OK</string>
+    <string name="ta_back_title">%1$s is back online</string>
+    <string name="ta_back_text">It answers again; the tunnel can carry traffic through it.</string>
+    <string name="ta_iran_down_title">Iran server %1$s is unreachable</string>
+    <string name="ta_abroad_down_title">Server abroad %1$s is unreachable</string>
+    <string name="ta_panel_down_title">Panel %1$s is unreachable</string>
+    <string name="ta_iran_down_text">It did not answer SSH %1$d times in a row. Check the server at your provider; if it is gone, replace it from the tunnel dashboard.</string>
+    <string name="ta_abroad_down_text">The Iran server could not reach it %1$d times in a row. It may be down or blocked; if it is gone, replace it from the tunnel dashboard.</string>
+    <string name="ta_panel_down_text">Its port did not answer %1$d times in a row. The panel service may have stopped.</string>
+    <string name="tr_replace_iran">Replace Iran server</string>
+    <string name="tr_replace_abroad">Replace server abroad</string>
+    <string name="tr_replace_sub">Move the tunnel to a new server, keeping its settings</string>
+    <string name="tr_replace_text">Add the new server in Servers first (new address and sign-in). The tunnel moves with its keys, ids, ports, forwards, BackPack links and history; the other server is re-pointed. If anything fails, the old setup is put back.</string>
+    <string name="tr_replace_none">No free signed-in server in this place yet. Add one in Servers.</string>
+    <string name="tr_pick">Pick</string>
+    <string name="tr_remove_old">Remove the tunnel from the old server</string>
+    <string name="tr_replace_go">Replace</string>
 </resources>

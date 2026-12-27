@@ -312,6 +312,29 @@ class TunnelDashboardController(
         reloadPhoneBackups()
     }
 
+    // ------------------------------------------------------------------ replacing a server
+
+    /** Servers that can take [side]'s place: signed in, on that side, not in this pair and without a tunnel of their own. */
+    fun replaceCandidates(side: ServerLocation): List<ManagedServer> {
+        val (iran, spec, abroad) = pair() ?: return emptyList()
+        return servers().filter { s ->
+            s.location == side && s.canSignIn && s.id != iran.id && s.id != spec.abroadId && s.id != abroad?.id &&
+                s.tool(ServerToolCatalog.MAXIMUS_TUNNEL) == null
+        }
+    }
+
+    /** Progress of work [TunnelController] runs for this tunnel (a server replacement). */
+    fun external(busy: String, line: String? = null) = _state.update { st ->
+        st.copy(busy = busy, logs = if (line == null) st.logs else (st.logs.orEmpty() + line).takeLast(60))
+    }
+
+    fun externalError(text: String) = _state.update { it.copy(error = text) }
+
+    /** Keeps the history of a tunnel whose Iran server was replaced. */
+    fun moveHistory(fromIranId: String, toIranId: String) {
+        runCatching { history?.move(fromIranId, toIranId) }
+    }
+
     /** BackPack tunnels of this pair, for the dashboard's links. */
     fun backPackRoles(): List<BackPackRole> {
         val iran = iran() ?: return emptyList()

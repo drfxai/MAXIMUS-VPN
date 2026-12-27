@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.AlertDialog
@@ -66,6 +68,7 @@ import com.example.R
 import com.example.panels.servers.tunnel.BackPackRole
 import com.example.panels.servers.tunnel.PathState
 import com.example.panels.servers.tunnel.ServerMetrics
+import com.example.panels.servers.tunnel.TunnelAlertLogic
 import com.example.panels.servers.tunnel.TunnelBackup
 import com.example.panels.servers.tunnel.TunnelConfigs
 import com.example.panels.servers.tunnel.TunnelOps
@@ -86,7 +89,9 @@ data class DashActions(
     val onTogglePath: (TunnelTransport) -> Unit = {},
     val onRestoreServerBackup: (String, String) -> Unit = { _, _ -> },
     val onDeleteServerBackup: (String, String) -> Unit = { _, _ -> },
-    val onBackPack: (BackPackRole) -> Unit = {}
+    val onBackPack: (BackPackRole) -> Unit = {},
+    /** Replace the server on one side with another (side, new server id, remove from the old one). */
+    val onReplace: (com.example.panels.servers.ServerLocation, String, Boolean) -> Unit = { _, _, _ -> }
 )
 
 private val switchColors @Composable get() =
@@ -184,6 +189,8 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
     var restoring by remember { mutableStateOf<TunnelBackup.Header?>(null) }
     var deleting by remember { mutableStateOf<TunnelBackup.Header?>(null) }
     var webConfirmPublic by remember { mutableStateOf(false) }
+    var replacing by remember { mutableStateOf<com.example.panels.servers.ServerLocation?>(null) }
+    var alertsOn by remember { mutableStateOf(TunnelAlerts.enabled(context)) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val id = exportId
         exportId = null
@@ -463,9 +470,24 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
             }
         }
 
+        // ---------------------------------------------------------- alerts
+        SectionLabel(stringResource(R.string.ta_section))
+        GroupCard {
+            ListRow(stringResource(R.string.ta_switch), subtitle = stringResource(R.string.ta_switch_sub, TunnelAlertLogic.THRESHOLD),
+                leading = { IconTile(Icons.Rounded.NotificationsActive, 32.dp) }, trailing = {
+                    Switch(alertsOn, { alertsOn = it; TunnelAlerts.setEnabled(context, it) }, colors = switchColors)
+                })
+        }
+
         // ---------------------------------------------------------- actions
         SectionLabel(stringResource(R.string.tp_manage))
         GroupCard {
+            ListRow(stringResource(R.string.tr_replace_iran), subtitle = stringResource(R.string.tr_replace_sub),
+                leading = { IconTile(Icons.Rounded.SwapHoriz, 32.dp) }, onClick = { replacing = com.example.panels.servers.ServerLocation.IRAN }, enabled = st.busy.isBlank())
+            RowDivider(58.dp)
+            ListRow(stringResource(R.string.tr_replace_abroad), subtitle = stringResource(R.string.tr_replace_sub),
+                leading = { IconTile(Icons.Rounded.SwapHoriz, 32.dp) }, onClick = { replacing = com.example.panels.servers.ServerLocation.ABROAD }, enabled = st.busy.isBlank())
+            RowDivider(58.dp)
             ListRow(stringResource(R.string.ui_restart), subtitle = stringResource(R.string.ui_both_servers),
                 leading = { IconTile(Icons.Rounded.RestartAlt, 32.dp) }, onClick = actions.onRestart, enabled = st.busy.isBlank())
             RowDivider(58.dp)
@@ -492,6 +514,11 @@ internal fun TunnelDashboardScreen(ui: TunnelDetailUi, st: TunnelDashState, ctl:
             text = { Text(b.label + " · " + b.pair, color = Sv.Muted) },
             confirmButton = { TextButton(onClick = { ctl.deletePhoneBackup(b.id); deleting = null }) { Text(stringResource(R.string.tp_delete), color = Sv.Red) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.tp_cancel), color = Sv.Muted) } })
+    }
+    replacing?.let { side ->
+        ReplaceServerDialog(side, ctl.replaceCandidates(side), onDismiss = { replacing = null }) { id, removeOld ->
+            replacing = null; actions.onReplace(side, id, removeOld)
+        }
     }
     if (webConfirmPublic) AlertDialog(onDismissRequest = { webConfirmPublic = false }, containerColor = Sv.Card,
         title = { Text(stringResource(R.string.tp_web_public_q), color = Sv.Text) },
@@ -550,5 +577,37 @@ private fun RestoreBackupDialog(b: TunnelBackup.Header, onDismiss: () -> Unit, o
         },
         confirmButton = { TextButton(onClick = { onRestore(if (needsPass) pass.toCharArray() else null) }, enabled = !needsPass || pass.isNotEmpty()) {
             Text(stringResource(R.string.tp_restore), color = Sv.Blue) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.tp_cancel), color = Sv.Muted) } })
+}
+
+@Composable
+private fun ReplaceServerDialog(side: com.example.panels.servers.ServerLocation, candidates: List<com.example.panels.servers.ManagedServer>,
+                                onDismiss: () -> Unit, onReplace: (String, Boolean) -> Unit) {
+    var picked by remember { mutableStateOf(candidates.singleOrNull()?.id) }
+    var removeOld by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Sv.Card,
+        title = { Text(stringResource(if (side == com.example.panels.servers.ServerLocation.IRAN) R.string.tr_replace_iran else R.string.tr_replace_abroad), color = Sv.Text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.tr_replace_text), color = Sv.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                if (candidates.isEmpty()) Text(stringResource(R.string.tr_replace_none), color = Sv.Amber, fontSize = 13.sp, lineHeight = 18.sp)
+                candidates.forEach { s ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (picked == s.id) Sv.AccentSoft else Sv.Raised)
+                        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.displayName, color = Sv.Text, fontSize = 14.sp)
+                            Text(s.host, color = Sv.Muted, fontSize = 12.sp, fontFamily = Mono)
+                        }
+                        TextAction(if (picked == s.id) "✓" else stringResource(R.string.tr_pick), { picked = s.id })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.tr_remove_old), color = Sv.TextSoft, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(removeOld, { removeOld = it }, colors = switchColors)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { picked?.let { onReplace(it, removeOld) } }, enabled = picked != null) {
+            Text(stringResource(R.string.tr_replace_go), color = if (picked != null) Sv.Amber else Sv.Dim) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.tp_cancel), color = Sv.Muted) } })
 }

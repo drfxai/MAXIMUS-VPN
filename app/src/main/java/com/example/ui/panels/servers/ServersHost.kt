@@ -262,7 +262,8 @@ private fun TunnelOverlay(vm: ServersViewModel, st: TunnelState, copy: (String) 
                 onTogglePath = { tr -> t.togglePath(id, tr) },
                 onRestoreServerBackup = { sid, name -> ask(Confirm.RestoreServerBackup(sid, name)) },
                 onDeleteServerBackup = { sid, name -> ask(Confirm.DeleteServerBackup(sid, name)) },
-                onBackPack = { role -> t.dashboard.close(); t.openBackPack(id, role) }
+                onBackPack = { role -> t.dashboard.close(); t.openBackPack(id, role) },
+                onReplace = { side, newId, removeOld -> t.replaceServer(id, side, newId, removeOld) }
             ))
         }
         TunnelRoute.BackPack -> {
