@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #450-#454 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 218) so installed V1.0.8 apps are offered the update.
+V1.0.8 rebuild (#450-#454): VIP card plan line on two lines and world map frames every server (#450); Maximus Tunnel BackPack engine with standby reverse link (#451); tunnel dashboard, speed test, secure optional web panel on the Iran server, phone and server backups with delete (#452); BackPack automatic failover on by default, phone profiles for BackPack links, opt-in PROXY protocol v2, TCP + PCK transport (#453); server-down popup and notification with back-online notice, replace the Iran or abroad server with rollback and no data loss (#454).
+FILESHA=9390def43893d304a5b3d58d267e66f3ebc7f29d
 V1.0.8 signed Android rebuild after #448 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 217) so installed V1.0.8 apps are offered the update.
 V1.0.8 rebuild (#448): VLESS links with a path after the port are accepted; an unreadable VIP config is skipped instead of blocking the update, with the exact reason shown; protocol·security badge on each config; plan name, days left and end date on the VIP card.
 FILESHA=a3abba80080c8258d098df11d8942701e8086e2d
