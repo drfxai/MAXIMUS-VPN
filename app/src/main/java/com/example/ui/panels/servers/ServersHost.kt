@@ -97,6 +97,9 @@ private sealed interface Confirm {
     data class Reseed(val iranId: String) : Confirm
     data class DisableEch(val serverId: String) : Confirm
     data object RemoveBackPack : Confirm
+    data class RestartTunnel(val iranId: String) : Confirm
+    data class RestoreServerBackup(val serverId: String, val name: String) : Confirm
+    data class DeleteServerBackup(val serverId: String, val name: String) : Confirm
 }
 
 /**
@@ -244,7 +247,22 @@ private fun TunnelOverlay(vm: ServersViewModel, st: TunnelState, copy: (String) 
                 onBack = t::close, onCheck = { t.check(id) }, onTest = { t.test(id) }, onCopy = copy,
                 onReseed = { ask(Confirm.Reseed(id)) }, onRestart = { t.restart(id) }, onLogs = { t.logs(id) },
                 onEdit = { t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) },
-                onBackPack = { t.openBackPack(id) }
+                onBackPack = { t.openBackPack(id) }, onDashboard = { t.openDashboard(id) }
+            ))
+        }
+        is TunnelRoute.Dashboard -> {
+            val id = route.iranId
+            val dash by t.dashboard.state.collectAsState()
+            val ui = t.detailUi(id) ?: return
+            BackHandler { t.closeDashboard() }
+            TunnelDashboardScreen(ui, dash, t.dashboard, DashActions(
+                onBack = t::closeDashboard, onCheck = { t.check(id) }, onCopy = copy,
+                onRestart = { ask(Confirm.RestartTunnel(id)) }, onReseed = { ask(Confirm.Reseed(id)) },
+                onUpdate = { t.dashboard.close(); t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) },
+                onTogglePath = { tr -> t.togglePath(id, tr) },
+                onRestoreServerBackup = { sid, name -> ask(Confirm.RestoreServerBackup(sid, name)) },
+                onDeleteServerBackup = { sid, name -> ask(Confirm.DeleteServerBackup(sid, name)) },
+                onBackPack = { role -> t.dashboard.close(); t.openBackPack(id, role) }
             ))
         }
         TunnelRoute.BackPack -> {
@@ -306,6 +324,18 @@ private fun ConfirmHost(vm: ServersViewModel, confirm: Confirm?, dismiss: () -> 
             stringResource(R.string.ui_move_the_ports_now),
             stringResource(R.string.ui_both_servers_switch_to_new),
             "Move", { vm.tunnel.reseed(c.iranId) }, dismiss
+        )
+        is Confirm.RestartTunnel -> ConfirmDialog(
+            stringResource(R.string.tp_restart_q), stringResource(R.string.tp_restart_text),
+            stringResource(R.string.ui_restart), { vm.tunnel.restart(c.iranId) }, dismiss, Sv.Blue
+        )
+        is Confirm.RestoreServerBackup -> ConfirmDialog(
+            stringResource(R.string.tp_restore_server_q), stringResource(R.string.tp_restore_server_text, c.name),
+            stringResource(R.string.tp_restore), { vm.tunnel.dashboard.restoreServerBackup(c.serverId, c.name) }, dismiss, Sv.Amber
+        )
+        is Confirm.DeleteServerBackup -> ConfirmDialog(
+            stringResource(R.string.tp_delete_backup_q), c.name,
+            stringResource(R.string.tp_delete), { vm.tunnel.dashboard.deleteServerBackup(c.serverId, c.name) }, dismiss
         )
     }
 }

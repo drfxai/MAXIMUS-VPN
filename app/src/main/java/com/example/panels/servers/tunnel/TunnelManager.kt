@@ -191,7 +191,9 @@ data class TunnelStatus(
  */
 class TunnelManager(
     private val connect: (ManagedServer) -> RemoteShell = { SshShell.open(it) },
-    private val fetchProgram: (String) -> ByteArray? = { null }
+    private val fetchProgram: (String) -> ByteArray? = { null },
+    /** The web panel's files (assets/tunnel-web, name -> text); null when they cannot be read. */
+    private val webFiles: () -> Map<String, String>? = { null }
 ) {
     private fun run(shell: RemoteShell, script: ToolScript, progress: ActionProgress?, timeoutMs: Long = 15 * 60_000L): Map<String, String> {
         val reader = ScriptProgress(onStep = {}, onLog = { progress?.log(it) })
@@ -268,7 +270,9 @@ class TunnelManager(
         tuning: Boolean = true,
         watchdog: Boolean = true,
         forwards: List<PortForward> = previous?.forwards.orEmpty(),
-        hardened: Boolean = tuning
+        hardened: Boolean = tuning,
+        webPanel: Boolean = true,
+        webPublic: Boolean = previous?.webPublic ?: false
     ): TunnelSpec {
         val irFacts = checks.iran.facts!!
         val abFacts = checks.abroad.facts!!
@@ -295,6 +299,9 @@ class TunnelManager(
         forwarded.firstOrNull { it in busy }?.let { error("Port $it is already used on the Iran server; pick another port to forward") }
         val watch = previous?.watchPort?.takeIf { it > 0 }
             ?: ServerRandom.port(iranUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe, api) + forwarded)
+        // The web panel keeps its port and token across updates; it is on for every new tunnel (loopback only).
+        val web = previous?.webPort?.takeIf { it > 0 }
+            ?: ServerRandom.port(iranUsed, range = 10_000..19_999, exclude = setOf(hyLocal, rvProbe, api, watch) + forwarded)
         val exitSni = previous?.exitSni ?: checks.abroadSites.firstOrNull() ?: TunnelScripts.ABROAD_SNI.first()
         // The sites the rotating ways take turns with: the tunnel's own and every other site the server abroad
         // just reached with TLS 1.3 + HTTP/2 (a site that stopped answering drops out on update), leaving out
@@ -331,6 +338,9 @@ class TunnelManager(
             forwards = forwards,
             exitSnis = exitSnis,
             hardened = hardened,
+            webPanel = webPanel, webPort = web, webPublic = webPanel && webPublic,
+            webToken = previous?.webToken?.takeIf { it.isNotBlank() } ?: TunnelRandom.hex(24),
+            webCertSha256 = previous?.webCertSha256.orEmpty(),
             createdAt = previous?.createdAt ?: System.currentTimeMillis()
         ).also { TunnelScripts.validate(it) }
     }
@@ -394,7 +404,9 @@ class TunnelManager(
             add("xray-linux-$iranArch" to "${TunnelScripts.BIN}/xray")
             if (TunnelTransport.HYSTERIA2 in spec.transports) add("hysteria-linux-$iranArch" to "${TunnelScripts.BIN}/hysteria")
         }
-        val iranScript = { s: TunnelSpec -> TunnelScripts.iranInstall(s, iranArch, abroadServer.host, renewKeys, iranServer.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.port) }
+        val panel = if (spec.webPanel) runCatching { webFiles() }.getOrNull() else null
+        val iranScript = { s: TunnelSpec -> TunnelScripts.iranInstall(s, iranArch, abroadServer.host, renewKeys,
+            iranServer.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.port, iranServer.host, panel) }
         var installed: Map<String, String>? = null
         // An update changed the server abroad already (maybe a new key); if the Iran server fails,
         // put the server abroad back so the running pair keeps working.
@@ -422,6 +434,12 @@ class TunnelManager(
         val entryPub = r["PUBKEY"].orEmpty()
         require(entryPub.matches(Regex("[A-Za-z0-9_-]{43}"))) { "The Iran server did not return its REALITY key" }
         spec = spec.copy(entryPublicKey = entryPub)
+        r["WEB_FP"]?.trim()?.takeIf { it.matches(Regex("^[0-9A-Fa-f:]{64,95}$")) }?.let { spec = spec.copy(webCertSha256 = it) }
+        when (r["WEB"]) {
+            "failed" -> progress.log("The web panel could not be set up (python3 with ssl is needed); the tunnel works without it")
+            "active" -> progress.log("Web panel is on (${if (spec.webPublic) "HTTPS, port ${spec.webPort}" else "this server only, opened from the app"})")
+            null -> if (spec.webPanel && panel == null) progress.log("The web panel files are missing in this app; skipped it")
+        }
 
         progress.step(5)
         if (TunnelTransport.REVERSE in spec.transports) {
@@ -559,6 +577,71 @@ class TunnelManager(
         lines
     }
 
+    // ------------------------------------------------------------------ dashboard
+
+    /** A quick read of both servers for the dashboard; the server abroad may be null when it does not answer. */
+    fun metrics(iran: ManagedServer, abroad: ManagedServer?): TunnelMetrics {
+        val ir = connect(iran).use { run(it, TunnelOps.metrics(TunnelSpec.ROLE_IRAN), null, 60_000L) }
+        val ab = abroad?.let { a -> runCatching { connect(a).use { run(it, TunnelOps.metrics(TunnelSpec.ROLE_ABROAD), null, 60_000L) } }.getOrNull() }
+        return TunnelMetrics.fromResults(ir, ab)
+    }
+
+    fun speedTest(iran: ManagedServer, perPath: Boolean, bytes: Int, progress: ActionProgress? = null): List<SpeedTestResult> =
+        connect(iran).use { SpeedTestResult.fromResults(run(it, TunnelOps.speedTest(perPath, bytes), progress, 10 * 60_000L)) }
+
+    fun logs(server: ManagedServer, source: TunnelOps.LogSource): List<String> = connect(server).use { shell ->
+        val lines = mutableListOf<String>()
+        run(shell, TunnelOps.logs(source), object : ActionProgress {
+            override fun step(index: Int) = Unit
+            override fun log(line: String) { lines += line }
+        }, 60_000L)
+        lines
+    }
+
+    fun serverBackups(server: ManagedServer): List<ServerBackup> =
+        connect(server).use { ServerBackup.fromResults(run(it, TunnelOps.listBackups(), null, 60_000L)) }
+
+    fun createServerBackup(server: ManagedServer): String =
+        connect(server).use { run(it, TunnelOps.createBackup(), null, 3 * 60_000L)["BACKUP"].orEmpty() }
+
+    fun deleteServerBackup(server: ManagedServer, name: String) {
+        connect(server).use { run(it, TunnelOps.deleteBackup(name), null, 60_000L) }
+    }
+
+    fun restoreServerBackup(server: ManagedServer, name: String) {
+        connect(server).use { run(it, TunnelOps.restoreBackup(name), null, 5 * 60_000L) }
+    }
+
+    /**
+     * Turns the web panel on or off, makes it public or loopback-only, or gives it a new token, on the
+     * Iran server only. Returns the Iran server with the tunnel's settings updated.
+     */
+    fun setWeb(iran: ManagedServer, spec: TunnelSpec, on: Boolean, public: Boolean, newToken: Boolean): ManagedServer {
+        val busy = (iran.facts?.tcpPorts.orEmpty() + iran.facts?.udpPorts.orEmpty()) - ownPorts(spec)
+        var next = spec.copy(
+            webPanel = on, webPublic = on && public,
+            webPort = spec.webPort.takeIf { it > 0 } ?: ServerRandom.port(busy + ownPorts(spec), range = 10_000..19_999),
+            webToken = if (newToken || spec.webToken.isBlank()) TunnelRandom.hex(24) else spec.webToken
+        )
+        TunnelScripts.validate(next)
+        val files = if (on) requireNotNull(runCatching { webFiles() }.getOrNull()) { "The web panel files are missing in this app" } else null
+        val r = connect(iran).use { run(it, TunnelWeb.apply(next, iran.host, files), null, 5 * 60_000L) }
+        r["WEB_FP"]?.trim()?.takeIf { it.matches(Regex("^[0-9A-Fa-f:]{64,95}$")) }?.let { next = next.copy(webCertSha256 = it) }
+        if (!next.webPublic) next = next.copy(webCertSha256 = "")
+        val tool = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)!!
+        return iran.withTool(tool.copy(settings = next.toSettings(TunnelSpec.ROLE_IRAN)))
+    }
+
+    /**
+     * Opens the loopback web panel on this phone: an SSH session to the Iran server that forwards a
+     * free local port to the panel. The caller keeps the returned shell open while the panel is in use.
+     */
+    fun openWebForward(iran: ManagedServer, spec: TunnelSpec): Pair<RemoteShell, Int> {
+        require(spec.webPanel && spec.webPort > 0) { "Turn the web panel on first" }
+        val shell = connect(iran)
+        return try { shell to shell.forwardLocal(spec.webPort) } catch (e: Exception) { shell.close(); throw e }
+    }
+
     /** Removes the tunnel from [server] (one side); the other side is removed by its own call. */
     fun uninstall(server: ManagedServer, spec: TunnelSpec?): ManagedServer {
         val role = if (server.location == ServerLocation.IRAN) TunnelSpec.ROLE_IRAN else TunnelSpec.ROLE_ABROAD
@@ -576,7 +659,7 @@ private const val EXIT_SNI_COUNT = 4
 
 /** Every port the tunnel described by [spec] listens on or dials on either server, now and in the previous period. */
 internal fun ownPorts(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): Set<Int> = buildSet {
-    addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort).filter { it > 0 })
+    addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort, spec.webPort).filter { it > 0 })
     addAll(spec.fixedPorts.values)
     spec.forwards.forEach { addAll(it.ports) }
     if (spec.rotationHours > 0) {
