@@ -24,15 +24,18 @@ import com.example.panels.servers.runTool
  * and an existing Hiddify is detected and managed, never installed over.
  */
 object HiddifyScripts {
-    const val VERSION = "v14.0.5"
+    const val VERSION = "v14.2.0"
     /** The commit the tag pointed to when [INSTALLER_SHA256] was recorded. */
-    const val VERSION_COMMIT = "331c1114d4bb0bcf62e9ac719932ae904e88cf9c"
+    const val VERSION_COMMIT = "0621a1b63841cee4cb5f9ebc295beb6dab10849f"
+    /** GitHub's digest of the v14.2.0 release asset (hiddify-manager.zip) that the pinned installer downloads,
+     * recorded for audit; the installer itself fetches it by tag. Panel inside: HiddifyPanel 14.2.0 (9f811a25). */
+    const val RELEASE_ZIP_SHA256 = "31dccba1a6e086d470d1292a85507cdc531672d37b18ac6c756048216a0714fc"
     const val DIR = "/opt/hiddify-manager"
     const val BASE_URL = "https://raw.githubusercontent.com/hiddify/Hiddify-Manager/refs/tags/$VERSION/scripts/common"
 
     val INSTALLER_SHA256: Map<String, String> = linkedMapOf(
         "hiddify_installer.sh" to "03a60aaa97608bd42b4952eaedcc17ab5a3c4e4c6ff4a49f22a617323983d6c0",
-        "utils.sh" to "0c3ea9b8f883faa3eb9498eaf819d642e5fd20fa19df080c081e0f36340e534b"
+        "utils.sh" to "0b1759bc8db3ca58aef4af79add3a37c4f09a409cce2e17ceac0ecccabbf7302"
     )
 
     /** Exit code: Hiddify is already on the server (manage or import it instead). */
