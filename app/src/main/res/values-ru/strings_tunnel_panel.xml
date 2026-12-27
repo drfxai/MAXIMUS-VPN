@@ -106,4 +106,25 @@
     <string name="tp_backpack_main">Основной канал BackPack</string>
     <string name="tp_backpack_backup">Резервный канал BackPack</string>
     <string name="tp_backpack_sub">Открыть его страницу</string>
+    <string name="ta_section">Оповещения</string>
+    <string name="ta_switch">Оповещения о недоступности</string>
+    <string name="ta_switch_sub">После %1$d неудачных проверок подряд: окно в приложении, иначе уведомление. Включено для всех туннелей.</string>
+    <string name="ta_channel">Оповещения серверов туннеля</string>
+    <string name="ta_ok">OK</string>
+    <string name="ta_back_title">%1$s снова доступен</string>
+    <string name="ta_back_text">Сервер снова отвечает; туннель может работать через него.</string>
+    <string name="ta_iran_down_title">Иранский сервер %1$s недоступен</string>
+    <string name="ta_abroad_down_title">Зарубежный сервер %1$s недоступен</string>
+    <string name="ta_panel_down_title">Панель %1$s недоступна</string>
+    <string name="ta_iran_down_text">Сервер не ответил по SSH %1$d раза подряд. Проверьте его у провайдера; если он потерян, замените его на панели туннеля.</string>
+    <string name="ta_abroad_down_text">Иранский сервер не смог достучаться до него %1$d раза подряд. Он может быть выключен или заблокирован; если он потерян, замените его на панели туннеля.</string>
+    <string name="ta_panel_down_text">Порт не ответил %1$d раза подряд. Возможно, служба панели остановилась.</string>
+    <string name="tr_replace_iran">Заменить иранский сервер</string>
+    <string name="tr_replace_abroad">Заменить зарубежный сервер</string>
+    <string name="tr_replace_sub">Перенести туннель на новый сервер с сохранением настроек</string>
+    <string name="tr_replace_text">Сначала добавьте новый сервер в разделе «Серверы» (новый адрес и вход). Туннель переносится с ключами, идентификаторами, портами, пробросами, каналами BackPack и историей; второй сервер перенастраивается. При ошибке прежняя схема восстанавливается.</string>
+    <string name="tr_replace_none">Свободного сервера с входом здесь пока нет. Добавьте его в разделе «Серверы».</string>
+    <string name="tr_pick">Выбрать</string>
+    <string name="tr_remove_old">Удалить туннель со старого сервера</string>
+    <string name="tr_replace_go">Заменить</string>
 </resources>

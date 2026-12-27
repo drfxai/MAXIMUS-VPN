@@ -700,6 +700,120 @@ class TunnelController(
         return iran
     }
 
+    // ------------------------------------------------------------------ replacing a server
+
+    /**
+     * Moves the tunnel of [iranId] from its Iran server or its server abroad ([side]) to [newId], a server
+     * already added with its new address and sign-in, without losing anything: the same spec (UUIDs, short
+     * ids, ports, forwards, rotation, web panel token, failover), the same REALITY key when the old server
+     * still answers (so the phone or the other side needs no new one), BackPack links with their tokens,
+     * and the history. The new server is set up and the other side re-pointed in one install; if it fails,
+     * the other side is put back (the install's own rollback) and what reached the new server is removed,
+     * so the old pair keeps running. [removeOld] uninstalls the tunnel from the old server afterwards.
+     */
+    fun replaceServer(iranId: String, side: ServerLocation, newId: String, removeOld: Boolean) {
+        val iran = server(iranId) ?: return
+        val spec = specOf(iran) ?: return
+        val abroad = server(spec.abroadId) ?: return
+        val fresh = server(newId) ?: return
+        if (job?.isActive == true) return
+        val old = if (side == ServerLocation.IRAN) iran else abroad
+        val progress = object : ActionProgress {
+            override fun step(index: Int) = Unit
+            override fun log(line: String) = dashboard.external("Replacing ${old.displayName}…", line)
+        }
+        dashboard.external("Replacing ${old.displayName}…", "Moving the tunnel from ${old.displayName} to ${fresh.displayName}")
+        job = scope.launch {
+            try {
+                require(fresh.location == side && fresh.canSignIn) { "Pick a signed-in server in the same place" }
+                require(fresh.tool(ServerToolCatalog.MAXIMUS_TUNNEL) == null) { "${fresh.displayName} already has a tunnel" }
+                val newIran = if (side == ServerLocation.IRAN) fresh else iran
+                val newAbroad = if (side == ServerLocation.ABROAD) fresh else abroad
+                progress.log("Checking ${newIran.displayName} and ${newAbroad.displayName}")
+                val c = withContext(Dispatchers.IO) { manager.check(newIran, newAbroad) }
+                save(c.iran); save(c.abroad)
+                c.items.firstOrNull { !it.ok && it.blocking }?.let { error("${it.label}: ${it.detail}") }
+                if (side == ServerLocation.IRAN) {
+                    val busy = (c.iran.facts?.tcpPorts.orEmpty()) intersect (setOf(spec.entryPort) + spec.forwards.flatMap { it.ports })
+                    require(busy.isEmpty()) { "Port ${busy.first()} is already used on ${fresh.displayName}; free it first" }
+                }
+                // Same REALITY key on the new server when the old one still answers.
+                val key = withContext(Dispatchers.IO) { manager.readKey(old, side == ServerLocation.ABROAD) }
+                if (key != null) {
+                    withContext(Dispatchers.IO) { manager.writeKey(c.iran.takeIf { side == ServerLocation.IRAN } ?: c.abroad, side == ServerLocation.ABROAD, key) }
+                    progress.log("Copied the REALITY key, so nothing else needs a new one")
+                } else progress.log("The old server did not answer; the new one makes its own key and the other side takes it")
+                val planned = manager.plan(c, spec.transports, spec.rotationHours, spec, spec.tuning, spec.watchdog, spec.forwards,
+                    hardened = spec.hardened, webPanel = spec.webPanel, webPublic = spec.webPublic,
+                    bpFailover = spec.bpFailover, bpFailoverPort = 0)
+                    .copy(entrySni = spec.entrySni, exitSni = spec.exitSni, exitSnis = spec.exitSnis, spoof = spec.spoof,
+                        exitPublicKey = spec.exitPublicKey, hyCertPem = spec.hyCertPem)
+                val out = try {
+                    withContext(Dispatchers.IO) { manager.install(c.iran, c.abroad, planned, false, progress) }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    progress.log("The new server failed; putting things back")
+                    withContext(Dispatchers.IO) { runCatching { manager.uninstall(fresh, planned) } }
+                    throw IllegalStateException("Nothing changed: ${e.message ?: "the setup failed"}", e)
+                }
+                val oldProfile = iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId
+                val profileId = storeProfile(oldProfile, out.profile)
+                var savedIran = out.iran.withTool(out.iran.tool(ServerToolCatalog.MAXIMUS_TUNNEL)!!.copy(profileId = profileId))
+                var savedAbroad = out.abroad
+                // The old server's records: its tunnel (and, for an Iran server, its BackPack links) moved away.
+                var oldSaved = old.withoutTool(ServerToolCatalog.MAXIMUS_TUNNEL)
+                if (side == ServerLocation.IRAN) {
+                    // BackPack links move with their tokens.
+                    for (role in BackPackRole.entries) {
+                        val bp = bpSpec(iran, role) ?: continue
+                        oldSaved = oldSaved.withoutTool(role.toolId)
+                        val oldBpProfile = iran.tool(role.toolId)?.profileId
+                        val moved = runCatching {
+                            val planned2 = backpack.plan(savedIran, savedAbroad, role, bp.transport, bp.preset, bp.tunnelPort, bp.ports,
+                                bp.copy(iranId = savedIran.id), bp.proxyProtocol)
+                            withContext(Dispatchers.IO) { backpack.install(savedIran, savedAbroad, planned2, progress) }
+                        }.onFailure { progress.log("BackPack ${role.id} link was not moved: ${it.message.orEmpty().take(140)}") }.getOrNull()
+                        if (moved != null) {
+                            savedAbroad = moved.abroad
+                            savedIran = afterBackPack(moved.iran, moved.spec, oldBpProfile, progress)
+                        }
+                        if (removeOld) withContext(Dispatchers.IO) { runCatching { backpack.uninstall(old, role) } }
+                    }
+                    dashboard.moveHistory(iran.id, savedIran.id)
+                } else {
+                    for (role in BackPackRole.entries) {
+                        val bp = bpSpec(iran, role)?.takeIf { it.abroadId == abroad.id } ?: continue
+                        oldSaved = oldSaved.withoutTool(role.toolId)
+                        val moved = runCatching {
+                            val planned2 = backpack.plan(savedIran, savedAbroad, role, bp.transport, bp.preset, bp.tunnelPort, bp.ports,
+                                bp.copy(abroadId = savedAbroad.id), bp.proxyProtocol)
+                            withContext(Dispatchers.IO) { backpack.install(savedIran, savedAbroad, planned2, progress) }
+                        }.onFailure { progress.log("BackPack ${role.id} link was not moved: ${it.message.orEmpty().take(140)}") }.getOrNull()
+                        if (moved != null) {
+                            savedAbroad = moved.abroad
+                            savedIran = afterBackPack(moved.iran, moved.spec, savedIran.tool(role.toolId)?.profileId, progress)
+                        }
+                        if (removeOld) withContext(Dispatchers.IO) { runCatching { backpack.uninstall(old, role) } }
+                    }
+                }
+                save(savedIran); save(savedAbroad)
+                if (removeOld) {
+                    val r = withContext(Dispatchers.IO) { runCatching { manager.uninstall(old, spec) } }
+                    progress.log(if (r.isSuccess) "Removed the tunnel from ${old.displayName}" else "${old.displayName} did not answer; remove the tunnel there later")
+                }
+                save(oldSaved)
+                dashboard.external("")
+                message("The tunnel now runs on ${fresh.displayName}")
+                _state.update { it.copy(status = it.status - iranId) }
+                if (side == ServerLocation.IRAN) openDashboard(savedIran.id) else dashboard.refresh()
+            } catch (e: Exception) {
+                dashboard.external("")
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dashboard.externalError(e.message ?: "The replacement failed; nothing changed")
+            }
+        }
+    }
+
     fun closeBackPack() {
         if (_state.value.backpack?.stage == BackPackStage.RUNNING) return
         _state.update { it.copy(route = TunnelRoute.None, backpack = null) }

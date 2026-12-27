@@ -35,6 +35,7 @@ import com.example.ui.importing.DeepLinkConfirmDialog
 import com.example.ui.importing.DeepLinkInbox
 import com.example.vpn.engine.DeepLinkImport
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -158,6 +159,25 @@ class MainActivity : ComponentActivity() {
         needsLanguageChoice = LanguageStore.needsFirstLaunchChoice(this)
         if (!needsLanguageChoice) requestNotificationPermissionIfNeeded()
 
+        // Maximus Tunnel server-down alerts: checked in the background, and every few minutes while the app
+        // is open, when an alert shows as a dialog here instead of a notification.
+        com.example.ui.panels.servers.TunnelAlerts.schedule(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                com.example.ui.panels.servers.TunnelAlerts.foreground = true
+                try {
+                    while (true) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { com.example.ui.panels.servers.TunnelAlerts.runOnce(this@MainActivity) }
+                        }
+                        kotlinx.coroutines.delay(com.example.ui.panels.servers.TunnelAlerts.FOREGROUND_MS)
+                    }
+                } finally {
+                    com.example.ui.panels.servers.TunnelAlerts.foreground = false
+                }
+            }
+        }
+
         setContent {
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
 
@@ -172,6 +192,10 @@ class MainActivity : ComponentActivity() {
                         DeepLinkConfirmDialog(request,
                             onAdd = { shown -> DeepLinkInbox.take(shown)?.let(::addFromLink) },
                             onCancel = { DeepLinkInbox.clear() })
+                    }
+                    val tunnelAlerts by com.example.ui.panels.servers.TunnelAlerts.events.collectAsStateWithLifecycle()
+                    if (!needsLanguageChoice) tunnelAlerts.firstOrNull()?.let { e ->
+                        com.example.ui.panels.servers.TunnelAlertDialog(e) { com.example.ui.panels.servers.TunnelAlerts.dismiss(e) }
                     }
                     if (needsLanguageChoice) {
                         LanguagePickerScreen(

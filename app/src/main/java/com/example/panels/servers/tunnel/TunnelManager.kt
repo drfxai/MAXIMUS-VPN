@@ -582,6 +582,36 @@ class TunnelManager(
         return iran.withTool(tool.copy(settings = next.toSettings(TunnelSpec.ROLE_IRAN)))
     }
 
+    // ------------------------------------------------------------------ replacing a server
+
+    /** The REALITY key file of one side ("abroad": the exits' key; else the phone's entry key). */
+    private fun keyFile(abroadSide: Boolean) = "${TunnelScripts.DIR}/${if (abroadSide) "reality.key" else "entry.key"}"
+
+    /**
+     * Reads the REALITY key file of [server] (base64), so a replacement server can keep the same key and the
+     * other side (or the phone) needs no new one. Null when the server cannot be reached or has no key.
+     */
+    fun readKey(server: ManagedServer, abroadSide: Boolean): String? = runCatching {
+        connect(server).use { shell ->
+            run(shell, ToolScripts.script(
+                "if §SUDO test -s ${keyFile(abroadSide)}; then result KEY \"§(§SUDO base64 ${keyFile(abroadSide)} | tr -d '\\n')\"; fi",
+                emptyList(), mutating = false), null, 60_000L)["KEY"]
+        }
+    }.getOrNull()?.trim()?.takeIf { KEY_B64.matches(it) }
+
+    /** Puts a key read by [readKey] on [server] before its first install there. */
+    fun writeKey(server: ManagedServer, abroadSide: Boolean, keyB64: String) {
+        require(KEY_B64.matches(keyB64)) { "Invalid key" }
+        connect(server).use { shell ->
+            run(shell, ToolScripts.script(
+                """
+                §SUDO mkdir -p ${TunnelScripts.DIR}
+                printf '%s' '$keyB64' | base64 -d | write_file ${keyFile(abroadSide)} 0600
+                §SUDO grep -q PrivateKey ${keyFile(abroadSide)} || { echo 'The key did not copy' >&2; exit 70; }
+                """, emptyList()), null, 60_000L)
+        }
+    }
+
     fun restart(server: ManagedServer) {
         connect(server).use {
             if (TunnelSpec.fromSettings(server.tool(ServerToolCatalog.MAXIMUS_TUNNEL)?.settings.orEmpty())?.spoof != null)
@@ -680,6 +710,8 @@ private const val REVERSE_SETTLE_MS = 4_000L
 private const val EXIT_SNI_COUNT = 4
 
 /** Every port the tunnel described by [spec] listens on or dials on either server, now and in the previous period. */
+private val KEY_B64 = Regex("^[A-Za-z0-9+/=]{40,400}$")
+
 internal fun ownPorts(spec: TunnelSpec, nowMs: Long = System.currentTimeMillis()): Set<Int> = buildSet {
     addAll(listOf(spec.entryPort, spec.hyPort, spec.hyLocalPort, spec.rvProbePort, spec.apiPort, spec.watchPort, spec.webPort, spec.bpExitPort).filter { it > 0 })
     addAll(spec.fixedPorts.values)
