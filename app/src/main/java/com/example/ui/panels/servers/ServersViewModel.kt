@@ -357,7 +357,8 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
         testProfile = ::testProfile,
         storeProfile = ::storeProfile,
         deleteProfile = { RayApplication.instance.serverRepository.delete(it) },
-        manager = TunnelManager(fetchProgram = ::downloadProgram)
+        manager = TunnelManager(fetchProgram = ::downloadProgram),
+        backpack = com.example.panels.servers.tunnel.BackPackManager(fetchProgram = ::downloadProgram)
     )
 
     private fun server(id: String?) = _state.value.servers.firstOrNull { it.id == id }
@@ -537,7 +538,8 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun toolRow(s: ManagedServer, id: String, f: ServerFacts?, st: ServersState): ToolRowUi? {
         val t = s.tool(id) ?: return null
-        val title = ServerToolCatalog.byId(id)?.title ?: id
+        val title = ServerToolCatalog.byId(id)?.title
+            ?: com.example.panels.servers.tunnel.BackPackRole.byTool(id)?.let { "BackPack · ${it.id}" } ?: id
         val units = ToolScripts.UNITS[id]
         val running = units == null || f != null && units.all { f.active(it) }
         val status = when {
@@ -575,6 +577,9 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
                     canRestart = true, canLogs = true, canUninstall = false, canOpenTunnel = spec != null)
             }
             ServerToolCatalog.HIDDIFY -> hiddifyRow(t, f)
+            // BackPack tunnels are managed (and removed from both servers) on the Tunnel tab.
+            in com.example.panels.servers.tunnel.BackPackRole.TOOL_IDS -> ToolRowUi(id, title, if (f == null) "Unknown" else "On", true,
+                "Managed on the Tunnel tab", canUninstall = false)
             ServerToolCatalog.KEY_LOGIN -> null // shown in the security card
             ServerToolCatalog.FIREWALL -> ToolRowUi(id, title, if (f?.firewall == "ufw-active") "On" else if (f == null) "Unknown" else "Off",
                 f == null || f.firewall == "ufw-active", "UFW")
@@ -990,9 +995,11 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
     /** A pinned server program downloaded on this phone, for a server that cannot reach GitHub. Checked by the caller. */
     private fun downloadProgram(name: String): ByteArray? {
         val client = http.newBuilder().readTimeout(60, TimeUnit.SECONDS).followRedirects(true).build()
-        val base = if (name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
+        val backpack = name in com.example.panels.servers.tunnel.BackPackScripts.SHA256
+        val base = if (backpack) com.example.panels.servers.tunnel.BackPackScripts.BASE_URL
+            else if (name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
             com.example.panels.servers.tunnel.SpoofCarrierScripts.BASE_URL else ServerBinaries.BASE_URL
-        require(name in ServerBinaries.SHA256 || name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
+        require(backpack || name in ServerBinaries.SHA256 || name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
         return client.newCall(Request.Builder().url("$base/$name").build()).execute().use { r ->
             if (!r.isSuccessful) return null
             val body = r.body ?: return null

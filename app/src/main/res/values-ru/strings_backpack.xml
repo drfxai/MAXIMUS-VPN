@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus Tunnel: the BackPack engine (https://github.com/AminMGMT/BackPack). -->
+<resources>
+    <string name="ui_bp_title">Туннель BackPack</string>
+    <string name="ui_bp_section">Движок BackPack</string>
+    <string name="ui_bp_section_hint">Второй движок между Ираном и заграницей: обратный туннель BackPack (зарубежный сервер сам подключается к иранскому), как основной канал или резервный рядом с вашим туннелем.</string>
+    <string name="ui_bp_new">Добавить</string>
+    <string name="ui_bp_role">Роль</string>
+    <string name="ui_bp_role_main">Основной</string>
+    <string name="ui_bp_role_backup">Резервный</string>
+    <string name="ui_bp_role_main_sub">Сам несёт трафик: приложения подключаются к пробрасываемым портам на иранском сервере</string>
+    <string name="ui_bp_role_backup_sub">Резервный обратный канал на отдельном порту туннеля рядом с существующим туннелем</string>
+    <string name="ui_bp_transport">Транспорт</string>
+    <string name="ui_bp_t_tcp">Обычный TCP, одно соединение на пользователя, проще всего</string>
+    <string name="ui_bp_t_tcpmux">TCP с мультиплексированием, рекомендуется</string>
+    <string name="ui_bp_t_stealth">TCP внутри шифрования Noise, без отпечатка, для сильной фильтрации</string>
+    <string name="ui_bp_t_wsmux">WebSocket с мультиплексированием, похож на веб-трафик</string>
+    <string name="ui_bp_t_kcp">UDP с KCP и исправлением ошибок, для линий с потерями (нужен открытый UDP)</string>
+    <string name="ui_bp_preset">Профиль производительности</string>
+    <string name="ui_bp_preset_hint">Turbo — рекомендуемый профиль BackPack. Balance легче для маленьких серверов, Aggressive тратит больше CPU и памяти ради минимального пинга.</string>
+    <string name="ui_bp_ports">Пробрасываемые порты</string>
+    <string name="ui_bp_tunnel_port">Порт туннеля на иранском сервере</string>
+    <string name="ui_bp_ports_hint">443 пробрасывает порт 443 иранского сервера на 443 зарубежного; 8443=443 — порт 8443 в Иране на 443 за границей. Заполнено по портам, которые слушает зарубежный сервер.</string>
+    <string name="ui_bp_firewall_notice">Если у иранского сервера есть облачный файрвол, откройте там порт туннеля и пробрасываемые порты. Зарубежному серверу открытые порты не нужны.</string>
+    <string name="ui_bp_install">Настроить BackPack</string>
+    <string name="ui_bp_update">Обновить BackPack</string>
+    <string name="ui_bp_check">Проверить</string>
+    <string name="ui_bp_manage">Управление</string>
+    <string name="ui_bp_remove">Удалить туннель BackPack</string>
+    <string name="ui_bp_remove_q">Удалить этот туннель BackPack?</string>
+    <string name="ui_bp_remove_sub">Останавливает его и удаляет программу, файлы и правила файрвола на обоих серверах</string>
+    <string name="ui_bp_online">Связан</string>
+    <string name="ui_bp_offline">Не связан</string>
+    <string name="ui_bp_checking">Проверка…</string>
+    <string name="ui_bp_not_running">BackPack не запущен на иранском сервере</string>
+    <string name="ui_bp_done">BackPack настроен</string>
+    <string name="ui_bp_failed">Настройка остановлена</string>
+    <string name="ui_bp_running">Шаг %1$d из %2$d…</string>
+    <string name="ui_bp_port_short">порт %1$d</string>
+    <string name="ui_bp_add_backup">Добавить резервный канал BackPack</string>
+    <string name="ui_bp_add_backup_sub">Резервный обратный канал к тому же зарубежному серверу</string>
+    <string name="ui_bp_credit">BackPack %1$s от AminMGMT (AGPL-3.0), закреплённая версия, проверяется по SHA-256 перед установкой.</string>
+</resources>
