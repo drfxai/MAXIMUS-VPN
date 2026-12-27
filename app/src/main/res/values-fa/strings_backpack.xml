@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus Tunnel: the BackPack engine (https://github.com/AminMGMT/BackPack). -->
+<resources>
+    <string name="ui_bp_title">تونل BackPack</string>
+    <string name="ui_bp_section">موتور BackPack</string>
+    <string name="ui_bp_section_hint">موتور دوم بین ایران و خارج: تونل معکوس BackPack (سرور خارج به سرور ایران وصل می‌شود)، به‌صورت لینک اصلی یا لینک پشتیبان کنار تونل فعلی.</string>
+    <string name="ui_bp_new">افزودن</string>
+    <string name="ui_bp_role">نقش</string>
+    <string name="ui_bp_role_main">اصلی</string>
+    <string name="ui_bp_role_backup">پشتیبان</string>
+    <string name="ui_bp_role_main_sub">خودش ترافیک را می‌برد: برنامه‌ها به پورت‌های فوروارد‌شده روی سرور ایران وصل می‌شوند</string>
+    <string name="ui_bp_role_backup_sub">لینک معکوس آماده‌به‌کار روی پورت تونل جداگانه، کنار تونل فعلی</string>
+    <string name="ui_bp_transport">ترنسپورت</string>
+    <string name="ui_bp_t_tcp">TCP ساده، یک اتصال برای هر کاربر، ساده‌ترین</string>
+    <string name="ui_bp_t_tcpmux">TCP با مالتی‌پلکس، پیشنهادی</string>
+    <string name="ui_bp_t_stealth">TCP داخل رمزنگاری Noise، بدون اثر انگشت، برای فیلترینگ شدید</string>
+    <string name="ui_bp_t_wsmux">وب‌سوکت با مالتی‌پلکس، شبیه ترافیک وب</string>
+    <string name="ui_bp_t_kcp">UDP با KCP و تصحیح خطا، برای لینک‌های پرتلفات (UDP باید باز باشد)</string>
+    <string name="ui_bp_preset">پریست کارایی</string>
+    <string name="ui_bp_preset_hint">Turbo پریست پیشنهادی BackPack است. Balance برای سرورهای کوچک سبک‌تر است و Aggressive با CPU و رم بیشتر کمترین پینگ را می‌دهد.</string>
+    <string name="ui_bp_ports">پورت‌های فوروارد</string>
+    <string name="ui_bp_tunnel_port">پورت تونل روی سرور ایران</string>
+    <string name="ui_bp_ports_hint">443 یعنی پورت 443 سرور ایران به 443 سرور خارج؛ 8443=443 یعنی 8443 ایران به 443 خارج. از روی پورت‌هایی که سرور خارج گوش می‌دهد پر شده است.</string>
+    <string name="ui_bp_firewall_notice">اگر سرور ایران فایروال ابری دارد، پورت تونل و پورت‌های فوروارد را آنجا هم باز کنید. سرور خارج به پورت باز نیازی ندارد.</string>
+    <string name="ui_bp_install">راه‌اندازی BackPack</string>
+    <string name="ui_bp_update">به‌روزرسانی BackPack</string>
+    <string name="ui_bp_check">بررسی</string>
+    <string name="ui_bp_manage">مدیریت</string>
+    <string name="ui_bp_remove">حذف تونل BackPack</string>
+    <string name="ui_bp_remove_q">این تونل BackPack حذف شود؟</string>
+    <string name="ui_bp_remove_sub">روی هر دو سرور متوقف می‌شود و برنامه، فایل‌ها و قوانین فایروال آن پاک می‌شود</string>
+    <string name="ui_bp_online">متصل</string>
+    <string name="ui_bp_offline">متصل نیست</string>
+    <string name="ui_bp_checking">در حال بررسی…</string>
+    <string name="ui_bp_not_running">BackPack روی سرور ایران اجرا نمی‌شود</string>
+    <string name="ui_bp_done">BackPack راه‌اندازی شد</string>
+    <string name="ui_bp_failed">راه‌اندازی متوقف شد</string>
+    <string name="ui_bp_running">مرحله %1$d از %2$d…</string>
+    <string name="ui_bp_port_short">پورت %1$d</string>
+    <string name="ui_bp_add_backup">افزودن لینک پشتیبان BackPack</string>
+    <string name="ui_bp_add_backup_sub">لینک معکوس آماده‌به‌کار به همین سرور خارج</string>
+    <string name="ui_bp_credit">BackPack %1$s از AminMGMT (مجوز AGPL-3.0)، نسخهٔ ثابت که پیش از نصب با SHA-256 بررسی می‌شود.</string>
+</resources>

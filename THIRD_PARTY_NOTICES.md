@@ -750,6 +750,18 @@ The original upstream binary is SHA-256 pinned separately for amd64 and arm64; i
 The license is included at app/src/main/assets/licenses/spoof-tunnel-Apache-2.0.txt.
 The MAXIMUS integration is original code; no Hashem Pro panel code or licensing logic is copied.
 
+## BackPack tunnel engine (managed servers, AGPL-3.0)
+
+Maximus Tunnel can install BackPack v2.2.0 (by AminMGMT) on the user's own Iran and abroad servers as a second
+tunnel engine (reverse tunnel: main link or standby backup). Upstream: https://github.com/AminMGMT/BackPack — GNU
+Affero General Public License v3.0 (the same license as MAXIMUS VPN). The unmodified official release archives
+(`backpack_linux_amd64.tar.gz`, `backpack_linux_arm64.tar.gz`) are downloaded from that project's GitHub release and
+SHA-256 pinned in `BackPackScripts.kt` (the values of its published `SHA256SUMS`); BackPack is not linked into or
+shipped with the Android APK, and its corresponding source is the upstream `v2.2.0` tag. The MAXIMUS integration
+(config rendering, install, status and uninstall scripts) is original code written from BackPack's documentation and
+its `tunnelspec` preset values; no BackPack code is copied. BackPack is not developed or endorsed by the MAXIMUS VPN
+maintainers.
+
 ## ByeDPI
 
 The separate native fake-SNI helper is built from hufrea/byedpi at ba532298de7b28cfe854aea83d061369d13ca290 (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.

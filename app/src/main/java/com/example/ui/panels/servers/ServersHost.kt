@@ -61,11 +61,13 @@ internal fun TunnelTabHost(
     @Suppress("UNUSED_PARAMETER") tunnelState: TunnelState,
     onServers: () -> Unit
 ) {
-    LaunchedEffect(state.servers.size) { vm.tunnel.checkAll() }
+    LaunchedEffect(state.servers.size) { vm.tunnel.checkAll(); vm.tunnel.checkAllBackPack() }
     TunnelTab(vm.tunnel.tabUi(), TunnelActions(
         onSetup = { vm.tunnel.openSetup() },
         onOpen = vm.tunnel::openDetail,
-        onAddServer = { onServers(); vm.openAdd() }
+        onAddServer = { onServers(); vm.openAdd() },
+        onBackPack = { vm.tunnel.openBackPack() },
+        onOpenBackPack = { id, role -> vm.tunnel.openBackPack(id, role) }
     ))
 }
 
@@ -94,6 +96,7 @@ private sealed interface Confirm {
     data class RemoveTunnel(val iranId: String) : Confirm
     data class Reseed(val iranId: String) : Confirm
     data class DisableEch(val serverId: String) : Confirm
+    data object RemoveBackPack : Confirm
 }
 
 /**
@@ -240,7 +243,17 @@ private fun TunnelOverlay(vm: ServersViewModel, st: TunnelState, copy: (String) 
             TunnelDetailScreen(ui, TunnelActions(
                 onBack = t::close, onCheck = { t.check(id) }, onTest = { t.test(id) }, onCopy = copy,
                 onReseed = { ask(Confirm.Reseed(id)) }, onRestart = { t.restart(id) }, onLogs = { t.logs(id) },
-                onEdit = { t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) }
+                onEdit = { t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) },
+                onBackPack = { t.openBackPack(id) }
+            ))
+        }
+        TunnelRoute.BackPack -> {
+            val ui = st.backpack ?: return
+            BackHandler { t.closeBackPack() }
+            BackPackScreen(ui, BackPackActions(
+                onBack = t::closeBackPack, onChange = t::changeBackPack, onInstall = t::installBackPack,
+                onCheck = { ui.iranId?.let { t.checkBackPack(it, ui.role) } }, onLogs = t::backPackLogs,
+                onRemove = { ask(Confirm.RemoveBackPack) }
             ))
         }
     }
@@ -283,6 +296,11 @@ private fun ConfirmHost(vm: ServersViewModel, confirm: Confirm?, dismiss: () -> 
             stringResource(R.string.ui_server_ech_turn_off_q),
             stringResource(R.string.ui_server_ech_turn_off_text),
             stringResource(R.string.ui_server_ech_off_action), { vm.disableEch(c.serverId) }, dismiss
+        )
+        Confirm.RemoveBackPack -> ConfirmDialog(
+            stringResource(R.string.ui_bp_remove_q),
+            stringResource(R.string.ui_bp_remove_sub),
+            "Remove", { vm.tunnel.removeBackPack() }, dismiss
         )
         is Confirm.Reseed -> ConfirmDialog(
             stringResource(R.string.ui_move_the_ports_now),

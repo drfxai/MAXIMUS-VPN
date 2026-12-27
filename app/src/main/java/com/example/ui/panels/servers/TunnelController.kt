@@ -6,6 +6,10 @@ import com.example.panels.servers.CheckItem
 import com.example.panels.servers.ManagedServer
 import com.example.panels.servers.ServerLocation
 import com.example.panels.servers.ServerToolCatalog
+import com.example.panels.servers.tunnel.BackPackManager
+import com.example.panels.servers.tunnel.BackPackPort
+import com.example.panels.servers.tunnel.BackPackRole
+import com.example.panels.servers.tunnel.BackPackSpec
 import com.example.panels.servers.tunnel.PortForward
 import com.example.panels.servers.tunnel.TunnelChecks
 import com.example.panels.servers.tunnel.TunnelConfigs
@@ -29,6 +33,8 @@ sealed interface TunnelRoute {
     data object None : TunnelRoute
     data object Setup : TunnelRoute
     data class Detail(val iranId: String) : TunnelRoute
+    /** A BackPack tunnel: a new one, or the one [TunnelState.backpack] manages. */
+    data object BackPack : TunnelRoute
 }
 
 data class TunnelState(
@@ -42,7 +48,12 @@ data class TunnelState(
     val logs: List<String>? = null,
     val testing: Set<String> = emptySet(),
     /** Iran server id -> (passed, text) of the last phone test. */
-    val tests: Map<String, Pair<Boolean, String>> = emptyMap()
+    val tests: Map<String, Pair<Boolean, String>> = emptyMap(),
+    /** The BackPack screen (setup or manage); null when it is closed. */
+    val backpack: BackPackFormUi? = null,
+    /** "iranId/role" -> last BackPack status read on the Iran server. */
+    val bpStatus: Map<String, com.example.panels.servers.tunnel.BackPackStatus> = emptyMap(),
+    val bpChecking: Set<String> = emptySet()
 )
 
 /**
@@ -61,7 +72,8 @@ class TunnelController(
     /** Puts [VlessProfile] in the server list, replacing the profile with the old id; returns the new id. */
     private val storeProfile: suspend (String?, VlessProfile) -> String?,
     private val deleteProfile: suspend (String) -> Unit,
-    private val manager: TunnelManager
+    private val manager: TunnelManager,
+    private val backpack: BackPackManager = BackPackManager()
 ) {
     private val _state = MutableStateFlow(TunnelState())
     val state: StateFlow<TunnelState> = _state.asStateFlow()
@@ -92,7 +104,8 @@ class TunnelController(
             tunnels = list.map { (iran, spec, abroad) -> card(iran, spec, abroad) },
             hasIran = all.any { it.location == ServerLocation.IRAN },
             hasAbroad = all.any { it.location == ServerLocation.ABROAD },
-            canAddMore = freeIran > 0 && freeAbroad > 0
+            canAddMore = freeIran > 0 && freeAbroad > 0,
+            backpack = backPackCards()
         )
     }
 
@@ -416,6 +429,180 @@ class TunnelController(
     }
 
     fun cancel() { job?.cancel() }
+
+    // ------------------------------------------------------------------ BackPack engine
+
+    private fun bpKey(iranId: String, role: BackPackRole) = "$iranId/${role.id}"
+
+    private fun bpSpec(iran: ManagedServer?, role: BackPackRole): BackPackSpec? =
+        iran?.tool(role.toolId)?.let { BackPackSpec.fromSettings(it.settings) }?.takeIf { it.iranId == iran.id }
+
+    /** Every BackPack tunnel, from the Iran servers that hold one. */
+    private fun backPackCards(): List<BackPackCardUi> = servers().filter { it.location == ServerLocation.IRAN }.flatMap { iran ->
+        BackPackRole.entries.mapNotNull { role ->
+            val spec = bpSpec(iran, role) ?: return@mapNotNull null
+            val abroad = server(spec.abroadId) ?: return@mapNotNull null
+            val key = bpKey(iran.id, role)
+            val st = _state.value
+            val status = st.bpStatus[key]
+            BackPackCardUi(
+                iranId = iran.id, role = role, iranName = iran.displayName, abroadName = abroad.displayName,
+                transport = spec.transport.title, preset = spec.preset.title, tunnelPort = spec.tunnelPort,
+                ports = spec.ports.joinToString(", "),
+                health = when {
+                    key in st.bpChecking || status == null -> Health.CHECKING
+                    status.online -> Health.ONLINE
+                    else -> Health.OFFLINE
+                }
+            )
+        }
+    }
+
+    /** Checks every BackPack tunnel once when the tab opens. */
+    fun checkAllBackPack() = backPackCards().forEach { c -> if (_state.value.bpStatus[bpKey(c.iranId, c.role)] == null) checkBackPack(c.iranId, c.role) }
+
+    /**
+     * Opens the BackPack screen: the installed tunnel of [iranId] in [role] when there is one, else a new
+     * one. From a Maximus Tunnel page ([iranId] given, no role) it starts as a backup link of that pair.
+     */
+    fun openBackPack(iranId: String? = null, role: BackPackRole? = null) {
+        val all = rows()
+        val iranRows = all.filter { it.location == ServerLocation.IRAN }
+        val abroadRows = all.filter { it.location == ServerLocation.ABROAD }
+        val iran = server(iranId)
+        val existing = role?.let { bpSpec(iran, it) }
+        val maximus = specOf(iran)
+        val pickedRole = role ?: if (maximus != null || bpSpec(iran, BackPackRole.MAIN) != null) BackPackRole.BACKUP else BackPackRole.MAIN
+        var ui = BackPackFormUi(
+            iranRows = iranRows, abroadRows = abroadRows,
+            iranId = iran?.id ?: iranRows.singleOrNull { it.health != Health.SIGN_IN }?.id,
+            abroadId = existing?.abroadId ?: maximus?.abroadId ?: abroadRows.singleOrNull { it.health != Health.SIGN_IN }?.id,
+            role = existing?.role ?: pickedRole,
+            transport = existing?.transport ?: com.example.panels.servers.tunnel.BackPackTransport.DEFAULT,
+            preset = existing?.preset ?: com.example.panels.servers.tunnel.BackPackPreset.DEFAULT,
+            tunnelPortText = existing?.tunnelPort?.toString().orEmpty(),
+            portsText = existing?.ports?.joinToString(", ").orEmpty(),
+            existing = existing != null,
+            status = existing?.let { _state.value.bpStatus[bpKey(iran!!.id, it.role)] }
+        )
+        if (existing == null) ui = withDefaults(ui)
+        _state.update { it.copy(route = TunnelRoute.BackPack, backpack = ui, error = "") }
+        if (existing != null && ui.status == null) checkBackPack(iran!!.id, existing.role)
+    }
+
+    /** Fills the tunnel port and the forwarded ports from what the app knows of both servers. */
+    private fun withDefaults(ui: BackPackFormUi): BackPackFormUi {
+        val iran = server(ui.iranId) ?: return ui
+        val abroad = server(ui.abroadId) ?: return ui
+        val busy = backpack.iranBusy(iran, ui.role, null)
+        val port = com.example.panels.servers.ServerRandom.port(busy)
+        return ui.copy(tunnelPortText = port.toString(),
+            portsText = backpack.defaultPorts(iran, abroad, ui.role, null, port).joinToString(", "))
+    }
+
+    fun changeBackPack(next: BackPackFormUi) = _state.update { st ->
+        val old = st.backpack
+        val moved = old != null && !next.existing && (old.iranId != next.iranId || old.abroadId != next.abroadId || old.role != next.role)
+        st.copy(backpack = if (moved) withDefaults(next) else next)
+    }
+
+    fun installBackPack() {
+        val ui = _state.value.backpack ?: return
+        if (ui.stage == BackPackStage.RUNNING) return
+        val iran = server(ui.iranId) ?: return
+        val abroad = server(ui.abroadId) ?: return
+        _state.update { it.copy(backpack = ui.copy(stage = BackPackStage.RUNNING, currentStep = 1, log = emptyList(), error = "")) }
+        val progress = object : ActionProgress {
+            override fun step(index: Int) = _state.update { st -> st.copy(backpack = st.backpack?.copy(currentStep = index)) }
+            override fun log(line: String) = _state.update { st -> st.copy(backpack = st.backpack?.let { it.copy(log = (it.log + line).takeLast(80)) }) }
+        }
+        job = scope.launch {
+            try {
+                val previous = bpSpec(iran, ui.role)
+                if (previous != null && previous.abroadId != abroad.id) error("This Iran server already has a BackPack ${ui.role.id} link to another server; remove it first")
+                val port = ui.tunnelPortText.trim().takeIf { it.isNotEmpty() }?.let { requireNotNull(it.toIntOrNull()) { "The tunnel port must be a number" } }
+                val ports = BackPackPort.parseUser(ui.portsText)
+                val planned = backpack.plan(iran, abroad, ui.role, ui.transport, ui.preset, port, ports, previous)
+                val out = withContext(Dispatchers.IO) { backpack.install(iran, abroad, planned, progress) }
+                save(out.iran); save(out.abroad)
+                val key = bpKey(out.iran.id, out.spec.role)
+                _state.update { st ->
+                    st.copy(
+                        bpStatus = out.status?.let { st.bpStatus + (key to it) } ?: st.bpStatus,
+                        backpack = st.backpack?.copy(stage = BackPackStage.DONE, currentStep = backpack.steps.size + 1, existing = true,
+                            status = out.status, tunnelPortText = out.spec.tunnelPort.toString(), portsText = out.spec.ports.joinToString(", "))
+                    )
+                }
+                success()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) {
+                    _state.update { st -> st.copy(backpack = st.backpack?.copy(stage = BackPackStage.FAILED, error = "The setup was stopped")) }
+                    throw e
+                }
+                _state.update { st -> st.copy(backpack = st.backpack?.copy(stage = BackPackStage.FAILED, error = e.message ?: "The setup stopped")) }
+            }
+        }
+    }
+
+    fun checkBackPack(iranId: String, role: BackPackRole) {
+        val iran = server(iranId) ?: return
+        val key = bpKey(iranId, role)
+        if (key in _state.value.bpChecking) return
+        _state.update { it.copy(bpChecking = it.bpChecking + key) }
+        scope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { backpack.status(iran, role) } }
+            _state.update { st ->
+                val status = r.getOrNull()
+                st.copy(
+                    bpChecking = st.bpChecking - key,
+                    bpStatus = status?.let { st.bpStatus + (key to it) } ?: st.bpStatus,
+                    backpack = st.backpack?.let { f ->
+                        if (f.existing && f.iranId == iranId && f.role == role)
+                            f.copy(status = status ?: f.status, error = r.exceptionOrNull()?.message.orEmpty()) else f
+                    }
+                )
+            }
+        }
+    }
+
+    private fun bpAction(busy: String, block: suspend (ManagedServer, BackPackSpec, ManagedServer) -> Unit) {
+        val ui = _state.value.backpack ?: return
+        val iran = server(ui.iranId) ?: return
+        val spec = bpSpec(iran, ui.role) ?: return
+        val abroad = server(spec.abroadId)
+        if (ui.busy.isNotBlank()) return
+        _state.update { st -> st.copy(backpack = st.backpack?.copy(busy = busy, error = "")) }
+        job = scope.launch {
+            try {
+                block(iran, spec, abroad ?: iran)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update { st -> st.copy(backpack = st.backpack?.copy(error = e.message ?: "The action failed")) }
+            } finally {
+                _state.update { st -> st.copy(backpack = st.backpack?.copy(busy = "")) }
+            }
+        }
+    }
+
+    fun backPackLogs() = bpAction("Reading logs…") { iran, spec, _ ->
+        val lines = withContext(Dispatchers.IO) { backpack.logs(iran, spec.role) }
+        _state.update { st -> st.copy(backpack = st.backpack?.copy(logs = lines)) }
+    }
+
+    /** Uninstalls the open BackPack tunnel from both servers (abroad first, so it stops dialling). */
+    fun removeBackPack() = bpAction("Removing the BackPack tunnel…") { iran, spec, abroad ->
+        val abroadResult = if (abroad.id == iran.id) Result.failure<ManagedServer>(IllegalStateException("server abroad not found"))
+            else runCatching { withContext(Dispatchers.IO) { backpack.uninstall(abroad, spec.role) } }
+        if (abroad.id != iran.id) save(abroadResult.getOrElse { abroad.withoutTool(spec.role.toolId) })
+        save(withContext(Dispatchers.IO) { backpack.uninstall(iran, spec.role) })
+        _state.update { it.copy(route = TunnelRoute.None, backpack = null, bpStatus = it.bpStatus - bpKey(iran.id, spec.role)) }
+        message(if (abroadResult.isSuccess) "BackPack tunnel removed from both servers" else "Removed in Iran; the server abroad did not answer, remove it there later")
+    }
+
+    fun closeBackPack() {
+        if (_state.value.backpack?.stage == BackPackStage.RUNNING) return
+        _state.update { it.copy(route = TunnelRoute.None, backpack = null) }
+    }
 
     private fun ago(t: Long): String {
         val s = (System.currentTimeMillis() - t) / 1000
