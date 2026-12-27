@@ -70,6 +70,7 @@ class BackPackTest {
         assertTrue(toml.contains("mux_con = 8\n"))
         assertTrue(toml.contains("proxy_protocol = false\n"))
         assertTrue(toml.contains("accept_udp = false\n"))
+        assertTrue(toml.contains("log_level = \"info\"\nskip_optz = true\n"))
         assertTrue(toml.contains("ports = [\n    \"443=127.0.0.1:443\",\n    \"8443=127.0.0.1:2096\",\n]\n"))
         assertFalse(toml.contains("kcp_"))
         assertFalse(toml.contains("[client]"))
@@ -82,6 +83,7 @@ class BackPackTest {
         assertTrue(toml.contains("transport = \"kcp\"\n"))
         assertTrue(toml.contains("kcp_datashards = 10\nkcp_parityshards = 3\n"))
         assertTrue(toml.contains("mux_session = 8\n"))
+        assertTrue(toml.contains("skip_optz = true\n"))
         // peer_auth is for the plain engine's transports only (BackPack's SupportsPeerAuth).
         assertFalse(toml.contains("peer_auth"))
         assertFalse(toml.contains("ports = "))

@@ -176,6 +176,10 @@ object BackPackConfigs {
         "# Written by MAXIMUS VPN (Maximus Tunnel, BackPack ${BackPackScripts.VERSION}); manage it from the app.\n# name = \"${spec.name}\"\n\n"
 
     private fun StringBuilder.common(spec: BackPackSpec, t: BackPackTuning) {
+        // Without it BackPack runs `sysctl -w` on eleven machine-wide keys (socket buffer defaults of 16 MB,
+        // somaxconn, tcp_fin_timeout, ...) at every start, overwriting the tuning Hiddify, Maximus Tunnel or
+        // the user already set on the server. The unit's LimitNOFILE already covers the file limit it skips.
+        append("skip_optz = true\n")
         if (t.sockBuf > 0) { append("so_rcvbuf = ${t.sockBuf}\n"); append("so_sndbuf = ${t.sockBuf}\n") }
         if (spec.transport == BackPackTransport.KCP) {
             append("kcp_mtu = 1250\n"); append("kcp_interval = 10\n"); append("kcp_resend = 2\n")
