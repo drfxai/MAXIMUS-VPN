@@ -32,7 +32,9 @@ object VpnController {
      * Initiates VPN connection with a specific VLESS profile.
      */
     fun startVpn(context: Context, profile: VlessProfile, smart: Boolean = false, force: Boolean = false, exact: Boolean = false,
-                 powerButton: Boolean = false) {
+                 powerButton: Boolean = false,
+                 /** Smart Connect only within this subscription (its "Auto" group, see SubscriptionGroup). */
+                 group: String? = null) {
         // A second tap right after this one is read as part of it, not as a Stop (StopGuard).
         StopGuard.markConnectTap()
         context.stopService(Intent(context, com.example.vpn.share.LocalProxyService::class.java))
@@ -47,6 +49,7 @@ object VpnController {
             putExtra(RayVpnService.EXTRA_EXACT, exact)
             // Who started it: the power button, or a pick in a list (build 179, N2).
             putExtra(RayVpnService.EXTRA_POWER_BUTTON, powerButton)
+            if (smart && !group.isNullOrBlank()) putExtra(RayVpnService.EXTRA_SMART_GROUP, group)
         }
         ContextCompat.startForegroundService(context, intent)
     }

@@ -73,6 +73,8 @@ class RayVpnService : VpnService() {
         const val ACTION_TRY_ANOTHER_SERVER = "com.drfxai.maximusvpn.ACTION_TRY_ANOTHER_SERVER"
         const val EXTRA_PROFILE_ID = "com.drfxai.maximusvpn.EXTRA_PROFILE_ID"
         const val EXTRA_SMART = "com.drfxai.maximusvpn.EXTRA_SMART"
+        /** Smart Connect limited to one subscription's configs (its "Auto" group, SubscriptionGroup). */
+        const val EXTRA_SMART_GROUP = "com.drfxai.maximusvpn.EXTRA_SMART_GROUP"
         /** "Connect anyway": start the selected server even though its real pre-flight failed. */
         const val EXTRA_FORCE = "com.drfxai.maximusvpn.EXTRA_FORCE"
         /**
@@ -597,6 +599,7 @@ class RayVpnService : VpnService() {
                 manualSameEngineRetries = 0
                 recoveryCheckRetries = 0
                 smartStarted = smart
+                smartGroup = if (smart) intent?.getStringExtra(EXTRA_SMART_GROUP)?.trim()?.takeIf { it.isNotEmpty() } else null
                 smartRetries = 0
                 cancelSmartRetry()
                 connectJob?.cancel()
@@ -1099,6 +1102,9 @@ class RayVpnService : VpnService() {
     private val freezeRescued: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     @Volatile private var freezeSwitches = 0
 
+    /** The subscription this session's Smart Connect and failover pick from ("Auto" on its header), or null for every server. */
+    @Volatile private var smartGroup: String? = null
+
     /** What worked on each carrier or Wi-Fi: stealth alternates, kinds of connection, probe time limits. */
     private val networkMemory: com.example.vpn.smart.NetworkMemory get() = com.example.RayApplication.instance.networkMemory
 
@@ -1124,8 +1130,13 @@ class RayVpnService : VpnService() {
         routeNetwork: String = network
     ): com.example.vpn.smart.ServerRace.Winner? {
         // Profiles carried by an engine program cannot be measured before it runs, so they are not raced.
-        val all = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
+        val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
             .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
+        val group = smartGroup
+        val all = com.example.vpn.smart.SubscriptionGroup.limit(saved, group)
+        if (group != null) XrayLogManager.i("SMART", if (all.size < saved.size)
+            "Auto group: racing the ${all.size} config(s) of ${com.example.vpn.smart.SubscriptionGroup.describe(group)}."
+            else "Auto group: ${com.example.vpn.smart.SubscriptionGroup.describe(group)} has no config to race; using every saved server.")
         val intel = runCatching { com.example.RayApplication.instance.iranIntel.current() }.getOrNull()
         // What the LAB's Full Analysis found working here, and what the download check measured through each server here.
         val proven = if (compare) runCatching { com.example.RayApplication.instance.lab.provenOn(routeNetwork).toSet() }.getOrDefault(emptySet())
@@ -3960,7 +3971,26 @@ class RayVpnService : VpnService() {
                     check(usesTls) { "the network's DNS points the server at a filtering address" }
                 }
                 resolvedHosts[hostName.lowercase()] = resolved.address
-                return com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, resolved.address)
+                val pinned = com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, resolved.address)
+                // XHTTP split download (downloadSettings): its own host is looked up the same way, outside the tunnel.
+                val downloadHost = com.example.xray.XhttpSplit.downloadHostName(profile) ?: return pinned
+                val downloadIp = if (downloadHost.equals(hostName, ignoreCase = true)) resolved.address else runCatching {
+                    EndpointResolver.resolve(
+                        downloadHost,
+                        system = { network.getAllByName(it).toList() },
+                        open = { url -> network.openConnection(url) as java.net.HttpURLConnection },
+                        private = privateServerLookup,
+                        doh = dnsProfile?.resolverOrder ?: EndpointResolver.DOH_ENDPOINTS,
+                        skipSystem = dnsProfile?.skipSystemFor(downloadHost) == true,
+                        onOutcome = { resolver, outcome, ms -> dns?.record(networkKey, resolver, downloadHost, outcome, ms) }
+                    ).address
+                }.getOrNull()
+                if (downloadIp == null) {
+                    XrayLogManager.w("VPN", "XHTTP split download: its host could not be looked up outside the tunnel; Xray resolves it.")
+                    return pinned
+                }
+                resolvedHosts[downloadHost.lowercase()] = downloadIp
+                return com.example.xray.XhttpSplit.pinDownload(pinned, downloadIp)
             } catch (e: Exception) {
                 lastError = e
             }
