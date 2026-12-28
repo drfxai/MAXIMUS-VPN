@@ -113,3 +113,17 @@ User links follow Hiddify's user page: `https://<domain>/<client_path>/<uuid>/` 
   the token only to the panel (`PUT settings/`, `telegram_bot_token`; the reply's `telegram {ok, username, error}`
   is read, the token is never stored or echoed), opens `t.me/<bot>?start=admin_<key>` to connect the admin, and
   can send a backup to Telegram (`backup/telegram/`).
+## Client upgrades (ideas 1, 2, 4)
+
+- **Subscription as an Auto group** (idea 1): Nodes, grouped by subscription, shows **Auto** on each subscription's
+  header. It starts Smart Connect with the race limited to that subscription's configs (`SubscriptionGroup`,
+  `RayVpnService.EXTRA_SMART_GROUP`), like Hiddify's `auto/` (sing-box `urltest`) link; failover in the same session
+  stays inside the group and falls back to every saved server only when the group has nothing left to race.
+- **XHTTP split up/down** (idea 2): Xray `downloadSettings` inside the XHTTP `extra` (as Hiddify and 3X-UI links carry
+  it) round-trips on import/export, can be edited in the node editor (address, port, none/TLS/REALITY, SNI, pbk/sid,
+  host, path), gets the VPN socket mark in the generated config (without it the download dialer looped into the
+  tunnel), the REALITY post-quantum fingerprint swap, and its host is looked up outside the tunnel like the main one.
+- **TLS tricks** (idea 4): Hiddify links' `mc=1` sends the TLS server name in mixed case (new letters each config
+  build; TLS only, never REALITY), it is a switch in the node editor and a per-network stealth ladder step
+  (`mixed-case-sni`). `padsize` is kept and exported but not sent: neither stock Xray nor upstream sing-box can size
+  the ClientHello padding (only Hiddify's own sing-box fork), and padding outside the TLS stack breaks the handshake.

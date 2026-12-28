@@ -242,6 +242,7 @@ private fun XrayConfigEditor(
                                     draft, com.example.vpn.engine.ProfileExtras.XHTTP_MODE, if (it == "auto") null else it
                                 )
                             }
+                            XhttpSplitEditor(draft) { draft = it }
                         }
                     }
                 }
@@ -265,6 +266,13 @@ private fun XrayConfigEditor(
                 }
                 if (security == "tls") {
                     EditDropdown("ALPN", draft.alpn, ALPNS) { draft = draft.copy(alpn = it) }
+                    EditSwitch(
+                        title = stringResource(R.string.ui_tls_mixed_case),
+                        subtitle = stringResource(R.string.ui_tls_mixed_case_sub),
+                        checked = com.example.vpn.stealth.TlsTricks.mixedCaseOn(draft)
+                    ) { on ->
+                        draft = com.example.vpn.engine.ProfileExtras.with(draft, com.example.vpn.engine.ProfileExtras.TLS_MIXED_CASE, if (on) true else null)
+                    }
                     EditField(stringResource(R.string.ui_cipher_suites), draft.cipherSuites, monospace = true) { draft = draft.copy(cipherSuites = it) }
                     EditSwitch(
                         title = "allowInsecure",
@@ -1103,4 +1111,36 @@ private fun SoarEditor(profile: VlessProfile, onBack: () -> Unit,
     }
     if (discard) ConfirmDialog(stringResource(R.string.ui_discard_changes), stringResource(R.string.ui_unsaved_edits_will_be_lost), "Discard", { onBack() }, { discard = false })
     if (remove) ConfirmDialog(stringResource(R.string.ui_delete_node), stringResource(R.string.ui_remove_this_soar_profile), "Delete", { remove = false; onDelete() }, { remove = false })
+}
+
+/** XHTTP split up/down (Xray `downloadSettings`): the download half from another address, often REALITY direct. */
+@Composable
+private fun XhttpSplitEditor(draft: VlessProfile, onChange: (VlessProfile) -> Unit) {
+    val current = com.example.xray.XhttpSplit.of(draft)
+    var on by remember { mutableStateOf(current != null) }
+    EditSwitch(
+        title = stringResource(R.string.ui_xhttp_split),
+        subtitle = stringResource(R.string.ui_xhttp_split_sub),
+        checked = on
+    ) {
+        on = it
+        if (!it) onChange(com.example.xray.XhttpSplit.withDownload(draft, null))
+    }
+    if (!on) return
+    val d = current ?: com.example.xray.XhttpSplit.Download(address = "")
+    fun set(next: com.example.xray.XhttpSplit.Download) = onChange(com.example.xray.XhttpSplit.withDownload(draft, next))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditField(stringResource(R.string.ui_xhttp_split_address), d.address, Modifier.weight(1f)) { set(d.copy(address = it.trim())) }
+        EditField(stringResource(R.string.ui_port), d.port.toString(), Modifier.width(92.dp), keyboardType = KeyboardType.Number) {
+            set(d.copy(port = it.filter(Char::isDigit).take(5).toIntOrNull()?.coerceIn(1, 65535) ?: 443))
+        }
+    }
+    EditDropdown("TLS", d.security, com.example.xray.XhttpSplit.SECURITIES) { set(d.copy(security = it)) }
+    if (d.security != "none") EditField("SNI", d.sni) { set(d.copy(sni = it.trim())) }
+    if (d.security == "reality") {
+        EditField("publicKey (pbk)", d.publicKey, monospace = true) { set(d.copy(publicKey = it.trim())) }
+        EditField("shortId (sid)", d.shortId, monospace = true) { set(d.copy(shortId = it.trim())) }
+    }
+    EditField(stringResource(R.string.ui_host), d.host) { set(d.copy(host = it.trim())) }
+    EditField(stringResource(R.string.ui_path), d.path, monospace = true) { set(d.copy(path = it.trim())) }
 }

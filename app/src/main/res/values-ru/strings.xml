@@ -2507,4 +2507,12 @@
     <string name="ui_dnstt_backup_domains_hint">Если домен туннеля не отвечает около 15 секунд, приложение переходит к следующему, не разрывая соединение. Ваш сервер должен отвечать на все (Центр установки настраивает это).</string>
     <string name="ui_dnstt_resolvers_hint">https:// — это DoH, tls:// — DoT, а простой адрес — UDP. Первый предпочтителен и получает большую часть запросов; остальные остаются запасными. Резолвер, который перестал отвечать, временно отключается; поддельные ответы «имя не существует» не засчитываются против него.</string>
     <string name="ui_dnstt_speed_hint">Ожидайте около %1$d КБ/с при этой частоте: DNS-туннель нужен, чтобы оставаться на связи, а не для видео.</string>
+    <string name="ui_tls_mixed_case">SNI в разном регистре</string>
+    <string name="ui_tls_mixed_case_sub">Имя сервера отправляется как wWw.ExAmPle.CoM (Hiddify mc=1). Сертификаты не различают регистр, некоторые фильтры — да.</string>
+    <string name="ui_xhttp_split">Отдельная загрузка (XHTTP split)</string>
+    <string name="ui_xhttp_split_sub">Загрузка с другого адреса: например, отправка через CDN, а загрузка напрямую по REALITY (downloadSettings).</string>
+    <string name="ui_xhttp_split_address">Адрес загрузки</string>
+    <string name="ps_group_auto">Авто</string>
+    <string name="ps_group_auto_started">Умное подключение внутри этой подписки</string>
+    <string name="ps_group_auto_permission">Подключитесь один раз кнопкой питания, чтобы разрешить VPN, затем снова нажмите «Авто»</string>
 </resources>

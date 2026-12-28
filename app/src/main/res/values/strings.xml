@@ -2500,4 +2500,12 @@
     <string name="ui_dnstt_backup_domains_hint">When the tunnel domain stops answering for about 15 seconds, the app moves to the next one without dropping the connection. Your server must answer them all (the Install Center sets this up).</string>
     <string name="ui_dnstt_resolvers_hint">https:// is DoH, tls:// is DoT, and a plain address is UDP. The first one is preferred and takes most queries; the others stay in use as backups. A resolver that stops answering is rested for a while; fake \"name does not exist\" answers never count against it.</string>
     <string name="ui_dnstt_speed_hint">Expect about %1$d KB/s at this rate: DNS tunnels are for staying reachable, not for video.</string>
+    <string name="ui_tls_mixed_case">Mixed-case SNI</string>
+    <string name="ui_tls_mixed_case_sub">Send the server name as wWw.ExAmPle.CoM (Hiddify mc=1). Certificates ignore case; some filters do not.</string>
+    <string name="ui_xhttp_split">Separate download (XHTTP split)</string>
+    <string name="ui_xhttp_split_sub">Download from another address, e.g. upload through a CDN and download over REALITY directly (downloadSettings).</string>
+    <string name="ui_xhttp_split_address">Download address</string>
+    <string name="ps_group_auto">Auto</string>
+    <string name="ps_group_auto_started">Smart Connect within this subscription</string>
+    <string name="ps_group_auto_permission">Connect once with the power button to allow the VPN, then tap Auto again</string>
 </resources>

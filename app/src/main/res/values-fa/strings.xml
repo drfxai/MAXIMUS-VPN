@@ -2489,4 +2489,12 @@
     <string name="ui_dnstt_backup_domains_hint">وقتی دامنهٔ تونل حدود ۱۵ ثانیه پاسخ ندهد، برنامه بدون قطع اتصال به دامنهٔ بعدی می‌رود. سرور شما باید به همهٔ آن‌ها پاسخ دهد (مرکز نصب این را تنظیم می‌کند).</string>
     <string name="ui_dnstt_resolvers_hint">https:// یعنی DoH، tls:// یعنی DoT و یک نشانی ساده یعنی UDP. اولی ترجیح دارد و بیشتر پرس‌وجوها را می‌گیرد؛ بقیه به‌عنوان پشتیبان در کار می‌مانند. سروری که پاسخ ندهد مدتی کنار گذاشته می‌شود؛ پاسخ‌های جعلی «نام وجود ندارد» هرگز علیه آن حساب نمی‌شوند.</string>
     <string name="ui_dnstt_speed_hint">با این نرخ حدود %1$d کیلوبایت بر ثانیه انتظار داشته باشید: تونل DNS برای در دسترس ماندن است، نه ویدیو.</string>
+    <string name="ui_tls_mixed_case">SNI با حروف قاطی</string>
+    <string name="ui_tls_mixed_case_sub">نام سرور به شکل wWw.ExAmPle.CoM فرستاده می‌شود (mc=1 هیدیفای). گواهی به بزرگی و کوچکی حروف حساس نیست؛ بعضی فیلترها هستند.</string>
+    <string name="ui_xhttp_split">دانلود جدا (XHTTP split)</string>
+    <string name="ui_xhttp_split_sub">دانلود از آدرس دیگر؛ مثلاً آپلود از CDN و دانلود مستقیم با REALITY (downloadSettings).</string>
+    <string name="ui_xhttp_split_address">آدرس دانلود</string>
+    <string name="ps_group_auto">خودکار</string>
+    <string name="ps_group_auto_started">اتصال هوشمند فقط بین کانفیگ‌های همین اشتراک</string>
+    <string name="ps_group_auto_permission">یک بار با دکمهٔ اتصال وصل شوید تا اجازهٔ VPN داده شود، بعد دوباره «خودکار» را بزنید</string>
 </resources>

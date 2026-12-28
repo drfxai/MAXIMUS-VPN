@@ -679,11 +679,25 @@ fun ServersScreen(
                     } else listOf(null to serverList)
                     sections.forEach { (title, group) ->
                     if (title != null) item(key = "group_$title") {
-                        val here = group.count { com.example.vpn.health.ServerHealthBook.fresh(networkHealth[it.id], System.currentTimeMillis())?.status ==
-                            com.example.vpn.health.ServerHealthBook.Status.WORKING }
-                        Text(if (here > 0) stringResource(R.string.ps_group_header_working, title, group.size, here) else stringResource(R.string.ps_group_header, title, group.size),
-                            color = AppTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                        val now = System.currentTimeMillis()
+                        val workingIds = group.filter { com.example.vpn.health.ServerHealthBook.fresh(networkHealth[it.id], now)?.status ==
+                            com.example.vpn.health.ServerHealthBook.Status.WORKING }.mapTo(HashSet()) { it.id }
+                        val here = workingIds.size
+                        val groupKey = group.firstNotNullOfOrNull { com.example.vpn.smart.SubscriptionGroup.key(it) }
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (here > 0) stringResource(R.string.ps_group_header_working, title, group.size, here) else stringResource(R.string.ps_group_header, title, group.size),
+                                color = AppTheme.colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f))
+                            if (groupKey != null && group.size > 1) {
+                                Text(stringResource(R.string.ps_group_auto), color = AppTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        val started = serverViewModel.autoConnectGroup(groupKey, group, workingIds)
+                                        android.widget.Toast.makeText(ctx, ctx.getString(if (started) R.string.ps_group_auto_started else R.string.ps_group_auto_permission),
+                                            android.widget.Toast.LENGTH_SHORT).show()
+                                    }.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
                     }
                     items(group, key = { it.id }) { profile ->
                         ServerItemCard(
