@@ -857,7 +857,9 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) { RayApplication.instance.subscriptionManager.addAndSyncSubscription(name, url) }
             check(result.isSuccess) { result.errorMessage ?: "No subscription data" }
             result.addedCount
-        }
+        },
+        warpRead = { manager.hiddify.warpState(it) },
+        warpTry = { s, ips -> manager.hiddify.tryWarpEndpoints(s, ips) }
     )
 
     fun openHiddifyPanel(id: String) {

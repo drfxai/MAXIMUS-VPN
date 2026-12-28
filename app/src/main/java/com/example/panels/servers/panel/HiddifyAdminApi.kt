@@ -31,6 +31,9 @@ import java.util.zip.GZIPOutputStream
  * `message` is shown, with anything that looks like a UUID masked.
  */
 class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
+    /** A refused request; [code] lets a caller fall back on older panels (404) without reading the text. */
+    class HttpError(val code: Int, message: String) : IOException(message)
+
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build()
@@ -269,6 +272,147 @@ class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
             JSONObject().put("token", token).toString().toRequestBody(JSON))
     }
 
+
+    // ------------------------------------------------------------------ bulk users (resellers)
+
+    enum class BulkAction(val wire: String) { ENABLE("enable"), DISABLE("disable"), DELETE("delete"), ADD_DAYS("add_days"), ADD_GB("add_limits") }
+
+    data class BulkCreateResult(val created: Int, val alreadyThere: Int, val activating: Boolean, val viaBulkEndpoint: Boolean)
+
+    /**
+     * One action on many users: `users/bulk/` (HiddifyPanel 14.2), sent in chunks so [progress]
+     * moves; on a panel without it (404 on the first chunk) the same change user by user.
+     * Returns how many users the panel changed.
+     */
+    fun bulkAction(adminUrl: String, action: BulkAction, users: List<User>, days: Int = 0, gb: Double = 0.0,
+                   progress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int {
+        require(users.isNotEmpty() && users.size <= HiddifyBulk.MAX_SELECTED) { "Select between 1 and ${HiddifyBulk.MAX_SELECTED} users" }
+        require(users.all { isUuid(it.uuid) })
+        HiddifyBulk.validateAmounts(action, days, gb)
+        val admin = HiddifyQuickSetup.admin(adminUrl)
+        val chunks = users.distinctBy { it.uuid }.chunked(HiddifyBulk.CHUNK)
+        val total = chunks.sumOf { it.size }
+        var done = 0
+        for ((index, part) in chunks.withIndex()) {
+            val body = HiddifyBulk.actionBody(action, part.map { it.uuid }, days, gb)
+            val out = try {
+                send(admin, "users/bulk/", "POST", body.toString().toRequestBody(JSON))
+            } catch (e: HttpError) {
+                if (e.code != 404 || index > 0) throw e
+                return bulkOneByOne(adminUrl, action, users.distinctBy { it.uuid }, days, gb, progress)
+            }
+            done += out.optInt("count", part.size).coerceIn(0, part.size)
+            progress(done, total)
+        }
+        return done
+    }
+
+    private fun bulkOneByOne(adminUrl: String, action: BulkAction, users: List<User>, days: Int, gb: Double, progress: (Int, Int) -> Unit): Int {
+        var done = 0
+        for (u in users) {
+            when (action) {
+                BulkAction.DELETE -> deleteUser(adminUrl, u.uuid)
+                else -> updateUser(adminUrl, u.uuid, HiddifyBulk.singleEdit(action, u, days, gb))
+            }
+            done++
+            progress(done, users.size)
+        }
+        return done
+    }
+
+    /**
+     * Creates [count] users named like Hiddify's own bulk dialog (`prefix-01` … `prefix-N`, the bare
+     * prefix for one). Uses `users/bulk-create/` when the panel has it; otherwise one by one with
+     * UUIDs derived from the operation id [op], so running the same operation again after a lost
+     * answer finishes it instead of making duplicates. A bulk-create answer that was lost is caught
+     * by the name check: names already taken are refused, never created twice.
+     */
+    fun bulkCreate(adminUrl: String, prefix: String, count: Int, days: Int, limitGb: Double, op: String,
+                   progress: (done: Int, total: Int) -> Unit = { _, _ -> }): BulkCreateResult {
+        val names = HiddifyBulk.names(prefix, count)
+        require(days in 1..MAX_DAYS && limitGb.isFinite() && limitGb > 0 && limitGb <= MAX_GB) { "Enter valid days and traffic quota" }
+        require(isUuid(op))
+        val admin = HiddifyQuickSetup.admin(adminUrl)
+        val page = users(adminUrl)
+        require(!page.readOnly) { "The panel does not permit creating another user" }
+        val ids = HiddifyBulk.operationUuids(op, count)
+        val present = page.users.mapTo(HashSet()) { it.uuid }
+        val resumed = ids.count { it in present }
+        if (resumed == 0) {
+            require(page.canAdd) { "The panel does not permit creating another user" }
+            val taken = HiddifyBulk.takenNames(page.users, names)
+            require(taken == 0) { "$taken of these names already exist (an earlier bulk create may have finished). Refresh the list or pick another name." }
+            val body = JSONObject().put("name", prefix.trim()).put("count", count).put("package_days", days)
+                .put("usage_limit_GB", limitGb).put("enable", true)
+            try {
+                val out = send(admin, "users/bulk-create/", "POST", body.toString().toRequestBody(JSON))
+                val made = out.optInt("count", -1)
+                if (made < 0) throw IOException("The panel did not confirm the users. Refresh the list before trying again.")
+                progress(made, count)
+                return BulkCreateResult(made, 0, out.optBoolean("activating"), viaBulkEndpoint = true)
+            } catch (e: HttpError) {
+                if (e.code != 404) throw e
+            }
+        }
+        var made = 0
+        names.forEachIndexed { i, name ->
+            if (ids[i] !in present) {
+                val b = JSONObject().put("uuid", ids[i]).put("name", name).put("package_days", days)
+                    .put("usage_limit_GB", limitGb).put("enable", true)
+                send(admin, "users/", "POST", b.toString().toRequestBody(JSON))
+                made++
+            }
+            progress(i + 1, count)
+        }
+        return BulkCreateResult(made, resumed, activating = false, viaBulkEndpoint = false)
+    }
+
+    // ------------------------------------------------------------------ Telegram bot (automatic backups)
+
+    data class TelegramState(val bot: Boolean, val connected: Boolean)
+
+    data class TelegramResult(val ok: Boolean, val username: String?, val error: String?)
+
+    /** The backup page in one read: the server's backups and whether the Telegram bot and this admin are connected. */
+    fun backupState(adminUrl: String): Pair<List<BackupFile>, TelegramState> {
+        val o = get(HiddifyQuickSetup.admin(adminUrl), "backup/")
+        return parseBackups(o) to parseTelegramState(o)
+    }
+
+    /**
+     * Saves the bot token in Hiddify's settings (`PUT settings/`, super admin). The token goes only
+     * to the panel, is never stored by the app, and the answer is read for the bot's check only.
+     */
+    fun setTelegramBotToken(adminUrl: String, token: String): TelegramResult {
+        val t = token.trim()
+        require(t.matches(BOT_TOKEN)) { "This does not look like a bot token from @BotFather" }
+        val body = JSONObject().put("values", JSONObject().put("telegram_bot_token", t))
+        val out = send(HiddifyQuickSetup.admin(adminUrl), "settings/", "PUT", body.toString().toRequestBody(JSON))
+        return parseTelegramResult(out)
+    }
+
+    /** Makes a backup and sends it to this admin's Telegram (not kept on the server). */
+    fun sendBackupToTelegram(adminUrl: String) {
+        send(HiddifyQuickSetup.admin(adminUrl), "backup/telegram/", "POST", "{}".toRequestBody(JSON))
+    }
+
+    // ------------------------------------------------------------------ last-resort (DNS tunnel) links
+
+    data class TunnelLink(val name: String, val protocol: String, val link: String)
+
+    /**
+     * DNS-tunnel links (DNSTT, Slipstream, MasterDNS) the panel lists for one user on its user API
+     * (`<user page>api/v2/user/all-configs/`). Only the user's own page is asked, never with the
+     * admin key; a panel that has none, or no such API, gives an empty list.
+     */
+    fun lastResortLinks(page: String): List<TunnelLink> {
+        val uri = URI(page)
+        require(uri.scheme == "https" && uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+            uri.rawPath.orEmpty().matches(USER_PAGE_PATH)) { "Invalid user page" }
+        val raw = runCatching { text(Request.Builder().url("${page}api/v2/user/all-configs/").build()) }.getOrNull() ?: return emptyList()
+        return parseTunnelLinks(raw)
+    }
+
     // ------------------------------------------------------------------ transport
 
     private fun endpoint(admin: HiddifyQuickSetup.Admin, path: String) = "${admin.origin}/${admin.path}/api/v2/admin/$path"
@@ -302,7 +446,7 @@ class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
                 val hint = if (response.code in 400..499 && response.code !in setOf(401, 403, 404)) {
                     runCatching { response.peekBody(16L * 1024).string() }.getOrNull()?.let { panelMessage(it) }
                 } else null
-                throw IOException(errorText(response.code, hint))
+                throw HttpError(response.code, errorText(response.code, hint))
             }
             read(response.body.byteStream())
         }
@@ -341,6 +485,12 @@ class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
         private val KEY = Regex("[A-Za-z0-9_]{1,64}")
         internal val BACKUP_NAME = Regex("\\d{4}_\\d{2}_\\d{2}__\\d{2}_\\d{2}_\\d{2}\\.json")
         private val TOKEN = Regex("[\\w-]{20,64}")
+        internal val BOT_TOKEN = Regex("[0-9]{8,12}:[A-Za-z0-9_-]{30,40}")
+        private val BOT_TOKEN_LIKE = BOT_TOKEN
+        private val BOT_NAME = Regex("[A-Za-z0-9_]{5,32}")
+        private val USER_PAGE_PATH = Regex("/[A-Za-z0-9_-]{1,256}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/")
+        /** HiddifyPanel's DNS gateway protocols (proxy_v3 DNS_GATEWAY_PROTOS). */
+        val DNS_TUNNEL_PROTOCOLS = setOf("dnstt", "slipstream", "masterdns")
         private val UUID_LIKE = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
         fun isUuid(s: String) = runCatching { UUID.fromString(s).toString() == s }.getOrDefault(false)
@@ -366,7 +516,9 @@ class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
         internal fun panelMessage(body: String): String? {
             val o = runCatching { JSONObject(body) }.getOrNull() ?: return null
             val raw = o.optString("message").ifBlank { o.optJSONObject("detail")?.optString("message").orEmpty() }
-            val clean = raw.replace(UUID_LIKE, "…").filter { !it.isISOControl() }.trim().take(200)
+                .ifBlank { o.optJSONArray("errors")?.optString(0).orEmpty() }
+                .ifBlank { o.optJSONObject("field_errors")?.let { f -> f.keys().asSequence().firstOrNull()?.let { k -> f.optJSONArray(k)?.optString(0) } }.orEmpty() }
+            val clean = raw.replace(UUID_LIKE, "…").replace(BOT_TOKEN_LIKE, "…").filter { !it.isISOControl() }.trim().take(200)
             return clean.ifBlank { null }
         }
 
@@ -449,6 +601,41 @@ class HiddifyAdminApi(client: OkHttpClient = OkHttpClient()) {
                 val name = f.optString("name").takeIf { it.matches(BACKUP_NAME) } ?: return@mapNotNull null
                 BackupFile(name, f.optLong("size", 0), f.optString("created").take(40))
             }
+        }
+
+        internal fun parseTelegramState(o: JSONObject): TelegramState {
+            val t = o.optJSONObject("telegram") ?: return TelegramState(bot = false, connected = false)
+            return TelegramState(t.optBoolean("bot"), t.optBoolean("connected"))
+        }
+
+        /** Only the bot check of the settings answer; the rest (every setting, the token among them) is not read. */
+        internal fun parseTelegramResult(o: JSONObject): TelegramResult {
+            val t = o.optJSONObject("telegram") ?: return TelegramResult(ok = false, username = null, error = "The panel saved the token but did not report the bot. Check it in the official panel.")
+            val name = t.optString("username").removePrefix("@").takeIf { it.matches(BOT_NAME) }
+            val err = if (t.isNull("error")) null else t.optString("error").replace(BOT_TOKEN_LIKE, "…").replace(UUID_LIKE, "…")
+                .filter { !it.isISOControl() }.take(200).ifBlank { null }
+            return TelegramResult(t.optBoolean("ok") && err == null, name, err)
+        }
+
+        /** The panel's deep link that ties this admin's Telegram account to the bot (what "Connect Telegram" opens). */
+        fun telegramConnectLink(botUsername: String, adminUrl: String): String {
+            require(botUsername.matches(BOT_NAME))
+            return "https://t.me/$botUsername?start=admin_${HiddifyQuickSetup.admin(adminUrl).key}"
+        }
+
+        internal fun parseTunnelLinks(raw: String): List<TunnelLink> {
+            val arr = runCatching { JSONArray(raw.trim()) }.getOrNull() ?: return emptyList()
+            return (0 until minOf(arr.length(), 2000)).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                if (o.optString("category", "config") != "config") return@mapNotNull null
+                val link = o.optString("link").trim()
+                val scheme = link.substringBefore("://", "").lowercase()
+                val proto = o.optString("protocol").lowercase().takeIf { it in DNS_TUNNEL_PROTOCOLS }
+                    ?: scheme.takeIf { it in DNS_TUNNEL_PROTOCOLS } ?: return@mapNotNull null
+                if (scheme.isEmpty() || !scheme.matches(Regex("[a-z][a-z0-9+.-]{1,20}")) || scheme in setOf("http", "javascript", "data", "file", "intent") ||
+                    link.length > 4096 || link.any { it.isISOControl() || it == ' ' }) return@mapNotNull null
+                TunnelLink(o.optString("name").filter { !it.isISOControl() }.take(80).ifBlank { proto }, proto, link)
+            }.distinctBy { it.link }.take(20)
         }
 
         internal fun parseSummary(o: JSONObject) = BackupSummary(o.optInt("users"), o.optInt("admins"), o.optInt("domains"),

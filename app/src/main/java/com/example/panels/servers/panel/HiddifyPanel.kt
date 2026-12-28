@@ -358,6 +358,14 @@ class HiddifyPanelProvider(
         return server.withTool(tool.copy(settings = tool.settings + (K_ADMIN_URL to url)))
     }
 
+    /** Hiddify's server-side WARP: backend, endpoint and whether traffic goes through it (read only). */
+    fun warpState(server: ManagedServer): HiddifyWarp.State =
+        HiddifyWarp.parseState(connect(server).use { it.runTool(HiddifyWarp.readScript(), LineCollector(), 60_000L) })
+
+    /** Tries WARP endpoints on the server and keeps the first that works; puts the old one back when none does. */
+    fun tryWarpEndpoints(server: ManagedServer, ips: List<String>, progress: ActionProgress = LineCollector()): HiddifyWarp.Outcome =
+        HiddifyWarp.parseOutcome(connect(server).use { it.runTool(HiddifyWarp.tryScript(ips), progress, 6 * 60_000L) })
+
     override fun update(server: ManagedServer, progress: ActionProgress): PanelStatus {
         val before = status(server)
         check(before.state != PanelState.NOT_INSTALLED) { "Hiddify is not installed" }

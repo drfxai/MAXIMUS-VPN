@@ -90,3 +90,26 @@ User links follow Hiddify's user page: `https://<domain>/<client_path>/<uuid>/` 
    resellers.
 10. **Hiddify Telegram bot setup from the app.** Read whether the bot is set (`backup/` → telegram
     state) and guide the user through connecting it for automatic backups.
+
+## Panel extras (ideas 3, 6, 8, 9, 10)
+
+- **Fewer ports, less fingerprint** (Protocols tab): `HiddifyProtocolAdvisor` reads `protocols/` and keeps one
+  base (VLESS, else Trojan), one REALITY path, one CDN path (XHTTP → WS → HTTPUpgrade → gRPC) and one UDP path
+  (Hysteria2 → TUIC). Other protocol/transport switches that are on are offered to be turned off in one confirmed
+  step; TLS tricks, mux, subscriptions, the DNS tunnel and the Telegram proxy are never touched, nothing is ever
+  turned on, and a panel without a base + REALITY/CDN path is left alone. The usual Apply step follows.
+- **Server WARP endpoint** (Server tab, over SSH): HiddifyPanel has no API for the endpoint, so the app reads and
+  edits Hiddify's own files: usque/MASQUE (`data/services/warp/usque/config.json`, `endpoint_v4` and
+  `endpoint_h2_v4`, unit `hiddify-warp`) or WireGuard (`wgcf-profile.conf`, unit `wg-quick@warp`). Up to 6
+  candidates (Cloudflare MASQUE defaults, or winners pasted from a MASQUE / clean-IP scan) are tried one at a time;
+  the first that makes `cdn-cgi/trace` through the `warp` interface say `warp=on|plus` within 20 s stays, otherwise
+  the old file is restored. Nothing changes while WARP is off. Checked read-only against HiddifyPanel 14.5.0b2.
+- **DNS tunnel as last resort** (user links): DNSTT / Slipstream / MasterDNS links from the user's own
+  `api/v2/user/all-configs/` (never with the admin key) appear under the user's links when the panel has any.
+- **Bulk users**: `users/bulk-create/` (`prefix-01…N`) and `users/bulk/` (enable, disable, delete, add days,
+  add GB via `add_limits`) in chunks of 200; on a panel without them the same change goes user by user, with
+  operation-derived UUIDs so a repeat after a lost answer never makes duplicates.
+- **Telegram bot** (Backup tab): reads `backup/` → `telegram {bot, connected}`, guides through @BotFather, sends
+  the token only to the panel (`PUT settings/`, `telegram_bot_token`; the reply's `telegram {ok, username, error}`
+  is read, the token is never stored or echoed), opens `t.me/<bot>?start=admin_<key>` to connect the admin, and
+  can send a backup to Telegram (`backup/telegram/`).

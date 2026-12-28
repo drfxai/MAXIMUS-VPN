@@ -93,9 +93,9 @@ internal fun HiddifyManageScreen(
         if (state.loading) Notice(stringResource(R.string.hd_loading))
         when (state.tab) {
             HiddifyTab.USERS -> UsersTab(ctl, state, idle, onNew = { creating = true }, onOpen = { openUser = it })
-            HiddifyTab.SERVER -> ServerTab(state)
+            HiddifyTab.SERVER -> ServerTab(ctl, state, idle)
             HiddifyTab.PROTOCOLS -> ProtocolsTab(ctl, state, idle)
-            HiddifyTab.BACKUP -> BackupTab(ctl, state, idle)
+            HiddifyTab.BACKUP -> BackupTab(ctl, state, idle, onOpenOfficial)
         }
     }
 
@@ -146,6 +146,7 @@ private fun UsersTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle:
     }
     if (page?.readOnly == true) Notice(stringResource(R.string.hd_read_only), NoticeKind.WARN)
     else if (page != null && !page.canAdd) Notice(stringResource(R.string.hd_cannot_add), NoticeKind.WARN)
+    BulkUsersBar(ctl, state, idle)
     SvField(state.query, ctl::setQuery, stringResource(R.string.hd_search))
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(
@@ -160,7 +161,10 @@ private fun UsersTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle:
     val users = ctl.visibleUsers()
     if (page != null && users.isEmpty()) Notice(stringResource(R.string.hd_no_users))
     if (users.isNotEmpty()) GroupCard {
-        Rows(users.take(500)) { u -> UserRow(u, state.nowMs) { onOpen(u.uuid) } }
+        Rows(users.take(500)) { u ->
+            if (state.selecting) UserRow(u, state.nowMs, leading = { SelectBox(u.uuid in state.selected) { ctl.toggleSelected(u.uuid) } }) { ctl.toggleSelected(u.uuid) }
+            else UserRow(u, state.nowMs) { onOpen(u.uuid) }
+        }
     }
 }
 
@@ -183,13 +187,14 @@ private fun daysText(u: HiddifyAdminApi.User): String = when {
 }
 
 @Composable
-private fun UserRow(u: HiddifyAdminApi.User, nowMs: Long, onClick: () -> Unit) {
+private fun UserRow(u: HiddifyAdminApi.User, nowMs: Long, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     ListRow(
         u.name,
         subtitle = stringResource(R.string.hd_usage, HiddifyUsers.gb(u.usageGb), HiddifyUsers.gb(u.limitGb)) +
             " · " + daysText(u),
         caption = { Meter((u.usageFraction * 100).toInt(), Modifier.padding(top = 4.dp)) },
         titleColor = if (u.status == "active") Sv.Text else Sv.Muted,
+        leading = leading,
         trailing = { StatusBadge(u, nowMs) },
         onClick = onClick
     )
@@ -308,6 +313,7 @@ private fun UserDialog(ctl: HiddifyManagerController, state: HiddifyUiState, use
                         }
                     }
                     GhostButton(stringResource(R.string.hd_add_phone), { ctl.addUserToPhone(user) }, Modifier.fillMaxWidth(), compact = true)
+                    TunnelLinksSection(ctl, state, user, copy, share) { label, link -> qr = label to link }
                 }
             }
         },
@@ -345,7 +351,8 @@ private fun UserDialog(ctl: HiddifyManagerController, state: HiddifyUiState, use
 // ------------------------------------------------------------------ server
 
 @Composable
-private fun ServerTab(state: HiddifyUiState) {
+private fun ServerTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle: Boolean) {
+    WarpEndpointCard(ctl, state, idle)
     val s = state.stats ?: return
     fun pct(used: Double, total: Double) = if (total <= 0) 0 else ((used / total) * 100).toInt()
     GroupCard {
@@ -390,6 +397,7 @@ private fun ProtocolsTab(ctl: HiddifyManagerController, state: HiddifyUiState, i
         )
     }
     val list = state.protocols ?: return
+    MinimalSetCard(ctl, state, idle)
     if (state.protocolEdits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PrimaryButton(stringResource(R.string.hd_proto_save), ctl::saveProtocols, Modifier.weight(1f), enabled = idle, compact = true)
         GhostButton(stringResource(R.string.hd_proto_discard), ctl::discardProtocols, Modifier.weight(1f), enabled = idle, compact = true)
@@ -412,7 +420,7 @@ private fun ProtocolsTab(ctl: HiddifyManagerController, state: HiddifyUiState, i
 // ------------------------------------------------------------------ backup
 
 @Composable
-private fun BackupTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle: Boolean) {
+private fun BackupTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle: Boolean, onOpenOfficial: () -> Unit) {
     val context = LocalContext.current
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) ctl.saveBackupToPhone { context.contentResolver.openOutputStream(uri) }
@@ -442,6 +450,7 @@ private fun BackupTab(ctl: HiddifyManagerController, state: HiddifyUiState, idle
         GhostButton(stringResource(R.string.hd_backup_restore_file), { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
             Modifier.weight(1f), enabled = idle, compact = true)
     }
+    TelegramBotCard(ctl, state, idle, onOpenOfficial)
     SectionLabel(stringResource(R.string.hd_backup_server_list))
     val files = state.backups ?: return
     if (files.isEmpty()) Notice(stringResource(R.string.hd_backup_none))

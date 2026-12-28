@@ -4,6 +4,9 @@ import com.example.panels.servers.ManagedServer
 import com.example.panels.servers.ServerLogSanitizer
 import com.example.panels.servers.ServerToolCatalog
 import com.example.panels.servers.panel.HiddifyAdminApi
+import com.example.panels.servers.panel.HiddifyBulk
+import com.example.panels.servers.panel.HiddifyProtocolAdvisor
+import com.example.panels.servers.panel.HiddifyWarp
 import com.example.panels.servers.panel.HiddifyPanelProvider
 import com.example.panels.servers.panel.HiddifyUsers
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +51,19 @@ data class HiddifyUiState(
     val pendingApply: String? = null,
     val backups: List<HiddifyAdminApi.BackupFile>? = null,
     val restorePlan: HiddifyRestorePlan? = null,
-    val nowMs: Long = System.currentTimeMillis()
+    val nowMs: Long = System.currentTimeMillis(),
+    /** Selection mode on the users list (bulk actions for resellers). */
+    val selecting: Boolean = false,
+    val selected: Set<String> = emptySet(),
+    val telegram: HiddifyAdminApi.TelegramState? = null,
+    /** The bot's @username, known after the token was saved from this screen (never the token). */
+    val telegramBot: String? = null,
+    /** DNS-tunnel links per user page, only for users whose links were opened and only when the panel lists any. */
+    val tunnelLinks: Map<String, List<HiddifyAdminApi.TunnelLink>> = emptyMap(),
+    /** Hiddify's server-side WARP, read over SSH (null until read). */
+    val warp: HiddifyWarp.State? = null,
+    val warpOutcome: HiddifyWarp.Outcome? = null,
+    val warpLoading: Boolean = false
 )
 
 /**
@@ -66,7 +81,11 @@ class HiddifyManagerController(
     /** Reads the admin link from the server over SSH (Hiddify's current.json); returns the server with it stored. */
     private val recoverAdmin: (ManagedServer) -> ManagedServer,
     /** Adds a subscription to this phone's Nodes; returns how many configs were added. */
-    private val importSubscription: suspend (String, String) -> Int
+    private val importSubscription: suspend (String, String) -> Int,
+    /** Reads Hiddify's server-side WARP over SSH; null where SSH is not available. */
+    private val warpRead: ((ManagedServer) -> HiddifyWarp.State)? = null,
+    /** Tries WARP endpoints on the server over SSH, keeping the first that works. */
+    private val warpTry: ((ManagedServer, List<String>) -> HiddifyWarp.Outcome)? = null
 ) {
     private val _state = MutableStateFlow(HiddifyUiState())
     val state: StateFlow<HiddifyUiState> = _state.asStateFlow()
@@ -253,8 +272,8 @@ class HiddifyManagerController(
     // ------------------------------------------------------------------ backups
 
     fun refreshBackups() = load { url ->
-        val list = io { api().backups(url) }
-        _state.update { it.copy(backups = list) }
+        val (list, telegram) = io { api().backupState(url) }
+        _state.update { it.copy(backups = list, telegram = telegram) }
     }
 
     fun makeServerBackup() = act("Making a backup on the server…") { url ->
@@ -289,6 +308,143 @@ class HiddifyManagerController(
         }
     }
 
+    // ------------------------------------------------------------------ minimal protocol set
+
+    fun protocolAdvice(): HiddifyProtocolAdvisor.Advice? = _state.value.protocols?.let { HiddifyProtocolAdvisor.advise(it) }
+
+    /** Turns off what the advisor found redundant (the user confirmed the list); the usual Apply step follows. */
+    fun applyMinimalSet() {
+        val edits = protocolAdvice()?.edits.orEmpty()
+        if (edits.isEmpty()) return
+        act("Turning off ${edits.size} protocols…") { url ->
+            val (list, mode) = io { api().setProtocols(url, edits) }
+            _state.update { it.copy(protocols = list, protocolEdits = emptyMap(), pendingApply = mode.takeIf { m -> m != "nothing" } ?: it.pendingApply) }
+            message(if (mode == "nothing") "Saved" else "Saved. Apply them so clients see the change.")
+        }
+    }
+
+    // ------------------------------------------------------------------ bulk users
+
+    fun setSelecting(on: Boolean) = _state.update { it.copy(selecting = on, selected = if (on) it.selected else emptySet()) }
+
+    fun toggleSelected(uuid: String) = _state.update { s ->
+        s.copy(selected = if (uuid in s.selected) s.selected - uuid else (s.selected + uuid).take(HiddifyBulk.MAX_SELECTED).toSet())
+    }
+
+    fun selectAllShown() = _state.update { s ->
+        val shown = visibleUsers().map { it.uuid }
+        s.copy(selected = if (shown.isNotEmpty() && s.selected.containsAll(shown)) s.selected - shown.toSet()
+            else (s.selected + shown).take(HiddifyBulk.MAX_SELECTED).toSet())
+    }
+
+    fun selectedUsers(): List<HiddifyAdminApi.User> = _state.value.let { s -> s.page?.users.orEmpty().filter { it.uuid in s.selected } }
+
+    /** One confirmed action on the selected users; progress shows in the busy line, then the list is read again. */
+    fun bulk(action: HiddifyAdminApi.BulkAction, days: Int = 0, gb: Double = 0.0) {
+        val users = selectedUsers()
+        if (users.isEmpty()) return
+        act("Working… 0/${users.size}") { url ->
+            val done = io { api().bulkAction(url, action, users, days, gb) { d, t -> _state.update { it.copy(busy = "Working… $d/$t") } } }
+            val page = io { api().users(url) }
+            _state.update { it.copy(page = page, selected = emptySet(), selecting = false, nowMs = System.currentTimeMillis()) }
+            message("$done users updated")
+        }
+    }
+
+    /**
+     * Bulk create. The operation id is kept on the server record with its name and count, so the
+     * same request after a lost answer resumes (one-by-one) or is caught by the name check (bulk).
+     */
+    fun bulkCreate(prefix: String, count: Int, days: Int, limitGb: Double, onDone: () -> Unit) = act("Creating users… 0/$count") { url ->
+        var s = server() ?: error("This server is no longer saved")
+        val tool = requireNotNull(s.tool(ServerToolCatalog.HIDDIFY))
+        val key = "$count|${prefix.trim()}"
+        val op = tool.settings[K_PENDING_BULK]?.split('|', limit = 2)?.takeIf { it.size == 2 && it[1] == key }?.get(0)
+            ?: java.util.UUID.randomUUID().toString()
+        s = s.withTool(tool.copy(settings = tool.settings + (K_PENDING_BULK to "$op|$key")))
+        save(s)
+        val result = io { api().bulkCreate(url, prefix, count, days, limitGb, op) { d, t -> _state.update { it.copy(busy = "Creating users… $d/$t") } } }
+        server()?.let { cur -> cur.tool(ServerToolCatalog.HIDDIFY)?.let { t -> save(cur.withTool(t.copy(settings = t.settings - K_PENDING_BULK))) } }
+        val page = io { api().users(url) }
+        _state.update { it.copy(page = page, nowMs = System.currentTimeMillis()) }
+        message(buildString {
+            append("${result.created} users created")
+            if (result.alreadyThere > 0) append(" (${result.alreadyThere} were already there)")
+            if (result.activating) append(". The servers are still getting them; their links work in a minute or two.")
+        })
+        onDone()
+    }
+
+    // ------------------------------------------------------------------ Telegram bot
+
+    /** Sends the token to the panel only; it is not kept by the app. */
+    fun setTelegramToken(token: String, onDone: () -> Unit) = act("Connecting the bot…") { url ->
+        val r = io { api().setTelegramBotToken(url, token) }
+        val (_, telegram) = io { api().backupState(url) }
+        _state.update { it.copy(telegram = telegram, telegramBot = r.username ?: it.telegramBot) }
+        if (r.ok) { message(r.username?.let { "Bot @$it connected" } ?: "Bot connected"); onDone() }
+        else error(r.error ?: "Hiddify could not reach the bot with this token")
+    }
+
+    fun telegramConnectLink(): String? {
+        val bot = _state.value.telegramBot ?: return null
+        val s = server() ?: return null
+        val url = HiddifyPanelProvider.validatedAdminUrl(s.tool(ServerToolCatalog.HIDDIFY)?.settings?.get(HiddifyPanelProvider.K_ADMIN_URL)) ?: return null
+        return runCatching { HiddifyAdminApi.telegramConnectLink(bot, url) }.getOrNull()
+    }
+
+    fun sendBackupToTelegram() = act("Sending a backup to Telegram…") { url ->
+        io { api().sendBackupToTelegram(url) }
+        message("Backup sent to your Telegram")
+    }
+
+    // ------------------------------------------------------------------ last-resort links
+
+    /** Reads the user's DNS-tunnel links once per user page; shows nothing when the panel has none. */
+    fun loadTunnelLinks(user: HiddifyAdminApi.User) {
+        val page = links(user)?.page ?: return
+        if (page in _state.value.tunnelLinks) return
+        _state.update { it.copy(tunnelLinks = it.tunnelLinks + (page to emptyList())) }
+        scope.launch {
+            val list = runCatching { io { api().lastResortLinks(page) } }.getOrDefault(emptyList())
+            _state.update { it.copy(tunnelLinks = it.tunnelLinks + (page to list)) }
+        }
+    }
+
+    // ------------------------------------------------------------------ WARP endpoint (over SSH)
+
+    val warpAvailable: Boolean get() = warpRead != null && warpTry != null
+
+    fun refreshWarp() {
+        val read = warpRead ?: return
+        if (_state.value.warpLoading) return
+        val s = server() ?: return
+        _state.update { it.copy(warpLoading = true, error = "") }
+        scope.launch {
+            try {
+                val st = io { read(s) }
+                _state.update { it.copy(warp = st) }
+            } catch (e: Exception) { fail(e) } finally { _state.update { it.copy(warpLoading = false) } }
+        }
+    }
+
+    /** Tries the candidates on the server one by one; the first that carries WARP traffic stays. */
+    fun tryWarpEndpoints(text: String) {
+        val run = warpTry ?: return
+        val ips = HiddifyWarp.candidates(text)
+        if (ips.isEmpty()) { _state.update { it.copy(error = "Enter at least one public IPv4 endpoint") }; return }
+        if (_state.value.busy.isNotBlank()) return
+        val s = server() ?: return
+        _state.update { it.copy(busy = "Trying ${ips.size} WARP endpoints on the server…", error = "", warpOutcome = null) }
+        job = scope.launch {
+            try {
+                val out = io { run(s, ips) }
+                _state.update { it.copy(warp = out.state, warpOutcome = out) }
+                message(out.winner?.let { "WARP now uses $it" } ?: "No endpoint worked; the previous one was put back")
+            } catch (e: Exception) { fail(e) } finally { _state.update { it.copy(busy = "") } }
+        }
+    }
+
     private fun forgetAdminUrl() {
         val s = server() ?: return
         val t = s.tool(ServerToolCatalog.HIDDIFY) ?: return
@@ -298,5 +454,7 @@ class HiddifyManagerController(
     companion object {
         /** The operation id of a user creation that has not been confirmed yet. */
         const val K_PENDING = "panel_pending_user"
+        /** "<operation id>|<count>|<prefix>" of a bulk creation that has not been confirmed yet. */
+        const val K_PENDING_BULK = "panel_pending_bulk"
     }
 }
