@@ -537,8 +537,7 @@ private fun DnsTunnelEditor(
                     stringResource(R.string.ui_one_per_line_up_to, DnsttSidecar.MAX_BACKUP_DOMAINS), backups, monospace = true, minLines = 2,
                     placeholder = "t.example.net", keyboardType = KeyboardType.Uri
                 ) { backups = it }
-                Hint("When the tunnel domain stops answering for about 15 seconds, the app moves to the next one " +
-                    "without dropping the connection. Your server must answer them all (the Install Center sets this up).")
+                Hint(stringResource(R.string.ui_dnstt_backup_domains_hint))
             }
 
             EditSection(stringResource(R.string.ui_resolvers)) {
@@ -550,8 +549,7 @@ private fun DnsTunnelEditor(
                     val v = RESOLVER_PRESETS.first { it.first == label }.second
                     resolvers = (resolvers.trimEnd().takeIf { it.isNotEmpty() }?.plus("\n").orEmpty()) + v
                 }
-                Hint("https:// is DoH, tls:// is DoT, and a plain address is UDP. Queries are shared between them. " +
-                    "A resolver that stops answering is rested for a while; fake \"name does not exist\" answers never count against it.")
+                Hint(stringResource(R.string.ui_dnstt_resolvers_hint))
             }
 
             EditSection(stringResource(R.string.ui_query_names)) {
@@ -600,6 +598,8 @@ private fun DnsTunnelEditor(
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
+                // DNS tunnels are slow by design: about 1.2 KB down per query.
+                Hint(stringResource(R.string.ui_dnstt_speed_hint, (total * DnsttSidecar.BYTES_PER_QUERY + 512) / 1_024))
             }
         }
     }

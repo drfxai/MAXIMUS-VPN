@@ -137,4 +137,33 @@ class TunnelResolverProbeTest {
         val dead = DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         assertNull(TunnelResolverProbe.Udp("127.0.0.1", dead).exchange(DnsWire.query(1, "c.$domain", DnsWire.TYPE_A), 300))
     }
+
+    /** Regression: the probe once sent ~60 queries in under a second; paced, it never exceeds PROBE_QPS. */
+    @Test
+    fun pacedProbeStaysUnderTheQueryRate() {
+        val sent = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val inner = FakeResolver.Behaviour()
+        val counting = object : TunnelResolverProbe.Transport {
+            override fun exchange(query: ByteArray, timeoutMs: Int, tcp: Boolean): ByteArray? {
+                sent += System.nanoTime(); return inner.exchange(query, timeoutMs, tcp)
+            }
+            override fun burst(queries: List<ByteArray>, timeoutMs: Int): List<ByteArray> {
+                queries.forEach { _ -> sent += System.nanoTime() }; return inner.burst(queries, timeoutMs)
+            }
+        }
+        val pacer = TunnelResolverProbe.Pacer(20) // 20/s keeps the test quick; the rule is the same at 4/s
+        val caps = probe(TunnelResolverProbe.Paced(counting, pacer))
+        assertTrue(caps.reach)
+        assertEquals(TunnelResolverProbe.BURST, caps.burstAnswered)
+        assertTrue(sent.size <= TunnelResolverProbe.QUERIES_PER_PROBE)
+        val times = synchronized(sent) { sent.sorted() }
+        // Any window of 1 s holds at most 20 queries (+1 for the boundary).
+        for (a in times.indices) {
+            val inWindow = times.count { it >= times[a] && it < times[a] + 1_000_000_000L }
+            assertTrue("$inWindow queries in one second", inWindow <= 21)
+        }
+        val spanMs = (times.last() - times.first()) / 1_000_000
+        assertTrue("queries were not spread: ${spanMs}ms", spanMs >= (times.size - 1) * 50L - 30)
+        assertTrue(TunnelResolverProbe.scanDeadlineMs(8) >= 8L * TunnelResolverProbe.QUERIES_PER_PROBE * 1_000 / TunnelResolverProbe.PROBE_QPS)
+    }
 }

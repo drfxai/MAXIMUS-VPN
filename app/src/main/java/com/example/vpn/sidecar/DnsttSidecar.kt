@@ -35,7 +35,11 @@ import java.net.URLEncoder
  * -qps-per-resolver applies the rate limit to each resolver instead of to all of them together.
  *
  * It listens on LOCALADDR before it has talked to the server (the Noise handshake happens after), so
- * the port check passes as soon as the program starts. If the session fails it exits.
+ * readiness also waits for its "session ready" line. scripts/engines/dnstt-session-watch.patch makes it exit
+ * (log line DNSTT_SESSION_DEAD) when the handshake gets no answer in -handshake-timeout or the session
+ * dies later (smux keepalive timeout after a server restart, long sleep or resolver blackout), so the
+ * app never shows Connected on a dead tunnel; resolvers are used in the order given, the first taking
+ * most queries.
  *
  * The resolver must be reachable without a DNS lookup of its own (see [DnsResolvers]): a DoH URL
  * whose host is an IP address (well-known DoH names are swapped for their addresses), or an IP
@@ -67,13 +71,18 @@ class DnsttSidecar : SidecarEngine {
         val s = settings(profile)
         return SidecarLaunch(
             command = command(s, context.executable.absolutePath, context.socksPort),
-            // Listening happens before the handshake; this only covers a slow program start.
+            // The port opens before the handshake, so ready waits for the client's "session ready" line too: the
+            // connection is never reported up before the server has answered. The client gives up (and exits) after
+            // HANDSHAKE_TIMEOUT_S; it also exits when its session dies later, which the engine watcher turns into a
+            // reconnect.
             readyTimeoutMs = READY_TIMEOUT_MS,
+            readyLine = READY_LINE,
             // Only a profile login is sent; without one the far end is taken to check none.
             socksAuth = s.hasSocksAuth,
             socksUserOverride = s.socksUser.takeIf { s.hasSocksAuth },
             socksPassOverride = s.socksPass.takeIf { s.hasSocksAuth },
-            logOutput = !s.hasSocksAuth
+            // dnstt-client never sees the SOCKS login (only Xray has it), so its log is safe to keep.
+            logOutput = true
         )
     }
 
@@ -138,7 +147,36 @@ class DnsttSidecar : SidecarEngine {
         /** Queries per second when a profile names none: under the ~5 a second that gets blocked. */
         const val DEFAULT_QPS = 4
         const val MAX_QPS = 4
-        const val READY_TIMEOUT_MS = 15_000L
+        /** How long dnstt-client waits for the server's handshake answer before it exits. */
+        const val HANDSHAKE_TIMEOUT_S = 45
+        /** Program start plus the handshake through DNS. */
+        const val READY_TIMEOUT_MS = (HANDSHAKE_TIMEOUT_S + 5) * 1_000L
+        /** dnstt-client's line once the Noise handshake is done and the session is up. */
+        val READY_LINE = Regex("(^|\\s)session ready$")
+        /** Expected throughput: about 1.2 KB down per query, so ~4-5 KB/s at 4 queries a second. */
+        const val BYTES_PER_QUERY = 1_200
+
+        /**
+         * Resolvers for links made by the server installers, in order of preference: DoH and DoT often
+         * blocked on some networks, so plain UDP DNS is listed too. The app reorders by what it verified.
+         */
+        val INSTALLER_RESOLVERS: List<Pair<ResolverKind, String>> = listOf(
+            ResolverKind.DOH to DEFAULT_DOH,
+            ResolverKind.DOH to "https://8.8.8.8/dns-query",
+            ResolverKind.DOT to "1.1.1.1:853",
+            ResolverKind.UDP to "8.8.8.8:53"
+        )
+
+        /** The resolver part of an installer link's query. */
+        fun installerResolverQuery(): String =
+            INSTALLER_RESOLVERS.joinToString("&") { (k, v) -> "${k.name.lowercase()}=${encode(v)}" }
+
+        /** `&socksuser=..&sockspass=..` for a link, or "" without a login. */
+        fun socksLoginQuery(user: String, pass: String): String =
+            if (user.isEmpty() || pass.isEmpty()) "" else "&socksuser=${encode(user)}&sockspass=${encode(pass)}"
+
+        /** Rough expected download speed in KB/s for [s], to set expectations in the editor. */
+        fun expectedKbPerSecond(s: Settings): Int = (s.totalQps * BYTES_PER_QUERY + 512) / 1_024
         const val MAX_SOCKS_CREDENTIAL = 255
         /** dnstt's default DoH resolver choice for a new profile. */
         const val DEFAULT_DOH = "https://1.1.1.1/dns-query"
@@ -235,15 +273,16 @@ class DnsttSidecar : SidecarEngine {
             val trimmed = link.trim()
             require(trimmed.startsWith("$SCHEME://", ignoreCase = true)) { "Not a dnstt:// link." }
             val rest = trimmed.substring(SCHEME.length + 3)
+            // The name may come from tools that write a space as '+'; everywhere else '+' is kept as it is.
             val name = rest.substringAfter('#', "").let { decode(it) }
             val beforeFragment = rest.substringBefore('#')
             val authority = beforeFragment.substringBefore('?').removeSuffix("/")
             val query = beforeFragment.substringAfter('?', "")
             require(authority.contains('@')) { "The link needs the server public key before @ and the tunnel domain after it." }
-            val pubkey = decode(authority.substringBefore('@'))
-            val domain = decode(authority.substringAfter('@'))
+            val pubkey = decodeKeepPlus(authority.substringBefore('@'))
+            val domain = decodeKeepPlus(authority.substringAfter('@'))
             val pairs = query.split('&').filter { it.isNotEmpty() }.map {
-                decode(it.substringBefore('=')).lowercase() to decode(it.substringAfter('=', ""))
+                decodeKeepPlus(it.substringBefore('=')).lowercase() to decodeKeepPlus(it.substringAfter('=', ""))
             }
             val params = pairs.toMap()
             // Resolvers in link order; none means Cloudflare's DoH.
@@ -322,6 +361,7 @@ class DnsttSidecar : SidecarEngine {
             if (s.perResolver && s.resolvers.size > 1) args += "-qps-per-resolver"
             if (s.backupDomains.isNotEmpty()) args += listOf("-domains", s.backupDomains.joinToString(","))
             if (s.alphabet.isNotEmpty()) args += listOf("-alphabet", s.alphabet)
+            args += listOf("-handshake-timeout", "${HANDSHAKE_TIMEOUT_S}s")
             args += listOf(s.domain, "127.0.0.1:$port")
             return args
         }
@@ -416,6 +456,9 @@ class DnsttSidecar : SidecarEngine {
         }
 
         private fun decode(value: String): String = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+
+        /** Percent-decoding that keeps a literal '+' (a password or DoH path may hold one); links from this app write a space as %20. */
+        internal fun decodeKeepPlus(value: String): String = decode(value.replace("+", "%2B"))
 
         private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     }
