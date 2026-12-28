@@ -269,7 +269,8 @@ object UniversalImportEngine {
                 ParsedItem.Success(com.example.vpn.sidecar.DnsttSidecar.parse(uriString)
                     .copy(sourceFile = fileName, sourceSubscription = subUrl))
             } catch (e: IllegalArgumentException) {
-                ParsedItem.Invalid(uriString.take(60), e.message ?: "Invalid DNS tunnel link")
+                // Do not echo a credential-bearing input URI on an invalid import.
+                ParsedItem.Invalid("dnstt://[redacted]", e.message ?: "Invalid DNS tunnel link")
             }
             lower.startsWith("slipstream://") -> try {
                 // A QUIC-over-DNS tunnel (slipstream engine program) for the same near-total blackouts.

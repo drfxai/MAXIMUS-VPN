@@ -478,6 +478,8 @@ private fun DnsTunnelEditor(
     var qps by remember(profile.id) { mutableStateOf(initial?.qps ?: DnsttSidecar.DEFAULT_QPS) }
     var perResolver by remember(profile.id) { mutableStateOf(initial?.perResolver ?: false) }
     var alphabet by remember(profile.id) { mutableStateOf(initial?.alphabet.orEmpty()) }
+    var socksUser by remember(profile.id) { mutableStateOf(initial?.socksUser.orEmpty()) }
+    var socksPass by remember(profile.id) { mutableStateOf(initial?.socksPass.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -487,7 +489,8 @@ private fun DnsTunnelEditor(
     val built: Result<VlessProfile> = runCatching {
         val s = DnsttSidecar.validate(
             pubkey, domain, DnsttSidecar.parseResolverLines(resolvers), initial?.utls.orEmpty(), qps.toString(),
-            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver, alphabet
+            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver, alphabet,
+            socksUser, socksPass
         )
         DnsttSidecar.withSettings(profile.copy(name = name.trim().ifEmpty { "DNS tunnel ${s.domain}" }), s)
     }
@@ -554,6 +557,13 @@ private fun DnsTunnelEditor(
             EditSection(stringResource(R.string.ui_query_names)) {
                 EditField(stringResource(R.string.ui_query_alphabet), alphabet, monospace = true, placeholder = "default", keyboardType = KeyboardType.Ascii) { alphabet = it }
                 Hint(stringResource(R.string.ui_query_alphabet_hint))
+            }
+
+            EditSection(stringResource(R.string.ui_socks_login)) {
+                EditField(stringResource(R.string.ui_socks_username), socksUser, monospace = true) { socksUser = it }
+                EditField(stringResource(R.string.ui_socks_password), socksPass, monospace = true,
+                    keyboardType = KeyboardType.Password, password = true) { socksPass = it }
+                Hint(stringResource(R.string.ui_socks_login_hint))
             }
 
             EditSection(stringResource(R.string.ui_query_rate)) {
@@ -717,6 +727,7 @@ private fun EditField(
     minLines: Int = 1,
     placeholder: String = "",
     keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
     onValueChange: (String) -> Unit
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -728,6 +739,8 @@ private fun EditField(
             minLines = minLines,
             maxLines = if (minLines == 1) 1 else 8,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                else androidx.compose.ui.text.input.VisualTransformation.None,
             textStyle = TextStyle(
                 color = AppTheme.colors.textPrimary,
                 fontSize = if (monospace) 12.sp else 13.sp,

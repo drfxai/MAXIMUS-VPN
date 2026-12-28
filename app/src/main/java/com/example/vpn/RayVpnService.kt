@@ -4410,7 +4410,7 @@ class RayVpnService : VpnService() {
         if (engineId !in com.example.vpn.sidecar.AetherIdentityRegistrar.CARRIER_ENGINES) return
         val upstream = runCatching {
             com.example.vpn.sidecar.AetherIdentityRegistrar.upstream(context.socksPort,
-                context.socksUser.takeIf { launch.socksAuth }, context.socksPass.takeIf { launch.socksAuth })
+                launch.resolvedSocksUser(context.socksUser), launch.resolvedSocksPass(context.socksPass))
         }.getOrNull() ?: return
         serviceScope.launch(Dispatchers.IO) {
             fun current() = sidecar === watched && watched.isAlive

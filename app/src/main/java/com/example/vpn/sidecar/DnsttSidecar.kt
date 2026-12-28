@@ -13,8 +13,9 @@ import java.net.URLEncoder
 /**
  * A DNS tunnel through dnstt-client (public domain). The client carries one local TCP port to the
  * server inside DNS queries sent through a public resolver (DoH, DoT or plain UDP DNS); the server
- * end forwards it to whatever its operator runs there. For this app that has to be a SOCKS5 server
- * without a login, since Xray's only proxy becomes the local port.
+ * end forwards it to whatever its operator runs there. For this app that has to be a SOCKS5 server,
+ * since Xray's only proxy becomes the local port. It may check a login: the profile then carries it
+ * (socksuser/sockspass) and Xray sends exactly that login through the tunnel.
  *
  * dnstt-client usage at the pinned version:
  * `dnstt-client [-doh URL | -dot HOST:PORT | -udp HOST:PORT] [-pubkey HEX | -pubkey-file FILE]
@@ -48,7 +49,9 @@ import java.net.URLEncoder
  *
  * Link format, chosen for this app (resolver parameters may be repeated, in order of preference):
  * `dnstt://<server public key hex>@<tunnel domain>?doh=<url>|dot=<ip[:port]>|udp=<ip[:port]>[&...][&utls=<spec>][&qps=<1-4>]
- *  [&perresolver=1][&domains=<backup>,<backup>][&alphabet=<32 chars>|default]#<name>`
+ *  [&perresolver=1][&domains=<backup>,<backup>][&alphabet=<32 chars>|default]
+ *  [&socksuser=<user>&sockspass=<pass>]#<name>
+ * A link with sockspass is a secret, like a password.`
  */
 class DnsttSidecar : SidecarEngine {
     override val id: String = ID
@@ -66,8 +69,11 @@ class DnsttSidecar : SidecarEngine {
             command = command(s, context.executable.absolutePath, context.socksPort),
             // Listening happens before the handshake; this only covers a slow program start.
             readyTimeoutMs = READY_TIMEOUT_MS,
-            // The server end decides; the app cannot know whether it checks a SOCKS login.
-            socksAuth = false
+            // Only a profile login is sent; without one the far end is taken to check none.
+            socksAuth = s.hasSocksAuth,
+            socksUserOverride = s.socksUser.takeIf { s.hasSocksAuth },
+            socksPassOverride = s.socksPass.takeIf { s.hasSocksAuth },
+            logOutput = !s.hasSocksAuth
         )
     }
 
@@ -89,12 +95,20 @@ class DnsttSidecar : SidecarEngine {
         /** The rate limit counts per resolver, so the total is [qps] times the number of resolvers. */
         val perResolver: Boolean = false,
         /** Query name alphabet: "" for base32, [ALPHABET_DEFAULT], or 32 distinct characters from a-z0-9. */
-        val alphabet: String = ""
+        val alphabet: String = "",
+        /** Login of the SOCKS5 server at the tunnel's far end; both empty when it checks none. */
+        val socksUser: String = "",
+        val socksPass: String = ""
     ) {
+        val hasSocksAuth: Boolean get() = socksUser.isNotEmpty() && socksPass.isNotEmpty()
         val kind: ResolverKind get() = resolvers.first().kind
         val resolver: String get() = resolvers.first().address
         /** The most queries a second this profile may send in all. */
         val totalQps: Int get() = if (perResolver) qps * resolvers.size else qps
+
+        /** Never print the SOCKS password. */
+        override fun toString(): String =
+            "Settings(domain=$domain, resolvers=$resolvers, qps=$qps, hasSocksAuth=$hasSocksAuth)"
     }
 
     companion object {
@@ -115,6 +129,8 @@ class DnsttSidecar : SidecarEngine {
         const val KEY_BACKUP_DOMAINS = "backupDomains"
         const val KEY_PER_RESOLVER = "qpsPerResolver"
         const val KEY_ALPHABET = "alphabet"
+        const val KEY_SOCKS_USER = "socksUser"
+        const val KEY_SOCKS_PASS = "socksPass"
         /** dnstt-client's built-in custom alphabet, which every server-tools-v3 (and later) server knows. */
         const val ALPHABET_DEFAULT = "default"
         const val MAX_RESOLVERS = 6
@@ -123,6 +139,7 @@ class DnsttSidecar : SidecarEngine {
         const val DEFAULT_QPS = 4
         const val MAX_QPS = 4
         const val READY_TIMEOUT_MS = 15_000L
+        const val MAX_SOCKS_CREDENTIAL = 255
         /** dnstt's default DoH resolver choice for a new profile. */
         const val DEFAULT_DOH = "https://1.1.1.1/dns-query"
 
@@ -159,9 +176,12 @@ class DnsttSidecar : SidecarEngine {
             moreResolvers: List<Pair<ResolverKind, String>> = emptyList(),
             backupDomains: List<String> = emptyList(),
             perResolver: Boolean = false,
-            alphabet: String = ""
+            alphabet: String = "",
+            socksUser: String = "",
+            socksPass: String = ""
         ): VlessProfile {
-            val s = validate(pubkey, domain, listOf(kind to resolver) + moreResolvers, utls, qps, backupDomains, perResolver, alphabet)
+            val s = validate(pubkey, domain, listOf(kind to resolver) + moreResolvers, utls, qps, backupDomains, perResolver, alphabet,
+                socksUser, socksPass)
             return withSettings(VlessProfile(name = "", address = s.domain, port = 53, uuid = ""), s).copy(
                 name = name.trim().ifEmpty { "DNS tunnel ${s.domain}" },
                 profileType = ProfileType.VLESS,
@@ -173,7 +193,8 @@ class DnsttSidecar : SidecarEngine {
         fun withSettings(profile: VlessProfile, s: Settings): VlessProfile {
             // Other extras on the profile are kept; the DNS tunnel's own keys are rewritten.
             val extras = JSONObject(ProfileExtras.read(profile).toString())
-            for (k in listOf(KEY_RESOLVERS, KEY_UTLS, KEY_QPS, KEY_BACKUP_DOMAINS, KEY_PER_RESOLVER, KEY_ALPHABET)) extras.remove(k)
+            for (k in listOf(KEY_RESOLVERS, KEY_UTLS, KEY_QPS, KEY_BACKUP_DOMAINS, KEY_PER_RESOLVER, KEY_ALPHABET,
+                KEY_SOCKS_USER, KEY_SOCKS_PASS)) extras.remove(k)
             extras
                 .put(KEY_ENGINE, ENGINE_MARKER)
                 .put(KEY_PUBKEY, s.pubkey)
@@ -190,19 +211,23 @@ class DnsttSidecar : SidecarEngine {
             if (s.backupDomains.isNotEmpty()) extras.put(KEY_BACKUP_DOMAINS, org.json.JSONArray(s.backupDomains))
             if (s.perResolver) extras.put(KEY_PER_RESOLVER, true)
             if (s.alphabet.isNotEmpty()) extras.put(KEY_ALPHABET, s.alphabet)
+            if (s.hasSocksAuth) extras.put(KEY_SOCKS_USER, s.socksUser).put(KEY_SOCKS_PASS, s.socksPass)
             return profile.copy(address = s.domain, port = 53, extraSettings = extras.toString())
         }
 
         /**
          * [fresh] (from a server install) with the phone-side choices of [old] kept: its resolvers, rate,
-         * per-resolver setting and uTLS. The key, domain, backup domains and query alphabet come from [fresh]. When [old]
+         * per-resolver setting and uTLS, and its SOCKS login when [fresh] carries none. The key, domain,
+         * backup domains and query alphabet come from [fresh]. When [old]
          * is not a usable DNS tunnel profile, [fresh] is returned as it is.
          */
         fun carryOver(old: VlessProfile, fresh: VlessProfile): VlessProfile {
             val before = runCatching { settings(old) }.getOrNull() ?: return fresh
             val now = settings(fresh)
             return withSettings(fresh, now.copy(resolvers = before.resolvers, utls = before.utls, qps = before.qps,
-                perResolver = before.perResolver))
+                perResolver = before.perResolver,
+                socksUser = if (now.hasSocksAuth) now.socksUser else before.socksUser,
+                socksPass = if (now.hasSocksAuth) now.socksPass else before.socksPass))
         }
 
         /** Parses a `dnstt://` link; throws [IllegalArgumentException] with a user-facing message. */
@@ -229,7 +254,8 @@ class DnsttSidecar : SidecarEngine {
             val perResolver = params["perresolver"].let { it == "1" || it.equals("true", true) }
             val (kind, resolver) = resolvers.first()
             return profile(pubkey, domain, resolver, kind, name, params["utls"].orEmpty(), params["qps"].orEmpty(),
-                resolvers.drop(1), backups, perResolver, params["alphabet"].orEmpty())
+                resolvers.drop(1), backups, perResolver, params["alphabet"].orEmpty(),
+                params["socksuser"].orEmpty(), params["sockspass"].orEmpty())
         }
 
         fun parseOrNull(link: String): VlessProfile? = runCatching { parse(link) }.getOrNull()
@@ -261,6 +287,8 @@ class DnsttSidecar : SidecarEngine {
             if (s.perResolver) query.append("&perresolver=1")
             if (s.backupDomains.isNotEmpty()) query.append("&domains=").append(s.backupDomains.joinToString(",") { encode(it) })
             if (s.alphabet.isNotEmpty()) query.append("&alphabet=").append(s.alphabet)
+            if (s.hasSocksAuth) query.append("&socksuser=").append(encode(s.socksUser))
+                .append("&sockspass=").append(encode(s.socksPass))
             return "$SCHEME://${s.pubkey}@${s.domain}?$query#${encode(profile.name)}"
         }
 
@@ -281,7 +309,7 @@ class DnsttSidecar : SidecarEngine {
             return validate(
                 extras.optString(KEY_PUBKEY), extras.optString(KEY_DOMAIN), resolvers,
                 extras.optString(KEY_UTLS), extras.optString(KEY_QPS), backups, extras.optBoolean(KEY_PER_RESOLVER, false),
-                extras.optString(KEY_ALPHABET)
+                extras.optString(KEY_ALPHABET), extras.optString(KEY_SOCKS_USER), extras.optString(KEY_SOCKS_PASS)
             )
         }
 
@@ -309,8 +337,17 @@ class DnsttSidecar : SidecarEngine {
             qps: String = "",
             backupDomains: List<String> = emptyList(),
             perResolver: Boolean = false,
-            alphabet: String = ""
+            alphabet: String = "",
+            socksUser: String = "",
+            socksPass: String = ""
         ): Settings {
+            require(socksUser.isEmpty() == socksPass.isEmpty()) {
+                "The SOCKS username and password must be provided together."
+            }
+            require(socksUser.length <= MAX_SOCKS_CREDENTIAL && socksPass.length <= MAX_SOCKS_CREDENTIAL &&
+                socksUser.none { it.isISOControl() } && socksPass.none { it.isISOControl() }) {
+                "The SOCKS login is not valid."
+            }
             val key = pubkey.trim().lowercase()
             require(PUBKEY.matches(key)) { "The DNS tunnel server public key must be 64 hex digits." }
             val zone = domain.trim().trimEnd('.').lowercase()
@@ -329,7 +366,8 @@ class DnsttSidecar : SidecarEngine {
             require(backups.size <= MAX_BACKUP_DOMAINS) { "A DNS tunnel may have up to $MAX_BACKUP_DOMAINS backup domains." }
             backups.forEach { require(validDomain(it)) { "The backup domain $it is not a valid domain name." } }
             require((backups + zone).distinct().size == backups.size + 1) { "A backup domain repeats the tunnel domain or another backup." }
-            return Settings(key, zone, list, fingerprint, rate, backups, perResolver && list.size > 1, normalizeAlphabet(alphabet))
+            return Settings(key, zone, list, fingerprint, rate, backups, perResolver && list.size > 1,
+                normalizeAlphabet(alphabet), socksUser, socksPass)
         }
 
         /**
