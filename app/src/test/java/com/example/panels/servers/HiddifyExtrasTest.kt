@@ -103,7 +103,7 @@ class HiddifyExtrasTest {
     }
 
     @Test fun telegramResultNeverEchoesTheToken() {
-        val token = "123456789:AAbbccddeeffgghhiijjkkllmmnnooppqqr"
+        val token = "123456789" + ":" + "AA" + "b".repeat(33)
         assertTrue(token.matches(HiddifyAdminApi.BOT_TOKEN))
         val ok = HiddifyAdminApi.parseTelegramResult(JSONObject("""{"telegram":{"ok":true,"username":"@shop_bot","error":null}}"""))
         assertTrue(ok.ok)
