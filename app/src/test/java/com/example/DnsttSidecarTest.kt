@@ -217,4 +217,45 @@ class DnsttSidecarTest {
         assertFalse(extras.has(DnsttSidecar.KEY_BACKUP_DOMAINS))
         assertFalse(extras.has(DnsttSidecar.KEY_PER_RESOLVER))
     }
+
+    @Test
+    fun socksLoginParsesRoundTripsAndReachesTheLaunch() {
+        val profile = DnsttSidecar.parse(
+            "dnstt://$key@t.example.com?doh=https://1.1.1.1/dns-query&socksuser=test%40user&sockspass=p%26ss%20word#Tunnel")
+        val s = DnsttSidecar.settings(profile)
+        assertEquals("test@user", s.socksUser)
+        assertEquals("p&ss word", s.socksPass)
+        assertTrue(s.hasSocksAuth)
+        // The link is a secret; it round-trips without losing the login.
+        val again = DnsttSidecar.parse(DnsttSidecar.toLink(profile))
+        assertEquals(s, DnsttSidecar.settings(again))
+        // Stored extras carry it, and clearing it removes both keys.
+        val extras = ProfileExtras.read(profile)
+        assertEquals("test@user", extras.getString(DnsttSidecar.KEY_SOCKS_USER))
+        val cleared = DnsttSidecar.withSettings(profile, s.copy(socksUser = "", socksPass = ""))
+        assertFalse(ProfileExtras.read(cleared).has(DnsttSidecar.KEY_SOCKS_USER))
+        assertFalse(ProfileExtras.read(cleared).has(DnsttSidecar.KEY_SOCKS_PASS))
+        // prepare() hands the profile login to Xray instead of the random one.
+        val dir = File(System.getProperty("java.io.tmpdir"))
+        val context = SidecarContext(dir, File(dir, "libdnstt.so"), 41000, "random-user", "random-pass", OperationalMode.DAILY)
+        val launch = DnsttSidecar().prepare(profile, AppSettings(), context)
+        assertTrue(launch.socksAuth)
+        assertEquals("test@user", launch.resolvedSocksUser(context.socksUser))
+        assertEquals("p&ss word", launch.resolvedSocksPass(context.socksPass))
+        assertFalse(launch.logOutput)
+        // A fresh install without a login keeps the stored one.
+        val fresh = DnsttSidecar.profile(key, "t.example.com")
+        assertEquals("test@user", DnsttSidecar.settings(DnsttSidecar.carryOver(profile, fresh)).socksUser)
+    }
+
+    @Test
+    fun halfASocksLoginIsRefused() {
+        assertTrue(refused("dnstt://$key@t.example.com?socksuser=only").contains("together"))
+        assertTrue(refused("dnstt://$key@t.example.com?sockspass=only").contains("together"))
+        assertTrue(refused("dnstt://$key@t.example.com?socksuser=&sockspass=x").contains("together"))
+        // No login at all stays valid and sends none.
+        val plain = DnsttSidecar.parse("dnstt://$key@t.example.com")
+        assertFalse(DnsttSidecar.settings(plain).hasSocksAuth)
+        assertFalse(DnsttSidecar.toLink(plain).contains("socks"))
+    }
 }

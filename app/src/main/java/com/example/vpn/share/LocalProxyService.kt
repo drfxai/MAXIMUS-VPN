@@ -92,7 +92,7 @@ class LocalProxyService : Service() {
                 check(runInterruptible { running.awaitReady(launch.readyTimeoutMs) }) { "Engine did not become ready." }
                 ensureActive()
                 upstream.set(Socks5.Endpoint("127.0.0.1", ctx.socksPort,
-                    ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth }))
+                    launch.resolvedSocksUser(ctx.socksUser), launch.resolvedSocksPass(ctx.socksPass)))
                 val proxy = gateway ?: LoopbackSocksProxy(credentials.first, credentials.second, LocalProxyPort.AUTO, dial)
                 gateway = proxy
                 mutable.value = State(port = proxy.port, user = credentials.first, password = credentials.second)

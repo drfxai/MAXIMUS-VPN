@@ -1269,6 +1269,10 @@
     <string name="ui_slipstream_deprecated">Slipstream منسوخ شده است: سروری که بیشتر کاربران اجرا می‌کنند دیگر نگهداری نمی‌شود. همچنان کار می‌کند، اما MAXIMUS اکنون اول MasterDNS و dnstt را امتحان می‌کند. هر وقت توانستید به یکی از آن‌ها بروید.</string>
     <string name="ui_query_names">نام‌های پرس‌وجو</string>
     <string name="ui_query_alphabet">الفبا (خالی = base32)</string>
+    <string name="ui_socks_login">لاگین SOCKS (اختیاری)</string>
+    <string name="ui_socks_username">نام کاربری SOCKS</string>
+    <string name="ui_socks_password">رمز SOCKS</string>
+    <string name="ui_socks_login_hint">فقط وقتی سرور SOCKS در انتهای تانل لاگین می‌خواهد. اگر نمی‌خواهد هر دو را خالی بگذار. این لاگین VIP یا پنل نیست.</string>
     <string name="ui_query_alphabet_hint">برخی شبکه‌ها تونل‌های DNS را که نام‌هایشان شبیه base32 است قطع می‌کنند. الفبایی را که سرورتان گزارش می‌دهد وارد کنید یا برای الفبای داخلی «default» بنویسید. سرور قدیمی‌تری که آن را نمی‌شناسد پس از چند ثانیه دوباره base32 می‌گیرد.</string>
     <string name="ui_dns_queries_per_second">پرس‌وجوی DNS در ثانیه</string>
     <string name="ui_count_the_limit_per_resolver">شمارش محدودیت برای هر حل‌کننده</string>

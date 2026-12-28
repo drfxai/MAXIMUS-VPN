@@ -1277,6 +1277,10 @@
     <string name="ui_slipstream_deprecated">Slipstream is deprecated: the server most people run is no longer maintained. It keeps working, but MAXIMUS now tries MasterDNS and dnstt first. Move to one of them when you can.</string>
     <string name="ui_query_names">Query names</string>
     <string name="ui_query_alphabet">Alphabet (empty = base32)</string>
+    <string name="ui_socks_login">SOCKS login (optional)</string>
+    <string name="ui_socks_username">SOCKS username</string>
+    <string name="ui_socks_password">SOCKS password</string>
+    <string name="ui_socks_login_hint">Only when the SOCKS server at the far end of the tunnel checks a login. Leave both empty when it does not. This is not your VIP or panel login.</string>
     <string name="ui_query_alphabet_hint">Some networks cut DNS tunnels whose names look like base32. Use the alphabet your server reports, or \"default\" for the built-in one. An older server that does not know it gets base32 again after a few seconds.</string>
     <string name="ui_dns_queries_per_second">DNS queries per second</string>
     <string name="ui_count_the_limit_per_resolver">Count the limit per resolver</string>
