@@ -1,0 +1,686 @@
+diff --git a/dnstt-client/alphabet.go b/dnstt-client/alphabet.go
+index 77fa539..c0fc4f3 100644
+--- a/dnstt-client/alphabet.go
++++ b/dnstt-client/alphabet.go
+@@ -9,6 +9,9 @@ import (
+ 	"math/big"
+ 	"strings"
+ 	"sync"
++	"time"
++
++	"www.bamsoftware.com/git/dnstt.git/dns"
+ )
+ 
+ // Query name encodings.
+@@ -28,7 +31,12 @@ import (
+ //
+ // A server that predates custom alphabets answers every custom-alphabet query
+ // with "name does not exist". After fallbackNameErrors such answers in a row
+-// without one good answer, the client goes back to base32 for good.
++// without one good custom-alphabet answer, the client goes back to base32 for
++// a while (fallbackFirst, doubling up to fallbackMax) and then tries the
++// custom alphabet again: some networks inject fake NXDOMAIN answers, and they
++// must not push the client onto base32 names for good. Once the server has
++// answered one custom-alphabet name it is known to understand them, and the
++// client never falls back.
+ 
+ // defaultAlphabet is used for -alphabet default. Servers built with
+ // dnstt-server-alphabet.patch use it when they are given no -alphabet.
+@@ -45,6 +53,16 @@ const minCustomLabel = 40
+ // answer, make the client give up on the custom alphabet.
+ const fallbackNameErrors = 24
+ 
++// How long the client stays on base32 after a fallback before it tries the
++// custom alphabet again: doubling from the first value up to the second.
++const (
++	fallbackFirst = 2 * time.Minute
++	fallbackMax   = 32 * time.Minute
++)
++
++// codecNow is the clock of the alphabet fallback; tests replace it.
++var codecNow = time.Now
++
+ // nameCodec encodes every query name; nil means plain base32.
+ var nameCodec *queryCodec
+ 
+@@ -56,8 +74,12 @@ type queryCodec struct {
+ 	mu       sync.Mutex
+ 	custom   *base32.Encoding // nil: plain base32
+ 	alphabet string
+-	// fallback is set once the client has gone back to base32.
+-	fallback   bool
++	// fallback is set while the client has gone back to base32, until
++	// fallbackUntil.
++	fallback      bool
++	fallbackUntil time.Time
++	fallbackFor   time.Duration
++	// everGood is set once a custom-alphabet name got a good answer.
+ 	everGood   bool
+ 	nameErrors int
+ }
+@@ -106,6 +128,11 @@ func (c *queryCodec) usesCustom() bool {
+ 	}
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
++	if c.fallback && !codecNow().Before(c.fallbackUntil) {
++		c.fallback = false
++		c.nameErrors = 0
++		log.Printf("trying custom-alphabet names again")
++	}
+ 	return c.custom != nil && !c.fallback
+ }
+ 
+@@ -132,21 +159,25 @@ func (c *queryCodec) labels(payload []byte) [][]byte {
+ 	return result
+ }
+ 
+-// good records an answer that carried tunnel data.
+-func (c *queryCodec) good() {
++// good records an answer that carried tunnel data; custom tells whether the
++// query name was written in the custom alphabet.
++func (c *queryCodec) good(custom bool) {
+ 	if c == nil {
+ 		return
+ 	}
+ 	c.mu.Lock()
+-	c.everGood = true
+-	c.nameErrors = 0
++	if custom {
++		c.everGood = true
++		c.nameErrors = 0
++	}
+ 	c.mu.Unlock()
+ }
+ 
+-// nameError records an NXDOMAIN answer and falls back to base32 when the
+-// server never understood the custom alphabet.
+-func (c *queryCodec) nameError() {
+-	if c == nil {
++// nameError records an NXDOMAIN answer to a query whose name was (custom) or
++// was not written in the custom alphabet, and falls back to base32 for a while
++// when the server has never understood the custom alphabet.
++func (c *queryCodec) nameError(custom bool) {
++	if c == nil || !custom {
+ 		return
+ 	}
+ 	c.mu.Lock()
+@@ -156,11 +187,25 @@ func (c *queryCodec) nameError() {
+ 	}
+ 	c.nameErrors++
+ 	if c.nameErrors >= fallbackNameErrors {
++		if c.fallbackFor == 0 {
++			c.fallbackFor = fallbackFirst
++		}
+ 		c.fallback = true
+-		log.Printf("the server does not answer custom-alphabet names; using base32 names")
++		c.fallbackUntil = codecNow().Add(c.fallbackFor)
++		log.Printf("no answer to custom-alphabet names; using base32 names for %v", c.fallbackFor)
++		c.fallbackFor *= 2
++		if c.fallbackFor > fallbackMax {
++			c.fallbackFor = fallbackMax
++		}
+ 	}
+ }
+ 
++// isCustomName reports whether a query name was written in a custom alphabet:
++// those start with a marker character, which base32 (a-z, 2-7) never uses.
++func isCustomName(name dns.Name) bool {
++	return len(name) > 0 && len(name[0]) > 0 && strings.IndexByte(markerChars, name[0][0]) >= 0
++}
++
+ // customNameCapacity is dnsNameCapacity for custom-alphabet names: one marker
+ // character and labels as short as minCustomLabel.
+ func customNameCapacity(free int) int {
+diff --git a/dnstt-client/alphabet_test.go b/dnstt-client/alphabet_test.go
+index d7c9fe9..e1255a8 100644
+--- a/dnstt-client/alphabet_test.go
++++ b/dnstt-client/alphabet_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"encoding/base32"
+ 	"strings"
+ 	"testing"
++	"time"
+ 
+ 	"www.bamsoftware.com/git/dnstt.git/dns"
+ )
+@@ -110,12 +111,12 @@ func TestCustomCapacityFits(t *testing.T) {
+ func TestFallbackToBase32(t *testing.T) {
+ 	c := newQueryCodec(defaultAlphabet)
+ 	for i := 0; i < fallbackNameErrors-1; i++ {
+-		c.nameError()
++		c.nameError(true)
+ 	}
+ 	if !c.usesCustom() {
+ 		t.Fatal("fell back too early")
+ 	}
+-	c.nameError()
++	c.nameError(true)
+ 	if c.usesCustom() {
+ 		t.Fatal("did not fall back after NXDOMAIN answers only")
+ 	}
+@@ -123,11 +124,74 @@ func TestFallbackToBase32(t *testing.T) {
+ 	// A server that answered once keeps the custom alphabet, whatever the
+ 	// network injects later.
+ 	c = newQueryCodec(defaultAlphabet)
+-	c.good()
++	c.good(true)
+ 	for i := 0; i < 10*fallbackNameErrors; i++ {
+-		c.nameError()
++		c.nameError(true)
+ 	}
+ 	if !c.usesCustom() {
+ 		t.Fatal("fell back after a good answer")
+ 	}
+ }
++
++func TestFallbackIsTemporary(t *testing.T) {
++	now := time.Unix(1_800_000_000, 0)
++	codecNow = func() time.Time { return now }
++	defer func() { codecNow = time.Now }()
++	c := newQueryCodec(defaultAlphabet)
++	fail := func() {
++		for i := 0; i < fallbackNameErrors; i++ {
++			c.nameError(true)
++		}
++	}
++	fail()
++	if c.usesCustom() {
++		t.Fatal("did not fall back")
++	}
++	// Good base32 answers do not prove the server knows the custom alphabet.
++	c.good(false)
++	now = now.Add(fallbackFirst)
++	if !c.usesCustom() {
++		t.Fatal("never tried the custom alphabet again")
++	}
++	// Fake NXDOMAIN again: a longer rest, then another try.
++	fail()
++	if c.usesCustom() {
++		t.Fatal("did not fall back a second time")
++	}
++	now = now.Add(fallbackFirst)
++	if c.usesCustom() {
++		t.Fatal("second rest was not longer")
++	}
++	now = now.Add(fallbackFirst)
++	if !c.usesCustom() {
++		t.Fatal("never retried after the second rest")
++	}
++	// A late real answer to a custom name: the custom alphabet is kept.
++	c.good(true)
++	fail()
++	if !c.usesCustom() {
++		t.Fatal("fell back after a good custom answer")
++	}
++	// NXDOMAIN for base32 names does not count against the custom alphabet.
++	c = newQueryCodec(defaultAlphabet)
++	for i := 0; i < 10*fallbackNameErrors; i++ {
++		c.nameError(false)
++	}
++	if !c.usesCustom() {
++		t.Fatal("base32 NXDOMAIN answers caused a fallback")
++	}
++}
++
++func TestIsCustomName(t *testing.T) {
++	c := newQueryCodec(defaultAlphabet)
++	d, _ := dns.ParseName("t.example.com")
++	n, err := dns.NewName(append(c.labels([]byte("hello world")), d...))
++	if err != nil || !isCustomName(n) {
++		t.Fatalf("custom name not recognised: %v %v", n, err)
++	}
++	b := newQueryCodec("")
++	n, _ = dns.NewName(append(b.labels([]byte("hello world")), d...))
++	if isCustomName(n) {
++		t.Fatalf("base32 name taken for custom: %v", n)
++	}
++}
+diff --git a/dnstt-client/dns.go b/dnstt-client/dns.go
+index e909361..fdb1c06 100644
+--- a/dnstt-client/dns.go
++++ b/dnstt-client/dns.go
+@@ -211,15 +211,16 @@ func (c *DNSPacketConn) recvLoop(r *resolver) error {
+ 		}
+ 
+ 		payload, domain, ok, nameError := dnsResponsePayload(&resp, c.pool)
++		custom := len(resp.Question) == 1 && isCustomName(resp.Question[0].Name)
+ 		if nameError {
+ 			c.pool.nameError(r)
+-			nameCodec.nameError()
++			nameCodec.nameError(custom)
+ 		}
+ 		if !ok {
+ 			continue
+ 		}
+ 		c.pool.good(r, domain)
+-		nameCodec.good()
++		nameCodec.good(custom)
+ 
+ 		// Pull out the packets contained in the payload.
+ 		r := bytes.NewReader(payload)
+diff --git a/dnstt-client/main.go b/dnstt-client/main.go
+index 96ff68c..649742c 100644
+--- a/dnstt-client/main.go
++++ b/dnstt-client/main.go
+@@ -62,7 +62,14 @@ import (
+ )
+ 
+ // smux streams will be closed after this much time without receiving data.
+-const idleTimeout = 2 * time.Minute
++var idleTimeout = 2 * time.Minute // a var so tests can shorten it
++
++// sessionDeadMarker starts the log line written when the tunnel session dies
++// and the client exits. Launchers can match it to report a failure.
++const sessionDeadMarker = "DNSTT_SESSION_DEAD"
++
++// handshakeTimeout bounds the wait for the server's first answer (-handshake-timeout).
++var handshakeTimeout = 90 * time.Second
+ 
+ // dnsNameCapacity returns the number of bytes remaining for encoded data after
+ // including domain in a DNS name.
+@@ -212,26 +219,49 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
+ 		panic(rc)
+ 	}
+ 
+-	// Put a Noise channel on top of the KCP conn.
++	// Put a Noise channel on top of the KCP conn. The handshake waits for the
++	// server's answer; give up after handshakeTimeout rather than hold the
++	// local port open on a tunnel that never came up.
++	if handshakeTimeout > 0 {
++		conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
++	}
+ 	rw, err := noise.NewClient(conn, pubkey)
+ 	if err != nil {
+-		return err
++		return fmt.Errorf("%s: noise handshake: %v", sessionDeadMarker, err)
+ 	}
++	conn.SetReadDeadline(time.Time{})
+ 
+ 	// Start a smux session on the Noise channel.
+ 	smuxConfig := smux.DefaultConfig()
+ 	smuxConfig.Version = 2
+ 	smuxConfig.KeepAliveTimeout = idleTimeout
++	if smuxConfig.KeepAliveInterval > idleTimeout/4 {
++		smuxConfig.KeepAliveInterval = idleTimeout / 4
++	}
+ 	smuxConfig.MaxStreamBuffer = 1 * 1024 * 1024 // default is 65536
+ 	sess, err := smux.Client(rw, smuxConfig)
+ 	if err != nil {
+ 		return fmt.Errorf("opening smux session: %v", err)
+ 	}
+ 	defer sess.Close()
++	log.Printf("session ready")
++
++	// One smux session carries every stream. When it dies (the keepalive
++	// timed out after a server restart, a long sleep or a resolver blackout),
++	// every new stream would fail while the listener stays open. Exit
++	// instead, so whatever started the client sees it stop and reconnects.
++	go func() {
++		<-sess.CloseChan()
++		log.Printf("%s: smux session closed", sessionDeadMarker)
++		ln.Close()
++	}()
+ 
+ 	for {
+ 		local, err := ln.Accept()
+ 		if err != nil {
++			if sess.IsClosed() {
++				return fmt.Errorf("%s: tunnel session ended", sessionDeadMarker)
++			}
+ 			if err, ok := err.(net.Error); ok && err.Temporary() {
+ 				continue
+ 			}
+@@ -248,7 +278,12 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
+ }
+ 
+ func main() {
+-	var dohURLs, dotAddrs, udpAddrs stringList
++	// Resolvers keep the order they were given in, whatever their kind: the
++	// first is the most preferred.
++	var ordered []resolverSpec
++	dohURLs := kindList{kind: "doh", out: &ordered}
++	dotAddrs := kindList{kind: "dot", out: &ordered}
++	udpAddrs := kindList{kind: "udp", out: &ordered}
+ 	var backupDomains string
+ 	var perResolverRate bool
+ 	var pubkeyFilename string
+@@ -291,6 +326,7 @@ Known TLS fingerprints for -utls are:
+ 	flag.Var(&dotAddrs, "dot", "address of DoT resolver (may be repeated)")
+ 	flag.StringVar(&alphabetFlag, "alphabet", "", "write query names in this 32-character alphabet (a-z, 0-9) instead of base32, or \"default\" for the built-in one; needs a server that knows it")
+ 	flag.StringVar(&backupDomains, "domains", "", "comma-separated backup tunnel domains served by the same server, used in turn when the current one stops answering")
++	flag.DurationVar(&handshakeTimeout, "handshake-timeout", handshakeTimeout, "give up when the server has not answered the handshake in this time (0 to wait for ever)")
+ 	flag.BoolVar(&perResolverRate, "qps-per-resolver", false, "apply the -qps limit to each resolver instead of to all of them together")
+ 	flag.StringVar(&pubkeyString, "pubkey", "", fmt.Sprintf("server public key (%d hex digits)", noise.KeyLen*2))
+ 	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "read server public key from file")
+@@ -364,22 +400,17 @@ Known TLS fingerprints for -utls are:
+ 	// repeated). Queries are spread over them.
+ 	var resolvers []*resolver
+ 	shared := newQueryPacer(maxQueriesPerSecond)
+-	for _, opt := range []struct {
+-		kind  string
+-		addrs []string
+-	}{{"doh", dohURLs}, {"dot", dotAddrs}, {"udp", udpAddrs}} {
+-		for _, s := range opt.addrs {
+-			addr, pconn, err := openResolver(opt.kind, s, utlsClientHelloID)
+-			if err != nil {
+-				fmt.Fprintln(os.Stderr, err)
+-				os.Exit(1)
+-			}
+-			pacer := shared
+-			if perResolverRate {
+-				pacer = newQueryPacer(maxQueriesPerSecond)
+-			}
+-			resolvers = append(resolvers, &resolver{name: opt.kind + " " + s, transport: pconn, addr: addr, pacer: pacer})
++	for _, spec := range ordered {
++		addr, pconn, err := openResolver(spec.kind, spec.addr, utlsClientHelloID)
++		if err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
+ 		}
++		pacer := shared
++		if perResolverRate {
++			pacer = newQueryPacer(maxQueriesPerSecond)
++		}
++		resolvers = append(resolvers, &resolver{name: spec.kind + " " + spec.addr, transport: pconn, addr: addr, pacer: pacer})
+ 	}
+ 	if len(resolvers) == 0 {
+ 		fmt.Fprintf(os.Stderr, "one of -doh, -dot, or -udp is required\n")
+@@ -458,12 +489,30 @@ func openResolver(kind, s string, utlsClientHelloID *utls.ClientHelloID) (net.Ad
+ 	}
+ }
+ 
+-// stringList is a flag that may be given more than once.
+-type stringList []string
++// resolverSpec is one -doh, -dot or -udp option, in command-line order.
++type resolverSpec struct{ kind, addr string }
++
++// kindList is a flag that may be given more than once; every value is added,
++// in order, to one list shared by all resolver kinds.
++type kindList struct {
++	kind string
++	out  *[]resolverSpec
++}
+ 
+-func (l *stringList) String() string { return strings.Join(*l, ",") }
++func (l *kindList) String() string {
++	if l == nil || l.out == nil {
++		return ""
++	}
++	var vals []string
++	for _, s := range *l.out {
++		if s.kind == l.kind {
++			vals = append(vals, s.addr)
++		}
++	}
++	return strings.Join(vals, ",")
++}
+ 
+-func (l *stringList) Set(s string) error {
+-	*l = append(*l, s)
++func (l *kindList) Set(s string) error {
++	*l.out = append(*l.out, resolverSpec{l.kind, s})
+ 	return nil
+ }
+diff --git a/dnstt-client/pool.go b/dnstt-client/pool.go
+index 9b7ab4a..5c130e7 100644
+--- a/dnstt-client/pool.go
++++ b/dnstt-client/pool.go
+@@ -28,6 +28,16 @@ const (
+ 	// resolver.
+ 	domainFailQueries = 12
+ 	domainFailTime    = 15 * time.Second
++	// A resolver back from a rest is set aside again sooner: it already
++	// failed once, so it must not take a full share of the rate budget again
++	// before it proves itself.
++	retryFailQueries = 3
++	retryFailTime    = 5 * time.Second
++	// With one rate limit for all resolvers, the first usable resolver in the
++	// order given (the most preferred) sends primaryShare of every
++	// primaryShare+1 queries; the rest take turns with the remaining one, so
++	// they stay judged without spending the budget evenly.
++	primaryShare = 3
+ )
+ 
+ // resolver is one DNS resolver the client sends queries through.
+@@ -45,6 +55,9 @@ type resolver struct {
+ 	benchedUntil time.Time
+ 	benchFor     time.Duration
+ 	nxdomain     int
++	// retrying is set while a resolver back from a rest has not yet given a
++	// good answer.
++	retrying bool
+ }
+ 
+ // pool picks a resolver and a tunnel domain for every query, sets aside
+@@ -89,8 +102,12 @@ func (p *pool) pick() (*resolver, dns.Name) {
+ 			}
+ 		}
+ 	} else {
++		// Preference order: the first usable resolver takes most queries.
+ 		usable := p.usable(t)
+-		chosen = usable[p.next%len(usable)]
++		chosen = usable[0]
++		if len(usable) > 1 && p.next%(primaryShare+1) == primaryShare {
++			chosen = usable[1+(p.next/(primaryShare+1))%(len(usable)-1)]
++		}
+ 		p.next++
+ 	}
+ 	chosen.sinceGood++
+@@ -124,8 +141,13 @@ func (p *pool) usable(t time.Time) []*resolver {
+ 			r.benchedUntil = time.Time{}
+ 			r.judgedSince = t
+ 			r.sinceGood = 0
++			r.retrying = true
++		}
++		failQueries, failTime := resolverFailQueries, resolverFailTime
++		if r.retrying {
++			failQueries, failTime = retryFailQueries, retryFailTime
+ 		}
+-		if len(p.resolvers) > 1 && r.sinceGood >= resolverFailQueries && t.Sub(r.judgedSince) >= resolverFailTime {
++		if len(p.resolvers) > 1 && r.sinceGood >= failQueries && t.Sub(r.judgedSince) >= failTime {
+ 			r.benchedUntil = t.Add(r.benchFor)
+ 			log.Printf("resolver %s: no answer in %d queries; resting it for %v", r.name, r.sinceGood, r.benchFor)
+ 			r.benchFor *= 2
+@@ -153,6 +175,7 @@ func (p *pool) good(r *resolver, d int) {
+ 	r.judgedSince = t
+ 	r.sinceGood = 0
+ 	r.benchFor = benchFirst
++	r.retrying = false
+ 	if d == p.active {
+ 		p.domainSince = t
+ 		p.domainSent = 0
+diff --git a/dnstt-client/pool_test.go b/dnstt-client/pool_test.go
+index 03ca3fd..5d4eb04 100644
+--- a/dnstt-client/pool_test.go
++++ b/dnstt-client/pool_test.go
+@@ -47,13 +47,21 @@ func send(p *pool, clock *fakeClock, count int, step time.Duration, answer func(
+ 	return used
+ }
+ 
+-func TestQueriesSpreadOverResolvers(t *testing.T) {
++func TestPreferredResolverTakesMostQueries(t *testing.T) {
+ 	p, clock := testPool(t, 3, []string{"t.example.com"}, false)
+-	used := send(p, clock, 30, 250*time.Millisecond, func(*resolver, dns.Name) bool { return true })
+-	for _, name := range []string{"a", "b", "c"} {
+-		if used[name] != 10 {
+-			t.Fatalf("resolver %s got %d of 30 queries, want 10: %v", name, used[name], used)
+-		}
++	used := send(p, clock, 40, 250*time.Millisecond, func(*resolver, dns.Name) bool { return true })
++	if used["a"] != 30 || used["b"] != 5 || used["c"] != 5 {
++		t.Fatalf("want a=30 b=5 c=5 (order kept, others still probed): %v", used)
++	}
++}
++
++func TestDeadResolverStopsTakingTheBudget(t *testing.T) {
++	p, clock := testPool(t, 2, []string{"t.example.com"}, false)
++	// The preferred resolver a is dead: b must take over, and a must come back
++	// only for short retries.
++	used := send(p, clock, 2400, 250*time.Millisecond, func(r *resolver, _ dns.Name) bool { return r.name == "b" })
++	if used["a"] > 2400/20 {
++		t.Fatalf("dead resolver a took %d of 2400 queries: %v", used["a"], used)
+ 	}
+ }
+ 
+@@ -82,7 +90,7 @@ func TestNameErrorsAreNotHeldAgainstAResolver(t *testing.T) {
+ 		}
+ 		return true
+ 	})
+-	if used["b"] != 40 {
++	if used["b"] != 20 {
+ 		t.Fatalf("resolver b was set aside over NXDOMAIN answers: %v", used)
+ 	}
+ }
+diff --git a/dnstt-client/session_test.go b/dnstt-client/session_test.go
+new file mode 100644
+index 0000000..6edd097
+--- /dev/null
++++ b/dnstt-client/session_test.go
+@@ -0,0 +1,148 @@
++package main
++
++import (
++	"io"
++	"net"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/xtaci/kcp-go/v5"
++	"github.com/xtaci/smux"
++	"www.bamsoftware.com/git/dnstt.git/dns"
++	"www.bamsoftware.com/git/dnstt.git/noise"
++)
++
++// echoServer is a minimal tunnel server over plain UDP: KCP, Noise, smux, and
++// an echo on every stream.
++func echoServer(t *testing.T, privkey []byte) *net.UDPConn {
++	t.Helper()
++	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	ln, err := kcp.ServeConn(nil, 0, 0, udp)
++	if err != nil {
++		t.Fatal(err)
++	}
++	go func() {
++		for {
++			conn, err := ln.AcceptKCP()
++			if err != nil {
++				return
++			}
++			conn.SetStreamMode(true)
++			conn.SetNoDelay(0, 0, 0, 1)
++			go func() {
++				rw, err := noise.NewServer(conn, privkey)
++				if err != nil {
++					return
++				}
++				cfg := smux.DefaultConfig()
++				cfg.Version = 2
++				sess, err := smux.Server(rw, cfg)
++				if err != nil {
++					return
++				}
++				for {
++					st, err := sess.AcceptStream()
++					if err != nil {
++						return
++					}
++					go io.Copy(st, st)
++				}
++			}()
++		}
++	}()
++	return udp
++}
++
++func freeTCPAddr(t *testing.T) *net.TCPAddr {
++	l, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer l.Close()
++	return l.Addr().(*net.TCPAddr)
++}
++
++func startClient(t *testing.T, pubkey []byte, server net.Addr) (*net.TCPAddr, chan error) {
++	local := freeTCPAddr(t)
++	pconn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	d, _ := dns.ParseName("t.example.com")
++	done := make(chan error, 1)
++	go func() { done <- run(pubkey, []dns.Name{d}, local, server, pconn) }()
++	return local, done
++}
++
++// The client must exit, not keep its port open, when the tunnel session dies.
++func TestClientExitsWhenSessionDies(t *testing.T) {
++	saved := idleTimeout
++	idleTimeout = 2 * time.Second
++	defer func() { idleTimeout = saved }()
++	privkey, _ := noise.GeneratePrivkey()
++	server := echoServer(t, privkey)
++	local, done := startClient(t, noise.PubkeyFromPrivkey(privkey), server.LocalAddr())
++
++	// The tunnel works.
++	var c net.Conn
++	var err error
++	for i := 0; i < 50; i++ {
++		if c, err = net.Dial("tcp", local.String()); err == nil {
++			break
++		}
++		time.Sleep(50 * time.Millisecond)
++	}
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.SetDeadline(time.Now().Add(10 * time.Second))
++	if _, err := c.Write([]byte("ping")); err != nil {
++		t.Fatal(err)
++	}
++	buf := make([]byte, 4)
++	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
++		t.Fatalf("echo through the tunnel: %q %v", buf, err)
++	}
++	c.Close()
++
++	// The server goes away (restart, blackout): nothing answers any more.
++	server.Close()
++	select {
++	case err := <-done:
++		if err == nil || !strings.Contains(err.Error(), sessionDeadMarker) {
++			t.Fatalf("client ended with %v, want %s", err, sessionDeadMarker)
++		}
++	case <-time.After(20 * time.Second):
++		t.Fatal("client kept running on a dead session")
++	}
++	if c, err := net.Dial("tcp", local.String()); err == nil {
++		c.Close()
++		t.Fatal("local port still open after the session died")
++	}
++}
++
++// The client must give up when the server never answers the handshake.
++func TestClientGivesUpWithoutHandshake(t *testing.T) {
++	saved := handshakeTimeout
++	handshakeTimeout = time.Second
++	defer func() { handshakeTimeout = saved }()
++	silent, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer silent.Close()
++	privkey, _ := noise.GeneratePrivkey()
++	_, done := startClient(t, noise.PubkeyFromPrivkey(privkey), silent.LocalAddr())
++	select {
++	case err := <-done:
++		if err == nil || !strings.Contains(err.Error(), sessionDeadMarker) {
++			t.Fatalf("client ended with %v, want %s", err, sessionDeadMarker)
++		}
++	case <-time.After(15 * time.Second):
++		t.Fatal("client waited for ever on a silent server")
++	}
++}

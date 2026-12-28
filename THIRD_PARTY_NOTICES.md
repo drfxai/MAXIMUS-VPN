@@ -37,7 +37,8 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   (`libdnstt.so`); source https://www.bamsoftware.com/git/dnstt.git, built by `scripts/engines/dnstt.sh` with
   `scripts/engines/dnstt-query-rate.patch` (a query rate cap), `scripts/engines/dnstt-multipath.patch` (several
   resolvers, backup domains), `scripts/engines/dnstt-timing-jitter.patch` and `scripts/engines/dnstt-alphabet.patch`
-  (query names in a custom alphabet instead of base32) applied. The Install Center's dnstt-server adds
+  (query names in a custom alphabet instead of base32) and `scripts/engines/dnstt-session-watch.patch` (exit when the
+  session dies, resolver order) applied. The Install Center's dnstt-server adds
   `scripts/server-tools/dnstt-server-domains.patch` and `scripts/server-tools/dnstt-server-alphabet.patch`. The patches
   are this project's own work (AGPL-3.0-only; the upstream code stays CC0).
 - usque `v4.2.1` (Diniboy1123, commit `6aa03fc97d12848dce34eedbd187fb1077b5d1ea`), MIT License. A Cloudflare WARP client over MASQUE
@@ -1042,7 +1043,7 @@ block classification (`BlockSignature`); no address is sent to any lookup servic
 
 ## Server tools security update (2026-12-22)
 
-Release `server-tools-v5` of the Install Center server programs (`scripts/server-tools/build.sh`) builds dnstt-server,
+Release `server-tools-v6` of the Install Center server programs (`scripts/server-tools/build.sh`) builds dnstt-server,
 Hysteria and the SOCKS helper with Go `go1.26.12` (BSD 3-Clause, https://go.dev/LICENSE) instead of `go1.26.8`, for
 GO-2026-6607 / CVE-2026-97031 (crypto/tls ECH memory exhaustion reachable through the Hysteria2 server's QUIC handshake),
 and moves the Hysteria2 server from `v2.13.0` to `v2.14.1` (MIT License, https://github.com/apernet/hysteria, modules

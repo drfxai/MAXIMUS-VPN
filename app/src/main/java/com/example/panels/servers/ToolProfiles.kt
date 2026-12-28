@@ -105,11 +105,27 @@ object ToolProfiles {
     const val DNSTT_BACKUP_BASES = "backupBases"
     const val DNSTT_BACKUPS = "backupDomains"
     const val SOCKS_PORT = "socksPort"
+    /** The login of the server's SOCKS helper (server-tools-v6); absent on servers installed before it. */
+    const val DNSTT_SOCKS_USER = "socksUser"
+    const val DNSTT_SOCKS_PASS = "socksPass"
     const val HY_AUTH = "auth"
     const val HY_OBFS = "obfs"
     const val HY_PIN = "certSha256"
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /**
+     * The SOCKS login an install script reported (SOCKS_USER/SOCKS_PASS, server-tools-v6), as tool settings; empty for an
+     * older script. Links then carry it, and a server in legacy mode still accepts its older links without one.
+     */
+    fun dnsttSocksLogin(result: Map<String, String>): Map<String, String> {
+        val user = result["SOCKS_USER"].orEmpty()
+        val pass = result["SOCKS_PASS"].orEmpty()
+        return if (SOCKS_USER_RE.matches(user) && SOCKS_PASS_RE.matches(pass)) mapOf(DNSTT_SOCKS_USER to user, DNSTT_SOCKS_PASS to pass)
+        else emptyMap()
+    }
+    private val SOCKS_USER_RE = Regex("u[0-9a-f]{12}")
+    private val SOCKS_PASS_RE = Regex("[0-9a-f]{40}")
 
     fun backupBases(tool: InstalledTool): List<String> = split(tool.settings[DNSTT_BACKUP_BASES])
     fun backupDomains(tool: InstalledTool): List<String> = split(tool.settings[DNSTT_BACKUPS])
@@ -121,13 +137,17 @@ object ToolProfiles {
             domain = tool.settings[DNSTT_DOMAIN].orEmpty(),
             name = "DNS tunnel · ${server.displayName}",
             backupDomains = backupDomains(tool),
-            alphabet = tool.settings[DNSTT_ALPHABET].orEmpty()
+            alphabet = tool.settings[DNSTT_ALPHABET].orEmpty(),
+            moreResolvers = DnsttSidecar.INSTALLER_RESOLVERS.drop(1),
+            socksUser = tool.settings[DNSTT_SOCKS_USER].orEmpty(),
+            socksPass = tool.settings[DNSTT_SOCKS_PASS].orEmpty()
         )
 
     fun dnsttLink(server: ManagedServer, tool: InstalledTool): String =
-        "dnstt://${tool.settings[DNSTT_PUBKEY]}@${tool.settings[DNSTT_DOMAIN]}?doh=${enc(DnsttSidecar.DEFAULT_DOH)}" +
+        "dnstt://${tool.settings[DNSTT_PUBKEY]}@${tool.settings[DNSTT_DOMAIN]}?${DnsttSidecar.installerResolverQuery()}" +
             backupDomains(tool).takeIf { it.isNotEmpty() }?.let { "&domains=${enc(it.joinToString(","))}" }.orEmpty() +
             tool.settings[DNSTT_ALPHABET].orEmpty().takeIf { it.isNotEmpty() }?.let { "&alphabet=$it" }.orEmpty() +
+            DnsttSidecar.socksLoginQuery(tool.settings[DNSTT_SOCKS_USER].orEmpty(), tool.settings[DNSTT_SOCKS_PASS].orEmpty()) +
             "#${enc("DNS tunnel · ${server.displayName}")}"
 
     fun hysteriaLink(server: ManagedServer, tool: InstalledTool): String {

@@ -42,7 +42,7 @@ class DnsttSidecarTest {
         val context = SidecarContext(dir, File(dir, "libdnstt.so"), 41000, "u", "p", OperationalMode.DAILY)
         val launch = engine.prepare(profile, AppSettings(), context)
         assertEquals(
-            listOf(File(dir, "libdnstt.so").absolutePath, "-doh", "https://1.1.1.1/dns-query", "-pubkey", key, "-qps", "4", "t.example.com", "127.0.0.1:41000"),
+            listOf(File(dir, "libdnstt.so").absolutePath, "-doh", "https://1.1.1.1/dns-query", "-pubkey", key, "-qps", "4", "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:41000"),
             launch.command
         )
         assertFalse(launch.socksAuth)
@@ -59,7 +59,7 @@ class DnsttSidecarTest {
         assertEquals("8.8.8.8:5353", udp.resolver)
         assertEquals("none", udp.utls)
         assertEquals(
-            listOf("x", "-udp", "8.8.8.8:5353", "-pubkey", key, "-utls", "none", "-qps", "4", "t.example.com", "127.0.0.1:1"),
+            listOf("x", "-udp", "8.8.8.8:5353", "-pubkey", key, "-utls", "none", "-qps", "4", "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(udp, "x", 1)
         )
         val v6 = DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?dot=[2606:4700:4700::1111]"))
@@ -118,7 +118,7 @@ class DnsttSidecarTest {
         val custom = DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8&alphabet=${alphabet.uppercase()}#A")
         val s = DnsttSidecar.settings(custom)
         assertEquals(alphabet, s.alphabet)
-        assertEquals(listOf("x", "-udp", "8.8.8.8:53", "-pubkey", key, "-qps", "4", "-alphabet", alphabet, "t.example.com", "127.0.0.1:1"),
+        assertEquals(listOf("x", "-udp", "8.8.8.8:53", "-pubkey", key, "-qps", "4", "-alphabet", alphabet, "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(s, "x", 1))
         assertEquals(s, DnsttSidecar.settings(DnsttSidecar.parse(DnsttSidecar.toLink(custom))))
         assertEquals(DnsttSidecar.ALPHABET_DEFAULT,
@@ -163,7 +163,7 @@ class DnsttSidecarTest {
         assertEquals(3, s.totalQps)
         assertEquals(
             listOf("x", "-doh", "https://1.1.1.1/dns-query", "-udp", "8.8.8.8:53", "-dot", "9.9.9.9:853", "-pubkey", key, "-qps", "3",
-                "t.example.com", "127.0.0.1:1"),
+                "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(s, "x", 1)
         )
         // Older builds read the first resolver from the single-resolver keys.
@@ -242,7 +242,8 @@ class DnsttSidecarTest {
         assertTrue(launch.socksAuth)
         assertEquals("test@user", launch.resolvedSocksUser(context.socksUser))
         assertEquals("p&ss word", launch.resolvedSocksPass(context.socksPass))
-        assertFalse(launch.logOutput)
+        // dnstt-client never sees the login, so its log is kept.
+        assertTrue(launch.logOutput)
         // A fresh install without a login keeps the stored one.
         val fresh = DnsttSidecar.profile(key, "t.example.com")
         assertEquals("test@user", DnsttSidecar.settings(DnsttSidecar.carryOver(profile, fresh)).socksUser)
@@ -257,5 +258,44 @@ class DnsttSidecarTest {
         val plain = DnsttSidecar.parse("dnstt://$key@t.example.com")
         assertFalse(DnsttSidecar.settings(plain).hasSocksAuth)
         assertFalse(DnsttSidecar.toLink(plain).contains("socks"))
+    }
+
+    @Test
+    fun readinessWaitsForTheSessionAndCoversTheHandshake() {
+        val profile = DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8")
+        val dir = File(System.getProperty("java.io.tmpdir"))
+        val launch = DnsttSidecar().prepare(profile, AppSettings(), SidecarContext(dir, File(dir, "libdnstt.so"), 41000, "u", "p", OperationalMode.DAILY))
+        val ready = launch.readyLine!!
+        assertTrue(ready.containsMatchIn("2026/12/28 19:58:41 session ready"))
+        assertFalse(ready.containsMatchIn("2026/12/28 19:58:41 begin session ea9644e3"))
+        assertFalse(ready.containsMatchIn("DNSTT_SESSION_DEAD: smux session closed"))
+        assertTrue(launch.readyTimeoutMs > DnsttSidecar.HANDSHAKE_TIMEOUT_S * 1_000L)
+    }
+
+    @Test
+    fun aPlusInALinkIsKept() {
+        val s = DnsttSidecar.settings(DnsttSidecar.parse(
+            "dnstt://$key@t.example.com?doh=https://1.1.1.1/dns-query&socksuser=a+b&sockspass=p+q%2Br%20s#My+tunnel"))
+        assertEquals("a+b", s.socksUser)
+        assertEquals("p+q+r s", s.socksPass)
+        // Links written by this app round-trip unchanged.
+        val again = DnsttSidecar.settings(DnsttSidecar.parse(DnsttSidecar.toLink(DnsttSidecar.parse(
+            "dnstt://$key@t.example.com?socksuser=a+b&sockspass=p+q"))))
+        assertEquals("p+q", again.socksPass)
+    }
+
+    @Test
+    fun installerLinksCarryResolversOfEveryKindAndTheLogin() {
+        val link = "dnstt://$key@t.example.com?" + DnsttSidecar.installerResolverQuery() +
+            DnsttSidecar.socksLoginQuery("u0123456789ab", "f".repeat(40)) + "#x"
+        val s = DnsttSidecar.settings(DnsttSidecar.parse(link))
+        assertEquals(listOf(ResolverKind.DOH, ResolverKind.DOH, ResolverKind.DOT, ResolverKind.UDP), s.resolvers.map { it.kind })
+        assertEquals("https://1.1.1.1/dns-query", s.resolvers.first().address)
+        assertTrue(s.hasSocksAuth)
+        assertEquals("", DnsttSidecar.socksLoginQuery("", "x"))
+        // Order of preference reaches the client's command line unchanged.
+        val cmd = DnsttSidecar.command(s, "x", 1)
+        assertEquals(listOf("-doh", "-doh", "-dot", "-udp"), cmd.filter { it in setOf("-doh", "-dot", "-udp") })
+        assertEquals(5, DnsttSidecar.expectedKbPerSecond(s.copy(qps = 4, perResolver = false)))
     }
 }
