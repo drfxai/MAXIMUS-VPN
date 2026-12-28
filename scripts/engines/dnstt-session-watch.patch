@@ -259,7 +259,7 @@ index e909361..fdb1c06 100644
  		// Pull out the packets contained in the payload.
  		r := bytes.NewReader(payload)
 diff --git a/dnstt-client/main.go b/dnstt-client/main.go
-index 96ff68c..649742c 100644
+index 96ff68c..7705a91 100644
 --- a/dnstt-client/main.go
 +++ b/dnstt-client/main.go
 @@ -62,7 +62,14 @@ import (
@@ -278,23 +278,45 @@ index 96ff68c..649742c 100644
  
  // dnsNameCapacity returns the number of bytes remaining for encoded data after
  // including domain in a DNS name.
-@@ -212,26 +219,49 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
+@@ -212,26 +219,69 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
  		panic(rc)
  	}
  
 -	// Put a Noise channel on top of the KCP conn.
+-	rw, err := noise.NewClient(conn, pubkey)
+-	if err != nil {
+-		return err
 +	// Put a Noise channel on top of the KCP conn. The handshake waits for the
 +	// server's answer; give up after handshakeTimeout rather than hold the
 +	// local port open on a tunnel that never came up.
-+	if handshakeTimeout > 0 {
-+		conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
++	// (A read deadline on conn would race with the Noise reader goroutine,
++	// so the wait is bounded here and conn is closed on timeout.)
++	type handshake struct {
++		rw  io.ReadWriteCloser
++		err error
 +	}
- 	rw, err := noise.NewClient(conn, pubkey)
- 	if err != nil {
--		return err
-+		return fmt.Errorf("%s: noise handshake: %v", sessionDeadMarker, err)
++	done := make(chan handshake, 1)
++	go func() {
++		rw, err := noise.NewClient(conn, pubkey)
++		done <- handshake{rw, err}
++	}()
++	var timeout <-chan time.Time
++	if handshakeTimeout > 0 {
++		timer := time.NewTimer(handshakeTimeout)
++		defer timer.Stop()
++		timeout = timer.C
++	}
++	var rw io.ReadWriteCloser
++	select {
++	case h := <-done:
++		if h.err != nil {
++			return fmt.Errorf("%s: noise handshake: %v", sessionDeadMarker, h.err)
++		}
++		rw = h.rw
++	case <-timeout:
++		conn.Close()
++		return fmt.Errorf("%s: noise handshake: no answer in %v", sessionDeadMarker, handshakeTimeout)
  	}
-+	conn.SetReadDeadline(time.Time{})
  
  	// Start a smux session on the Noise channel.
  	smuxConfig := smux.DefaultConfig()
@@ -330,7 +352,7 @@ index 96ff68c..649742c 100644
  			if err, ok := err.(net.Error); ok && err.Temporary() {
  				continue
  			}
-@@ -248,7 +278,12 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
+@@ -248,7 +298,12 @@ func run(pubkey []byte, domains []dns.Name, localAddr *net.TCPAddr, remoteAddr n
  }
  
  func main() {
@@ -344,7 +366,7 @@ index 96ff68c..649742c 100644
  	var backupDomains string
  	var perResolverRate bool
  	var pubkeyFilename string
-@@ -291,6 +326,7 @@ Known TLS fingerprints for -utls are:
+@@ -291,6 +346,7 @@ Known TLS fingerprints for -utls are:
  	flag.Var(&dotAddrs, "dot", "address of DoT resolver (may be repeated)")
  	flag.StringVar(&alphabetFlag, "alphabet", "", "write query names in this 32-character alphabet (a-z, 0-9) instead of base32, or \"default\" for the built-in one; needs a server that knows it")
  	flag.StringVar(&backupDomains, "domains", "", "comma-separated backup tunnel domains served by the same server, used in turn when the current one stops answering")
@@ -352,7 +374,7 @@ index 96ff68c..649742c 100644
  	flag.BoolVar(&perResolverRate, "qps-per-resolver", false, "apply the -qps limit to each resolver instead of to all of them together")
  	flag.StringVar(&pubkeyString, "pubkey", "", fmt.Sprintf("server public key (%d hex digits)", noise.KeyLen*2))
  	flag.StringVar(&pubkeyFilename, "pubkey-file", "", "read server public key from file")
-@@ -364,22 +400,17 @@ Known TLS fingerprints for -utls are:
+@@ -364,22 +420,17 @@ Known TLS fingerprints for -utls are:
  	// repeated). Queries are spread over them.
  	var resolvers []*resolver
  	shared := newQueryPacer(maxQueriesPerSecond)
@@ -376,16 +398,16 @@ index 96ff68c..649742c 100644
 +		if err != nil {
 +			fmt.Fprintln(os.Stderr, err)
 +			os.Exit(1)
- 		}
++		}
 +		pacer := shared
 +		if perResolverRate {
 +			pacer = newQueryPacer(maxQueriesPerSecond)
-+		}
+ 		}
 +		resolvers = append(resolvers, &resolver{name: spec.kind + " " + spec.addr, transport: pconn, addr: addr, pacer: pacer})
  	}
  	if len(resolvers) == 0 {
  		fmt.Fprintf(os.Stderr, "one of -doh, -dot, or -udp is required\n")
-@@ -458,12 +489,30 @@ func openResolver(kind, s string, utlsClientHelloID *utls.ClientHelloID) (net.Ad
+@@ -458,12 +509,30 @@ func openResolver(kind, s string, utlsClientHelloID *utls.ClientHelloID) (net.Ad
  	}
  }
  
@@ -393,15 +415,15 @@ index 96ff68c..649742c 100644
 -type stringList []string
 +// resolverSpec is one -doh, -dot or -udp option, in command-line order.
 +type resolverSpec struct{ kind, addr string }
-+
+ 
+-func (l *stringList) String() string { return strings.Join(*l, ",") }
 +// kindList is a flag that may be given more than once; every value is added,
 +// in order, to one list shared by all resolver kinds.
 +type kindList struct {
 +	kind string
 +	out  *[]resolverSpec
 +}
- 
--func (l *stringList) String() string { return strings.Join(*l, ",") }
++
 +func (l *kindList) String() string {
 +	if l == nil || l.out == nil {
 +		return ""
