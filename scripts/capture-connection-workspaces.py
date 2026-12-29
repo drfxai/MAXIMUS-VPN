@@ -495,11 +495,31 @@ def check_home(theme, captures, seen_text):
         raise AssertionError(f'Secret Chat is reachable from Home with the LAB flag off: {leaked}')
 
 
+def take_emulator_offline():
+    """Airplane mode plus Wi-Fi and mobile data off for the walk (adb does not use the guest network).
+
+    The walk never needs the network (see the module doc: nothing remote is touched), but a fresh install syncs the
+    live subscription and then probes its servers through Xray and scans for clean IPs in the background. On the
+    hosted runner the emulator process died in the middle of that probing in every attempt (2-4 min after launch,
+    on whatever screen the walk was on), so the walk runs offline. CAPTURE_KEEP_NETWORK=1 keeps it online.
+    """
+    import os
+    if os.environ.get('CAPTURE_KEEP_NETWORK') == '1':
+        log('network left on (CAPTURE_KEEP_NETWORK=1)')
+        return
+    adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable', check=False)
+    adb('shell', 'svc', 'wifi', 'disable', check=False)
+    adb('shell', 'svc', 'data', 'disable', check=False)
+    state = (adb('shell', 'settings', 'get', 'global', 'airplane_mode_on', check=False) or '').strip()
+    log('emulator offline for the walk' if state == '1' else f'airplane mode not confirmed ({state!r}); Wi-Fi/data off')
+
+
 def main():
     if not wait_device(180):
         raise EmulatorInfraError('emulator not ready (adb + sys.boot_completed) after 180 s')
     adb('shell', 'pm', 'clear', PACKAGE, check=False)
     hide_community_popup()
+    take_emulator_offline()
     adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS', check=False)
     adb('shell', 'wm', 'size', '1080x2400')
     adb('shell', 'wm', 'density', '420')

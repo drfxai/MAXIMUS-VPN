@@ -60,7 +60,8 @@ jobs:
       # (reconnect, one adb server restart) and retries the dropped command. A UI failure still gets exactly one more
       # walk from a cleared app, so a regression fails both; only an emulator/adb failure (exit 75) earns a restart of
       # the emulator and another walk, three walks at most. The community launch pop-up is pre-hidden through the
-      # debug build's own "Don't show again" pref and still closed on screen if it shows.
+      # debug build's own "Don't show again" pref and still closed on screen if it shows. The walk runs with the
+      # emulator offline: the fresh install's background server probing coincided with every emulator crash.
       - name: Navigate Home and connection workspaces in both themes
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
