@@ -220,6 +220,57 @@ def is_on(node):
     return node.get('checked') == 'true' or node.get('selected') == 'true'
 
 
+def _png_pixels(png, last_row=None):
+    """(width, height, rows of RGB tuples) of an 8-bit RGB/RGBA PNG (adb screencap), standard library only."""
+    import struct
+    import zlib
+    pos, idat, width, height, channels = 8, b'', 0, 0, 4
+    while pos < len(png):
+        length, kind = struct.unpack('>I4s', png[pos:pos + 8])
+        data = png[pos + 8:pos + 8 + length]
+        if kind == b'IHDR':
+            width, height, depth, color = struct.unpack('>IIBB', data[:10])
+            if depth != 8 or color not in (2, 6):
+                raise RuntimeError(f'Unsupported screencap PNG (depth {depth}, color {color})')
+            channels = 4 if color == 6 else 3
+        elif kind == b'IDAT':
+            idat += data
+        pos += 12 + length
+    raw, stride, rows, prev = zlib.decompress(idat), width * channels, [], bytearray(width * channels)
+    for y in range(height if last_row is None else min(height, last_row + 1)):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b = prev[i]
+            c = prev[i - channels] if i >= channels else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return width, height, channels, rows
+
+
+def _violet(rows, channels, box):
+    """Mean blue-over-green of the chip's inner area: the selected chip has a violet fill, the other the page colour."""
+    x0, y0, x1, y1 = box
+    dx, dy = (x1 - x0) // 6, (y1 - y0) // 6
+    total = n = 0
+    for y in range(y0 + dy, y1 - dy, 3):
+        row = rows[y]
+        for x in range(x0 + dx, x1 - dx, 3):
+            r, g, b = row[x * channels:x * channels + 3]
+            total += b - g
+            n += 1
+    return total / max(n, 1)
+
+
 def routing_chips():
     root = hierarchy()
     chips = {}
@@ -229,6 +280,26 @@ def routing_chips():
             raise AssertionError('Routing chip missing: ' + key)
         chips[key] = node
     return chips
+
+
+def routing_on(chips):
+    """The routing chips that are on.
+
+    The accessibility tree is read first (checked/selected). The Home chips are plain Compose selectable boxes whose
+    selection uiautomator does not always report (both read checked=false on the CI emulator), so when the tree names
+    no chip the screen decides: the chosen chip is the one drawn with the violet selection fill.
+    """
+    on = [k for k, n in chips.items() if is_on(n)]
+    if on:
+        return on
+    png = adb('exec-out', 'screencap', '-p', binary=True)
+    if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('ADB screencap failed for the routing chips')
+    _, _, channels, rows = _png_pixels(png, max(bounds(n)[3] for n in chips.values()))
+    tint = {k: _violet(rows, channels, bounds(n)) for k, n in chips.items()}
+    log('routing chip violet tint: ' + ', '.join(f'{k}={v:.1f}' for k, v in tint.items()))
+    hi, lo = sorted(tint, key=tint.get, reverse=True)
+    return [hi] if tint[hi] - tint[lo] >= 6 else []
 
 
 def check_home(theme, captures, seen_text):
@@ -249,17 +320,16 @@ def check_home(theme, captures, seen_text):
         swipe(root, fraction=.25)
     wait_for('tap to switch')
     chips = routing_chips()
-    on = [k for k, n in chips.items() if is_on(n)]
+    on = routing_on(chips)
     if len(on) != 1:
         raise AssertionError(f'Exactly one routing chip must be on, found {on}')
     original = on[0]
     other = 'iran' if original == 'global' else 'global'
     tap_node(chips[other])
-    chips = routing_chips()
-    if not is_on(chips[other]) or is_on(chips[original]):
+    if routing_on(routing_chips()) != [other]:
         raise AssertionError(f'Routing chip {other} did not take the selection')
     tap_node(chips[original])
-    if not is_on(routing_chips()[original]):
+    if routing_on(routing_chips()) != [original]:
         raise AssertionError(f'Routing chip {original} could not be restored')
 
     # Fast anti-sanction row (#406): title, services, its switch (off until set up) and the setup call to action.
