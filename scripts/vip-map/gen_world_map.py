@@ -4,10 +4,10 @@
 Usage (from this directory):
   curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson
   python3 gen_world_map.py 3 12 ne_50m_admin_0_countries.geojson
-  cp vip_world.txt ../../app/src/main/assets/vip/
+  cp vip_world.txt vip_dots.txt ../../app/src/main/assets/vip/
 
 vip_world.txt  land outlines, Miller projection, map units = 0.001 rad, one SVG path per line
-vip_dots.txt   a dotted landmass (grid step STEP); not bundled by the app today
+vip_dots.txt   the dotted landmass: one line per grid row "y x0-x1 x2-x3 ..." (cell centres, grid step STEP)
 
 Projection (must match VipGeo.project): x = (lon + 180) in radians * 1000,
 y = (miller(LAT_TOP) - miller(lat)) * 1000, miller(lat) = 1.25 * ln(tan(pi/4 + 0.4 * lat)).
