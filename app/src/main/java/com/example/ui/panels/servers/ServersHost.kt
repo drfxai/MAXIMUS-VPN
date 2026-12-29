@@ -61,11 +61,13 @@ internal fun TunnelTabHost(
     @Suppress("UNUSED_PARAMETER") tunnelState: TunnelState,
     onServers: () -> Unit
 ) {
-    LaunchedEffect(state.servers.size) { vm.tunnel.checkAll() }
+    LaunchedEffect(state.servers.size) { vm.tunnel.checkAll(); vm.tunnel.checkAllBackPack() }
     TunnelTab(vm.tunnel.tabUi(), TunnelActions(
         onSetup = { vm.tunnel.openSetup() },
         onOpen = vm.tunnel::openDetail,
-        onAddServer = { onServers(); vm.openAdd() }
+        onAddServer = { onServers(); vm.openAdd() },
+        onBackPack = { vm.tunnel.openBackPack() },
+        onOpenBackPack = { id, role -> vm.tunnel.openBackPack(id, role) }
     ))
 }
 
@@ -94,6 +96,10 @@ private sealed interface Confirm {
     data class RemoveTunnel(val iranId: String) : Confirm
     data class Reseed(val iranId: String) : Confirm
     data class DisableEch(val serverId: String) : Confirm
+    data object RemoveBackPack : Confirm
+    data class RestartTunnel(val iranId: String) : Confirm
+    data class RestoreServerBackup(val serverId: String, val name: String) : Confirm
+    data class DeleteServerBackup(val serverId: String, val name: String) : Confirm
 }
 
 /**
@@ -190,6 +196,7 @@ internal fun ServersOverlay(
                     onQuickHiddify = { quickHiddify = id },
                     onImportHiddifyConfigs = { vm.importSavedHiddify(id) },
                     onHiddifyTelegram = { telegramHiddify = id },
+                    onManageHiddify = { vm.openHiddifyPanel(id) },
                     onDismissFound = { vm.dismissFound(id) },
                     onCopy = copy,
                     onUninstall = { confirm = Confirm.Uninstall(id, it) },
@@ -202,6 +209,25 @@ internal fun ServersOverlay(
                     onEchRotation = { vm.cycleEchRotation(id) },
                     onDisableEch = { confirm = Confirm.DisableEch(id) }
                 )
+            )
+        }
+        is ServersRoute.Hiddify -> {
+            val id = route.id
+            val server = state.servers.firstOrNull { it.id == id } ?: return false
+            val hs by vm.hiddifyPanel.state.collectAsState()
+            BackHandler { vm.closeHiddifyPanel() }
+            HiddifyManageScreen(
+                vm.hiddifyPanel, hs, server.displayName,
+                panelVersion = server.facts?.hiddifyVersion?.ifBlank { null }
+                    ?: server.tool(ServerToolCatalog.HIDDIFY)?.settings?.get(com.example.panels.servers.panel.HiddifyPanelProvider.K_VERSION),
+                onBack = vm::closeHiddifyPanel,
+                onOpenOfficial = {
+                    vm.openHiddifyAdmin(id) { url ->
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure { Toast.makeText(context, context.getString(R.string.ui_could_not_open_hiddify_in), Toast.LENGTH_LONG).show() }
+                    }
+                },
+                copy = copy
             )
         }
     }
@@ -240,7 +266,33 @@ private fun TunnelOverlay(vm: ServersViewModel, st: TunnelState, copy: (String) 
             TunnelDetailScreen(ui, TunnelActions(
                 onBack = t::close, onCheck = { t.check(id) }, onTest = { t.test(id) }, onCopy = copy,
                 onReseed = { ask(Confirm.Reseed(id)) }, onRestart = { t.restart(id) }, onLogs = { t.logs(id) },
-                onEdit = { t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) }
+                onEdit = { t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) },
+                onBackPack = { t.openBackPack(id) }, onDashboard = { t.openDashboard(id) }
+            ))
+        }
+        is TunnelRoute.Dashboard -> {
+            val id = route.iranId
+            val dash by t.dashboard.state.collectAsState()
+            val ui = t.detailUi(id) ?: return
+            BackHandler { t.closeDashboard() }
+            TunnelDashboardScreen(ui, dash, t.dashboard, DashActions(
+                onBack = t::closeDashboard, onCheck = { t.check(id) }, onCopy = copy,
+                onRestart = { ask(Confirm.RestartTunnel(id)) }, onReseed = { ask(Confirm.Reseed(id)) },
+                onUpdate = { t.dashboard.close(); t.openSetup(id) }, onRemove = { ask(Confirm.RemoveTunnel(id)) },
+                onTogglePath = { tr -> t.togglePath(id, tr) },
+                onRestoreServerBackup = { sid, name -> ask(Confirm.RestoreServerBackup(sid, name)) },
+                onDeleteServerBackup = { sid, name -> ask(Confirm.DeleteServerBackup(sid, name)) },
+                onBackPack = { role -> t.dashboard.close(); t.openBackPack(id, role) },
+                onReplace = { side, newId, removeOld -> t.replaceServer(id, side, newId, removeOld) }
+            ))
+        }
+        TunnelRoute.BackPack -> {
+            val ui = st.backpack ?: return
+            BackHandler { t.closeBackPack() }
+            BackPackScreen(ui, BackPackActions(
+                onBack = t::closeBackPack, onChange = t::changeBackPack, onInstall = t::installBackPack,
+                onCheck = { ui.iranId?.let { t.checkBackPack(it, ui.role) } }, onLogs = t::backPackLogs,
+                onRemove = { ask(Confirm.RemoveBackPack) }
             ))
         }
     }
@@ -284,10 +336,27 @@ private fun ConfirmHost(vm: ServersViewModel, confirm: Confirm?, dismiss: () -> 
             stringResource(R.string.ui_server_ech_turn_off_text),
             stringResource(R.string.ui_server_ech_off_action), { vm.disableEch(c.serverId) }, dismiss
         )
+        Confirm.RemoveBackPack -> ConfirmDialog(
+            stringResource(R.string.ui_bp_remove_q),
+            stringResource(R.string.ui_bp_remove_sub),
+            "Remove", { vm.tunnel.removeBackPack() }, dismiss
+        )
         is Confirm.Reseed -> ConfirmDialog(
             stringResource(R.string.ui_move_the_ports_now),
             stringResource(R.string.ui_both_servers_switch_to_new),
             "Move", { vm.tunnel.reseed(c.iranId) }, dismiss
+        )
+        is Confirm.RestartTunnel -> ConfirmDialog(
+            stringResource(R.string.tp_restart_q), stringResource(R.string.tp_restart_text),
+            stringResource(R.string.ui_restart), { vm.tunnel.restart(c.iranId) }, dismiss, Sv.Blue
+        )
+        is Confirm.RestoreServerBackup -> ConfirmDialog(
+            stringResource(R.string.tp_restore_server_q), stringResource(R.string.tp_restore_server_text, c.name),
+            stringResource(R.string.tp_restore), { vm.tunnel.dashboard.restoreServerBackup(c.serverId, c.name) }, dismiss, Sv.Amber
+        )
+        is Confirm.DeleteServerBackup -> ConfirmDialog(
+            stringResource(R.string.tp_delete_backup_q), c.name,
+            stringResource(R.string.tp_delete), { vm.tunnel.dashboard.deleteServerBackup(c.serverId, c.name) }, dismiss
         )
     }
 }

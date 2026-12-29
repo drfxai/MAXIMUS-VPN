@@ -214,7 +214,8 @@ class DiagnosticsViewModel(
             networkType = if (conn.isVpnInterfaceActive) "Android TUN (${conn.vpnIp ?: "unknown"})" else "Direct Interface",
             lastLatencyMs = conn.pingMs,
             connectionState = conn.status.name,
-            sanitizedLogs = XrayLogManager.getLogs(),
+            // Issue #463: repetitive engine lines (Psiphon "updated server" ×hundreds) collapsed; decision lines kept.
+            sanitizedLogs = com.example.vpn.netaware.LogNoise.collapse(XrayLogManager.getLogs()),
             lastError = conn.errorMessage,
             tunnelConnectivity = _tunnelConnectivity.value,
             dnsPathTest = _dnsPath.value
@@ -257,6 +258,7 @@ class DiagnosticsViewModel(
                         com.example.vpn.diagnostics.report.FullReport.Section("Overview", overview),
                         com.example.vpn.diagnostics.report.FullReport.Section("Summary", com.example.vpn.diagnostics.report.DiagnosticReportBuilder.summary(i)),
                         com.example.vpn.diagnostics.report.FullReport.Section("Engines", engines.ifBlank { "No engine status recorded" }),
+                        com.example.vpn.diagnostics.report.FullReport.Section("Network-aware decisions", com.example.vpn.netaware.NetworkDecisionLog.render()),
                         com.example.vpn.diagnostics.report.FullReport.Section("Detailed report (JSON)", com.example.vpn.diagnostics.report.DiagnosticReportBuilder.json(i).toString(2))
                     ))
                 }

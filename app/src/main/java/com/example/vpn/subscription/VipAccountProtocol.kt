@@ -14,12 +14,18 @@ import java.security.SecureRandom
  * - Every personal request is signed by the device: SHA256withECDSA over "METHOD\nPATH\nTIMESTAMP\nNONCE",
  *   sent as X-Vip-Device, X-Vip-Timestamp, X-Vip-Nonce and X-Vip-Signature. The server refuses a timestamp
  *   more than 5 minutes off and a nonce it has seen before.
+ * - Signing v2 (X-Vip-Sign: 2) also covers the body: "v2\nMETHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256HEX(body)", so
+ *   a captured header set cannot be replayed with another body.
+ * - Register and recover also send the device key's attestation certificate chain (its challenge is
+ *   [attestationChallenge] of the proof-of-work challenge) and two hashed install signals ([installSignal]),
+ *   so the server can grant the free period once per phone. The server decides; nothing here is trusted.
  */
 object VipAccountProtocol {
     const val HEADER_DEVICE = "X-Vip-Device"
     const val HEADER_TIMESTAMP = "X-Vip-Timestamp"
     const val HEADER_NONCE = "X-Vip-Nonce"
     const val HEADER_SIGNATURE = "X-Vip-Signature"
+    const val HEADER_SIGN_VERSION = "X-Vip-Sign"
     /** A challenge harder than this is refused rather than draining the battery. */
     const val MAX_POW_BITS = 26
 
@@ -29,6 +35,21 @@ object VipAccountProtocol {
 
     fun signingString(method: String, path: String, timestamp: Long, nonce: String): String =
         "${method.uppercase()}\n$path\n$timestamp\n$nonce"
+
+    fun signingStringV2(method: String, path: String, timestamp: Long, nonce: String, body: String?): String =
+        "v2\n${method.uppercase()}\n$path\n$timestamp\n$nonce\n${hex(sha256((body ?: "").toByteArray(Charsets.UTF_8)))}"
+
+    /** The attestation challenge for a proof-of-work challenge (the Worker computes the same). */
+    fun attestationChallenge(powChallenge: String): ByteArray =
+        sha256("maximus-vip-attest:$powChallenge".toByteArray(Charsets.UTF_8))
+
+    /**
+     * An install signal as sent to the server: SHA-256 hex of "<kind>:<raw id>". The raw ANDROID_ID or
+     * Widevine id never leaves the phone; the server keys the hash again with its own secret.
+     */
+    fun installSignal(kind: String, raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() && it != "9774d56d682e549c" } // the old emulator/broken-ROM constant
+            ?.let { hex(sha256("$kind:$it".toByteArray(Charsets.UTF_8))) }
 
     fun newNonce(): String {
         val bytes = ByteArray(18).also(random::nextBytes)
@@ -45,16 +66,29 @@ object VipAccountProtocol {
         path: String,
         sign: (ByteArray) -> ByteArray,
         timestamp: Long = System.currentTimeMillis(),
-        nonce: String = newNonce()
+        nonce: String = newNonce(),
+        body: String? = null,
+        /** Only when the server said it checks v2 (`sign_v2: true`); older Workers verify v1 only. */
+        v2: Boolean = false
     ): Map<String, String> {
-        val signature = sign(signingString(method, path, timestamp, nonce).toByteArray(Charsets.UTF_8))
+        val text = if (v2) signingStringV2(method, path, timestamp, nonce, body) else signingString(method, path, timestamp, nonce)
+        val signature = sign(text.toByteArray(Charsets.UTF_8))
         return linkedMapOf(
             HEADER_DEVICE to deviceId,
             HEADER_TIMESTAMP to timestamp.toString(),
             HEADER_NONCE to nonce,
             HEADER_SIGNATURE to java.util.Base64.getEncoder().encodeToString(signature)
-        )
+        ).apply { if (v2) put(HEADER_SIGN_VERSION, "2") }
     }
+
+    /**
+     * Server answers that mean "this account may not have the VIP list" (plan over, blocked). The app must not
+     * then fall back to the shared list: that would hand an expired account the VIP servers anyway.
+     */
+    val ENTITLEMENT_ERRORS = setOf("plan_expired", "account_blocked", "payment_required", "trial_expired")
+
+    fun isEntitlementRefusal(code: Int, body: String?): Boolean =
+        (code == 402 || code == 403) && errorOf(body)?.first in ENTITLEMENT_ERRORS
 
     fun leadingZeroBits(hash: ByteArray): Int {
         var bits = 0
@@ -95,7 +129,10 @@ object VipAccountProtocol {
         val mode: String,
         val planExpires: Long,
         val devices: Int,
-        val deviceLimit: Int
+        val deviceLimit: Int,
+        val signV2: Boolean = false,
+        val attested: Boolean = false,
+        val attestationReason: String = ""
     )
 
     fun parseIssued(json: String): Issued {
@@ -113,15 +150,53 @@ object VipAccountProtocol {
             mode = o.optString("mode", "free"),
             planExpires = o.optLong("plan_expires", 0L),
             devices = o.optInt("devices", 1),
-            deviceLimit = o.optInt("device_limit", 3)
+            deviceLimit = o.optInt("device_limit", 3),
+            signV2 = o.optBoolean("sign_v2", false),
+            attested = o.optBoolean("attested", false),
+            attestationReason = o.optString("attestation_reason")
         )
     }
+
+    /** True when a server answer says it verifies v2 signatures. */
+    fun serverSignsV2(body: String?): Boolean = runCatching { JSONObject(body ?: return false).optBoolean("sign_v2", false) }.getOrDefault(false)
 
     /** The Worker's JSON error code and message, when the body is one. */
     fun errorOf(body: String?): Pair<String, String>? = runCatching {
         val o = JSONObject(body ?: return null)
         o.getString("error") to o.optString("message")
     }.getOrNull()
+
+    /** What to do after the personal list answered 401 unknown_device / bad_token. */
+    enum class StaleCredential { NONE, RETRY_WITH_CURRENT, FORGET }
+
+    /**
+     * A 401 unknown_device / bad_token means the server no longer knows the device or token that signed the
+     * request. When the record on the phone has changed since the request was signed (the key was rotated by
+     * re-attestation, or a recovery ran meanwhile), the answer is about the OLD credentials: retry with the
+     * current ones and never forget the account. Only when the credentials used are still the current ones
+     * is the account really gone from this phone.
+     */
+    fun staleCredential(code: Int, body: String?, usedDeviceId: String, currentDeviceId: String?): StaleCredential {
+        val err = errorOf(body)?.first
+        if (code != 401 || err !in setOf("unknown_device", "bad_token")) return StaleCredential.NONE
+        if (currentDeviceId == null) return StaleCredential.NONE
+        return if (currentDeviceId != usedDeviceId) StaleCredential.RETRY_WITH_CURRENT else StaleCredential.FORGET
+    }
+
+    /**
+     * When to try re-attestation again after a failure. A definitive refusal (the server checked the chain
+     * and said no, or this phone cannot produce a chain at all) is not retried for a day: the phone will not
+     * change its mind in five minutes, and every attempt costs a Keystore key and a proof of work. Network
+     * and server trouble is retried after [RETRY_SHORT_MS].
+     */
+    fun reAttestRetryAt(now: Long, definitive: Boolean): Long = now + if (definitive) RETRY_DEFINITIVE_MS else RETRY_SHORT_MS
+
+    /** A 4xx answer from /vip/attest that will not change on retry (attestation refused, bad key). */
+    fun isDefinitiveAttestRefusal(code: Int, error: String?): Boolean =
+        code == 403 && error in setOf("attestation_failed", "attestation_required")
+
+    const val RETRY_SHORT_MS = 5 * 60_000L
+    const val RETRY_DEFINITIVE_MS = 24 * 3_600_000L
 
     /** Recovery codes look like MXR-XXXXX-XXXXX-XXXXX-XXXXX. */
     fun looksLikeRecoveryCode(text: String): Boolean =
@@ -160,7 +235,11 @@ object VipAccountProtocol {
         val buyAvailable: Boolean,
         val cardComingSoon: Boolean,
         val plans: List<StorePlan>,
-        val methods: Set<String>
+        val methods: Set<String>,
+        val giftAvailable: Boolean = false,
+        val giftCodeDays: Int = 30,
+        val minAppBuild: Int = 0,
+        val updateUrl: String = ""
     )
 
     fun parseStore(json: String): Store {
@@ -179,22 +258,30 @@ object VipAccountProtocol {
         }.orEmpty()
         val m = o.optJSONObject("methods")
         val methods = listOf("usdt_bep20", "usdt", "ton", "card").filter { m?.optBoolean(it) == true }.toSet()
-        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods)
+        return Store(o.optBoolean("buy_available"), o.optBoolean("card_coming_soon"), plans, methods, o.optBoolean("gift_available"), o.optInt("gift_code_days", 30), o.optInt("min_app_build", 0), o.optString("update_url"))
     }
 
     /** An in-app purchase order: pay [amount] [currency] on [network] to [address], then claim with the tx hash. */
     data class Order(
         val id: String, val plan: String, val method: String, val amount: Double,
-        val currency: String, val network: String, val address: String, val expiresAt: Long
-    )
+        val currency: String, val network: String, val address: String, val expiresAt: Long,
+        val amountText: String = "", val gift: Boolean = false, val recipientAccountId: String = ""
+    ) {
+        /** Exact amount to pay, verbatim from the server; never reformat the Double. */
+        val exactAmountText: String get() = amountText.ifBlank {
+            java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()
+        }
+    }
 
     fun parseOrder(json: String): Order {
         val o = JSONObject(json)
         val id = o.getString("order_id")
         require(Regex("[0-9a-f]{12}").matches(id)) { "bad order id" }
+        val amountText = o.optString("amount_text").takeIf { Regex("[0-9]+(\\.[0-9]+)?").matches(it) }.orEmpty()
         return Order(
             id, o.optString("plan"), o.optString("method"), o.optDouble("amount"),
-            o.optString("currency"), o.optString("network"), o.optString("address"), o.optLong("expires_at")
+            o.optString("currency"), o.optString("network"), o.optString("address"), o.optLong("expires_at"),
+            amountText, o.optBoolean("gift"), o.optString("recipient_account_id")
         )
     }
 

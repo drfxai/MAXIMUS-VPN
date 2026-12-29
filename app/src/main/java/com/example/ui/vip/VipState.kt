@@ -25,6 +25,10 @@ data class VipAccountUi(
     val freeMode: Boolean = true,
     val devices: Int = 0,
     val deviceLimit: Int = 3,
+    /** The plan's end (epoch ms) from the account/manifest `plan_expires`; 0 when it has none. */
+    val planExpires: Long = 0L,
+    /** The server says this account's VIP time is over. */
+    val expired: Boolean = false,
     val recoveryCode: String? = null,
     val codeBusy: Boolean = false,
     val codeMessage: String? = null,
@@ -38,7 +42,9 @@ data class VipAccountUi(
     val order: com.example.vpn.subscription.VipAccountProtocol.Order? = null,
     val buyBusy: Boolean = false,
     val buyMessage: String? = null,
-    val buyOk: Boolean? = null
+    val buyOk: Boolean? = null,
+    /** One-time gift code from a paid gift order; shown once, copy or share it now. */
+    val giftCode: String? = null
 ) {
     companion object {
         fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {
@@ -47,7 +53,11 @@ data class VipAccountUi(
                 status = s.status,
                 plan = r?.plan ?: previous.plan,
                 freeMode = (r?.mode ?: "free") != "paid",
+                codeMessage = s.error ?: previous.codeMessage,
+                codeOk = if (s.error != null) false else previous.codeOk,
                 devices = r?.devices ?: 0,
+                planExpires = r?.planExpires ?: previous.planExpires,
+                expired = r?.expired ?: previous.expired,
                 deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
                 recoveryCode = r?.recoveryCode
             )

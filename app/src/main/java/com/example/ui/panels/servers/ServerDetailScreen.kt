@@ -149,6 +149,7 @@ data class ServerDetailActions(
     val onQuickHiddify: () -> Unit = {},
     val onImportHiddifyConfigs: () -> Unit = {},
     val onHiddifyTelegram: () -> Unit = {},
+    val onManageHiddify: () -> Unit = {},
     val onDismissFound: () -> Unit = {},
     val onInstall: (String) -> Unit,
     val onInstallCenter: () -> Unit,
@@ -272,6 +273,14 @@ internal fun ServerDetailScreen(ui: ServerDetailUi, actions: ServerDetailActions
         if (ui.tools.any { it.id == ServerToolCatalog.HIDDIFY }) {
             SectionLabel("Hiddify management")
             GroupCard {
+                ListRow(
+                    stringResource(R.string.hd_manage_row),
+                    subtitle = stringResource(R.string.hd_manage_row_sub),
+                    leading = { ToolBadge(ServerToolCatalog.HIDDIFY, 32.dp, accent = true) },
+                    trailing = { TextAction(stringResource(R.string.hd_manage), actions.onManageHiddify, enabled = idle) },
+                    onClick = actions.onManageHiddify, enabled = idle
+                )
+                RowDivider(0.dp)
                 ListRow(stringResource(R.string.ui_remove_hiddify), subtitle = stringResource(R.string.ui_delete_panel_files_database_and),
                     trailing = { TextAction("Remove", { actions.onUninstall(ServerToolCatalog.HIDDIFY) }, enabled = idle) })
                 RowDivider(0.dp)

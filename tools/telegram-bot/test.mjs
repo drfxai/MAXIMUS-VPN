@@ -559,4 +559,7 @@ async function call(env, path, { body, data, now = NOW } = {}) {
 // VIP accounts (phase 1): D1-backed registration, signed requests, device cap, recovery.
 await import("./test-vip.mjs");
 
+// VIP anti-abuse: attestation, once-per-phone free period and trial, device budget, shared list, payments.
+await import("./test-guard.mjs");
+
 console.log("telegram bot: all checks passed");

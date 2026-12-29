@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hiddify panel extras: minimal protocol set, bulk users, Telegram bot guide, DNS-tunnel links. -->
+<resources>
+    <string name="hdx_min_title">Fewer ports, less fingerprint</string>
+    <string name="hdx_min_on_now">%1$d protocol switches are on now. A small set is enough:</string>
+    <string name="hdx_min_role_reality">One REALITY path</string>
+    <string name="hdx_min_role_cdn">One CDN path (XHTTP or WebSocket)</string>
+    <string name="hdx_min_role_udp">One UDP path for unstable networks (Hysteria2)</string>
+    <string name="hdx_min_missing">Not on</string>
+    <string name="hdx_min_already">This panel already runs a minimal set.</string>
+    <string name="hdx_min_suggest">%1$d more switches open extra ports or add another fingerprint:</string>
+    <string name="hdx_min_apply">Turn off the other %1$d</string>
+    <string name="hdx_min_udp_hint">Hysteria2 is off. Turn it on below if your users are on unstable mobile networks.</string>
+    <string name="hdx_min_confirm_title">Turn off %1$d protocols?</string>
+    <string name="hdx_min_confirm_body">Users on these protocols lose them after Apply. They keep the REALITY, CDN and UDP paths. TLS tricks, mux, the DNS tunnel and the Telegram proxy are not touched.</string>
+    <string name="hdx_min_turn_off">Turn off</string>
+    <string name="hdx_bulk_select">Select</string>
+    <string name="hdx_bulk_done">Done</string>
+    <string name="hdx_bulk_create">Bulk create</string>
+    <string name="hdx_bulk_all_shown">Select all shown</string>
+    <string name="hdx_bulk_selected">%1$d selected</string>
+    <string name="hdx_bulk_add_days">Add days</string>
+    <string name="hdx_bulk_add_gb">Add GB</string>
+    <string name="hdx_bulk_add_days_q">Add days to %1$d users</string>
+    <string name="hdx_bulk_add_gb_q">Add traffic to %1$d users</string>
+    <string name="hdx_bulk_enable_q">Turn on %1$d users?</string>
+    <string name="hdx_bulk_disable_q">Turn off %1$d users?</string>
+    <string name="hdx_bulk_delete_q">Delete %1$d users?</string>
+    <string name="hdx_bulk_delete_body">Their links stop working. Hiddify keeps at least one user.</string>
+    <string name="hdx_bulk_days_hint">Whole days, 1 to 3650</string>
+    <string name="hdx_bulk_go">Apply</string>
+    <string name="hdx_bulk_prefix">Name prefix</string>
+    <string name="hdx_bulk_names">Names: %1$s</string>
+    <string name="hdx_bulk_count">How many users</string>
+    <string name="hdx_bulk_count_hint">1 to %1$d</string>
+    <string name="hdx_tunnel_title">Last resort: DNS tunnel</string>
+    <string name="hdx_tunnel_note">Slow, but often still works when everything else is blocked.</string>
+    <string name="hdx_tg_title">Telegram bot: automatic backups</string>
+    <string name="hdx_tg_bot_on">Bot set</string>
+    <string name="hdx_tg_bot_off">No bot</string>
+    <string name="hdx_tg_me_on">Your Telegram connected</string>
+    <string name="hdx_tg_me_off">Your Telegram not connected</string>
+    <string name="hdx_tg_steps">1. Open @BotFather in Telegram and send /newbot.
+2. Pick a name and a username ending in bot.
+3. Copy the token it gives you and enter it here. It goes only to your panel.
+4. Connect your own Telegram to the bot, and Hiddify sends you its automatic backups.</string>
+    <string name="hdx_tg_enter_token">Enter bot token</string>
+    <string name="hdx_tg_open_botfather">Open @BotFather</string>
+    <string name="hdx_tg_connect_steps">The bot is set. Connect your own Telegram account to it so backups reach you.</string>
+    <string name="hdx_tg_connect">Connect my Telegram</string>
+    <string name="hdx_tg_connect_official">Connect in the official panel (My account)</string>
+    <string name="hdx_tg_connect_note">The connect link carries your admin key to your own bot, as Hiddify does. Do not forward it.</string>
+    <string name="hdx_tg_change_token">Change token</string>
+    <string name="hdx_tg_ready">Hiddify sends its automatic backups to your Telegram.</string>
+    <string name="hdx_tg_send_now">Send a backup to my Telegram now</string>
+    <string name="hdx_tg_token">Bot token</string>
+    <string name="hdx_tg_token_bad">A token looks like 123456789:AA… (from @BotFather)</string>
+    <string name="hdx_tg_token_note">Sent only to your panel; the app does not keep it.</string>
+    <string name="hdx_warp_title">Server WARP endpoint</string>
+    <string name="hdx_warp_refresh">Refresh</string>
+    <string name="hdx_warp_reading">Reading WARP on the server over SSH…</string>
+    <string name="hdx_warp_unknown">WARP state not read yet.</string>
+    <string name="hdx_warp_none">No WARP</string>
+    <string name="hdx_warp_working">WARP carries traffic</string>
+    <string name="hdx_warp_not_working">WARP not carrying traffic</string>
+    <string name="hdx_warp_endpoint">Endpoint: %1$s</string>
+    <string name="hdx_warp_off_note">WARP is off in Hiddify on this server. Turn it on in the panel (Outbounds) first; nothing is changed here while it is off.</string>
+    <string name="hdx_warp_try_note">Paste endpoints that worked in a MASQUE or clean-IP scan. Each is tried on the server; the first one that carries WARP traffic stays, and the old endpoint comes back if none works.</string>
+    <string name="hdx_warp_candidates">Endpoints to try</string>
+    <string name="hdx_warp_candidates_hint">%1$d of up to %2$d public IPv4 addresses</string>
+    <string name="hdx_warp_try">Try on the server</string>
+    <string name="hdx_warp_reverted">None worked. The previous endpoint was put back.</string>
+    <string name="hdx_warp_kept">Kept %1$s</string>
+</resources>

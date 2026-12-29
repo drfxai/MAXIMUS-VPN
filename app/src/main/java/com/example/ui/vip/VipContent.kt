@@ -116,6 +116,9 @@ class VipActions(
     val onRefreshAccount: () -> Unit = {},
     /** Create an in-app purchase order for a plan id and payment method. */
     val onBuy: (String, String) -> Unit = { _, _ -> },
+    /** Create a gift order for a friend (one-time code, valid 30 days). */
+    /** Gift order; recipient account id is optional (empty = shareable one-time code). */
+    val onBuyGift: (String, String, String) -> Unit = { _, _, _ -> },
     /** Claim the current order with the payment's transaction hash. */
     val onClaimOrder: (String) -> Unit = {},
     /** "اتصال اولیه": fetch the VIP list once through the bootstrap connection (only offered when it can run). */
@@ -153,6 +156,11 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
     }
 
     Box(Modifier.fillMaxSize().background(c.bg).nestedScroll(hideOnScroll)) {
+        if (c.dark) Box(
+            Modifier.fillMaxWidth().height(320.dp).background(
+                Brush.radialGradient(listOf(c.gold.copy(alpha = 0.14f), Color.Transparent))
+            )
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -164,6 +172,11 @@ fun VipContent(state: VipUiState, c: VipPalette, actions: VipActions, initialShe
                 item(key = "test") { TestPanel(c, state, persian, actions.onStopTest) }
             } else {
                 item(key = "map") { MapHero(c, state, persian, locale, actions.onBack) }
+            }
+            // With no servers on the phone the real reason of the last failed refresh is shown above the empty
+            // state too, never hidden behind the help card.
+            if (state.total == 0 && !state.syncing && !state.loading) {
+                (state.message ?: state.syncError)?.let { m -> item(key = "empty-reason") { Message(c, m, actions.onDismissMessage) } }
             }
             when {
                 state.total == 0 && (state.syncing || state.loading) -> item(key = "empty") {
@@ -462,7 +475,7 @@ private fun LocationCard(node: FreeNode, cs: CardState, c: VipPalette, persian: 
         CardState.CONNECTED -> BorderStroke(1.5.dp, c.success)
         CardState.TESTING -> BorderStroke(1.5.dp, c.gold)
         CardState.WAITING, CardState.OFFLINE -> BorderStroke(1.dp, c.surface3)
-        else -> null
+        else -> BorderStroke(1.dp, c.gold.copy(alpha = 0.18f))
     }
     val country = VipFormat.countryName(node.country, locale) ?: node.country ?: "VIP"
     val server = VipFormat.serverLabel(node.profile.name)
@@ -542,7 +555,7 @@ private fun ProtocolTag(node: FreeNode, c: VipPalette) {
     val icon = when {
         tag == "Hysteria2" || tag == "TUIC" -> Icons.Rounded.Bolt
         tag == "WireGuard" -> Icons.Rounded.VpnKey
-        tag == "REALITY" -> Icons.Rounded.Shield
+        node.secureLabel() == "REALITY" -> Icons.Rounded.Shield
         !secure -> Icons.Rounded.WarningAmber
         else -> Icons.Rounded.Lock
     }

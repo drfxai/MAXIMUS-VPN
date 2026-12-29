@@ -76,12 +76,15 @@ object VipFormat {
         return cleaned.replace(Regex("\\s+"), " ").trim().trim('-', '|', '·', '_').trim().take(28)
     }
 
-    /** The protocol tag on a card: the transport people know for UDP protocols, otherwise what encrypts it. */
+    /**
+     * The protocol tag on a card: the protocol people know for UDP protocols, otherwise the protocol and what
+     * encrypts it ("Trojan · REALITY", "VLESS · TLS"), so a Trojan server never reads as a VLESS REALITY one.
+     */
     fun protocolTag(node: FreeNode): String = when (node.profile.protocolType) {
         ProtocolType.HYSTERIA2 -> "Hysteria2"
         ProtocolType.WIREGUARD -> "WireGuard"
         ProtocolType.TUIC -> "TUIC"
-        else -> node.secureLabel() ?: node.protocol
+        else -> node.secureLabel()?.let { "${node.protocol} · $it" } ?: node.protocol
     }
 
     /** How a location card is drawn. */
@@ -93,5 +96,71 @@ object VipFormat {
         node.health == NodeHealth.OFFLINE -> CardState.OFFLINE
         node.health == NodeHealth.QUEUED -> if (state.testing) CardState.WAITING else CardState.UNTESTED
         else -> CardState.ONLINE
+    }
+
+    // ---------------------------------------------------------------- plan time
+
+    private const val DAY_MS = 86_400_000L
+
+    /** What the account card says about the plan's time. */
+    enum class PlanLeft { NO_EXPIRY, DAYS, ONE_DAY, UNDER_A_DAY, EXPIRED }
+
+    /** [days] left (rounded up), and the end date long ("8 Dey 1405" / "28 Dec 2026") and short (no year). */
+    data class PlanTime(val left: PlanLeft, val days: Int, val date: String, val shortDate: String)
+
+    /**
+     * The plan's remaining time from the manifest/account `plan_expires` (epoch ms). 0 or less means no end date
+     * (unlimited, or free during launch). Persian dates use the Solar Hijri calendar and Persian digits.
+     */
+    fun planTime(
+        expires: Long, expired: Boolean, now: Long, persian: Boolean,
+        locale: Locale = Locale.getDefault(), zone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): PlanTime {
+        if (expires <= 0L) return PlanTime(PlanLeft.NO_EXPIRY, 0, "", "")
+        val date = expiryDate(expires, persian, locale, zone, withYear = true)
+        val short = expiryDate(expires, persian, locale, zone, withYear = false)
+        val remaining = expires - now
+        if (expired || remaining <= 0L) return PlanTime(PlanLeft.EXPIRED, 0, date, short)
+        val days = ((remaining + DAY_MS - 1) / DAY_MS).toInt()
+        val left = when {
+            remaining < DAY_MS -> PlanLeft.UNDER_A_DAY
+            days == 1 -> PlanLeft.ONE_DAY
+            else -> PlanLeft.DAYS
+        }
+        return PlanTime(left, days, date, short)
+    }
+
+    private val PERSIAN_MONTHS = listOf(
+        "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+    )
+
+    /** A calendar date in [zone]: Solar Hijri with Persian digits ("۸ دی ۱۴۰۵"), otherwise "28 Dec 2026" in [locale]. */
+    fun expiryDate(epochMs: Long, persian: Boolean, locale: Locale, zone: java.util.TimeZone, withYear: Boolean): String {
+        if (!persian) {
+            val f = java.text.SimpleDateFormat(if (withYear) "d MMM yyyy" else "d MMM", locale).apply { timeZone = zone }
+            return f.format(java.util.Date(epochMs))
+        }
+        val cal = java.util.GregorianCalendar(zone).apply { timeInMillis = epochMs }
+        val (jy, jm, jd) = gregorianToJalali(cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH))
+        val text = if (withYear) "$jd ${PERSIAN_MONTHS[jm - 1]} $jy" else "$jd ${PERSIAN_MONTHS[jm - 1]}"
+        return digits(text, true)
+    }
+
+    /** Gregorian to Solar Hijri (Jalali) date: year, month 1..12, day. */
+    fun gregorianToJalali(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {
+        val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+        val gy2 = if (gm > 2) gy + 1 else gy
+        var days = 355666 + 365 * gy + (gy2 + 3) / 4 - (gy2 + 99) / 100 + (gy2 + 399) / 400 + gd + gdm[gm - 1]
+        var jy = -1595 + 33 * (days / 12053)
+        days %= 12053
+        jy += 4 * (days / 1461)
+        days %= 1461
+        if (days > 365) {
+            jy += (days - 1) / 365
+            days = (days - 1) % 365
+        }
+        return if (days < 186) Triple(jy, 1 + days / 31, 1 + days % 31)
+        else Triple(jy, 7 + (days - 186) / 30, 1 + (days - 186) % 30)
     }
 }

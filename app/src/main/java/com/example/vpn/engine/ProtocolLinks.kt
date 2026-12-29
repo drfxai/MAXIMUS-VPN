@@ -192,6 +192,10 @@ object ProfileExtras {
     const val XHTTP_MODE = "xhttpMode"
     const val XHTTP_EXTRA = "xhttpExtra"
     const val MLDSA65_VERIFY = "mldsa65Verify"
+    /** Hiddify's `mc=1`: TLS server name sent in mixed case (com.example.vpn.stealth.TlsTricks). */
+    const val TLS_MIXED_CASE = "tlsMixedCase"
+    /** Hiddify's `padsize`: kept for export only (TlsTricks). */
+    const val TLS_PADDING = "tlsPadding"
     const val WG_ADDRESS = "wgAddress"
     const val WG_RESERVED = "wgReserved"
     const val WG_MTU = "wgMtu"
@@ -249,6 +253,7 @@ object ProfileExtras {
         if (p.security.equals("reality", ignoreCase = true)) {
             params["pqv"]?.takeIf { it.isNotBlank() }?.let { p = with(p, MLDSA65_VERIFY, it) }
         }
+        p = com.example.vpn.stealth.TlsTricks.fromQuery(p, params)
         return pattFromQuery(p, params)
     }
 
