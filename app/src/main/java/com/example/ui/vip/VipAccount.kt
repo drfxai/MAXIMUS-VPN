@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -101,6 +102,33 @@ private fun planName(a: VipAccountUi): String = when (a.plan) {
     else -> a.plan
 }
 
+/** The plan as the card names it: "Free mode", "Trial · 72h test", "VIP 1 month"… */
+@Composable
+internal fun planTitle(a: VipAccountUi, s: VipPlan.Status, persian: Boolean): String = when (s.kind) {
+    VipPlan.Kind.FREE_MODE -> stringResource(R.string.vip_plan_free_mode)
+    VipPlan.Kind.TRIAL_72H -> stringResource(R.string.vip_plan_trial_72h, VipFormat.num((a.store?.trial3Hours ?: 0).takeIf { it > 0 } ?: 72, persian))
+    else -> planName(a)
+}
+
+/** "2 days", "5 hours" or "Expired": the big number on the card. */
+@Composable
+internal fun timeLeft(s: VipPlan.Status, persian: Boolean): String {
+    val res = LocalContext.current.resources
+    return when {
+        s.expired -> stringResource(R.string.vip_expired)
+        s.lessThanADay -> res.getQuantityString(R.plurals.vip_hours_n, s.hoursLeft, VipFormat.num(s.hoursLeft, persian))
+        else -> res.getQuantityString(R.plurals.vip_days_n, s.daysLeft, VipFormat.num(s.daysLeft, persian))
+    }
+}
+
+/** A thin bar: how much of the plan is still left (full = just started). */
+@Composable
+private fun LeftBar(remaining: Float, color: Color, track: Color, modifier: Modifier) {
+    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
+        Box(Modifier.fillMaxWidth(remaining.coerceIn(0.02f, 1f)).height(5.dp).clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
 /** The plan's remaining time, or null while setting up or in free (launch) mode, where no end is enforced. */
 internal fun planTimeOf(a: VipAccountUi, persian: Boolean, now: Long = System.currentTimeMillis()): VipFormat.PlanTime? {
     if (a.freeMode || a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE) return null
@@ -147,10 +175,15 @@ internal fun maskRecoveryCode(code: String): String {
     return groups.first() + " •••• •••• " + groups.last().takeLast(4)
 }
 
-/** The collapsed sheet: a grab handle and a 60-dp gold strip. Tap or drag it up to open the full card. */
+/**
+ * The collapsed sheet: a grab handle and the gold strip with the active plan and the time it has left ("3 days left •
+ * until 8 Dey"). Tap or drag it up to open the full card.
+ */
 @Composable
 internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modifier: Modifier, onOpen: () -> Unit) {
     val open = stringResource(R.string.vip_open_account)
+    val now = remember(a) { System.currentTimeMillis() }
+    val plan = a.planStatus(now)
     Column(
         modifier.fillMaxWidth().clip(VipShapes.sheet).background(c.surface1)
             .pointerInput(Unit) { detectVerticalDragGestures { _, drag -> if (drag < -12f) onOpen() } }
@@ -161,18 +194,21 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
         Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(c.surface3))
         Spacer(Modifier.height(8.dp))
         Row(
-            Modifier.fillMaxWidth().height(60.dp).clip(VipShapes.card).background(GoldCardBrush).padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().height(64.dp)
+                .shadow(12.dp, VipShapes.card, ambientColor = c.gold.copy(alpha = 0.5f), spotColor = c.gold.copy(alpha = 0.5f))
+                .clip(VipShapes.card).background(GoldCardBrush).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             EmvChip(Modifier.size(30.dp, 22.dp))
             Spacer(Modifier.width(10.dp))
             val time = planTimeOf(a, persian)
             Column(Modifier.weight(1f)) {
-                VText(planName(a), c.onGold, 15.sp, FontWeight.ExtraBold)
+                VText(planTitle(a, plan, persian), c.onGold, 15.sp, FontWeight.ExtraBold)
                 if (time != null) PlanTimeLine(time, persian, c.goldLabel, 12.sp, short = true)
                 else VText(
                     when {
                         a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE -> stringResource(R.string.vip_account_setting_up)
+                        plan.blocked -> stringResource(R.string.vip_account_blocked_short)
                         a.freeMode -> stringResource(R.string.vip_account_free_badge)
                         else -> stringResource(R.string.vip_active_plan)
                     },
@@ -184,8 +220,8 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
                 DeviceCount(a, persian, c.onGold, pips = time == null)
                 Spacer(Modifier.width(10.dp))
             }
-            Box(Modifier.size(32.dp).clip(CircleShape).background(c.onGold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.ExpandLess, null, tint = c.onGold, modifier = Modifier.size(20.dp))
+            Box(Modifier.size(28.dp).clip(CircleShape).background(c.onGold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.ExpandLess, null, tint = c.onGold, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -270,6 +306,11 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
             Spacer(Modifier.height(12.dp))
         }
 
+        if (a.status == VipAccounts.Status.READY) {
+            PlanSection(c, a, persian)
+            Spacer(Modifier.height(16.dp))
+        }
+
         val recovery = a.recoveryCode
         Row(verticalAlignment = Alignment.CenterVertically) {
             Chip(c, if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -331,9 +372,102 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
             maxLines = 3, lineHeight = 17.sp)
 
         Spacer(Modifier.height(16.dp))
+        TrialSection(c, a, persian, actions)
         PurchaseSection(c, a, persian, actions)
         ShareMaximusSection(c)
     }
+}
+
+/**
+ * The subscription at a glance: which plan, how long it has left, when it ends (solar Hijri date in Persian) and a
+ * bar of the time left. Free mode says nothing expires; an expired plan points at the buy button below.
+ */
+@Composable
+private fun PlanSection(c: VipPalette, a: VipAccountUi, persian: Boolean) {
+    val locale = rememberVipLocale()
+    val plan = a.planStatus(remember(a) { System.currentTimeMillis() })
+    Column(Modifier.fillMaxWidth().clip(VipShapes.card).background(c.surface2).padding(14.dp)) {
+        VText(stringResource(R.string.vip_subscription_title), c.text2, 13.sp, FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                VText(stringResource(R.string.vip_sub_type), c.text3, 11.sp, FontWeight.SemiBold)
+                VText(planTitle(a, plan, persian), c.text1, 15.sp, FontWeight.ExtraBold, maxLines = 2, lineHeight = 21.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                VText(stringResource(R.string.vip_sub_left), c.text3, 11.sp, FontWeight.SemiBold)
+                VText(
+                    if (plan.hasExpiry) timeLeft(plan, persian) else stringResource(R.string.vip_no_expiry),
+                    when { plan.expired -> c.error; plan.hasExpiry && plan.daysLeft <= 3 -> c.warning; plan.hasExpiry -> c.success; else -> c.text1 },
+                    15.sp, FontWeight.ExtraBold, maxLines = 2, lineHeight = 21.sp, align = androidx.compose.ui.text.style.TextAlign.End
+                )
+            }
+        }
+        if (plan.hasExpiry) {
+            plan.remaining?.let { r ->
+                Spacer(Modifier.height(10.dp))
+                LeftBar(r, if (plan.expired) c.error else c.gold, c.surface3, Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(8.dp))
+            VText(
+                stringResource(if (plan.expired) R.string.vip_sub_expired_on else R.string.vip_sub_expires, VipPlan.fullDate(plan.expiresAt, locale)),
+                c.text2, 12.sp
+            )
+        }
+        if (plan.expired) {
+            Spacer(Modifier.height(4.dp))
+            VText(stringResource(R.string.vip_expired_hint), c.error, 12.sp, maxLines = 2, lineHeight = 17.sp)
+        }
+        if (plan.blocked) {
+            Spacer(Modifier.height(4.dp))
+            VText(stringResource(R.string.vip_account_blocked), c.error, 12.sp, maxLines = 3, lineHeight = 17.sp)
+        }
+    }
+}
+
+/**
+ * The one-time 72-hour test ("trial3_days" from GET /vip/store): what it gives and a button that asks the Worker for
+ * it (POST /vip/trial). Once granted or used it stays visible, marked used, so the user knows it was had.
+ */
+@Composable
+private fun TrialSection(c: VipPalette, a: VipAccountUi, persian: Boolean, actions: VipActions) {
+    val store = a.store ?: return
+    if (store.trial3Days <= 0) return
+    val hours = VipFormat.num(store.trial3Hours, persian)
+    val used = a.trial72hClaimed
+    Column(
+        Modifier.fillMaxWidth().clip(VipShapes.card)
+            .background(Brush.linearGradient(listOf(c.gold.copy(alpha = if (used) 0.06f else 0.16f), c.surface2)))
+            .border(1.dp, c.gold.copy(alpha = if (used) 0.25f else 0.6f), VipShapes.card).padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Timer, null, tint = c.goldText, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            VText(stringResource(R.string.vip_trial_title, hours), c.text1, 15.sp, FontWeight.ExtraBold, Modifier.weight(1f))
+            if (used) Box(Modifier.height(22.dp).clip(VipShapes.pill).background(c.surface3).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                VText(stringResource(R.string.vip_trial_used_badge), c.text2, 11.sp, FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        VText(stringResource(R.string.vip_trial_body, VipFormat.num(store.trial3Days, persian)), c.text2, 12.sp, maxLines = 3, lineHeight = 18.sp)
+        if (!used) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form).background(c.goldCta)
+                    .clickable(enabled = !a.trialBusy && a.status == VipAccounts.Status.READY, role = Role.Button) { actions.onClaimTrial() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (a.trialBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
+                else VText(stringResource(R.string.vip_trial_action, hours), c.onGold, 14.sp, FontWeight.ExtraBold)
+            }
+        }
+        a.trialMessage?.let { m ->
+            Spacer(Modifier.height(8.dp))
+            VText(m, when (a.trialOk) { true -> c.success; false -> c.error; null -> c.text2 }, 12.sp, maxLines = 3, lineHeight = 17.sp)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 /** The metallic gold card, 208 dp: wordmark and badge, plan, chip, recovery code in the card-number spot, devices. */
@@ -357,6 +491,7 @@ private fun FullGoldCard(c: VipPalette, a: VipAccountUi, persian: Boolean, revea
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Ltr { VText("MAXIMUS VIP", c.onGold, 13.sp, FontWeight.ExtraBold, letterSpacing = 3.sp) }
                 Spacer(Modifier.weight(1f))
+                // The plan's time is on the card below the plan name, so the badge only marks free (launch) mode.
                 if (a.freeMode) Box(
                     Modifier.height(28.dp).clip(VipShapes.pill).background(Color(0xE61B1407)).padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center
@@ -365,7 +500,7 @@ private fun FullGoldCard(c: VipPalette, a: VipAccountUi, persian: Boolean, revea
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     VText(stringResource(R.string.vip_active_plan), c.goldLabel, 11.sp, FontWeight.Bold)
-                    VText(planName(a), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 32.sp)
+                    VText(planTitle(a, a.planStatus(remember(a) { System.currentTimeMillis() }), persian), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 32.sp)
                     planTimeOf(a, persian)?.let { PlanTimeLine(it, persian, c.onGold, 13.sp, short = false) }
                 }
                 EmvChip(Modifier.size(36.dp, 28.dp))
