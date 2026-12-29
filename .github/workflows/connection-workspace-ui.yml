@@ -61,7 +61,8 @@ jobs:
       # walk from a cleared app, so a regression fails both; only an emulator/adb failure (exit 75) earns a restart of
       # the emulator and another walk, three walks at most. The community launch pop-up is pre-hidden through the
       # debug build's own "Don't show again" pref and still closed on screen if it shows. The walk runs with the
-      # emulator offline: the fresh install's background server probing coincided with every emulator crash.
+      # emulator offline (nothing remote is touched). Guest Vulkan is off (-feature -Vulkan, HWUI draws with GL): with
+      # it on, the emulator process died on a scroll of Home in every attempt (8 of 8, offline too).
       - name: Navigate Home and connection workspaces in both themes
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -71,7 +72,7 @@ jobs:
           cores: 3
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/ci/connection-ui-capture.sh
 
       - name: Save raw screenshots as downloadable run artifacts

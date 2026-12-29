@@ -47,7 +47,7 @@ restart_emulator() {
   log "emulator process gone; starting AVD '$AVD' again"
   adb kill-server >/dev/null 2>&1 || true
   nohup "$ANDROID_HOME/emulator/emulator" -avd "$AVD" -no-window -gpu swiftshader_indirect -no-snapshot -noaudio \
-    -no-boot-anim -camera-back none -camera-front none > "$OUT/emulator-restart.log" 2>&1 &
+    -no-boot-anim -camera-back none -camera-front none -feature -Vulkan > "$OUT/emulator-restart.log" 2>&1 &
   adb start-server >/dev/null 2>&1 || true
   wait_ready 420 || return 1
   for key in window_animation_scale transition_animation_scale animator_duration_scale; do

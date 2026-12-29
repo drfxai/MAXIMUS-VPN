@@ -499,9 +499,8 @@ def take_emulator_offline():
     """Airplane mode plus Wi-Fi and mobile data off for the walk (adb does not use the guest network).
 
     The walk never needs the network (see the module doc: nothing remote is touched), but a fresh install syncs the
-    live subscription and then probes its servers through Xray and scans for clean IPs in the background. On the
-    hosted runner the emulator process died in the middle of that probing in every attempt (2-4 min after launch,
-    on whatever screen the walk was on), so the walk runs offline. CAPTURE_KEEP_NETWORK=1 keeps it online.
+    live subscription and then probes its servers through Xray and scans for clean IPs in the background, which only
+    adds load and log noise to the walk. CAPTURE_KEEP_NETWORK=1 keeps it online.
     """
     import os
     if os.environ.get('CAPTURE_KEEP_NETWORK') == '1':
