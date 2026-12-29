@@ -672,6 +672,11 @@ class LabController(
          * existing windows (LAB, manual flows).
          */
         timeBox: com.example.vpn.netaware.RescueBox? = null,
+        /**
+         * MAXIMUS Autopilot (P0 item 4): the caller still has deferred rungs to run after this (WARP / clean IP held back
+         * for cf=0); inside [timeBox] their reserve is kept free, as each engine round keeps the next round's reserve.
+         */
+        rescueDeferred: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): FastRecoveryOutcome {
         // Build 190 diagnostic: a LAB analysis must never block recovery. It is stopped and recovery takes the core.
@@ -809,7 +814,12 @@ class LabController(
                     .getOrNull() } ?: 1.0
             }
             val all = blockOrder?.items ?: unordered
-            if (all.isEmpty()) return FastRecoveryOutcome(null, 0, true, "no other saved config or recovery engine is available")
+            if (all.isEmpty()) {
+                summary.skip("no other saved config or recovery engine is available on this network")
+                summaryOutcome = "no path (nothing available)"
+                return FastRecoveryOutcome(null, 0, true, "no other saved config or recovery engine is available")
+            }
+            if (timeBox != null) com.example.vpn.autopilot.RescueLadder.SEAMS.forEach { (rung, why) -> summary.skip("${rung.title}: $why") }
             val families = all.map { it to familyOf(it) }
             // The engine ledger (LAB tests and real connects) adds what each engine did on this network:
             // one that just failed here is not restarted, one that just carried a request goes first.
@@ -873,9 +883,16 @@ class LabController(
                 XrayLogManager.i("SMART", "Recovery: Irancell with Cloudflare blocked (cf=0): one capped WARP attempt " +
                     "(MASQUE over HTTP/2, ${com.example.vpn.connections.IrancellWarp.BUDGET_MS / 1000}s) before Tor and the other engines.")
                 val began = System.currentTimeMillis()
-                val windowMs = timeBox?.engineWindow(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
-                    System.currentTimeMillis()) ?: minOf(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
+                // MAXIMUS Autopilot (P0 item 4): inside the rescue box the WARP attempt only takes what the engine rounds do not
+                // need (their reserves stay free), at least the minimum an engine needs to start.
+                val windowMs = if (timeBox != null) (com.example.vpn.autopilot.RescueLadder.window(
+                    minOf(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS, timeBox.engineMs),
+                    timeBox.remaining(System.currentTimeMillis()),
+                    com.example.vpn.autopilot.RescueLadder.Pending(light = true, heavy = true, deferred = rescueDeferred))
+                    ?: com.example.vpn.autopilot.RescueLadder.MIN_SLOT_MS)
+                    else minOf(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
                     (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L))
+                summary.begin("irancell-warp")
                 val r = withTimeoutOrNull(windowMs) {
                     engineWindow { EngineProbe.testProfile(context, irancellWarp, ENGINE_TIMEOUT_SEC, requests = 2, mode = mode, keep = true) }
                 } ?: EngineProbe.Result(com.example.vpn.sidecar.AetherSidecar.ID, ConnectionStage.NOT_TESTED, null,
@@ -926,9 +943,18 @@ class LabController(
                 if (roundWon || !currentCoroutineContext().isActive) break
                 val round = com.example.vpn.smart.ParallelEngineRound.pick(group, exclude = roundExclude, limit = parallel)
                 if (round.isEmpty()) continue
-                val roundMs = if (timeBox != null) timeBox.roundWindow(com.example.vpn.smart.ParallelEngineRound.WINDOW_MS, System.currentTimeMillis())
+                // MAXIMUS Autopilot (P0 item 4): each round keeps the later rounds' reserve, so the heavy round (Psiphon, Tor,
+                // chains) always gets its slot after the light one (DNS tunnels, MASQUE, clean IP).
+                val laterHeavy = roundIndex < roundGroups.lastIndex
+                val roundMs = if (timeBox != null) com.example.vpn.autopilot.RescueLadder.window(
+                        minOf(com.example.vpn.smart.ParallelEngineRound.WINDOW_MS, timeBox.engineMs),
+                        timeBox.remaining(System.currentTimeMillis()),
+                        com.example.vpn.autopilot.RescueLadder.Pending(light = false, heavy = laterHeavy, deferred = rescueDeferred))
                     else com.example.vpn.smart.ParallelEngineRound.WINDOW_MS.takeIf { deadlineMs - System.currentTimeMillis() > it }
-                if (roundMs == null) break
+                if (roundMs == null) {
+                    summary.skip("round ${roundIndex + 1} (${round.joinToString { it.engineKey }}): no time left in the rescue box")
+                    if (laterHeavy) continue else break
+                }
                 if (timeBox != null) {
                     val tier = com.example.vpn.netaware.RescueBox.tierOf(round.flatMap { it.engines })
                     com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "round ${roundIndex + 1} (${tier?.title ?: "engines"}, " +
@@ -938,6 +964,7 @@ class LabController(
                 XrayLogManager.i("SMART", "Recovery: parallel check of ${round.joinToString { it.engineKey }}")
                 var outcome: com.example.vpn.smart.ParallelEngineRound.Outcome<EngineProbe.Result>? = null
                 val parallelBegan = System.currentTimeMillis()
+                summary.begin("parallel(${round.joinToString("+") { it.engineKey }})", parallelBegan)
                 withTimeoutOrNull(if (timeBox != null) roundMs + ROUND_GRACE_MS else com.example.vpn.smart.ParallelEngineRound.WINDOW_MS + 15_000L) {
                     engineWindow {
                         outcome = com.example.vpn.smart.ParallelEngineRound.race<EngineProbe.Result>(round.map { e ->
@@ -1007,6 +1034,7 @@ class LabController(
                                 continue@loop
                             }
                             val began = System.currentTimeMillis()
+                            summary.begin(engine?.id ?: "chain", began)
                             val watched = if (caps.constrained) watchFor(engine?.id, began, torBridges) else null
                             var aborted: String? = null
                             val r = try {

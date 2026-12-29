@@ -185,25 +185,48 @@ object RecoveryEngineCaps {
         }
     }
 
-    /** One line at the end of the escalation: each engine, the time it took, and what came of it. */
+    /**
+     * One line at the end of the escalation: each engine, the time it took, and what came of it. An engine that was
+     * started but cut by the deadline or a Stop is listed too ([begin]), and when none ran at all the line says why
+     * ([skip]) instead of the bare "no engine was tried" of build 221 (MAXIMUS Autopilot, P0 item 4).
+     */
     class EscalationSummary {
         private data class Entry(var attempts: Int, var ms: Long, val results: LinkedHashSet<String>)
         private val entries = linkedMapOf<String, Entry>()
+        private val pending = linkedMapOf<String, Long>()
+        private val skipped = linkedSetOf<String>()
+
+        /** [engine] started at [atMs]; until [add] reports it, the line lists it as cut. */
+        @Synchronized fun begin(engine: String, atMs: Long = System.currentTimeMillis()) { pending[engine] = atMs }
 
         @Synchronized fun add(engine: String, ms: Long, result: String) {
+            pending.remove(engine)
             val e = entries.getOrPut(engine) { Entry(0, 0, linkedSetOf()) }
             e.attempts++
             e.ms += ms.coerceAtLeast(0)
             e.results += result.take(90)
         }
 
-        @Synchronized fun isEmpty(): Boolean = entries.isEmpty()
+        /** A rung or engine that did not run, with why (no engine, no time left, not in this build). */
+        @Synchronized fun skip(what: String) { skipped += what.take(120) }
 
-        @Synchronized fun line(outcome: String): String = "Escalation summary: " +
-            (if (entries.isEmpty()) "no engine was tried" else entries.entries.joinToString(" · ") { (name, e) ->
+        @Synchronized fun isEmpty(): Boolean = entries.isEmpty() && pending.isEmpty()
+
+        /** True when at least one engine was started (finished or cut). */
+        @Synchronized fun anyStarted(): Boolean = entries.isNotEmpty() || pending.isNotEmpty()
+
+        @Synchronized fun line(outcome: String, now: Long = System.currentTimeMillis()): String {
+            val parts = entries.entries.map { (name, e) ->
                 name + (if (e.attempts > 1) "×${e.attempts}" else "") + " " + "%.1fs".format(java.util.Locale.ROOT, e.ms / 1000.0) +
                     " " + e.results.joinToString("; ")
-            }) + " → $outcome"
+            } + pending.entries.map { (name, at) ->
+                "$name " + "%.1fs".format(java.util.Locale.ROOT, (now - at).coerceAtLeast(0) / 1000.0) + " cut by the deadline or a Stop"
+            }
+            val body = if (parts.isNotEmpty()) parts.joinToString(" · ")
+                else "no engine ran (" + (skipped.joinToString("; ").ifBlank { "the search ended before the first engine could start" }) + ")"
+            return "Escalation summary: $body" + (if (parts.isNotEmpty() && skipped.isNotEmpty()) " · skipped: " + skipped.joinToString("; ") else "") +
+                " → $outcome"
+        }
     }
 }
 
