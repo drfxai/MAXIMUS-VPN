@@ -59,12 +59,21 @@ object MmClientLinks {
     fun authority(host: String) = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
     private fun query(vararg pairs: Pair<String, String>) = pairs.filter { it.second.isNotEmpty() }.joinToString("&") { "${it.first}=${enc(it.second)}" }
 
+    /**
+     * A VLESS + REALITY + Vision link. [encryption] is the client half of VLESS Encryption ("none" when off) and
+     * [mldsa65Verify] REALITY's ML-DSA-65 public key (`pqv`, left out when empty). The fingerprint stays "chrome":
+     * Xray REALITY servers v26.9.8+ only accept a ClientHello with an X25519MLKEM768 key share (XTLS/Xray-core#7259).
+     */
     fun vlessReality(host: String, port: Int, uuid: String, publicKey: String, shortId: String, sni: String, name: String,
-                     flow: String = "xtls-rprx-vision", fingerprint: String = "chrome"): String =
-        "vless://$uuid@${authority(host)}:$port?" + query(
-            "encryption" to "none", "flow" to flow, "security" to "reality", "sni" to sni, "fp" to fingerprint,
-            "pbk" to publicKey, "sid" to shortId, "type" to "tcp"
+                     flow: String = "xtls-rprx-vision", fingerprint: String = "chrome",
+                     encryption: String = "none", mldsa65Verify: String = ""): String {
+        require(encryption == "none" || MmPq.ENCRYPTION.matches(encryption)) { "Invalid VLESS Encryption value" }
+        require(mldsa65Verify.isEmpty() || MmPq.MLDSA65_VERIFY.matches(mldsa65Verify)) { "Invalid ML-DSA-65 key" }
+        return "vless://$uuid@${authority(host)}:$port?" + query(
+            "encryption" to encryption, "flow" to flow, "security" to "reality", "sni" to sni, "fp" to fingerprint,
+            "pbk" to publicKey, "sid" to shortId, "pqv" to mldsa65Verify, "type" to "tcp"
         ) + "#" + enc(name)
+    }
 
     /** [pin] is the certificate's SHA-256 (hex). */
     fun hysteria2(host: String, port: Int, password: String, sni: String, pin: String, obfsPassword: String, name: String): String =

@@ -39,7 +39,9 @@ clients refuse plain VLESS to a public address. Upstream Xray's VLESS Encryption
 that never finish the handshake ([XTLS/Xray-core#7508](https://github.com/XTLS/Xray-core/issues/7508), fix pending in
 #7510), so anyone who finds the port can tie up the server. Until a 3X-UI release ships a fixed Xray, such an inbound is
 only created after you tick the warning's opt-in; otherwise use Reality (recommended) or TLS. The protocol test leaves
-the WebSocket and HTTPUpgrade families off by default for the same reason.
+the WebSocket and HTTPUpgrade families off by default for the same reason. Maximus Manager applies the same rule to its post-quantum
+Xray installs, which only put VLESS Encryption behind REALITY (see
+[MAXIMUS_MANAGER_POST_QUANTUM.md](MAXIMUS_MANAGER_POST_QUANTUM.md)).
 
 ## BPB worker on Cloudflare
 
