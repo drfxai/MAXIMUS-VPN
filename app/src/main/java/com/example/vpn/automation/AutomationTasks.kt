@@ -84,7 +84,9 @@ class AutomationTasks(
             ownBlockOnly = ownBlockOnly,
             // An engine program's session leaves this app out of its own VPN: its sockets reach the phone's network.
             appOutsideTunnel = tunnelUp && runCatching { com.example.vpn.RayVpnService.appOutsideVpn }.getOrDefault(false),
-            ownConnecting = vpnActive && !tunnelUp && !ownBlockOnly && onlyOurs && state.isBusy
+            ownConnecting = vpnActive && !tunnelUp && !ownBlockOnly && onlyOurs && state.isBusy,
+            heavyNetwork = runCatching { app.networkMemory.profiles.profile(network()).heavyNow(System.currentTimeMillis()) }.getOrDefault(false),
+            pathWorking = state.status != ConnectionStatus.FAILED
         )
     }
 

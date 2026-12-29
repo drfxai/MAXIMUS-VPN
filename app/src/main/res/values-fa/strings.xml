@@ -2497,4 +2497,18 @@
     <string name="ps_group_auto">خودکار</string>
     <string name="ps_group_auto_started">اتصال هوشمند فقط بین کانفیگ‌های همین اشتراک</string>
     <string name="ps_group_auto_permission">یک بار با دکمهٔ اتصال وصل شوید تا اجازهٔ VPN داده شود، بعد دوباره «خودکار» را بزنید</string>
+    <!-- Issue #463: why the network-aware engine chose a path (Home). -->
+    <string name="network_decision_udp_filtered">%1$s: UDP فیلتر است</string>
+    <string name="network_decision_heavy">%1$s: فیلترینگ شدید</string>
+    <string name="network_decision_checked">%1$s: شبکه بررسی شد</string>
+    <string name="network_decision_skipped">%1$s رد شد</string>
+    <string name="network_decision_selected">%1$s انتخاب شد</string>
+    <string name="network_decision_dns_cache">از نشانی ذخیره‌شده استفاده شد</string>
+    <string name="network_decision_dns_clean_ip">از IP پاک استفاده شد</string>
+    <string name="network_decision_why_last_good">آخرین مسیری که در این شبکه کار کرد</string>
+    <string name="network_decision_why_best_score">پایدارترین مسیر این شبکه</string>
+    <string name="network_decision_why_race">سریع‌ترین مسیر تأییدشده در مسابقهٔ مسیرها</string>
+    <string name="network_decision_why_manual">انتخاب خودتان</string>
+    <string name="network_decision_why_manual_udp">UDP در این شبکه فیلتر است و این پیکربندی ممکن است قطع شود؛ اتصال هوشمند یک مسیر TCP انتخاب می‌کرد</string>
+    <string name="network_decision_separator">"؛ "</string>
 </resources>

@@ -51,6 +51,8 @@ data class ConnectionState(
     val connectedVia: String? = null,
     /** [connectedVia]'s kind for the report: as-saved, fragment, tls-profile, junk-packets, ech, record-slice, chain, revived. */
     val connectedViaKind: String? = null,
+    /** Why the network-aware engine picked this path (issue #463): network, skipped configs, chosen one, reason. */
+    val networkDecision: com.example.vpn.netaware.DecisionReason? = null,
     val connectedDurationSeconds: Long = 0,
     val uploadBytes: Long = 0,
     val downloadBytes: Long = 0,

@@ -98,7 +98,13 @@ class SmartFailoverPolicy(private val clock: () -> Long = System::currentTimeMil
             primary: VlessProfile,
             candidates: List<VlessProfile>,
             score: (VlessProfile) -> Double,
-            traits: (VlessProfile) -> DiversitySelector.Traits = DiversitySelector::traitsOf
+            traits: (VlessProfile) -> DiversitySelector.Traits = DiversitySelector::traitsOf,
+            /**
+             * Issue #463 (diverse backup plan): when no candidate sits on a third failure domain, Backup B may share
+             * Backup A's domain if it is a different kind of connection than both the primary and A (another protocol
+             * family on the same CDN or host family), instead of leaving the slot empty.
+             */
+            diverseKindFallback: Boolean = false
         ): Plan {
             val pDomain = traits(primary).failureDomain
             val pKind = ConnectionKind.of(primary)
@@ -109,7 +115,12 @@ class SmartFailoverPolicy(private val clock: () -> Long = System::currentTimeMil
                 return pool.firstOrNull { ConnectionKind.of(it) !in avoidKind } ?: pool.firstOrNull()
             }
             val a = pick(setOf(pDomain), setOf(pKind))
-            val b = a?.let { pick(setOf(pDomain, traits(it).failureDomain), setOf(pKind, ConnectionKind.of(it))) }
+            val strictB = a?.let { pick(setOf(pDomain, traits(it).failureDomain), setOf(pKind, ConnectionKind.of(it))) }
+            val b = strictB ?: if (!diverseKindFallback || a == null) null else {
+                val aKind = ConnectionKind.of(a)
+                ranked.firstOrNull { it.effectiveFingerprint != a.effectiveFingerprint &&
+                    traits(it).failureDomain != pDomain && ConnectionKind.of(it) != aKind && ConnectionKind.of(it) != pKind }
+            }
             fun backup(p: VlessProfile?) = p?.let { Backup(it, traits(it).failureDomain, ConnectionKind.of(it)) }
             return Plan(primary, backup(a), backup(b))
         }

@@ -2508,4 +2508,18 @@
     <string name="ps_group_auto">Auto</string>
     <string name="ps_group_auto_started">Smart Connect within this subscription</string>
     <string name="ps_group_auto_permission">Connect once with the power button to allow the VPN, then tap Auto again</string>
+    <!-- Issue #463: why the network-aware engine chose a path (Home). -->
+    <string name="network_decision_udp_filtered">%1$s: UDP filtered</string>
+    <string name="network_decision_heavy">%1$s: heavy filtering</string>
+    <string name="network_decision_checked">%1$s: network checked</string>
+    <string name="network_decision_skipped">%1$s skipped</string>
+    <string name="network_decision_selected">%1$s selected</string>
+    <string name="network_decision_dns_cache">cached address used</string>
+    <string name="network_decision_dns_clean_ip">clean IP used</string>
+    <string name="network_decision_why_last_good">last path that worked on this network</string>
+    <string name="network_decision_why_best_score">most stable path on this network</string>
+    <string name="network_decision_why_race">fastest verified path in the race</string>
+    <string name="network_decision_why_manual">your own pick</string>
+    <string name="network_decision_why_manual_udp">UDP is filtered here, so this config may disconnect; Smart Connect would pick a TCP path</string>
+    <string name="network_decision_separator">"; "</string>
 </resources>

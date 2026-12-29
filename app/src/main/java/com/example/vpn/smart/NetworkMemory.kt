@@ -32,7 +32,11 @@ class NetworkMemory(
     loadWinners: () -> String? = { null },
     saveWinners: (String) -> Unit = {},
     loadPsiphonRegions: () -> String? = { null },
-    savePsiphonRegions: (String) -> Unit = {}
+    savePsiphonRegions: (String) -> Unit = {},
+    loadProfiles: () -> String? = { null },
+    saveProfiles: (String) -> Unit = {},
+    loadAddresses: () -> String? = { null },
+    saveAddresses: (String) -> Unit = {}
 ) {
     /** The exact routes that carried verified traffic, per network (see [RouteRecipe]). */
     val routes = RouteBook(loadRoutes, saveRoutes)
@@ -54,6 +58,12 @@ class NetworkMemory(
 
     /** How each Psiphon egress region did on each network ([com.example.vpn.sidecar.PsiphonRegionBook]). */
     val psiphonRegions = com.example.vpn.sidecar.PsiphonRegionBook(loadPsiphonRegions, savePsiphonRegions)
+
+    /** The network-aware engine's per-network profile: UDP/DNS/heavy verdicts and per-config scores (issue #463). */
+    val profiles = com.example.vpn.netaware.NetworkProfileBook(loadProfiles, saveProfiles)
+
+    /** Server addresses verified per network: the DNS ladder's cache step ([com.example.vpn.netaware.ResolveLadder]). */
+    val addresses = com.example.vpn.netaware.ResolvedAddressBook(loadAddresses, saveAddresses)
 
     private class Entry(
         val variants: ConcurrentHashMap<String, String> = ConcurrentHashMap(),
@@ -106,7 +116,7 @@ class NetworkMemory(
         persist()
     }
 
-    /** Forgets everything learned about every network: kinds, alternates, latencies, routes, speeds, freezes, the Uplink Shield results, verified winners and Psiphon regions. */
+    /** Forgets everything learned about every network: kinds, alternates, latencies, routes, speeds, freezes, the Uplink Shield results, verified winners, Psiphon regions, network profiles and cached addresses. */
     @Synchronized
     fun clear() {
         entries.clear()
@@ -118,6 +128,8 @@ class NetworkMemory(
         shield.clear()
         winners.clear()
         psiphonRegions.clear()
+        profiles.clear()
+        addresses.clear()
     }
 
     @Synchronized

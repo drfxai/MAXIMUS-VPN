@@ -1901,6 +1901,38 @@ private fun ActiveConnectionSection(
             Text(stringResource(R.string.connected_via, shown), color = AppTheme.colors.textSecondary, fontSize = 12.sp,
                 modifier = Modifier.testTag("home_connected_via"))
         }
+        // Issue #463: why the engine chose this path on this network, in plain words.
+        state.networkDecision?.let { NetworkDecisionText(it) }
         Text(verificationText, color = AppTheme.colors.textSecondary, fontSize = 12.sp)
     }
+}
+
+/** Issue #463: "Irancell: UDP filtered; Hysteria2 skipped; Tunnel XHTTP selected; most stable path on this network." */
+@Composable
+private fun NetworkDecisionText(d: com.example.vpn.netaware.DecisionReason) {
+    val head = when {
+        d.udpFiltered -> stringResource(R.string.network_decision_udp_filtered, d.network)
+        d.heavy -> stringResource(R.string.network_decision_heavy, d.network)
+        else -> stringResource(R.string.network_decision_checked, d.network)
+    }
+    val skippedNames = d.skipped.map { it.name }.distinct().take(com.example.vpn.netaware.DecisionReason.MAX_SKIPPED)
+    val skipped = if (skippedNames.isEmpty()) null else stringResource(R.string.network_decision_skipped, skippedNames.joinToString(", "))
+    val chosen = d.chosen?.let { stringResource(R.string.network_decision_selected, it) }
+    val dns = when (d.dnsStep) {
+        com.example.vpn.netaware.ResolveLadder.Step.CACHE -> stringResource(R.string.network_decision_dns_cache)
+        com.example.vpn.netaware.ResolveLadder.Step.CLEAN_IP -> stringResource(R.string.network_decision_dns_clean_ip)
+        else -> null
+    }
+    val why = stringResource(when (d.why) {
+        com.example.vpn.netaware.DecisionReason.Why.LAST_GOOD -> R.string.network_decision_why_last_good
+        com.example.vpn.netaware.DecisionReason.Why.BEST_SCORE -> R.string.network_decision_why_best_score
+        com.example.vpn.netaware.DecisionReason.Why.RACE_WINNER -> R.string.network_decision_why_race
+        com.example.vpn.netaware.DecisionReason.Why.MANUAL_PICK -> R.string.network_decision_why_manual
+        com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING -> R.string.network_decision_why_manual_udp
+    })
+    val separator = stringResource(R.string.network_decision_separator)
+    val warning = d.why == com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING
+    Text(listOfNotNull(head, skipped, chosen, dns, why).joinToString(separator),
+        color = if (warning) AppTheme.colors.primary else AppTheme.colors.textSecondary, fontSize = 12.sp,
+        modifier = Modifier.testTag("home_network_decision"))
 }
