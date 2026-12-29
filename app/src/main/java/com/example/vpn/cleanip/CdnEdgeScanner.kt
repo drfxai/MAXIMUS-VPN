@@ -2,6 +2,8 @@ package com.example.vpn.cleanip
 
 import com.example.data.model.VlessProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,9 +33,18 @@ import kotlin.random.Random
  * addresses (/32), snapshot 2026-11-29: Akamai edges from the Shir o Khorshid core's own curated corpus that completed a
  * verified TLS handshake for a248.e.akamai.net; Bunny edges from bunnycdn.com/api/system/edgeserverlist that completed
  * one for bunny.net, one per /16 where possible. Listed after the others, so an address on two lists keeps its old CDN.
+ *
+ * Scanner v2 (2026-12-28): Cloudflare's IPv6 ranges (www.cloudflare.com/ips-v6, snapshot 2026-12-28) for an opt-in
+ * IPv6 scan; Cloudflare serves any proxied name on any address of these prefixes, as on its IPv4 ones.
  */
-enum class Cdn(val label: String, val ranges: List<String>, val speedHost: String?) {
-    CLOUDFLARE("Cloudflare", com.example.panels.CleanIpOptimizer.CLOUDFLARE_V4_RANGES, "speed.cloudflare.com"),
+enum class Cdn(
+    val label: String,
+    val ranges: List<String>,
+    val speedHost: String?,
+    /** IPv6 ranges, scanned only when the user opts in (scanner v2). Empty for CDNs without a published v6 list here. */
+    val ranges6: List<String> = emptyList()
+) {
+    CLOUDFLARE("Cloudflare", com.example.panels.CleanIpOptimizer.CLOUDFLARE_V4_RANGES, "speed.cloudflare.com", CLOUDFLARE_V6_RANGES),
     FASTLY("Fastly", listOf(
         "23.235.32.0/20", "43.249.72.0/22", "103.244.50.0/24", "103.245.222.0/23", "103.245.224.0/24",
         "104.156.80.0/20", "140.248.64.0/18", "140.248.128.0/17", "146.75.0.0/17", "151.101.0.0/16",
@@ -79,6 +90,11 @@ enum class Cdn(val label: String, val ranges: List<String>, val speedHost: Strin
     ), null);
 }
 
+/** Cloudflare's published IPv6 ranges (www.cloudflare.com/ips-v6, snapshot 2026-12-28). */
+val CLOUDFLARE_V6_RANGES = listOf(
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32"
+)
+
 /**
  * Finds clean CDN edges for one config on one network: samples addresses across its CDN's ranges, then gives
  * each a TCP connect and a TLS handshake carrying the config's own server name (bounded concurrency, short
@@ -97,7 +113,11 @@ class CdnEdgeScanner(
         { ip, host, bytes, timeoutMs -> liveDownload(ip, host, bytes, timeoutMs) },
     private val random: Random = Random.Default,
     val concurrency: Int = 16,
-    val timeoutMs: Int = 1_800
+    val timeoutMs: Int = 1_800,
+    /** Scanner v2 stage 3: one HTTP request through the edge ([EdgeTrace]); null when it was not judged. */
+    private val trace: (ip: String, port: Int, sni: String, host: String, cdn: Cdn, timeoutMs: Int) -> EdgeTrace.Trace? =
+        { ip, port, sni, host, cdn, t -> EdgeTrace.live(ip, port, sni, host, cdn, t) },
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** One TCP + TLS attempt. [tcpMs] null: TCP failed; [tlsMs] null: TLS failed or was not tried. */
     data class Handshake(
@@ -115,15 +135,29 @@ class CdnEdgeScanner(
         val ip: String,
         val cdn: Cdn,
         val attempts: List<Handshake>,
-        val downloadKbps: Long? = null
+        val downloadKbps: Long? = null,
+        /** Stage 3 ([EdgeTrace]): whether a request carried data and which colo answered; null when not tried. */
+        val trace: EdgeTrace.Trace? = null
     ) {
         val successes: Int get() = attempts.count { it.ok }
         val certMismatch: Boolean get() = attempts.any { it.certMismatch }
+        private val okTimes: List<Long> get() = attempts.filter { it.ok }.map { it.tcpMs!! + it.tlsMs!! }.sorted()
         /** Median TCP connect + TLS handshake time over the successful attempts. */
-        val medianMs: Long? get() = attempts.filter { it.ok }.map { it.tcpMs!! + it.tlsMs!! }.sorted()
-            .let { if (it.isEmpty()) null else it[it.size / 2] }
+        val medianMs: Long? get() = okTimes.let { if (it.isEmpty()) null else it[it.size / 2] }
+        /** Spread of the successful handshake times (max − min); null with fewer than two. */
+        val jitterMs: Long? get() = okTimes.takeIf { it.size >= 2 }?.let { it.last() - it.first() }
+        /** Share of attempts that failed, 0..100. */
+        val lossPercent: Int get() = if (attempts.isEmpty()) 100 else (attempts.size - successes) * 100 / attempts.size
+        /** The data centre that answered the stage-3 request, or null. */
+        val colo: String? get() = trace?.colo
+        /** True/false once stage 3 ran; null when it did not. */
+        val dataOk: Boolean? get() = trace?.dataOk
+        val isIpv6: Boolean get() = ip.contains(':')
 
-        /** Lower is better: latency, plus a heavy cost per failed attempt, plus a throughput cost once measured. */
+        /**
+         * Lower is better: latency, plus a heavy cost per failed attempt, plus half the jitter, plus a throughput cost
+         * once measured, plus [NO_DATA_COST] when TLS finished but the request carried nothing (a post-handshake reset).
+         */
         val score: Double get() {
             val ms = medianMs ?: return Double.MAX_VALUE
             val failures = attempts.size - successes
@@ -132,14 +166,29 @@ class CdnEdgeScanner(
                 downloadKbps <= 0L -> SPEED_FAILED_COST
                 else -> SPEED_COST_FACTOR / downloadKbps
             }
-            return ms + failures * FAILED_ATTEMPT_COST + speedCost
+            val noData = if (trace != null && !trace.dataOk) NO_DATA_COST else 0.0
+            return ms + failures * FAILED_ATTEMPT_COST + (jitterMs ?: 0L) * JITTER_WEIGHT + speedCost + noData
         }
     }
+
+    /** Live progress for the scanner UI. [tested] of [total] in the current [stage]; [passed]: clean edges so far. */
+    data class Progress(val stage: Stage, val tested: Int, val total: Int, val passed: Int)
+
+    enum class Stage { HANDSHAKE, NARROW, TRACE, SPEED }
 
     /**
      * Scans [cdn] for edges that complete TLS for [sni] on [port]. [preferred] (addresses that worked here
      * before) are tested first; [samples] fresh addresses follow. Stops sampling once [enough] edges passed.
      * The top [speedTop] get a small download when [cdn] has a speed host.
+     *
+     * Scanner v2 (all off by default, so existing callers behave as before):
+     * - [ipv6Samples]: IPv6 addresses from [Cdn.ranges6], interleaved with the IPv4 sample;
+     * - [narrow]: adaptive narrowing, extra addresses drawn from the /24 (IPv6: /112) of the best few edges, since a
+     *   block that answers cleanly on this network usually has more clean neighbours (CFScanner/XIU2 scan per /24);
+     * - [traceTop]: the best few get one HTTP request ([EdgeTrace]) for data flow and colo, with [host] as Host;
+     * - [preferColos]: edges answered from these colos rank first (XIU2's `-cfcolo`, as a preference);
+     * - [deadlineMs]: no new address is started after this long (0: no limit);
+     * - [onProgress]: live counts per stage.
      */
     suspend fun scan(
         cdn: Cdn,
@@ -150,10 +199,61 @@ class CdnEdgeScanner(
         tries: Int = 2,
         enough: Int = 8,
         speedTop: Int = 0,
-        speedBytes: Int = 64_000
+        speedBytes: Int = 64_000,
+        host: String = sni,
+        narrow: Int = 0,
+        traceTop: Int = 0,
+        ipv6Samples: Int = 0,
+        preferColos: Set<String> = emptySet(),
+        deadlineMs: Long = 0L,
+        onProgress: (Progress) -> Unit = {}
     ): List<Edge> = withContext(Dispatchers.IO) {
-        val candidates = (preferred.filter { CdnRanges.ipv4(it) != null } + CdnRanges.sample(cdn, samples, random)).distinct()
+        val endAt = if (deadlineMs > 0) clock() + deadlineMs else Long.MAX_VALUE
+        val v6 = if (ipv6Samples > 0) CdnRanges.sample6(cdn, ipv6Samples, random) else emptyList()
+        val candidates = (preferred.map { it.trim() }.filter { CdnRanges.isIp(it) } +
+            CdnRanges.interleave(CdnRanges.sample(cdn, samples, random), v6)).distinct()
+        val first = probe(candidates, cdn, sni, port, tries, enough, endAt, Stage.HANDSHAKE, onProgress)
+        var all = first
+        if (narrow > 0 && clock() < endAt) {
+            val winners = rank(first).take(NARROW_WINNERS).map { it.ip }
+            val extra = CdnRanges.neighbours(cdn, winners, narrow, random, exclude = candidates.toSet())
+            if (extra.isNotEmpty()) all = first + probe(extra, cdn, sni, port, tries, Int.MAX_VALUE, endAt, Stage.NARROW, onProgress)
+        }
+        var ranked = rank(all, preferColos)
+        if (traceTop > 0 && ranked.isNotEmpty() && clock() < endAt) {
+            val top = ranked.take(traceTop)
+            val done = java.util.concurrent.atomic.AtomicInteger()
+            val traced = coroutineScope {
+                top.chunked(TRACE_PARALLEL).flatMap { batch ->
+                    batch.map { e ->
+                        async {
+                            val t = runCatching { trace(e.ip, port, sni, host, cdn, timeoutMs * 2) }.getOrNull()
+                            onProgress(Progress(Stage.TRACE, done.incrementAndGet(), top.size, ranked.size))
+                            e.copy(trace = t)
+                        }
+                    }.awaitAll()
+                }
+            }
+            ranked = rank(traced + ranked.drop(traceTop), preferColos)
+        }
+        val speedHost = cdn.speedHost
+        if (speedTop <= 0 || speedHost == null) return@withContext ranked
+        // The speed host is the CDN's own (speed.cloudflare.com); IPv6 edges are measured the same way.
+        val top = ranked.take(speedTop)
+        val tested = top.mapIndexed { i, e ->
+            onProgress(Progress(Stage.SPEED, i + 1, top.size, ranked.size))
+            e.copy(downloadKbps = runCatching { download(e.ip, speedHost, speedBytes, timeoutMs * 3) }.getOrNull() ?: 0L)
+        }
+        rank(tested + ranked.drop(speedTop), preferColos)
+    }
+
+    /** Handshakes [candidates] in list order with bounded concurrency until [enough] pass or [endAt]. */
+    private suspend fun probe(
+        candidates: List<String>, cdn: Cdn, sni: String, port: Int, tries: Int, enough: Int, endAt: Long,
+        stage: Stage, onProgress: (Progress) -> Unit
+    ): List<Edge> {
         val passed = java.util.concurrent.atomic.AtomicInteger()
+        val tested = java.util.concurrent.atomic.AtomicInteger()
         // Workers take candidates strictly in list order, so [preferred] addresses are always tried before
         // fresh samples (a coroutine per address on the IO pool would start them in whatever order threads pick).
         val next = java.util.concurrent.atomic.AtomicInteger()
@@ -161,7 +261,7 @@ class CdnEdgeScanner(
         coroutineScope {
             repeat(concurrency.coerceIn(1, 64).coerceAtMost(candidates.size.coerceAtLeast(1))) {
                 launch {
-                    while (passed.get() < enough) {
+                    while (passed.get() < enough && clock() < endAt) {
                         val index = next.getAndIncrement()
                         if (index >= candidates.size) break
                         val ip = candidates[index]
@@ -173,30 +273,37 @@ class CdnEdgeScanner(
                             if (!h.ok) break
                         }
                         results[index] = Edge(ip, cdn, attempts).also { if (it.successes > 0 && !it.certMismatch) passed.incrementAndGet() }
+                        onProgress(Progress(stage, tested.incrementAndGet(), candidates.size, passed.get()))
                     }
                 }
             }
         }
-        val edges = results.filterNotNull()
-        val ranked = rank(edges)
-        val host = cdn.speedHost
-        if (speedTop <= 0 || host == null) return@withContext ranked
-        val tested = ranked.take(speedTop).map { e ->
-            e.copy(downloadKbps = runCatching { download(e.ip, host, speedBytes, timeoutMs * 3) }.getOrNull() ?: 0L)
-        }
-        rank(tested + ranked.drop(speedTop))
+        return results.filterNotNull()
     }
 
     companion object {
         const val FAILED_ATTEMPT_COST = 600.0
         const val SPEED_COST_FACTOR = 30_000.0
         const val SPEED_FAILED_COST = 1_000.0
+        /** Scanner v2: cost per ms of handshake jitter. */
+        const val JITTER_WEIGHT = 0.5
+        /** Scanner v2: TLS finished but the request carried nothing (reset or black hole after the handshake). */
+        const val NO_DATA_COST = 1_500.0
+        /** Scanner v2: how many of the best edges seed adaptive narrowing. */
+        const val NARROW_WINNERS = 4
+        const val TRACE_PARALLEL = 4
 
-        /** Edges that completed at least one clean handshake, best first; ties keep the address order stable. */
-        fun rank(edges: List<Edge>): List<Edge> = edges
-            .filter { it.successes > 0 && !it.certMismatch }
-            .distinctBy { it.ip }
-            .sortedWith(compareBy<Edge>({ it.score }, { it.ip }))
+        /**
+         * Edges that completed at least one clean handshake, best first; ties keep the address order stable.
+         * [preferColos]: edges answered from one of these colos come first (empty: score only).
+         */
+        fun rank(edges: List<Edge>, preferColos: Set<String> = emptySet()): List<Edge> {
+            val prefer = preferColos.map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+            return edges
+                .filter { it.successes > 0 && !it.certMismatch }
+                .distinctBy { it.ip }
+                .sortedWith(compareBy<Edge>({ if (prefer.isEmpty() || it.colo in prefer) 0 else 1 }, { it.score }, { it.ip }))
+        }
 
         /**
          * The CDN behind a fronted config: its address (a literal IP, or the [resolve]d addresses of its name) first;
@@ -206,7 +313,7 @@ class CdnEdgeScanner(
          */
         fun cdnFor(profile: VlessProfile, resolve: (String) -> List<String> = { emptyList() }): Cdn? {
             val address = profile.address.trim().removePrefix("[").removeSuffix("]")
-            val ips = if (CdnRanges.ipv4(address) != null) listOf(address) else lookup(address, resolve)
+            val ips = if (CdnRanges.isIp(address)) listOf(address) else lookup(address, resolve)
             ips.firstNotNullOfOrNull { CdnRanges.cdnOf(it) }?.let { return it }
             return listOf(profile.sni, profile.host).map { it.trim().trimEnd('.').lowercase() }
                 .filter { it.isNotEmpty() && it.contains('.') && CdnRanges.ipv4(it) == null && !it.contains(':') && !it.contains('*') }
@@ -320,6 +427,11 @@ object CdnRanges {
         return (n and mask) == net
     }
 
+    /** The /48 an IPv6 address sits in ("v6:2606:4700:3030"), or null when it is not an IPv6 literal. */
+    fun prefix48(ip: String): String? = ipv6(ip)?.let { n ->
+        "v6:" + (0 until 3).joinToString(":") { i -> Integer.toHexString(n.shiftRight(16 * (7 - i)).and(java.math.BigInteger.valueOf(0xffff)).toInt()) }
+    }
+
     /** The /24 an IPv4 address sits in ("104.16.1"), or null when it is not a dotted IPv4 address. */
     fun prefix24(ip: String): String? = ipv4(ip)?.let { format(it and 0xffffff00L).substringBeforeLast('.') }
 
@@ -327,11 +439,11 @@ object CdnRanges {
      * Best-first [ips] reordered so neighbours sit in different /24s: the best address of each /24 in rank order,
      * then the second best of each, and so on. Filters in Iran often drop a whole /24 at once; spread this way,
      * one such block costs one slot of a race batch (or of the cached list) instead of all of it. Order inside a
-     * /24, and between the /24s' leaders, is kept. Anything that is not IPv4 keeps a group of its own.
+     * /24, and between the /24s' leaders, is kept. IPv6 addresses group by /48; anything else keeps a group of its own.
      */
     fun diverse(ips: List<String>): List<String> {
         val groups = LinkedHashMap<String, MutableList<String>>()
-        ips.distinct().forEach { ip -> groups.getOrPut(prefix24(ip) ?: "=$ip") { mutableListOf() } += ip }
+        ips.distinct().forEach { ip -> groups.getOrPut(prefix24(ip) ?: prefix48(ip) ?: "=$ip") { mutableListOf() } += ip }
         val total = groups.values.sumOf { it.size }
         val out = ArrayList<String>(total)
         var round = 0
@@ -342,8 +454,154 @@ object CdnRanges {
         return out
     }
 
-    /** The CDN whose bundled list holds [ip], or null. */
-    fun cdnOf(ip: String): Cdn? = Cdn.entries.firstOrNull { cdn -> cdn.ranges.any { contains(it, ip) } }
+    /** The CDN whose bundled list holds [ip] (IPv4, or IPv6 in [Cdn.ranges6]), or null. */
+    fun cdnOf(ip: String): Cdn? {
+        val v6 = ipv6(ip)
+        if (v6 != null) return Cdn.entries.firstOrNull { cdn -> cdn.ranges6.any { contains6(it, v6) } }
+        return Cdn.entries.firstOrNull { cdn -> cdn.ranges.any { contains(it, ip) } }
+    }
+
+    // ---- scanner v2: IPv6, interleaving and adaptive narrowing ------------------------------------------------------
+
+    private val MASK128: java.math.BigInteger = java.math.BigInteger.ONE.shiftLeft(128).subtract(java.math.BigInteger.ONE)
+
+    /** Whether [value] is a literal IPv4 or IPv6 address (brackets allowed for IPv6). */
+    fun isIp(value: String): Boolean = ipv4(value) != null || ipv6(value) != null
+
+    /** The address as an unsigned 128-bit number, or null when it is not an IPv6 literal (embedded IPv4 not accepted). */
+    fun ipv6(value: String): java.math.BigInteger? {
+        val v = value.trim().removePrefix("[").removeSuffix("]")
+        if (!v.contains(':') || v.count { it == ':' } > 7 || !v.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' }) return null
+        val halves = v.split("::")
+        if (halves.size > 2) return null
+        fun groups(s: String): List<String>? = if (s.isEmpty()) emptyList() else s.split(':').takeIf { g -> g.all { it.length in 1..4 } }
+        val head = groups(halves[0]) ?: return null
+        val tail = if (halves.size == 2) groups(halves[1]) ?: return null else emptyList()
+        val all = if (halves.size == 2) {
+            val fill = 8 - head.size - tail.size
+            if (fill < 1) return null
+            head + List(fill) { "0" } + tail
+        } else head
+        if (all.size != 8) return null
+        var n = java.math.BigInteger.ZERO
+        for (g in all) n = n.shiftLeft(16).or(java.math.BigInteger.valueOf(g.toLong(16)))
+        return n
+    }
+
+    /** RFC 5952 text of a 128-bit address (lower case, longest run of zero groups compressed). */
+    fun format6(n: java.math.BigInteger): String {
+        val g = (0 until 8).map { i -> n.shiftRight(16 * (7 - i)).and(java.math.BigInteger.valueOf(0xffff)).toInt() }
+        var bestStart = -1; var bestLen = 0; var i = 0
+        while (i < 8) {
+            if (g[i] == 0) {
+                var j = i
+                while (j < 8 && g[j] == 0) j++
+                if (j - i > bestLen && j - i >= 2) { bestStart = i; bestLen = j - i }
+                i = j
+            } else i++
+        }
+        val hex = g.map { Integer.toHexString(it) }
+        if (bestStart < 0) return hex.joinToString(":")
+        val left = hex.subList(0, bestStart).joinToString(":")
+        val right = hex.subList(bestStart + bestLen, 8).joinToString(":")
+        return "$left::$right"
+    }
+
+    /** Network number and prefix length of an IPv6 [cidr], or null when malformed. */
+    fun parse6(cidr: String): Pair<java.math.BigInteger, Int>? {
+        val parts = cidr.split('/')
+        if (parts.size != 2) return null
+        val bits = parts[1].toIntOrNull()?.takeIf { it in 1..128 } ?: return null
+        val n = ipv6(parts[0]) ?: return null
+        return n.and(mask6(bits)) to bits
+    }
+
+    private fun mask6(bits: Int): java.math.BigInteger = MASK128.shiftLeft(128 - bits).and(MASK128)
+
+    fun contains6(cidr: String, ip: java.math.BigInteger): Boolean {
+        val (net, bits) = parse6(cidr) ?: return false
+        return ip.and(mask6(bits)) == net
+    }
+
+    /** A random address inside an IPv6 [cidr]: host bits drawn at random (the all-zero host avoided). */
+    fun hostIn6(cidr: String, random: Random): String? {
+        val (net, bits) = parse6(cidr) ?: return null
+        val hostBits = 128 - bits
+        if (hostBits == 0) return format6(net)
+        var host = java.math.BigInteger.ZERO
+        var left = hostBits
+        while (left > 0) {
+            val take = minOf(left, 30)
+            host = host.shiftLeft(take).or(java.math.BigInteger.valueOf(random.nextInt(1 shl take).toLong()))
+            left -= take
+        }
+        if (host.signum() == 0) host = java.math.BigInteger.ONE
+        return format6(net.or(host))
+    }
+
+    /** [count] distinct IPv6 addresses spread over [cdn]'s [Cdn.ranges6], one per range in turn. */
+    fun sample6(cdn: Cdn, count: Int, random: Random = Random.Default): List<String> {
+        if (count <= 0 || cdn.ranges6.isEmpty()) return emptyList()
+        val ranges = cdn.ranges6.shuffled(random)
+        val out = LinkedHashSet<String>()
+        var rounds = 0
+        while (out.size < count && rounds < count * 2) {
+            for (r in ranges) { if (out.size >= count) break; hostIn6(r, random)?.let(out::add) }
+            rounds++
+        }
+        return out.toList()
+    }
+
+    /** [a] with [b] spread evenly through it (so a sample cut short by `enough` still tries some of [b]). Pure. */
+    fun interleave(a: List<String>, b: List<String>): List<String> {
+        if (b.isEmpty()) return a
+        if (a.isEmpty()) return b
+        val step = (a.size + b.size).toDouble() / b.size
+        val out = ArrayList<String>(a.size + b.size)
+        var ai = 0; var bi = 0
+        for (i in 0 until a.size + b.size) {
+            val wantB = bi < b.size && (ai >= a.size || i >= ((bi + 0.5) * step).toInt())
+            if (wantB) out += b[bi++] else out += a[ai++]
+        }
+        return out
+    }
+
+    /**
+     * The block adaptive narrowing samples around a clean edge [ip] of [cdn]: its /24 inside the CDN range (the range
+     * itself when that is narrower than /24); for IPv6 its /112. Null for single-address entries (/31, /32), whose
+     * neighbours are not known edges, and for an address outside [cdn]'s lists.
+     */
+    fun neighbourBlock(cdn: Cdn, ip: String): String? {
+        ipv6(ip)?.let { n ->
+            if (cdn.ranges6.none { contains6(it, n) }) return null
+            return "${format6(n.and(mask6(112)))}/112"
+        }
+        val range = rangeOf(cdn, ip) ?: return null
+        val bits = parse(range)?.second ?: return null
+        if (bits >= 31) return null
+        return if (bits >= 24) range else "${prefix24(ip)}.0/24"
+    }
+
+    /**
+     * Up to [count] fresh addresses near [winners] (best first), taken round-robin from each winner's
+     * [neighbourBlock]; nothing in [exclude] or [winners] is returned. Pure given [random].
+     */
+    fun neighbours(cdn: Cdn, winners: List<String>, count: Int, random: Random = Random.Default, exclude: Set<String> = emptySet()): List<String> {
+        if (count <= 0) return emptyList()
+        val blocks = winners.mapNotNull { neighbourBlock(cdn, it) }.distinct()
+        if (blocks.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        var guard = 0
+        while (out.size < count && guard < count * 8) {
+            for (b in blocks) {
+                if (out.size >= count) break
+                val h = if (b.contains(':')) hostIn6(b, random) else hostIn(b, random)
+                if (h != null && h !in exclude && h !in winners) out += h
+            }
+            guard++
+        }
+        return out.toList()
+    }
 
     /** The range of [cdn] that holds [ip] (used to tell ranges apart), or null. */
     fun rangeOf(cdn: Cdn, ip: String): String? = cdn.ranges.firstOrNull { contains(it, ip) }
@@ -390,7 +648,14 @@ class CdnCleanIpFinder(
     /** IPv4 addresses of a config's domain address, looked up on the phone's own network. */
     private val resolve: (String) -> List<String> = { emptyList() }
 ) {
-    data class Found(val cdn: Cdn?, val ips: List<String>, val skipped: String? = null, val fromCache: Boolean = false)
+    data class Found(
+        val cdn: Cdn?,
+        val ips: List<String>,
+        val skipped: String? = null,
+        val fromCache: Boolean = false,
+        /** Scanner v2: the measured edges behind [ips] (jitter, loss, colo, data flow); empty when served from cache. */
+        val edges: List<CdnEdgeScanner.Edge> = emptyList()
+    )
 
     /** The CDN a config is fronted by; an address no bundled list holds is taken as Cloudflare, the usual front. */
     fun cdnOf(profile: VlessProfile): Cdn = frontOf(profile) ?: Cdn.CLOUDFLARE
@@ -414,19 +679,31 @@ class CdnCleanIpFinder(
         /** The CDN when the caller already looked it up; null looks it up here (a DNS answer for a domain address). */
         knownCdn: Cdn? = null,
         /** Fresh addresses sampled when nothing fresh is cached ([CleanScanBudget]). */
-        samples: Int = 48
+        samples: Int = 48,
+        /** Scanner v2 options, passed to [CdnEdgeScanner.scan]; all off by default. */
+        narrow: Int = 0,
+        traceTop: Int = 0,
+        ipv6Samples: Int = 0,
+        preferColos: Set<String> = emptySet(),
+        deadlineMs: Long = 0L,
+        /** Scan even when fresh edges are cached (the user asked for a new scan). */
+        fresh: Boolean = false,
+        onProgress: (CdnEdgeScanner.Progress) -> Unit = {}
     ): Found {
         if (!CdnEdgeScanner.fronted(profile)) return Found(null, emptyList(), "not a CDN-fronted TLS config")
         val sni = CdnEdgeScanner.tlsName(profile)!!
         val cdn = knownCdn ?: cdnOf(profile)
-        cache.best(network, cdn, sni).takeIf { it.isNotEmpty() }?.let { return Found(cdn, it, fromCache = true) }
+        if (!fresh) cache.best(network, cdn, sni).takeIf { it.isNotEmpty() }?.let { return Found(cdn, it, fromCache = true) }
         if (checkProxy && cdn == Cdn.CLOUDFLARE && cloudflareProxied(network, expectedCountry)) {
             return Found(cdn, emptyList(), "this network proxies Cloudflare TLS by name; a clean Cloudflare IP cannot help here")
         }
         val port = profile.port.takeIf { it in 1..65535 } ?: 443
         // Ranked best first, then spread over /24s so the few kept do not all fall to one blocked block.
-        val ips = CdnRanges.diverse(scanner.scan(cdn, sni, port, preferred, samples = samples, speedTop = speedTop).map { it.ip }).take(CleanIpCache.MAX_IPS)
+        val host = profile.host.trim().ifBlank { sni }
+        val edges = scanner.scan(cdn, sni, port, preferred, samples = samples, speedTop = speedTop, host = host, narrow = narrow,
+            traceTop = traceTop, ipv6Samples = ipv6Samples, preferColos = preferColos, deadlineMs = deadlineMs, onProgress = onProgress)
+        val ips = CdnRanges.diverse(edges.map { it.ip }).take(CleanIpCache.MAX_IPS)
         cache.put(network, cdn, sni, ips)
-        return Found(cdn, ips)
+        return Found(cdn, ips, edges = edges.filter { it.ip in ips })
     }
 }

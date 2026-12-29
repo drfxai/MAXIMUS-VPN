@@ -31,7 +31,7 @@ class CleanIpCache(
 
     @Synchronized
     fun put(network: String, cdn: Cdn, sni: String, ips: List<String>) {
-        val clean = ips.filter { CdnRanges.ipv4(it) != null }.distinct().take(MAX_IPS)
+        val clean = ips.filter { CdnRanges.isIp(it) }.distinct().take(MAX_IPS)
         val map = edges()
         if (clean.isEmpty()) map.remove(key(network, cdn, sni)) else map[key(network, cdn, sni)] = Entry(clean, clock())
         persist()

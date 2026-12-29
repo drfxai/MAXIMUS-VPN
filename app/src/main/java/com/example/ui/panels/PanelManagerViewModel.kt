@@ -68,7 +68,15 @@ data class PanelManagerUiState(
     val originChecking: Boolean = false,
     val selectedTargetProfileId: String? = null,
     val customSubnet: String = "",
-    val speedTestEnabled: Boolean = true
+    val speedTestEnabled: Boolean = true,
+    /** Scanner v2: the stage the scan is in (handshake, narrowing, HTTP check, speed, real request), for the progress line. */
+    val scanStage: String = "",
+    /** Scanner v2: also sample Cloudflare's IPv6 ranges (the handshake scan, verified through the config). */
+    val ipv6Scan: Boolean = false,
+    /** Scanner v2: saved configs on the same origin as the scanned one, which "Apply to matching" copies onto the edges. */
+    val matchingCount: Int = 0,
+    /** Scanner v2 automatic mode: configs that use a verified clean edge on this network right now. */
+    val autoOptimized: Int = 0
 )
 
 class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -289,6 +297,67 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(speedTestEnabled = enabled) }
     }
 
+    fun setIpv6Scan(enabled: Boolean) {
+        _state.update { it.copy(ipv6Scan = enabled) }
+    }
+
+    private fun currentNetworkKey(): String? =
+        runCatching { com.example.vpn.smart.NetworkIdentity.current(getApplication<android.app.Application>()) }.getOrNull()
+
+    /** Reads how many configs the automatic mode optimized on this network (for the "IP optimized" status). */
+    fun refreshAutoStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val n = currentNetworkKey()?.let { RayApplication.instance.activeCleanIpOverrides(it).size } ?: 0
+            _state.update { it.copy(autoOptimized = n) }
+        }
+    }
+
+    /** Reset of the automatic mode on this network: every config dials its own address again on the next connect. */
+    fun resetAutoOverrides() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = currentNetworkKey()?.let { RayApplication.instance.resetCleanIpOverrides(it) } ?: 0
+            _state.update { it.copy(autoOptimized = 0, status = getApplication<android.app.Application>().getString(com.example.R.string.ui_auto_clean_ip_reset_done, removed)) }
+        }
+    }
+
+    private fun stageLabel(stage: com.example.vpn.cleanip.CdnEdgeScanner.Stage): String = getApplication<android.app.Application>().getString(when (stage) {
+        com.example.vpn.cleanip.CdnEdgeScanner.Stage.HANDSHAKE -> com.example.R.string.ui_clean_ip_stage_handshake
+        com.example.vpn.cleanip.CdnEdgeScanner.Stage.NARROW -> com.example.R.string.ui_clean_ip_stage_narrow
+        com.example.vpn.cleanip.CdnEdgeScanner.Stage.TRACE -> com.example.R.string.ui_clean_ip_stage_trace
+        com.example.vpn.cleanip.CdnEdgeScanner.Stage.SPEED -> com.example.R.string.ui_clean_ip_stage_speed
+    })
+
+    /** The scanned edges as plain text, one address per line (for other scanners, panels and BPB's clean-IP list). */
+    fun exportPlain(): String = com.example.vpn.cleanip.CleanIpExport.plain(_state.value.edges.map { it.ip })
+
+    /** The scanned edges as CSV with their measures. */
+    fun exportCsv(): String = com.example.vpn.cleanip.CleanIpExport.csv(_state.value.edges.sortedBy { it.score }.map { e ->
+        com.example.vpn.cleanip.CleanIpExport.Row(e.ip, e.medianMs, e.jitterMs, e.lossPercent, e.downloadSpeedKbps,
+            e.country.takeIf { c -> c != "CF" && c.length in 2..4 && c.all(Char::isUpperCase) }, e.qualityGrade, e.originVerified)
+    })
+
+    private suspend fun matchingFor(profile: com.example.data.model.VlessProfile?): List<com.example.data.model.VlessProfile> =
+        com.example.vpn.cleanip.CleanIpApply.matching(RayApplication.instance.serverRepository.getAllProfilesOnce(), profile,
+            isCopy = { CleanIpOptimizer.isCleanIpCopy(it) })
+
+    /**
+     * One tap: every saved config on the same origin as the scanned one (TLS name, Host, port) gets a copy on one of the
+     * verified edges, spread over /24s. Originals and subscriptions are never edited.
+     */
+    fun applyToMatching() = runJob("Saving clean-IP copies of matching configs…") {
+        val app = RayApplication.instance
+        val scanned = scannedProfile ?: error("Select a CDN config and scan it first.")
+        val edges = _state.value.edges.filter { it.originVerified }
+        check(edges.isNotEmpty()) { "No verified clean IPs. Run a scan first." }
+        val targets = matchingFor(scanned)
+        check(targets.isNotEmpty()) { "No saved config uses the same server and host as '${scanned.name}'." }
+        val byIp = edges.associateBy { it.ip }
+        val copies = com.example.vpn.cleanip.CleanIpApply.assign(targets, edges.sortedBy { it.score }.map { it.ip })
+            .mapNotNull { (p, ip) -> byIp[ip]?.let { CleanIpOptimizer.reviveProfile(p, it, asClone = true) } }
+        val (inserted, duplicates) = app.serverRepository.insertAllWithDeduplication(copies)
+        _state.value.copy(status = "Saved ${inserted.size + duplicates.size} copies of ${targets.size} matching configs on verified clean IPs (originals unchanged).")
+    }
+
     fun scanEdges(
         region: String = "All Regions",
         port: Int = 443,
@@ -318,7 +387,9 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
                 scannedProfile = null
                 return@runJob _state.value.copy(edges = emptyList(), status = "No scan: ${decision.skipped}.", scanPaused = false)
             }
-            if (!decision.websocketScan) return@runJob scanCdnEdges(chosen, decision.cdn!!, network, speedTest)
+            // IPv6 lives in the handshake scan, whose edges are then verified with a real request through the config.
+            if (!decision.websocketScan || (_state.value.ipv6Scan && decision.cdn == com.example.vpn.cleanip.Cdn.CLOUDFLARE))
+                return@runJob scanCdnEdges(chosen, decision.cdn!!, network, speedTest)
         }
         val profile = chosen?.takeIf { CleanIpOptimizer.canRevive(it) }
             ?: profiles.firstOrNull { CleanIpOptimizer.canRevive(it) }?.takeIf { chosen == null }
@@ -340,7 +411,8 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
                 scanProfileName = profileLabel,
                 currentScanIp = "",
                 scanPaused = false,
-                scanStartedAt = android.os.SystemClock.elapsedRealtime()
+                scanStartedAt = android.os.SystemClock.elapsedRealtime(),
+                scanStage = ""
             )
         }
 
@@ -394,8 +466,11 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
                 com.example.vpn.connectivity.EndpointScoringEngine.Measurement(it.ip, scoreScope, now, true, it.medianMs)
             })
         }
+        val matching = runCatching { matchingFor(profile).size }.getOrDefault(0)
         _state.value.copy(
             edges = edges,
+            matchingCount = matching,
+            scanStage = "",
             status = if (profile != null) "Found ${edges.size} clean Cloudflare IPs that reach '${profile.name}'."
                 else "Found ${edges.size} Cloudflare IPs that answer from this network.",
             scanPaused = false
@@ -418,22 +493,38 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
         scannedProfile = null
         scannedPort = profile.port
         resetLogs("[CDN_SCANNER_START] cdn=${cdn.label} transport=${profile.transport} target=${profile.name}")
+        val ipv6 = _state.value.ipv6Scan && cdn.ranges6.isNotEmpty()
+        val samples = 48
         _state.update {
-            it.copy(edges = emptyList(), tested = 0, reachable = 0, scanTotal = 48, scanProfileName = profile.name,
-                currentScanIp = "", scanPaused = false, scanStartedAt = android.os.SystemClock.elapsedRealtime())
+            it.copy(edges = emptyList(), tested = 0, reachable = 0, scanTotal = samples, scanProfileName = profile.name,
+                currentScanIp = "", scanPaused = false, scanStartedAt = android.os.SystemClock.elapsedRealtime(), scanStage = "")
         }
         val scope = com.example.vpn.connectivity.EndpointScoringEngine.destinationScope(network, profile, profile.port)
+        // Scanner v2 pipeline: TCP + TLS with the config's name -> narrowing around the best /24s -> one HTTP request
+        // (data flow + colo) -> optional speed sample -> a real request through the config itself.
         val found = app.cdnCleanIps.find(profile, network, app.networkCountry(),
             preferred = runCatching { app.endpointScores.remembered(scope, limit = 4) }.getOrDefault(emptyList()),
-            speedTop = if (speedTest) 2 else 0, checkProxy = false, knownCdn = cdn)
-        appendLog("[CDN_SCANNER] ${found.ips.size} edges completed TLS for the config's name${if (found.fromCache) " (remembered on this network)" else ""}")
+            speedTop = if (speedTest) 2 else 0, checkProxy = false, knownCdn = cdn, samples = samples,
+            narrow = 16, traceTop = 8, ipv6Samples = if (ipv6) 16 else 0, deadlineMs = 45_000L, fresh = true) { p ->
+            _state.update { it.copy(tested = p.tested, scanTotal = p.total.coerceAtLeast(1), reachable = p.passed,
+                scanStage = stageLabel(p.stage), currentScanIp = stageLabel(p.stage)) }
+        }
+        appendLog("[CDN_SCANNER] ${found.ips.size} edges completed TLS for the config's name${if (found.fromCache) " (remembered on this network)" else ""}" +
+            (if (ipv6) " · IPv6 ${found.ips.count { it.contains(':') }}" else "") +
+            found.edges.mapNotNull { it.colo }.distinct().takeIf { it.isNotEmpty() }?.let { " · colo ${it.joinToString(",")}" }.orEmpty())
         scanCheckpoint()
-        _state.update { it.copy(tested = found.ips.size, scanTotal = found.ips.size.coerceAtLeast(1) ) }
+        val verifyLabel = getApplication<android.app.Application>().getString(com.example.R.string.ui_clean_ip_stage_verify)
+        _state.update { it.copy(tested = 0, scanTotal = found.ips.size.coerceAtLeast(1), scanStage = verifyLabel, currentScanIp = verifyLabel) }
         val outcomes = if (found.ips.isEmpty()) emptyList() else com.example.xray.RealDelayProbe.measure(
-            found.ips.map { com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, it) }, cdnEdgeProbeSec)
+            found.ips.map { com.example.vpn.cleanip.AutoCleanIp.pin(profile, it) }, cdnEdgeProbeSec)
         scanCheckpoint()
+        val info = found.edges.associateBy { it.ip }
         val edges = found.ips.zip(outcomes).mapNotNull { (ip, o) ->
-            (o as? com.example.xray.RealDelayProbe.Outcome.Delay)?.let { CleanIpOptimizer.verifiedCdnEdge(ip, cdn, it.latencyMs, profile.name) }
+            (o as? com.example.xray.RealDelayProbe.Outcome.Delay)?.let {
+                val e = info[ip]
+                CleanIpOptimizer.verifiedCdnEdge(ip, cdn, it.latencyMs, profile.name, colo = e?.colo,
+                    jitterMs = e?.jitterMs ?: 0L, downloadKbps = e?.downloadKbps ?: 0L)
+            }
         }.sortedBy { it.medianMs }
         val now = System.currentTimeMillis()
         runCatching {
@@ -442,9 +533,12 @@ class PanelManagerViewModel(app: Application) : AndroidViewModel(app) {
         scannedProfile = profile
         scannedAt = android.os.SystemClock.elapsedRealtime()
         appendLog("[CDN_SCANNER_DONE] edges that carried a real request=${edges.size}")
+        val matching = runCatching { matchingFor(profile).size }.getOrDefault(0)
         return _state.value.copy(
             edges = edges,
             reachable = edges.size,
+            matchingCount = matching,
+            scanStage = "",
             status = "Found ${edges.size} clean ${cdn.label} edges that reach '${profile.name}'.",
             scanPaused = false
         )

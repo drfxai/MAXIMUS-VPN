@@ -223,7 +223,7 @@ class SettingsViewModel(
                 "routes" to { app.networkMemory.clear() },
                 "revival winners" to { app.revivalWinners.clear() },
                 "verified resolvers" to { app.resolverPool.clear() },
-                "clean CDN addresses" to { app.cleanIpCache.clear() },
+                "clean CDN addresses" to { app.cleanIpCache.clear(); app.resetCleanIpOverrides(null) },
                 // Build 181 Phase 5/6: Smart SNI, Smart ECH, clean-IP scanner and personal server ECH memory.
                 "Smart SNI, ECH and clean IPs" to {
                     com.example.vpn.connections.BuiltinMethodMemory.clearPrefixes()

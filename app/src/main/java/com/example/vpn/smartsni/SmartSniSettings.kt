@@ -17,6 +17,8 @@ object SmartSniSettings {
     /** The user's own MASQUE TLS name (WARP / Aether `--masque-sni`); wins over [MANUAL_SNI] for MASQUE only. */
     const val MANUAL_MASQUE_SNI = "manualMasqueSni"
     const val CLEAN_IP_SCAN = "cleanIpScan"
+    /** Clean-IP scanner v2: use verified clean edges for slow or failing CDN-fronted configs automatically. */
+    const val AUTO_CLEAN_IP = "autoCleanIp"
     const val SMART_ECH = "smartEch"
     const val MANUAL_ECH_OUTER = "manualEchOuter"
     const val MANUAL_ECH_CONFIG = "manualEchConfig"
@@ -35,6 +37,8 @@ object SmartSniSettings {
     val manualMasqueSni: String get() = text(MANUAL_MASQUE_SNI).lowercase().takeIf { SmartSni.validName(it) }.orEmpty()
     /** Smart clean-IP scanner (on by default). */
     val cleanIpScan: Boolean get() = flag(CLEAN_IP_SCAN, true)
+    /** Automatic clean IP for configs (on by default): per-network overrides, see [com.example.vpn.cleanip.AutoCleanIp]. */
+    val autoCleanIp: Boolean get() = flag(AUTO_CLEAN_IP, true)
     /** Smart ECH (on by default). */
     val smartEch: Boolean get() = flag(SMART_ECH, true)
     /** The user's ECH outer name (the name whose HTTPS record is looked up); blank: automatic. */

@@ -25,6 +25,12 @@ enum class MmRecipe(
 
     enum class Group { PROTOCOL, PANEL, DNS }
 
+    /**
+     * VLESS Encryption and ML-DSA-65 are offered where Maximus Manager writes the Xray inbound and its links
+     * (Xray, 3X-UI). sing-box implements neither; Marzban v0.8.4 builds its links itself without them.
+     */
+    val supportsPq: Boolean get() = this == XRAY || this == XUI
+
     /** systemd units to watch after install. */
     val units: List<String> get() = when (this) {
         SINGBOX -> listOf(MmInstallScripts.SINGBOX_UNIT)
@@ -50,8 +56,15 @@ data class MmInstallOptions(
     val trojanPort: Int? = null,
     val domain: String = "",
     val dohPort: Int = 443,
-    val dotPort: Int? = 853
+    val dotPort: Int? = 853,
+    /** VLESS Encryption (ML-KEM-768 + X25519) on the Xray and 3X-UI REALITY inbound; on by default. */
+    val vlessEncryption: Boolean = true,
+    /** REALITY's ML-DSA-65 signature on the Xray and 3X-UI REALITY inbound; off by default (adds 2.6 KB to links). */
+    val mldsa65: Boolean = false
 ) {
+    /** The post-quantum options [recipe] actually gets: only the Xray-based installs that write their own links. */
+    fun pq(recipe: MmRecipe): MmPq = if (recipe.supportsPq) MmPq(vlessEncryption, mldsa65) else MmPq.OFF
+
     /** Ports the install will listen on publicly. */
     fun ports(recipe: MmRecipe): Pair<List<Int>, List<Int>> = when (recipe) {
         MmRecipe.SINGBOX -> listOfNotNull(realityPort.takeIf { it > 0 }, trojanPort) to listOfNotNull(hysteria2Port, tuicPort)
