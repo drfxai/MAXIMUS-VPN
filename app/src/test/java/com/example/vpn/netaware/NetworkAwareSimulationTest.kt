@@ -174,8 +174,7 @@ class NetworkAwareSimulationTest {
         assertTrue("race starts at once and ends within the learned budget (${result.elapsedMs} ms)",
             result.elapsedMs <= ConnectBudget.LEARNED_NETWORK_MS)
         // Worst case even if the wave fails: wave + saved search + recovery, never minute-scale stages per tier.
-        val worst = ConnectBudget.LEARNED_NETWORK_MS + ConnectBudget.savedSearchMs(learned = true, heavy = true)!! +
-            ConnectBudget.recoveryMs(learned = true, default = 300_000L)
+        val worst = ConnectBudget.worstCaseMs(learned = true)
         assertTrue(worst < 166_436L / 2)
     }
 
@@ -189,8 +188,8 @@ class NetworkAwareSimulationTest {
         assertEquals(RescuePlan.Tier.HEAVY_RECOVERY, RescuePlan.tierOfEngine("tor"))
         assertEquals(RescuePlan.Tier.DNS_TUNNEL, RescuePlan.tierOfEngine("dnstt"))
         assertNull(RescuePlan.tierOfEngine(null))
-        assertTrue(ConnectBudget.recoveryMs(learned = true, default = 300_000L) <= 25_000L)
-        assertEquals(300_000L, ConnectBudget.recoveryMs(learned = false, default = 300_000L))
+        assertTrue(ConnectBudget.recoveryMs(timeBoxed = true, default = 300_000L) <= 25_000L)
+        assertEquals(300_000L, ConnectBudget.recoveryMs(timeBoxed = false, default = 300_000L))
     }
 
     @Test fun flowingTrafficSuppressesWatchdogProbes() {

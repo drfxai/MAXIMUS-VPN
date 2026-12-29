@@ -89,7 +89,7 @@ class ConnectRunSplitTest {
     @Test fun theConnectRunsAsStepsAndKeepsItsCancellationRules() {
         val service = source("vpn/RayVpnService.kt")
         val connect = service.substringAfter("private suspend fun connectLocked(").substringBefore("private inner class ConnectRun(")
-        assertTrue(connect.contains("ConnectRun(userProfile, smart, exclude, startedByUser, force, reuseSidecar, pinned).execute()"))
+        assertTrue(connect.contains("ConnectRun(userProfile, smart, exclude, startedByUser, force, reuseSidecar, pinned, preverified, skipFirstWave).execute()"))
         val run = service.substringAfter("private inner class ConnectRun(").substringBefore("private fun afterFailedConnect()")
         val execute = run.substringAfter("suspend fun execute() {").substringBefore("/** A step of the run;")
         // A cancelled run tears down and rethrows; only other errors go to the failure handling.

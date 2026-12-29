@@ -8,7 +8,8 @@ package com.example.vpn.netaware
  * 3. [Tier.DNS_TUNNEL]: DNSTT and the other DNS tunnels;
  * 4. [Tier.NO_CONFIG]: the no-config methods that need no server of the user's (Serverless, WARP, Aether...);
  * 5. [Tier.HEAVY_RECOVERY]: Psiphon, Tor, Lantern / Radiance and their chains, last, time-boxed
- *    ([ConnectBudget.RECOVERY_LEARNED_MS] on a learned network) and never before the saved race ran.
+ *    ([ConnectBudget.RESCUE_MS] in all, [ConnectBudget.RESCUE_ENGINE_MS] per engine, see [RescueBox]) and never before
+ *    the saved race ran.
  *
  * Smart-only: a manual pick tests only its own engine and fails clearly; it never walks this ladder. Pure.
  */
