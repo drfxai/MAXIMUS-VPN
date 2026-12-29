@@ -71,8 +71,11 @@ object RuntimeCapabilities {
             "Unknown VLESS encryption '${profile.encryption.take(40)}'. Xray expects none or an mlkem768x25519plus key."
         profile.protocolType == ProtocolType.TROJAN && !profile.security.equals("tls", ignoreCase = true) ->
             "Trojan requires TLS; refusing to send credentials over an unencrypted transport."
-        profile.flow.isNotBlank() && (profile.protocolType != ProtocolType.VLESS || profile.transport.lowercase() !in setOf("", "tcp") || profile.security.lowercase() !in setOf("tls", "reality")) ->
-            "VLESS flow ${profile.flow} requires VLESS over TCP with TLS or REALITY."
+        // XTLS Vision runs over TCP with TLS/REALITY, or over VLESS Encryption on any transport (Xray-core#5067).
+        profile.flow.isNotBlank() && (profile.protocolType != ProtocolType.VLESS ||
+            (!usesVlessEncryption(profile.encryption) &&
+                (profile.transport.lowercase() !in setOf("", "tcp") || profile.security.lowercase() !in setOf("tls", "reality")))) ->
+            "VLESS flow ${profile.flow} requires VLESS over TCP with TLS or REALITY, or VLESS Encryption."
         profile.protocolType in setOf(ProtocolType.HTTP, ProtocolType.SOCKS5) && profile.transport.lowercase() !in setOf("", "tcp") ->
             "HTTP and SOCKS proxies require TCP transport."
         profile.protocolType in setOf(ProtocolType.HTTP, ProtocolType.SOCKS5) && (profile.uuid.isNotBlank() || profile.security.lowercase() !in setOf("", "none")) ->
@@ -112,6 +115,12 @@ object RuntimeCapabilities {
         val parts = v.split('.')
         return parts.size >= 4 && parts[0] == "mlkem768x25519plus" &&
             parts[1] in setOf("native", "xorpub", "random") && parts.all { it.isNotEmpty() }
+    }
+
+    /** True when [value] turns VLESS Encryption on (an mlkem768x25519plus key, not "none"). */
+    fun usesVlessEncryption(value: String): Boolean {
+        val v = value.trim()
+        return v.isNotEmpty() && !v.equals("none", ignoreCase = true) && isVlessEncryption(v)
     }
 
     val TARGET_STRATEGIES = listOf(
