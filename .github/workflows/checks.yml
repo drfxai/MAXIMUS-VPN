@@ -92,6 +92,8 @@ jobs:
           cache: false
       - name: DNS installation lifecycle regressions
         run: python3 -m unittest discover -s tools/server-tools/tests -v
+      - name: Maximus Tunnel web panel (sign-in, rate limit, CSRF)
+        run: python3 -m unittest discover -s tools/tunnel-web -v
       - name: Experimental DNS gateway unit and race tests
         working-directory: tools/dns-gateway
         run: go test -race ./...

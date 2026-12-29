@@ -57,7 +57,9 @@ object DiagnosticReportBuilder {
          * The engine of the session's last attempt (EngineStages.engineOf its profile) when no engine runs now. Build 178
          * field report: a failed Aether attempt showed "Engine none".
          */
-        val lastEngine: String? = null
+        val lastEngine: String? = null,
+        /** Issue #463: the network-aware engine's decision trail ([com.example.vpn.netaware.NetworkDecisionLog]), redacted. */
+        val networkDecisions: List<String> = emptyList()
     ) {
         /** The engine line: the running engine, else the last attempt's engine and how it ended. */
         val engineLabel: String get() = connection.activeEngineName
@@ -106,7 +108,8 @@ object DiagnosticReportBuilder {
                 .put("networkGeneration", c.networkGeneration))
             .put("network", JSONObject()
                 .put("profile", i.networkProfile ?: JSONObject.NULL)
-                .put("observations", JSONArray(i.networkObservations)))
+                .put("observations", JSONArray(i.networkObservations))
+                .put("decisions", JSONArray(i.networkDecisions.takeLast(com.example.vpn.netaware.NetworkDecisionLog.MAX_LINES))))
         root.put("errors", JSONArray().apply {
             ErrorAggregator.aggregate(i.events).take(30).forEach { g ->
                 put(JSONObject()
@@ -202,6 +205,7 @@ object DiagnosticReportBuilder {
         }
         val paths = RoutePaths.of(c, i.tests, i.tunPath)
         c.connectedVia?.let { sb.appendLine("Connected via: $it" + (c.connectedViaKind?.let { k -> " ($k)" } ?: "")) }
+        c.networkDecision?.let { sb.appendLine("Why this path: ${it.englishLine()}") }
         sb.appendLine("Exit truth: " + com.example.vpn.verify.ExitTruth.describe(exitTruth(c)))
         sb.appendLine("Engine path: ${paths.engine.state.word} · ${paths.engine.detail}")
         sb.appendLine("Device (TUN) path: ${paths.device.state.word} · ${paths.device.detail}")

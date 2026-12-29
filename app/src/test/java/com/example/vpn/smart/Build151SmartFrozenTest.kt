@@ -84,16 +84,15 @@ class Build151SmartFrozenTest {
         assertEquals(BulkGate.Verdict.FROZEN, BulkGate.verdict(read))
     }
 
-    @Test fun anEarlyDegradeOnTimeoutIsAStrikeAndTwoMoreChecksSwitch() {
+    @Test fun anEarlyDegradeOnTimeoutIsAStrikeAndOneMoreFailedCheckSwitches() {
         val connectedAt = 1_794_760_961_957L          // 16:42:41
         val degradedAt = 1_794_760_989_305L           // 16:43:09
         assertTrue(StrikeWindow.earlyDegradeStrike(FailureStage.TIMEOUT, connectedAt, degradedAt))
         var t = degradedAt
         val w = StrikeWindow(clock = { t })
         w.fail()                                       // the early degrade
-        t += 3_000; w.fail()                           // the watchdog's own failed checks
         assertFalse(w.shouldSwitch())
-        t += 3_000; w.fail()
+        t += 1_500; w.fail()                           // the watchdog's own failed check (issue #463: two in a row switch)
         assertTrue(w.shouldSwitch())
     }
 }

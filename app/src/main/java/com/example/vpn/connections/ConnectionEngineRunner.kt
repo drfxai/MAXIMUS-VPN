@@ -1324,7 +1324,7 @@ object ConnectionEngineRunner {
         fun verify(name: String, process: RunningEngine, launch: SidecarLaunch, ctx: SidecarContext,
                    reserveForNextRelay: Boolean = false, check: () -> Unit): AccessProbe.Result {
             val endpoint = Socks5.Endpoint("127.0.0.1", ctx.socksPort,
-                ctx.socksUser.takeIf { launch.socksAuth }, ctx.socksPass.takeIf { launch.socksAuth })
+                launch.resolvedSocksUser(ctx.socksUser), launch.resolvedSocksPass(ctx.socksPass))
             val generation = process.transportGeneration
             // Build 179 device test (N12): Gool Classic passed startup at 47 s and its HTTPS check ran to 74.6 s against a
             // 60 s limit. The check gets what is left of the run's budget (at least VERIFY_MIN_MS), never more.

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus Tunnel: the BackPack engine (https://github.com/AminMGMT/BackPack). -->
+<resources>
+    <string name="ui_bp_title">BackPack tunnel</string>
+    <string name="ui_bp_section">BackPack engine</string>
+    <string name="ui_bp_section_hint">A second engine between Iran and abroad: BackPack\'s reverse tunnel (the server abroad dials the Iran server), as a main link or a standby backup next to your tunnel.</string>
+    <string name="ui_bp_new">Add</string>
+    <string name="ui_bp_role">Role</string>
+    <string name="ui_bp_role_main">Main</string>
+    <string name="ui_bp_role_backup">Backup</string>
+    <string name="ui_bp_role_main_sub">Carries traffic on its own: apps connect to the forwarded ports on the Iran server</string>
+    <string name="ui_bp_role_backup_sub">A standby reverse link on its own tunnel port, next to the existing tunnel</string>
+    <string name="ui_bp_transport">Transport</string>
+    <string name="ui_bp_t_tcp">Plain TCP, one connection per user, simplest</string>
+    <string name="ui_bp_t_tcpmux">TCP with multiplexing, recommended</string>
+    <string name="ui_bp_t_stealth">TCP inside Noise encryption, no fingerprint, for heavy filtering</string>
+    <string name="ui_bp_t_wsmux">WebSocket with multiplexing, looks like web traffic</string>
+    <string name="ui_bp_t_kcp">UDP with KCP and error correction, for lossy links (needs UDP open)</string>
+    <string name="ui_bp_preset">Performance preset</string>
+    <string name="ui_bp_preset_hint">Turbo is BackPack\'s recommended preset. Balance is lighter for small servers; Aggressive uses more CPU and RAM for the lowest ping.</string>
+    <string name="ui_bp_ports">Forwarded ports</string>
+    <string name="ui_bp_tunnel_port">Tunnel port on the Iran server</string>
+    <string name="ui_bp_ports_hint">443 forwards port 443 of the Iran server to 443 on the server abroad; 8443=443 maps Iran 8443 to 443 abroad. Filled in from the ports the server abroad listens on.</string>
+    <string name="ui_bp_firewall_notice">If the Iran server has a cloud firewall, allow the tunnel port and the forwarded ports there too. The server abroad needs no open port.</string>
+    <string name="ui_bp_install">Set up BackPack</string>
+    <string name="ui_bp_update">Update BackPack</string>
+    <string name="ui_bp_check">Check now</string>
+    <string name="ui_bp_manage">Manage</string>
+    <string name="ui_bp_remove">Remove BackPack tunnel</string>
+    <string name="ui_bp_remove_q">Remove this BackPack tunnel?</string>
+    <string name="ui_bp_remove_sub">Stops it and removes its program, files and firewall rules on both servers</string>
+    <string name="ui_bp_online">Linked</string>
+    <string name="ui_bp_offline">Not linked</string>
+    <string name="ui_bp_checking">Checking…</string>
+    <string name="ui_bp_not_running">BackPack is not running on the Iran server</string>
+    <string name="ui_bp_done">BackPack is set up</string>
+    <string name="ui_bp_failed">The setup stopped</string>
+    <string name="ui_bp_running">Step %1$d of %2$d…</string>
+    <string name="ui_bp_port_short">port %1$d</string>
+    <string name="ui_bp_add_backup">Add a BackPack backup link</string>
+    <string name="ui_bp_add_backup_sub">A standby reverse link to the same server abroad</string>
+    <string name="ui_bp_credit">BackPack %1$s by AminMGMT (AGPL-3.0), pinned and checked against its SHA-256 before it is installed.</string>
+    <string name="ui_bp_t_pck">Builds its own TCP packets below the kernel: survives resets and throttling of long TCP flows. Linux, root and iptables on both servers.</string>
+    <string name="ui_bp_pck_notice">TCP + PCK sends raw packets: both servers must run Linux with root, and iptables is installed if missing (BackPack adds rules tagged backpack-pck-&lt;port&gt; that drop the kernel\'s resets for the tunnel port). Use it when plain TCP or TCP Mux connects and then dies.</string>
+    <string name="ui_bp_options">Options</string>
+    <string name="ui_bp_proxy_protocol">PROXY protocol v2</string>
+    <string name="ui_bp_proxy_protocol_sub">Off by default. Sends each user\'s real address to the service abroad.</string>
+    <string name="ui_bp_proxy_protocol_notice">Turn this on only if every service behind these ports expects the PROXY protocol header (for example an x-ui inbound with Proxy Protocol on, nginx with proxy_protocol, HAProxy accept-proxy). A service that does not expect it drops every connection. With it on, this link does not carry the tunnel\'s own exit, so there is no phone profile or automatic failover through it.</string>
+    <string name="ui_bp_failover_notice">Automatic failover is on: when every Maximus way fails its check, the tunnel moves its traffic to this backup link and comes back when a way works again. A phone profile for this link is added too.</string>
+    <string name="ui_bp_profile_notice">A phone profile for this link is added, entering on the Iran server and leaving through the tunnel\'s exit abroad.</string>
+</resources>

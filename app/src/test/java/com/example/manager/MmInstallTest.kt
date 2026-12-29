@@ -227,6 +227,13 @@ class MmInstallTest {
         val dnstt = MmInstallPlans.plan(MmRecipe.DNSTT, server, facts(), MmInstallOptions(domain = "t.example.com"))
             .finish(mapOf("PUBKEY" to "ee".repeat(32)), emptyList())
         assertTrue(dnstt.links.single().startsWith("dnstt://"))
+        // Running the recipe again must not replace the key (that would break every link handed out).
+        val dnsttPlan = MmInstallPlans.plan(MmRecipe.DNSTT, server, facts(), MmInstallOptions(domain = "t.example.com"))
+        assertTrue(dnsttPlan.script.contains("if [ 0 = 1 ] || ! "))
+        assertFalse(dnsttPlan.script.contains("if [ 1 = 1 ]"))
+        // The server's SOCKS login reaches the link.
+        val withLogin = dnsttPlan.finish(mapOf("PUBKEY" to "ee".repeat(32), "SOCKS_USER" to "u0123456789ab", "SOCKS_PASS" to "b".repeat(40)), emptyList())
+        assertTrue(withLogin.links.single().contains("&socksuser=u0123456789ab&sockspass=" + "b".repeat(40)))
     }
 
     /** Runs sing-box's own config check when a sing-box binary is given (MM_SINGBOX_BIN). */

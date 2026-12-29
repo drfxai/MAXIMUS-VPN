@@ -207,7 +207,7 @@ class ServerManager(
                                 ToolProfiles.DNSTT_DOMAIN to domain, ToolProfiles.DNSTT_BASE to DnsDelegation.normalizeBase(options.baseDomain),
                                 ToolProfiles.DNSTT_LABEL to options.tunnelLabel, ToolProfiles.DNSTT_PUBKEY to pubkey.lowercase(),
                                 ToolProfiles.DNSTT_PORT to dnsPort.toString(), ToolProfiles.SOCKS_PORT to socksPort.toString()
-                            ) + (alphabet?.let { mapOf(ToolProfiles.DNSTT_ALPHABET to it) } ?: emptyMap()) + ownNameServer(options) + (if (options.backupBases.isEmpty()) emptyMap() else mapOf(
+                            ) + socksLogin(r) + (alphabet?.let { mapOf(ToolProfiles.DNSTT_ALPHABET to it) } ?: emptyMap()) + ownNameServer(options) + (if (options.backupBases.isEmpty()) emptyMap() else mapOf(
                                 ToolProfiles.DNSTT_BACKUP_BASES to options.backupBases.joinToString(","),
                                 ToolProfiles.DNSTT_BACKUPS to backups.joinToString(",")
                             ))
@@ -356,6 +356,8 @@ class ServerManager(
     }
 
     /** A pre-install snapshot cannot describe the service just created. A failed refresh is unknown. */
+    private fun socksLogin(r: Map<String, String>): Map<String, String> = ToolProfiles.dnsttSocksLogin(r)
+
     private fun ownNameServer(options: InstallOptions): Map<String, String> =
         if (options.ownNameServer) mapOf(ToolProfiles.DNSTT_OWN_NS to "1") else emptyMap()
 

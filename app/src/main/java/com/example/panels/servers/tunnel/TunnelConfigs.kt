@@ -244,7 +244,7 @@ object TunnelConfigs {
                 .put("balancers", JSONArray().put(JSONObject().put("tag", "abroad")
                     .put("selector", JSONArray(balancerSelector(spec)))
                     .put("strategy", JSONObject().put("type", "leastPing"))
-                    .put("fallbackTag", fallbackTag(spec))))
+                    .put("fallbackTag", if (spec.failoverActive) BP_TAG else fallbackTag(spec))))
                 .put("rules", rules))
             .text()
     }
@@ -280,6 +280,75 @@ object TunnelConfigs {
         TunnelTransport.HYSTERIA2, TunnelTransport.REVERSE -> t.tagPrefix
         else -> pathTag(t, TunnelPorts.current(spec, t, nowMs).first())
     }
+
+    // ------------------------------------------------------------------ BackPack failover (TunnelSpec.failoverActive)
+
+    /**
+     * Outbound tag of the BackPack standby link on the Iran server. It does not start with "t-", so the
+     * observatory and the leastPing race leave it alone: it carries traffic only as the balancer's fallback,
+     * when every way across fails its probe.
+     */
+    const val BP_TAG = "fo-bp"
+    const val BP_EXIT_TAG = "bp-exit"
+    /** On the server abroad: the REALITY exit BackPack forwards to (127.0.0.1:[TunnelSpec.bpExitPort]). */
+    const val BP_EXIT_FILE = "40-bp-exit.json"
+    /** On the Iran server: the outbound into the BackPack link. */
+    const val BP_FAILOVER_FILE = "70-bp-failover.json"
+
+    /**
+     * The exit abroad for BackPack links: VLESS + REALITY (Vision) on loopback, so what crosses BackPack's
+     * own link stays REALITY-encrypted end to end (BackPack's TCP/TCP Mux carry the bytes as they are).
+     */
+    fun abroadBpExit(spec: TunnelSpec): String {
+        require(spec.bpExitPort > 0)
+        val stream = JSONObject().put("network", "raw").put("security", "reality")
+            .put("realitySettings", reality(spec.exitSni, spec.exitShortId))
+        if (spec.tuning) stream.put("sockopt", JSONObject().put("tcpKeepAliveIdle", KEEPALIVE_IDLE).put("tcpKeepAliveInterval", KEEPALIVE_INTERVAL))
+        val inbound = JSONObject().put("tag", BP_EXIT_TAG).put("listen", "127.0.0.1").put("port", spec.bpExitPort).put("protocol", "vless")
+            .put("settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", spec.linkUuid).put("flow", "xtls-rprx-vision")))
+                .put("decryption", "none"))
+            .put("streamSettings", stream)
+            .put("sniffing", JSONObject().put("enabled", true).put("destOverride", JSONArray().put("http").put("tls").put("quic")).put("routeOnly", true))
+        return JSONObject().put("inbounds", JSONArray().put(inbound)).toString(2)
+    }
+
+    /** The Iran server's outbound into the BackPack link: BackPack's Iran port reaches [abroadBpExit]. */
+    fun iranBpFailover(spec: TunnelSpec): String {
+        require(spec.failoverActive)
+        val user = JSONObject().put("id", spec.linkUuid).put("encryption", "none").put("flow", "xtls-rprx-vision")
+        val stream = JSONObject().put("network", "raw").put("security", "reality").put("realitySettings", JSONObject()
+            .put("serverName", spec.exitSni).put("fingerprint", "chrome")
+            .put("publicKey", spec.exitPublicKey).put("shortId", spec.exitShortId))
+        val outbound = JSONObject().put("tag", BP_TAG).put("protocol", "vless")
+            .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject()
+                .put("address", "127.0.0.1").put("port", spec.bpFailoverPort).put("users", JSONArray().put(user)))))
+            .put("streamSettings", stream)
+        return JSONObject().put("outbounds", JSONArray().put(outbound)).toString(2)
+    }
+
+    /**
+     * The phone's profile for a BackPack link that carries the tunnel's exit: REALITY straight to the exit
+     * abroad, entered on the Iran server's [port] (BackPack's forwarded port), so it works while the
+     * Maximus ways are blocked. Shares the tunnel's exit keys.
+     */
+    fun backPackLink(spec: TunnelSpec, iran: ManagedServer, port: Int, role: BackPackRole): String {
+        require(port in 1..65535 && spec.exitPublicKey.isNotEmpty())
+        val host = iran.host.let { if (it.contains(':') && !it.startsWith("[")) "[$it]" else it }
+        val q = listOf(
+            "type=tcp", "encryption=none", "security=reality", "flow=xtls-rprx-vision",
+            "sni=${enc(spec.exitSni)}", "fp=chrome", "pbk=${enc(spec.exitPublicKey)}", "sid=${spec.exitShortId}"
+        ).joinToString("&")
+        return "vless://${spec.linkUuid}@$host:$port?$q#${enc(backPackName(iran, role))}"
+    }
+
+    fun backPackName(iran: ManagedServer, role: BackPackRole) =
+        "BackPack ${if (role == BackPackRole.MAIN) "main" else "backup"} · ${iran.displayName}"
+
+    fun backPackProfile(spec: TunnelSpec, iran: ManagedServer, port: Int, role: BackPackRole): VlessProfile =
+        when (val r = VlessParser.parse(backPackLink(spec, iran, port, role))) {
+            is AppResult.Success -> r.data.copy(name = backPackName(iran, role))
+            is AppResult.Error -> error(r.userFriendlyMessage)
+        }
 
     /** Tag (and file name stem) of a rotating way on one port, e.g. "t-reality-31234". */
     fun pathTag(t: TunnelTransport, port: Int) = "${t.tagPrefix}-$port"
