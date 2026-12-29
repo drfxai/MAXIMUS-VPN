@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maximus Tunnel: the BackPack engine (https://github.com/AminMGMT/BackPack). -->
+<resources>
+    <string name="ui_bp_title">Туннель BackPack</string>
+    <string name="ui_bp_section">Движок BackPack</string>
+    <string name="ui_bp_section_hint">Второй движок между Ираном и заграницей: обратный туннель BackPack (зарубежный сервер сам подключается к иранскому), как основной канал или резервный рядом с вашим туннелем.</string>
+    <string name="ui_bp_new">Добавить</string>
+    <string name="ui_bp_role">Роль</string>
+    <string name="ui_bp_role_main">Основной</string>
+    <string name="ui_bp_role_backup">Резервный</string>
+    <string name="ui_bp_role_main_sub">Сам несёт трафик: приложения подключаются к пробрасываемым портам на иранском сервере</string>
+    <string name="ui_bp_role_backup_sub">Резервный обратный канал на отдельном порту туннеля рядом с существующим туннелем</string>
+    <string name="ui_bp_transport">Транспорт</string>
+    <string name="ui_bp_t_tcp">Обычный TCP, одно соединение на пользователя, проще всего</string>
+    <string name="ui_bp_t_tcpmux">TCP с мультиплексированием, рекомендуется</string>
+    <string name="ui_bp_t_stealth">TCP внутри шифрования Noise, без отпечатка, для сильной фильтрации</string>
+    <string name="ui_bp_t_wsmux">WebSocket с мультиплексированием, похож на веб-трафик</string>
+    <string name="ui_bp_t_kcp">UDP с KCP и исправлением ошибок, для линий с потерями (нужен открытый UDP)</string>
+    <string name="ui_bp_preset">Профиль производительности</string>
+    <string name="ui_bp_preset_hint">Turbo — рекомендуемый профиль BackPack. Balance легче для маленьких серверов, Aggressive тратит больше CPU и памяти ради минимального пинга.</string>
+    <string name="ui_bp_ports">Пробрасываемые порты</string>
+    <string name="ui_bp_tunnel_port">Порт туннеля на иранском сервере</string>
+    <string name="ui_bp_ports_hint">443 пробрасывает порт 443 иранского сервера на 443 зарубежного; 8443=443 — порт 8443 в Иране на 443 за границей. Заполнено по портам, которые слушает зарубежный сервер.</string>
+    <string name="ui_bp_firewall_notice">Если у иранского сервера есть облачный файрвол, откройте там порт туннеля и пробрасываемые порты. Зарубежному серверу открытые порты не нужны.</string>
+    <string name="ui_bp_install">Настроить BackPack</string>
+    <string name="ui_bp_update">Обновить BackPack</string>
+    <string name="ui_bp_check">Проверить</string>
+    <string name="ui_bp_manage">Управление</string>
+    <string name="ui_bp_remove">Удалить туннель BackPack</string>
+    <string name="ui_bp_remove_q">Удалить этот туннель BackPack?</string>
+    <string name="ui_bp_remove_sub">Останавливает его и удаляет программу, файлы и правила файрвола на обоих серверах</string>
+    <string name="ui_bp_online">Связан</string>
+    <string name="ui_bp_offline">Не связан</string>
+    <string name="ui_bp_checking">Проверка…</string>
+    <string name="ui_bp_not_running">BackPack не запущен на иранском сервере</string>
+    <string name="ui_bp_done">BackPack настроен</string>
+    <string name="ui_bp_failed">Настройка остановлена</string>
+    <string name="ui_bp_running">Шаг %1$d из %2$d…</string>
+    <string name="ui_bp_port_short">порт %1$d</string>
+    <string name="ui_bp_add_backup">Добавить резервный канал BackPack</string>
+    <string name="ui_bp_add_backup_sub">Резервный обратный канал к тому же зарубежному серверу</string>
+    <string name="ui_bp_credit">BackPack %1$s от AminMGMT (AGPL-3.0), закреплённая версия, проверяется по SHA-256 перед установкой.</string>
+    <string name="ui_bp_t_pck">Сам собирает TCP-пакеты в обход ядра: переживает сбросы и замедление долгих TCP-соединений. Нужны Linux, root и iptables на обоих серверах.</string>
+    <string name="ui_bp_pck_notice">TCP + PCK отправляет сырые пакеты: на обоих серверах нужен Linux с root, iptables будет установлен при отсутствии (BackPack добавляет правила с меткой backpack-pck-&lt;port&gt;, отбрасывающие сбросы ядра для порта туннеля). Используйте, если TCP или TCP Mux подключается, а потом обрывается.</string>
+    <string name="ui_bp_options">Параметры</string>
+    <string name="ui_bp_proxy_protocol">PROXY protocol v2</string>
+    <string name="ui_bp_proxy_protocol_sub">По умолчанию выключено. Передаёт реальный адрес каждого пользователя сервису за границей.</string>
+    <string name="ui_bp_proxy_protocol_notice">Включайте, только если все сервисы за этими портами ждут заголовок PROXY (например, inbound x-ui с Proxy Protocol, nginx с proxy_protocol, HAProxy accept-proxy). Сервис, который его не ждёт, сбрасывает все соединения. Когда опция включена, канал не несёт выход туннеля: профиля для телефона и автоматического переключения через него не будет.</string>
+    <string name="ui_bp_failover_notice">Автоматическое переключение включено: когда все пути Maximus не проходят проверку, туннель переводит трафик на этот резервный канал и возвращается, когда путь снова работает. Также добавляется профиль для телефона.</string>
+    <string name="ui_bp_profile_notice">Добавляется профиль для телефона: вход через иранский сервер, выход через выход туннеля за границей.</string>
+</resources>

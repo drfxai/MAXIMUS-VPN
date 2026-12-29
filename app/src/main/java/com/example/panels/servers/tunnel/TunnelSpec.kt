@@ -128,8 +128,34 @@ data class TunnelSpec(
      * false on tunnels set up before it.
      */
     val hardened: Boolean = false,
+    /**
+     * The tunnel's web panel on the Iran server (see [TunnelWeb]): off on tunnels set up before it. It
+     * listens on 127.0.0.1:[webPort] (reached through an SSH tunnel from this phone) unless [webPublic],
+     * which serves HTTPS with a self-signed certificate on [webPort] to everyone who has [webToken].
+     */
+    val webPanel: Boolean = false,
+    val webPort: Int = 0,
+    val webPublic: Boolean = false,
+    /** The web panel's sign-in token. Only its SHA-256 is written to the server. */
+    val webToken: String = "",
+    /** SHA-256 fingerprint of the public web panel's self-signed certificate, as the server reported it. */
+    val webCertSha256: String = "",
+    /**
+     * Automatic failover over BackPack: the server abroad keeps a REALITY exit on 127.0.0.1:[bpExitPort]
+     * that a BackPack link forwards to, and once the BACKUP link carries it ([bpFailoverPort], its Iran
+     * port), the balancer's fallback is that link ([TunnelConfigs.BP_TAG]): when every way across fails
+     * its probe, traffic moves to BackPack's reverse link (the server abroad dials Iran, so it survives
+     * filtering of outgoing connections) and comes back once a way passes again. On for new tunnels;
+     * old tunnels get it through Update.
+     */
+    val bpFailover: Boolean = false,
+    val bpExitPort: Int = 0,
+    val bpFailoverPort: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 ) {
+    /** Whether the balancer falls back to the BackPack standby link right now. */
+    val failoverActive: Boolean get() = bpFailover && bpExitPort > 0 && bpFailoverPort > 0
+
     /** Whether the rotating ways take turns with several camouflage sites. */
     val rotatesSni: Boolean get() = hardened && exitSnis.size >= 2
 
@@ -165,6 +191,11 @@ data class TunnelSpec(
         put("forwards", PortForward.format(forwards))
         put("exitSnis", exitSnis.joinToString(","))
         put("hardened", if (hardened) "1" else "0")
+        put("webPanel", if (webPanel) "1" else "0"); put("webPort", webPort.toString())
+        put("webPublic", if (webPublic) "1" else "0"); put("webToken", webToken)
+        put("webCertSha256", webCertSha256)
+        put("bpFailover", if (bpFailover) "1" else "0"); put("bpExitPort", bpExitPort.toString())
+        put("bpFailoverPort", bpFailoverPort.toString())
         put("createdAt", createdAt.toString())
         spoof?.let { putAll(it.settings()) }
     }
@@ -203,6 +234,10 @@ data class TunnelSpec(
                 forwards = PortForward.parseList(s["forwards"].orEmpty()),
                 exitSnis = s["exitSnis"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 hardened = s["hardened"] == "1",
+                webPanel = s["webPanel"] == "1", webPort = s["webPort"]?.toIntOrNull() ?: 0,
+                webPublic = s["webPublic"] == "1", webToken = s["webToken"].orEmpty(), webCertSha256 = s["webCertSha256"].orEmpty(),
+                bpFailover = s["bpFailover"] == "1", bpExitPort = s["bpExitPort"]?.toIntOrNull() ?: 0,
+                bpFailoverPort = s["bpFailoverPort"]?.toIntOrNull() ?: 0,
                 createdAt = s["createdAt"]?.toLongOrNull() ?: 0L
             ).takeIf { it.transports.isNotEmpty() }
         }.getOrNull()

@@ -82,7 +82,7 @@ object ChainRunner {
                 val upstream = step.upstreamHop?.let { ports[it] }
                 val next = step.upstreamHop
                 val nextContext = next?.let { contexts[it] }
-                val nextAuth = next?.let { launches[it]?.socksAuth } == true
+                val nextLaunch = next?.let { launches[it] }
                 val base = context.create(step.hop.engineId, port, upstream)
                 val workDir = if (step.hop.engineId == SingBoxSidecar.id) {
                     File(base.workDir, "hop-${step.index}").apply {
@@ -91,8 +91,8 @@ object ChainRunner {
                 } else base.workDir
                 val ctx = base.copy(
                     workDir = workDir,
-                    upstreamUser = if (nextAuth) nextContext?.socksUser else null,
-                    upstreamPass = if (nextAuth) nextContext?.socksPass else null
+                    upstreamUser = nextContext?.let { nextLaunch?.resolvedSocksUser(it.socksUser) },
+                    upstreamPass = nextContext?.let { nextLaunch?.resolvedSocksPass(it.socksPass) }
                 )
                 contexts[step.index] = ctx
                 val profile = EngineChain.hopProfile(step.hop)

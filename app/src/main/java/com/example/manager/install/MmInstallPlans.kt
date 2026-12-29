@@ -85,12 +85,18 @@ object MmInstallPlans {
             }
             MmRecipe.DNSTT -> {
                 val domain = o.domain.trim().lowercase()
-                MmPlan(recipe, ToolScripts.dnsttInstall(domain, arch, DNSTT_INNER_PORT, DNSTT_SOCKS_PORT, newKey = true).text, emptyList(), 15 * 60_000L) { r, _ ->
+                // newKey = false: running the recipe again keeps the server's key, alphabet and SOCKS login, so links
+                // already handed out keep working (the script still makes a key on a fresh install).
+                MmPlan(recipe, ToolScripts.dnsttInstall(domain, arch, DNSTT_INNER_PORT, DNSTT_SOCKS_PORT, newKey = false).text, emptyList(), 15 * 60_000L) { r, _ ->
                     val pub = r["PUBKEY"].orEmpty()
                     val alphabet = r["ALPHABET"].orEmpty().takeIf { Regex("[a-z0-9]{32}").matches(it) && it.toSet().size == 32 }.orEmpty()
+                    val login = com.example.panels.servers.ToolProfiles.dnsttSocksLogin(r)
+                    val user = login[com.example.panels.servers.ToolProfiles.DNSTT_SOCKS_USER].orEmpty()
+                    val pass = login[com.example.panels.servers.ToolProfiles.DNSTT_SOCKS_PASS].orEmpty()
                     MmInstall(kind = recipe.name, title = "dnstt · $domain", units = recipe.units, ports = listOf("53/udp"),
-                        secrets = mapOf("pubkey" to pub, "domain" to domain),
-                        links = if (pub.isNotBlank()) listOf(MmClientLinks.dnstt(pub, domain, "$label · DNS tunnel", alphabet = alphabet)) else emptyList(),
+                        secrets = mapOf("pubkey" to pub, "domain" to domain) + (if (user.isEmpty()) emptyMap() else mapOf("socksUser" to user, "socksPass" to pass)),
+                        links = if (pub.isNotBlank()) listOf(MmClientLinks.dnstt(pub, domain, "$label · DNS tunnel", alphabet = alphabet,
+                            socksUser = user, socksPass = pass)) else emptyList(),
                         notes = "ns:$domain")
                 }
             }

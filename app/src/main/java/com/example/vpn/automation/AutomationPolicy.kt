@@ -35,7 +35,14 @@ data class AutomationEnv(
     val batteryPercent: Int? = null,
     val charging: Boolean? = null,
     /** The user started this run (upkeep "Run now"): scans run in full. */
-    val manual: Boolean = false
+    val manual: Boolean = false,
+    /**
+     * Issue #463: this network's profile says filtering is heavy (DNS poisoned, TLS path failures, UDP filtered): the
+     * clean-IP and resolver scans may not skip as FRESH for longer than [com.example.vpn.netaware.CleanScanNeed.HEAVY_MAX_AGE_MS].
+     */
+    val heavyNetwork: Boolean = false,
+    /** False when the last connect found no working path: the clean-IP and resolver scans become need-driven. */
+    val pathWorking: Boolean = true
 )
 
 /**
@@ -120,6 +127,21 @@ object AutomationPolicy {
         else -> "other"
     }
 
+    /** Scans that become need-driven when no path works or the network is heavy (issue #463). */
+    val NEED_DRIVEN: Set<AutomationTask> = setOf(AutomationTask.CLEAN_IP_SCAN, AutomationTask.RESOLVER_SCAN)
+
+    /**
+     * How long a task's last success keeps it FRESH: [maxAge], shortened for the [NEED_DRIVEN] scans after a failed
+     * connect (no working path: they run again after a few minutes) and on a heavy network
+     * ([com.example.vpn.netaware.CleanScanNeed]). Pure.
+     */
+    fun freshWindow(task: AutomationTask, trigger: AutomationTrigger, env: AutomationEnv): Long {
+        val usual = maxAge(task, trigger)
+        if (task !in NEED_DRIVEN || trigger == AutomationTrigger.MANUAL) return usual
+        val pathWorking = env.pathWorking && trigger != AutomationTrigger.CONNECT_FAILED
+        return com.example.vpn.netaware.CleanScanNeed.maxAgeMs(usual, pathWorking = pathWorking, heavy = env.heavyNetwork)
+    }
+
     /** GeoFiles are global, not per network. */
     fun cacheKey(task: AutomationTask, env: AutomationEnv): String = if (task == AutomationTask.GEO_UPDATE) "*" else env.network
 
@@ -144,7 +166,7 @@ object AutomationPolicy {
         }
         val last = lastOk(task, cacheKey(task, env))
         val age = env.now - last
-        if (last > 0 && age in 0 until maxAge(task, trigger)) return SkipReason.FRESH
+        if (last > 0 && age in 0 until freshWindow(task, trigger, env)) return SkipReason.FRESH
         return null
     }
 }

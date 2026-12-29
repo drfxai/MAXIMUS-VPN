@@ -264,9 +264,9 @@ class AntiSanctionSession(
             return null
         }
         handed.set(true)
-        val auth = running.entryLaunch.socksAuth
         return EngineCarrier(running, AntiSanctionXray.Socks(running.entryContext.socksPort,
-            running.entryContext.socksUser.takeIf { auth }, running.entryContext.socksPass.takeIf { auth }), "Psiphon over Lantern")
+            running.entryLaunch.resolvedSocksUser(running.entryContext.socksUser),
+            running.entryLaunch.resolvedSocksPass(running.entryContext.socksPass)), "Psiphon over Lantern")
     }
 
     /** Prepares and starts one engine program; ready within [windowMs] or stopped. */
@@ -284,8 +284,7 @@ class AntiSanctionSession(
             return null
         }
         handed.set(true)
-        val auth = launch.socksAuth
-        return EngineCarrier(process, AntiSanctionXray.Socks(ctx.socksPort, ctx.socksUser.takeIf { auth }, ctx.socksPass.takeIf { auth }), label)
+        return EngineCarrier(process, AntiSanctionXray.Socks(ctx.socksPort, launch.resolvedSocksUser(ctx.socksUser), launch.resolvedSocksPass(ctx.socksPass)), label)
     }
 
     private fun context(engineId: String, port: Int): SidecarContext {

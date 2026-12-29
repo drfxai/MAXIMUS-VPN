@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hiddify panel extras: minimal protocol set, bulk users, Telegram bot guide, DNS-tunnel links. -->
+<resources>
+    <string name="hdx_min_title">پورت کمتر، اثر انگشت کمتر</string>
+    <string name="hdx_min_on_now">الان %1$d سوییچ پروتکل روشن است. یک مجموعهٔ کوچک کافی است:</string>
+    <string name="hdx_min_role_reality">یک مسیر REALITY</string>
+    <string name="hdx_min_role_cdn">یک مسیر CDN (XHTTP یا WebSocket)</string>
+    <string name="hdx_min_role_udp">یک مسیر UDP برای شبکه‌های ناپایدار (Hysteria2)</string>
+    <string name="hdx_min_missing">خاموش</string>
+    <string name="hdx_min_already">این پنل همین حالا یک مجموعهٔ حداقلی دارد.</string>
+    <string name="hdx_min_suggest">%1$d سوییچ دیگر پورت اضافه باز می‌کنند یا اثر انگشت دیگری اضافه می‌کنند:</string>
+    <string name="hdx_min_apply">خاموش کردن %1$d مورد دیگر</string>
+    <string name="hdx_min_udp_hint">Hysteria2 خاموش است. اگر کاربرانتان روی شبکهٔ موبایل ناپایدار هستند، از پایین روشنش کنید.</string>
+    <string name="hdx_min_confirm_title">%1$d پروتکل خاموش شود؟</string>
+    <string name="hdx_min_confirm_body">کاربرانی که از این پروتکل‌ها استفاده می‌کنند، بعد از اعمال آن‌ها را از دست می‌دهند. مسیرهای REALITY، CDN و UDP باقی می‌مانند. ترفندهای TLS، mux، تونل DNS و پروکسی تلگرام دست نمی‌خورند.</string>
+    <string name="hdx_min_turn_off">خاموش کن</string>
+    <string name="hdx_bulk_select">انتخاب</string>
+    <string name="hdx_bulk_done">تمام</string>
+    <string name="hdx_bulk_create">ساخت گروهی</string>
+    <string name="hdx_bulk_all_shown">انتخاب همهٔ نمایش‌داده‌ها</string>
+    <string name="hdx_bulk_selected">%1$d انتخاب شده</string>
+    <string name="hdx_bulk_add_days">افزودن روز</string>
+    <string name="hdx_bulk_add_gb">افزودن گیگ</string>
+    <string name="hdx_bulk_add_days_q">افزودن روز به %1$d کاربر</string>
+    <string name="hdx_bulk_add_gb_q">افزودن ترافیک به %1$d کاربر</string>
+    <string name="hdx_bulk_enable_q">%1$d کاربر روشن شوند؟</string>
+    <string name="hdx_bulk_disable_q">%1$d کاربر خاموش شوند؟</string>
+    <string name="hdx_bulk_delete_q">%1$d کاربر حذف شوند؟</string>
+    <string name="hdx_bulk_delete_body">لینک‌هایشان از کار می‌افتد. Hiddify دست‌کم یک کاربر را نگه می‌دارد.</string>
+    <string name="hdx_bulk_days_hint">روز کامل، از ۱ تا ۳۶۵۰</string>
+    <string name="hdx_bulk_go">اعمال</string>
+    <string name="hdx_bulk_prefix">پیشوند نام</string>
+    <string name="hdx_bulk_names">نام‌ها: %1$s</string>
+    <string name="hdx_bulk_count">تعداد کاربر</string>
+    <string name="hdx_bulk_count_hint">از ۱ تا %1$d</string>
+    <string name="hdx_tunnel_title">آخرین راه: تونل DNS</string>
+    <string name="hdx_tunnel_note">کند است، اما وقتی همه‌چیز بسته است اغلب هنوز کار می‌کند.</string>
+    <string name="hdx_tg_title">ربات تلگرام: بکاپ خودکار</string>
+    <string name="hdx_tg_bot_on">ربات تنظیم شده</string>
+    <string name="hdx_tg_bot_off">بدون ربات</string>
+    <string name="hdx_tg_me_on">تلگرام شما وصل است</string>
+    <string name="hdx_tg_me_off">تلگرام شما وصل نیست</string>
+    <string name="hdx_tg_steps">۱. در تلگرام @BotFather را باز کنید و /newbot را بفرستید.
+۲. یک نام و یک نام کاربری که به bot ختم شود انتخاب کنید.
+۳. توکنی را که می‌دهد کپی کنید و اینجا وارد کنید. فقط به پنل خودتان فرستاده می‌شود.
+۴. تلگرام خودتان را به ربات وصل کنید تا Hiddify بکاپ‌های خودکارش را برایتان بفرستد.</string>
+    <string name="hdx_tg_enter_token">وارد کردن توکن ربات</string>
+    <string name="hdx_tg_open_botfather">باز کردن @BotFather</string>
+    <string name="hdx_tg_connect_steps">ربات تنظیم شده است. حساب تلگرام خودتان را به آن وصل کنید تا بکاپ‌ها به شما برسد.</string>
+    <string name="hdx_tg_connect">وصل کردن تلگرام من</string>
+    <string name="hdx_tg_connect_official">وصل کردن در پنل رسمی (حساب من)</string>
+    <string name="hdx_tg_connect_note">لینک اتصال مثل خود Hiddify کلید ادمین شما را به ربات خودتان می‌برد. آن را برای کسی نفرستید.</string>
+    <string name="hdx_tg_change_token">تغییر توکن</string>
+    <string name="hdx_tg_ready">Hiddify بکاپ‌های خودکارش را به تلگرام شما می‌فرستد.</string>
+    <string name="hdx_tg_send_now">همین حالا یک بکاپ به تلگرامم بفرست</string>
+    <string name="hdx_tg_token">توکن ربات</string>
+    <string name="hdx_tg_token_bad">توکن شبیه 123456789:AA… است (از @BotFather)</string>
+    <string name="hdx_tg_token_note">فقط به پنل شما فرستاده می‌شود؛ برنامه آن را نگه نمی‌دارد.</string>
+    <string name="hdx_warp_title">اندپوینت وارپ سرور</string>
+    <string name="hdx_warp_refresh">تازه‌سازی</string>
+    <string name="hdx_warp_reading">در حال خواندن وارپ سرور از راه SSH…</string>
+    <string name="hdx_warp_unknown">وضعیت وارپ هنوز خوانده نشده.</string>
+    <string name="hdx_warp_none">بدون وارپ</string>
+    <string name="hdx_warp_working">وارپ ترافیک می‌برد</string>
+    <string name="hdx_warp_not_working">وارپ ترافیک نمی‌برد</string>
+    <string name="hdx_warp_endpoint">اندپوینت: %1$s</string>
+    <string name="hdx_warp_off_note">وارپ در هیدیفای این سرور خاموش است. اول آن را در پنل (Outbounds) روشن کنید؛ تا خاموش است اینجا چیزی تغییر نمی‌کند.</string>
+    <string name="hdx_warp_try_note">اندپوینت‌هایی را که در اسکن MASQUE یا آی‌پی تمیز جواب داده‌اند وارد کنید. هرکدام روی سرور امتحان می‌شود؛ اولین موردی که ترافیک وارپ را ببرد می‌ماند و اگر هیچ‌کدام کار نکند، اندپوینت قبلی برمی‌گردد.</string>
+    <string name="hdx_warp_candidates">اندپوینت‌های امتحانی</string>
+    <string name="hdx_warp_candidates_hint">%1$d از حداکثر %2$d آدرس IPv4 عمومی</string>
+    <string name="hdx_warp_try">امتحان روی سرور</string>
+    <string name="hdx_warp_reverted">هیچ‌کدام جواب نداد. اندپوینت قبلی برگردانده شد.</string>
+    <string name="hdx_warp_kept">%1$s نگه داشته شد</string>
+</resources>
