@@ -62,7 +62,7 @@ class VipScreenshotTest {
         compose.onNodeWithText("جهان").assertIsDisplayed()
         compose.onNodeWithText("آمریکا").assertIsDisplayed()
         compose.onNodeWithText("آزمایشی – تست ۷۲ ساعته").assertIsDisplayed()
-        compose.onNodeWithText("۲ روز").assertIsDisplayed()
+        compose.onNodeWithText("۲ روز مانده").assertIsDisplayed()
         compose.onNodeWithText("سریع‌ترین").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("ams", connected) }
         compose.onNodeWithText("تست همه").performClick()
@@ -132,7 +132,7 @@ class VipScreenshotTest {
         compose.onNodeWithText("Locations").assertIsDisplayed()
         compose.onNodeWithText("8 servers · 5 countries").assertIsDisplayed()
         compose.onNodeWithText("Trial · 72h test").assertIsDisplayed()
-        compose.onNodeWithText("2 days").assertIsDisplayed()
+        compose.onNodeWithText("2 days left").assertIsDisplayed()
     }
 
     /** The world map framing the United States, Europe and the Gulf together (the field bug: no US pin). */
