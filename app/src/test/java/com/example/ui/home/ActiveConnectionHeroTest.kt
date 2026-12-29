@@ -95,6 +95,12 @@ class ActiveConnectionHeroTest {
         assertEquals(ActiveHeroPolicy.Exit.Checking, ActiveHeroPolicy.exit("Lantern", null, pending = true))
         assertEquals(ActiveHeroPolicy.Exit.Unknown, ActiveHeroPolicy.exit("Lantern", null))
         assertEquals(ActiveHeroPolicy.Exit.Tor, ActiveHeroPolicy.exit("Tor", "T1"))
+        // The headline over the Earth drops uptime and ping while the hero card (which shows both) is on screen.
+        assertEquals(true, ActiveHeroPolicy.shown(connected = true, unlockMode = false))
+        assertEquals(false, ActiveHeroPolicy.headlineShowsStats(connected = true, unlockMode = false))
+        assertEquals(false, ActiveHeroPolicy.shown(connected = true, unlockMode = true))
+        assertEquals(false, ActiveHeroPolicy.shown(connected = false, unlockMode = false))
+        assertEquals(false, ActiveHeroPolicy.headlineShowsStats(connected = false, unlockMode = false))
     }
 
     @Test fun englishShowsEveryPartAndOpensWarnings() {
