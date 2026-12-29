@@ -51,8 +51,16 @@ object StealthVariants {
 
     private val TCP_TRANSPORTS = setOf("tcp", "raw", "ws", "grpc", "xhttp", "splithttp", "httpupgrade", "http", "h2")
 
-    /** Alternates for [profile], best first; empty for profiles that do not run on Xray. */
-    fun of(profile: VlessProfile): List<Variant> {
+    /**
+     * Alternates for [profile], best first; empty for profiles that do not run on Xray. MAXIMUS Autopilot (P0 item 8):
+     * every alternate is security-valid by construction ([com.example.vpn.autopilot.PathSafety.mayGenerateVariant]):
+     * never a Trojan without TLS (build 221, 00:48:25), never one that drops the TLS / REALITY layer, never a plain
+     * credential-bearing path.
+     */
+    fun of(profile: VlessProfile): List<Variant> =
+        candidates(profile).filter { com.example.vpn.autopilot.PathSafety.mayGenerateVariant(profile, it.profile) }
+
+    private fun candidates(profile: VlessProfile): List<Variant> {
         if (profile.profileType == ProfileType.XRAY_JSON) return emptyList()
         if (EngineSelectionPolicy.select(profile) != EngineSelectionPolicy.Runtime.XRAY) return emptyList()
         val mask = parseMask(profile.finalMask) ?: return emptyList()

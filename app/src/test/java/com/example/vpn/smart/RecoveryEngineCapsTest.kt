@@ -130,7 +130,8 @@ class RecoveryEngineCapsTest {
 
     @Test fun escalationSummaryIsOneLinePerSearch() {
         val s = RecoveryEngineCaps.EscalationSummary()
-        assertTrue(s.line("no path").contains("no engine was tried"))
+        assertTrue(s.line("no path").contains("no engine ran"))
+        assertFalse(s.line("no path").contains("no engine was tried"))
         s.add("irancell-warp", 15_200, "failed (registration)")
         s.add("byedpi", 4_100, "aborted (2 consecutive recv timeouts)")
         s.add("tor", 20_300, "aborted (no bootstrap progress for 20s)")

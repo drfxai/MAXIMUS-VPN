@@ -16,7 +16,35 @@ import org.json.JSONObject
  */
 object ResolveLadder {
     enum class Step(val label: String) {
-        SYSTEM("system DNS"), DOH("DNS-over-HTTPS"), CACHE("cached address used"), CLEAN_IP("clean IP used")
+        SYSTEM("system DNS"), DOH("DNS-over-HTTPS"), CACHE("cached address used"), CLEAN_IP("clean IP used"),
+        /** MAXIMUS Autopilot: a mirror domain name of the same server (another name, same TLS identity). */
+        MIRROR("mirror domain used"),
+        /** MAXIMUS Autopilot: the subscription itself fetched through a DNS tunnel (subscription only). */
+        DNSTT("DNS tunnel used")
+    }
+
+    /**
+     * The Autopilot ladder order (P0 item 1): the verified per-network cache first (no network wait at all), then
+     * DoH through several resolvers with the right SNI / Host, then the system DNS with poisoned answers rejected, then
+     * a clean IP paired with the host's own SNI / Host, then a mirror domain, then (subscriptions only) a DNS tunnel.
+     */
+    val AUTOPILOT_ORDER: List<Step> = listOf(Step.CACHE, Step.DOH, Step.SYSTEM, Step.CLEAN_IP, Step.MIRROR, Step.DNSTT)
+
+    /**
+     * Walks [order] for [host] with one lookup per step ([lookups]; a missing step is skipped, a throwing one counts as
+     * no answer). A SYSTEM answer [poisoned] says is a block-page address is rejected (the ladder goes on). Null when
+     * every step failed: the caller keeps the candidate for a later rung, it never drops it for this alone.
+     */
+    fun walk(host: String, lookups: Map<Step, (String) -> String?>, order: List<Step> = AUTOPILOT_ORDER,
+             poisoned: (String) -> Boolean = { false }, onStep: (Step, Boolean) -> Unit = { _, _ -> }): Answer? {
+        for (step in order) {
+            val lookup = lookups[step] ?: continue
+            val address = runCatching { lookup(host) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            val accepted = address != null && !(step == Step.SYSTEM && runCatching { poisoned(address) }.getOrDefault(true))
+            onStep(step, accepted)
+            if (accepted) return Answer(address!!, step)
+        }
+        return null
     }
 
     data class Answer(val address: String, val step: Step)

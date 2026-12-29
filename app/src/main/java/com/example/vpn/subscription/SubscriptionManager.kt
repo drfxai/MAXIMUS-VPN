@@ -281,14 +281,33 @@ class SubscriptionManager(
             // Inside the tunnel the phone's DNS answers with FakeDNS placeholders; dropping them is not a
             // sign that the network's DNS is blocked, so the log says which of the two happened.
             val onlyPlaceholders = java.util.concurrent.atomic.AtomicBoolean(false)
-            val result = com.example.vpn.EndpointResolver.resolve(
-                hostname,
-                system = { name ->
-                    val all = okhttp3.Dns.SYSTEM.lookup(name)
-                    all.filterNot(::isFakeDnsAddress).also { real -> onlyPlaceholders.set(all.isNotEmpty() && real.isEmpty()) }
-                },
-                open = { it.openConnection() as java.net.HttpURLConnection }
-            )
+            // MAXIMUS Autopilot (P0 item 1): the VIP subscription goes down the same DNS ladder as the servers. First rung, the
+            // cache: an answer this network gave for the name in the last minutes (no DNS wait at all).
+            val network = runCatching { com.example.vpn.netaware.NetworkAware.key(com.example.RayApplication.instance) }.getOrNull()
+            network?.let { com.example.vpn.autopilot.HostPrefetch.shared.fresh(it, hostname) }?.let { hit ->
+                val cached = runCatching { java.net.InetAddress.getByName(hit.address) }.getOrNull()
+                if (cached != null && !isRestrictedIp(cached) && !isFakeDnsAddress(cached)) return listOf(cached)
+            }
+            val result = try {
+                com.example.vpn.EndpointResolver.resolve(
+                    hostname,
+                    system = { name ->
+                        val all = okhttp3.Dns.SYSTEM.lookup(name)
+                        all.filterNot(::isFakeDnsAddress).also { real -> onlyPlaceholders.set(all.isNotEmpty() && real.isEmpty()) }
+                    },
+                    open = { it.openConnection() as java.net.HttpURLConnection }
+                )
+            } catch (e: Exception) {
+                if (e is SecurityException) throw e
+                // System DNS and DoH failed: the address this name had when a fetch on this network last verified.
+                // (Mirror domains and a DNS-tunnel fetch are the next rungs; see the Autopilot notes: not in this build.)
+                val verified = network?.let { com.example.vpn.netaware.NetworkAware.addresses()?.lookup(it, hostname) }
+                    ?.let { runCatching { java.net.InetAddress.getByName(it) }.getOrNull() }
+                    ?.takeIf { !isRestrictedIp(it) && !isFakeDnsAddress(it) } ?: throw e
+                XrayLogManager.i("SUBSCRIPTION", "System DNS and DoH failed for the subscription host; the address verified on this " +
+                    "network is used (TLS still checks the name).")
+                return listOf(verified)
+            }
             val address = java.net.InetAddress.getByName(result.address)
             if (isRestrictedIp(address)) {
                 throw SecurityException("DNS for '$hostname' answered a restricted address ($address); blocked or rebinding")
@@ -296,6 +315,13 @@ class SubscriptionManager(
             if (result.viaDoh) XrayLogManager.i("SUBSCRIPTION",
                 if (onlyPlaceholders.get()) "Resolved $hostname through DoH (the tunnel's DNS gives placeholders only)."
                 else "Resolved $hostname through DoH (network DNS blocked).")
+            if (network != null) {
+                com.example.vpn.autopilot.HostPrefetch.shared.put(network, hostname, result.address,
+                    if (result.viaDoh) com.example.vpn.netaware.ResolveLadder.Step.DOH else com.example.vpn.netaware.ResolveLadder.Step.SYSTEM)
+                // A subscription answer that resolved is kept as this network's verified address for the name (its TLS
+                // fetch is what checks it); the next fetch can use it when both DNS rungs fail.
+                runCatching { com.example.vpn.netaware.NetworkAware.addresses()?.recordVerified(network, hostname, result.address) }
+            }
             return listOf(address)
         }
     }

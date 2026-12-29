@@ -49,6 +49,9 @@ class NetworkProfileBook(
         val lastSeenAt: Long get() = maxOf(lastSuccessAt, lastFailureAt, lastDeathAt)
     }
 
+    /** One mid-session death on a network: when, after how long, after how many bytes (null: unknown). */
+    data class DeathSample(val at: Long, val sessionMs: Long, val bytes: Long?)
+
     data class Profile(
         val key: String,
         val udp: UdpStatus = UdpStatus.UNKNOWN,
@@ -63,8 +66,21 @@ class NetworkProfileBook(
         val typicalLatencyMs: Long? = null,
         val failures: List<Long> = emptyList(),
         val configs: Map<String, ConfigStats> = emptyMap(),
-        val updatedAt: Long = 0L
+        val updatedAt: Long = 0L,
+        /**
+         * MAXIMUS Autopilot: what each path carried before it died mid-session here (time in ms, bytes), newest last,
+         * at most [MAX_DEATH_SAMPLES]. The rotation timer learns the network's kill window from it.
+         */
+        val deaths: List<DeathSample> = emptyList()
     ) {
+        /** Time-to-death samples (ms) of this network. */
+        val deathMs: List<Long> get() = deaths.map { it.sessionMs }.filter { it > 0 }
+
+        /** Bytes-to-death samples of this network (only deaths whose volume was known). */
+        val deathBytes: List<Long> get() = deaths.mapNotNull { it.bytes?.takeIf { b -> b > 0 } }
+
+        val lastDeathAt: Long get() = deaths.maxOfOrNull { it.at } ?: 0L
+
         /** UDP was found filtered here and the verdict has not expired. */
         fun udpFiltered(now: Long): Boolean = udp == UdpStatus.FILTERED && now - udpVerdictAt in 0 until UDP_VERDICT_TTL_MS
 
@@ -153,13 +169,16 @@ class NetworkProfileBook(
      * verified at connect, dead about 150 s later).
      */
     @Synchronized
-    fun recordMidSessionDeath(network: String, fingerprint: String, family: PathFamily.Family, sessionMs: Long?) = update(network) { p ->
+    fun recordMidSessionDeath(network: String, fingerprint: String, family: PathFamily.Family, sessionMs: Long?,
+                              bytes: Long? = null) = update(network) { p ->
         val now = clock()
         val s = p.configs[fingerprint] ?: ConfigStats(family = family)
         val next = s.copy(midSessionDeaths = s.midSessionDeaths + 1, lastDeathAt = now, family = family,
             sessionMsBeforeDeath = sessionMs?.coerceAtLeast(0))
         var updated = p.copy(configs = p.configs + (fingerprint to next), failures = (p.failures + now).takeLast(MAX_FAILURES),
-            lastGood = p.lastGood.takeUnless { it == fingerprint }, lastGoodAt = if (p.lastGood == fingerprint) 0L else p.lastGoodAt)
+            lastGood = p.lastGood.takeUnless { it == fingerprint }, lastGoodAt = if (p.lastGood == fingerprint) 0L else p.lastGoodAt,
+            deaths = if (sessionMs != null && sessionMs > 0) (p.deaths + DeathSample(now, sessionMs, bytes?.takeIf { it > 0 }))
+                .takeLast(MAX_DEATH_SAMPLES) else p.deaths)
         if (family == PathFamily.Family.UDP) updated = updated.copy(udp = UdpStatus.FILTERED, udpVerdictAt = now)
         updated
     }
@@ -211,6 +230,7 @@ class NetworkProfileBook(
         const val MAX_NETWORKS = 16
         const val MAX_CONFIGS = 64
         const val MAX_FAILURES = 20
+        const val MAX_DEATH_SAMPLES = 24
         /** A UDP-filtered verdict is re-tested after three days (or at once when a UDP config works here). */
         const val UDP_VERDICT_TTL_MS = 3L * 24 * 60 * 60 * 1000
         const val HEAVY_TTL_MS = 3L * 24 * 60 * 60 * 1000
@@ -235,6 +255,7 @@ class NetworkProfileBook(
             .put("l", p.typicalLatencyMs ?: -1L)
             .put("f", JSONArray(p.failures))
             .put("t", p.updatedAt)
+            .put("dl", JSONArray().apply { p.deaths.forEach { put(JSONArray().put(it.at).put(it.sessionMs).put(it.bytes ?: -1L)) } })
             .put("c", JSONObject().apply {
                 p.configs.forEach { (fp, s) ->
                     put(fp, JSONObject()
@@ -271,13 +292,17 @@ class NetworkProfileBook(
                     }
                 }
                 val failures = o.optJSONArray("f")?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty()
+                val deaths = o.optJSONArray("dl")?.let { a -> (0 until a.length()).mapNotNull { i ->
+                    a.optJSONArray(i)?.let { d -> DeathSample(d.optLong(0), d.optLong(1), d.optLong(2, -1L).takeIf { it > 0 }) }
+                } }.orEmpty()
                 out[key] = Profile(
                     key = key,
                     udp = enumOr(o.optString("u"), UdpStatus.UNKNOWN), udpVerdictAt = o.optLong("ua"),
                     dns = enumOr(o.optString("d"), DnsStatus.UNKNOWN), dnsVerdictAt = o.optLong("da"),
                     heavy = o.optBoolean("h"), heavyAt = o.optLong("ha"),
                     lastGood = o.optString("g").ifBlank { null }, lastGoodAt = o.optLong("ga"),
-                    typicalLatencyMs = optLong(o, "l"), failures = failures, configs = configs, updatedAt = o.optLong("t"))
+                    typicalLatencyMs = optLong(o, "l"), failures = failures, configs = configs, updatedAt = o.optLong("t"),
+                    deaths = deaths)
             }
             return out
         }

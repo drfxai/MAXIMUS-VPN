@@ -80,7 +80,7 @@ object AetherSidecar : SidecarEngine {
         // elsewhere): this network's pick from AetherFingerprintBook. A concrete choice is sent as it is.
         val autoFingerprint = if (advanced.fingerprint == AetherTlsProfiles.AUTO && carrier !in listOf("wireguard", "wiw"))
             com.example.vpn.connections.AetherFingerprintBook.pick(com.example.vpn.connections.BuiltinMethodMemory.network()) else null
-        val tls = autoFingerprint?.let { advanced.copy(fingerprint = it) } ?: advanced
+        val tls = withPrefetchedApi(autoFingerprint?.let { advanced.copy(fingerprint = it) } ?: advanced)
         command += tls.arguments(carrier, e.optBoolean("fragment", true))
         // A gateway that carried verified HTTP/2 on this network before (CleanH2PeerMemory): dial it directly,
         // skipping the scan (--peer), and send the HTTP/2 transport to the same address (--h2-peer).
@@ -264,5 +264,24 @@ object AetherSidecar : SidecarEngine {
             outputStream().buffered().use { out -> roots.forEach { root -> root.inputStream().use { it.copyTo(out) }; out.write(10) } }
             setReadable(false, false); setReadable(true, true); setWritable(false, false); setWritable(true, true)
         }
+    }
+
+    /**
+     * MAXIMUS Autopilot (P0 item 1): WARP registration goes through the DNS ladder too. When the account API's address is
+     * left automatic, the answer the app's ladder already has for an API name on this network (prefetched at connect over
+     * DoH / system DNS with poisoned answers rejected, [com.example.vpn.autopilot.HostPrefetch]) is pinned, together with
+     * that same name as the API's TLS name and Host (the pair stays consistent; TLS is still verified). Build 221: WARP
+     * registration failed on host resolution alone. Nothing changes when there is no fresh answer.
+     */
+    internal fun withPrefetchedApi(options: AetherSettings): AetherSettings {
+        if (options.apiAddress.isNotBlank() || options.apiSni.isNotBlank()) return options
+        val network = runCatching { com.example.vpn.netaware.NetworkAware.key(com.example.RayApplication.instance) }.getOrNull() ?: return options
+        val hosts = listOf(options.apiHost).filter { it.isNotBlank() }.ifEmpty { com.example.vpn.autopilot.HostPrefetch.WARP_API_HOSTS }
+        for (host in hosts) {
+            val hit = com.example.vpn.autopilot.HostPrefetch.shared.fresh(network, host) ?: continue
+            val pinned = options.copy(apiAddress = hit.address, apiHost = host)
+            if (pinned.problem() == null) return pinned
+        }
+        return options
     }
 }

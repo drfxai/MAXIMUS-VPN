@@ -39,7 +39,14 @@ import java.util.concurrent.TimeUnit
  */
 class ServerRace(
     private val probe: (List<VlessProfile>, Int) -> List<RealDelayProbe.Outcome> = { p, t -> RealDelayProbe.measure(p, t) },
-    private val log: (String) -> Unit = { XrayLogManager.i("SMART", it) }
+    private val log: (String) -> Unit = { XrayLogManager.i("SMART", it) },
+    /**
+     * MAXIMUS Autopilot (P0 item 1): the ladder's network-free rungs (verified cache, paired clean IP) for a candidate
+     * whose system DNS / DoH lookup failed or ran out of time; null when they have no answer either.
+     */
+    private val fallback: (VlessProfile) -> VlessProfile? = { null },
+    /** Candidates no rung could resolve now: kept for the later rescue rungs, never dropped silently. */
+    private val onUnresolved: (List<VlessProfile>) -> Unit = {}
 ) {
     data class Winner(
         /** What the engine runs (the host may be replaced by its address). */
@@ -223,18 +230,36 @@ class ServerRace(
         return paths
     }
 
+    /**
+     * Every candidate resolved in parallel (MAXIMUS Autopilot, P0 item 1). Build 221 dropped 25 to 31 candidates with
+     * "address not resolved" because at most six were looked up at once inside one 6 s window; now one thread per
+     * candidate (up to [RESOLVE_THREADS]) and, for one that failed or ran out of time, the network-free rungs of the
+     * ladder ([fallback]: verified cache, paired clean IP). A candidate no rung answers is reported through
+     * [onUnresolved] and kept for the later rescue rungs; it is never dropped for this alone without trace.
+     */
     private fun resolveAll(candidates: List<VlessProfile>, resolve: (VlessProfile) -> VlessProfile): List<Pair<VlessProfile, VlessProfile>> {
         // A thread pool of size 0 throws; every server can be skipped as failed here moments ago.
         if (candidates.isEmpty()) return emptyList()
-        val pool = Executors.newFixedThreadPool(candidates.size.coerceAtMost(6)) { r -> Thread(r, "server-race").apply { isDaemon = true } }
+        val pool = Executors.newFixedThreadPool(candidates.size.coerceAtMost(RESOLVE_THREADS)) { r -> Thread(r, "server-race").apply { isDaemon = true } }
+        val unresolved = mutableListOf<VlessProfile>()
         try {
             val futures = candidates.map { c -> c to pool.submit(Callable { resolve(c) }) }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(RESOLVE_LIMIT_SEC)
-            return futures.mapNotNull { (c, f) ->
+            val out = futures.mapNotNull { (c, f) ->
                 runCatching { c to f.get((deadline - System.nanoTime()).coerceAtLeast(1), TimeUnit.NANOSECONDS) }
-                    .onFailure { log("Skipped ${SecretRedactor.redact(c.name)}: address not resolved.") }
                     .getOrNull()
+                    ?: runCatching { fallback(c) }.getOrNull()?.let { pinned ->
+                        log("${SecretRedactor.redact(c.name)}: system DNS and DoH gave no answer in time; cached or paired clean address used.")
+                        c to pinned
+                    }
+                    ?: run { unresolved += c; null }
             }
+            if (unresolved.isNotEmpty()) {
+                log("${unresolved.size} server(s) had no address on any DNS rung yet (${unresolved.take(4).joinToString { SecretRedactor.redact(it.name) }}" +
+                    "${if (unresolved.size > 4) ", ..." else ""}); kept for the clean-IP and DNS-tunnel rungs.")
+                runCatching { onUnresolved(unresolved.toList()) }
+            }
+            return out
         } finally {
             pool.shutdownNow()
         }
@@ -258,6 +283,8 @@ class ServerRace(
             ConnectionKind.ORDER.indexOf(ConnectionKind.of(profile)).let { if (it < 0) ConnectionKind.ORDER.size else it }
         const val MAX_CANDIDATES = RealDelayProbe.MAX_BATCH * MAX_BATCHES
         private const val RESOLVE_LIMIT_SEC = 6L
+        /** Parallel lookups (MAXIMUS Autopilot: was 6, which left most of a 30-server pool unresolved in 6 s). */
+        const val RESOLVE_THREADS = 16
         private const val PREFERRED_FIRST = 2
         private const val RECENT_MS = 24 * 60 * 60 * 1000L
 

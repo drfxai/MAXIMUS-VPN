@@ -17,6 +17,11 @@ import kotlin.math.min
  * - Penalties and credit fade with age ([PENALTY_HALF_LIFE_MS], [CREDIT_HALF_LIFE_MS]), so an old failure does not
  *   bury a path forever.
  * - Order: the last good path on this network first (when eligible), then by score, then by the caller's order.
+ * - MAXIMUS Autopilot (P0 item 5): UDP paths (Hysteria2, TUIC, ...) are manual or last only. On a UDP-filtered network
+ *   they are skipped outright; where UDP has not been proven open, every eligible TCP path ranks before any UDP one,
+ *   the last good included ([udpLast]). On a network whose profile says UDP is open they compete normally.
+ * - A mid-session death that came early (under [EARLY_DEATH_MS], inside the observed kill window) costs extra
+ *   ([EARLY_DEATH_PENALTY]): it is the failure the user feels most.
  */
 object PathScorer {
     enum class SkipReason(val code: String) {
@@ -42,6 +47,12 @@ object PathScorer {
     const val PENALTY_HALF_LIFE_MS = 6L * 60 * 60 * 1000
     const val CREDIT_HALF_LIFE_MS = 24L * 60 * 60 * 1000
     const val RECENT_DEATH_HOLD_MS = 2L * 60 * 1000
+    const val EARLY_DEATH_MS = 4L * 60 * 1000
+    const val EARLY_DEATH_PENALTY = 10.0
+
+    /** True when a [family] path must rank behind every TCP path on [profile]: UDP not proven open here. */
+    fun udpLast(family: PathFamily.Family, profile: NetworkProfileBook.Profile): Boolean =
+        family == PathFamily.Family.UDP && profile.udp != NetworkProfileBook.UdpStatus.OPEN
 
     /** Weight of evidence that is [ageMs] old with [halfLifeMs]: 1 now, 0.5 after one half-life. */
     internal fun decay(ageMs: Long, halfLifeMs: Long): Double = exp(-ageMs.coerceAtLeast(0).toDouble() * Math.log(2.0) / halfLifeMs)
@@ -51,7 +62,7 @@ object PathScorer {
                       profile: NetworkProfileBook.Profile, now: Long): SkipReason? = when {
         family == PathFamily.Family.UDP && profile.udpFiltered(now) -> SkipReason.UDP_FILTERED
         stats != null && stats.lastDeathAt > 0 && now - stats.lastDeathAt in 0 until RECENT_DEATH_HOLD_MS &&
-            stats.lastDeathAt > stats.lastSuccessAt -> SkipReason.DIED_HERE_RECENTLY
+            stats.lastDeathAt >= stats.lastSuccessAt -> SkipReason.DIED_HERE_RECENTLY
         else -> null
     }
 
@@ -75,6 +86,9 @@ object PathScorer {
                 decay(now - stats.lastFailureAt, PENALTY_HALF_LIFE_MS)
             if (stats.lastDeathAt > 0) s -= stats.midSessionDeaths.coerceAtMost(5) * DEATH_PENALTY *
                 decay(now - stats.lastDeathAt, PENALTY_HALF_LIFE_MS)
+            val lived = stats.sessionMsBeforeDeath
+            if (stats.lastDeathAt > 0 && lived != null && lived < EARLY_DEATH_MS) s -= EARLY_DEATH_PENALTY *
+                decay(now - stats.lastDeathAt, PENALTY_HALF_LIFE_MS)
         }
         if (lastGood) s += LAST_GOOD_BONUS
         return s
@@ -91,7 +105,8 @@ object PathScorer {
             index to Scored(c, score(c.family, stats, profile, now, lastGood), lastGood, automaticSkip(c.family, stats, profile, now))
         }
         val eligible = scored.filter { it.second.skip == null }
-            .sortedWith(compareByDescending<Pair<Int, Scored<T>>> { it.second.lastGood }
+            .sortedWith(compareBy<Pair<Int, Scored<T>>> { udpLast(it.second.candidate.family, profile) }
+                .thenByDescending { it.second.lastGood }
                 .thenByDescending { it.second.score }.thenBy { it.first })
             .map { it.second }
         return Ranking(eligible, scored.filter { it.second.skip != null }.map { it.second })
