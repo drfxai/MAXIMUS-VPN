@@ -187,7 +187,14 @@ class Stage3(private val c: AppController, private val scope: CoroutineScope, pr
         vipSyncing.value = true; vipError.value = null
         try {
             val sub = vipSubscription() ?: Subscription(UUID.randomUUID().toString(), VipSubscription.NAME, VipSubscription.URL)
-            val body = SubscriptionFetcher.fetch(sub.url)
+            // get.drfxai.top, go.drfxai.top, then workers.dev: the first that answers with servers.
+            var lastError: Exception? = null
+            val body = VipSubscription.URLS.firstNotNullOfOrNull { url ->
+                runCatching { SubscriptionFetcher.fetch(url, timeoutMs = 6_000) }
+                    .onFailure { lastError = it as? Exception ?: Exception(it) }.getOrNull()
+                    ?.takeIf { text -> text.lines().any { it.contains("://") } || runCatching {
+                        String(java.util.Base64.getMimeDecoder().decode(text.trim())).contains("://") }.getOrDefault(false) }
+            } ?: throw (lastError ?: java.io.IOException("no VIP address answered"))
             store.applySubscription(sub, body, System.currentTimeMillis())
             c.book.value = store.load()
         } catch (e: Exception) {

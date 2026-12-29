@@ -87,10 +87,37 @@ data class SidecarLaunch(
     /** False when the engine cannot check a SOCKS login (Psiphon, Tor); Xray then sends none. */
     val socksAuth: Boolean = true,
     /**
+     * A profile-owned SOCKS login (DNSTT: the login of the SOCKS server at the tunnel's far end).
+     * Both or neither; when set they replace the random per-connection login in [SidecarContext].
+     */
+    val socksUserOverride: String? = null,
+    val socksPassOverride: String? = null,
+    /**
      * For engines whose port opens before they can carry anything (Psiphon opens it before it has a
      * tunnel): a line of their output that means they now can. Ready then needs both.
      */
     val readyLine: Regex? = null,
     /** Suppress credential-bearing upstream logs; retain fixed failure categories only. */
     val logOutput: Boolean = true
-)
+) {
+    init {
+        require(socksUserOverride.isNullOrEmpty() == socksPassOverride.isNullOrEmpty()) {
+            "SOCKS username and password overrides must be provided together"
+        }
+        require(socksUserOverride.isNullOrEmpty() || socksAuth) {
+            "A SOCKS login override needs socksAuth"
+        }
+    }
+
+    /** The SOCKS username Xray must send: the profile override, else the random login when [socksAuth]. */
+    fun resolvedSocksUser(contextUser: String): String? =
+        if (!socksAuth) null else socksUserOverride ?: contextUser
+
+    /** The SOCKS password Xray must send: the profile override, else the random login when [socksAuth]. */
+    fun resolvedSocksPass(contextPass: String): String? =
+        if (!socksAuth) null else socksPassOverride ?: contextPass
+
+    /** Never print a profile SOCKS password. */
+    override fun toString(): String =
+        "SidecarLaunch(command=$command, socksAuth=$socksAuth, hasSocksOverride=${socksUserOverride != null})"
+}

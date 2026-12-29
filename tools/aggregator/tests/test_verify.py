@@ -77,7 +77,7 @@ class KeepWorkingTests(unittest.TestCase):
         self.assertEqual("Free VLESS 4 · TG", aggregate.display_name(link, 4, None, {"TG"}))
 
     def test_the_list_never_exceeds_fifty_and_holds_only_servers_that_worked(self):
-        link = lambda n: f"vless://{UUID}@203.0.113.{n % 250 + 1}:{1000 + n}?security=tls&sni=a.example&type=tcp#n"
+        link = lambda n: f"vless://{UUID}@node{n}.example.com:{1000 + n}?security=tls&sni=a.example&type=tcp#n"
         sources = []
         for s in range(3):
             sources.append({"name": f"s{s}", "url": f"https://example.test/{s}"})

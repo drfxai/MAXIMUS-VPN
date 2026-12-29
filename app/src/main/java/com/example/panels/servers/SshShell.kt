@@ -23,6 +23,12 @@ interface RemoteShell : Closeable {
     /** Reads up to [maxBytes] of [remotePath]. */
     fun download(remotePath: String, maxBytes: Int = MAX_TRANSFER): ByteArray = throw UnsupportedOperationException("Download is not supported")
 
+    /**
+     * Forwards a free port on this phone's loopback to 127.0.0.1:[remotePort] on the server, for as long
+     * as this shell stays open; returns the phone's port (used to open the tunnel's web panel).
+     */
+    fun forwardLocal(remotePort: Int): Int = throw UnsupportedOperationException("Port forwarding is not supported")
+
     companion object {
         const val MAX_TRANSFER = 64 * 1024 * 1024
         private val SAFE_PATH = Regex("^/[A-Za-z0-9._/-]{1,200}$")
@@ -157,6 +163,11 @@ object SshShell {
             } finally {
                 channel.disconnect()
             }
+        }
+
+        override fun forwardLocal(remotePort: Int): Int {
+            require(remotePort in 1..65535) { "Invalid port" }
+            return session.setPortForwardingL("127.0.0.1", 0, "127.0.0.1", remotePort)
         }
 
         override fun close() {

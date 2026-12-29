@@ -30,7 +30,25 @@ class PassiveHealth(
         return grew && clock() - lastActiveOkAt < maxTrustMs
     }
 
+    private var stallBaseline = -1L
+
+    /**
+     * True when the counter grew by less than [STALL_BYTES] since the previous call: nothing came back through the
+     * tunnel since the last watchdog look (issue #463: one failed check plus zero throughput switches). False on the
+     * first call, when the counter is unsupported, and whenever data arrived. Call once per watchdog check.
+     */
+    @Synchronized
+    fun receivedNothingSinceLastLook(): Boolean {
+        val rx = runCatching(rxBytes).getOrDefault(-1L)
+        if (rx < 0) { stallBaseline = -1L; return false }
+        val nothing = stallBaseline >= 0 && rx - stallBaseline < STALL_BYTES
+        stallBaseline = rx
+        return nothing
+    }
+
     companion object {
+        /** Received bytes between two watchdog looks below which the tunnel counts as carrying nothing. */
+        const val STALL_BYTES = 2L * 1024
         /** Received bytes between two checks that count as "the tunnel is busy". */
         const val MIN_BYTES = 64L * 1024
         /** Longest time passive evidence alone keeps a connection marked healthy. */

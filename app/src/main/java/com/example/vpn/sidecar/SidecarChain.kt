@@ -12,8 +12,10 @@ object SidecarChain {
         val server = JSONObject()
             .put("address", "127.0.0.1")
             .put("port", context.socksPort)
-        if (launch.socksAuth) {
-            server.put("users", JSONArray().put(JSONObject().put("user", context.socksUser).put("pass", context.socksPass)))
+        val user = launch.resolvedSocksUser(context.socksUser)
+        val pass = launch.resolvedSocksPass(context.socksPass)
+        if (user != null && pass != null) {
+            server.put("users", JSONArray().put(JSONObject().put("user", user).put("pass", pass)))
         }
         val outbound = JSONObject()
             .put("tag", "proxy")

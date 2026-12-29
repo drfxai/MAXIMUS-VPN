@@ -27,6 +27,64 @@ subscriptions as signed envelopes that any mirror can copy unchanged. The app th
 subscription only when signed, and tries independent mirrors when the Worker is blocked. Setup, mirrors
 and key handling: [docs/SUBSCRIPTIONS.md](../../docs/SUBSCRIPTIONS.md).
 
+## VIP accounts (phase 1, free during launch)
+
+Every app install gets an anonymous VIP account and a personal, signed VIP link. No email or phone: an
+account is a device key (ECDSA P-256 from the Android Keystore), a plan (`launch_free`) and dates. The
+accounts, devices, token hashes, activation codes (phase 2), used nonces, counters and one stats row per
+day live in **Cloudflare D1** (binding `VIP_DB`); KV keeps only the VIP config list from `/addvip`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /vip/challenge` | Proof-of-work challenge (`VIP_POW_BITS`, default 20: a few seconds on a phone) |
+| `POST /vip/register` | `{public_key, challenge, solution}` → account id, token and recovery code (returned once, stored only as SHA-256) |
+| `POST /vip/recover` | `{recovery_code, public_key, challenge, solution[, replace_device_id]}` → this device joins the account |
+| `GET /vip/<token>.signed` | The personal signed list (`id: official-vip:<account_id>`, with plan, expiry and device count) |
+| `GET /vip/devices`, `DELETE /vip/devices/<id>` | List / remove the account's devices (max 3) |
+| `POST /vip/redeem` | Activation codes: answers "not available yet" until phase 2 |
+
+Personal requests are signed by the device (`X-Vip-Device`, `X-Vip-Timestamp`, `X-Vip-Nonce`,
+`X-Vip-Signature` over `METHOD\nPATH\nTIMESTAMP\nNONCE`); a timestamp more than 5 minutes off or a reused
+nonce is refused. Limits are per device and per account; the per-network limits below are generous because
+of carrier NAT in Iran, and a request through a mirror Worker without a signed client address has no network.
+`VIP_MODE=free` (default) ignores plan expiry; `paid` refuses an expired plan. `/vipstats` (admin only)
+shows accounts, devices and today's active devices. The shared `/vip` and `/vip.signed` follow `VIP_SHARED` (below).
+
+Without the `VIP_DB` binding these routes answer 503 and the app keeps using the shared `/vip.signed`.
+
+Setup:
+
+1. **Storage & Databases** → **D1** → **Create**, name it `maximus-vip` (or `npx wrangler d1 create maximus-vip`).
+2. Open its **Console**, paste `migrations/0001_vip_accounts.sql` and run it
+   (or `npx wrangler d1 migrations apply maximus-vip --remote` after filling `database_id` in `wrangler.toml`).
+3. Worker **Settings** → **Bindings** → **Add** → **D1 database**, variable name `VIP_DB`, pick `maximus-vip`.
+4. Worker **Variables**: `VIP_MODE` = `free`. Optional secret `VIP_POW_SECRET` (40 random characters).
+   `OFFICIAL_SIGNING_KEY` must be set, since personal lists are signed with it.
+5. Send `/vipstats` to the bot.
+
+Rollback: remove the `VIP_DB` binding (the routes answer 503, apps fall back to the shared `/vip.signed`).
+
+### VIP anti-abuse (`vip-guard.js`, migration `0004_vip_antiabuse.sql`)
+
+The rule: 30 free days per phone and one 3-day trial per phone, decided only on the server.
+
+| Hole | Control |
+| --- | --- |
+| Shared `/vip` hands the paid list to anyone with curl | `VIP_SHARED` (`open`/`legacy`/`off`); in paid mode the default is `legacy`: only `VIP_LEGACY_CONFIGS` (or KV `vip_legacy_configs`), never the paid list, never `{{uuid}}` templates |
+| Reinstall / clear data / factory reset = new key = new 30 days | The app sends SHA-256 of ANDROID_ID and of the Widevine id; the Worker keys them with `VIP_IDENTITY_SECRET` (`vip_identities`). A new account on a known phone inherits that phone's period (`free_lane: reused`) |
+| Modified app / emulator sending invented ids | Android Key Attestation of the device key: chain to Google's pinned roots, revocation list, challenge = SHA-256("maximus-vip-attest:" + PoW challenge), key = the registered key, TEE/StrongBox, verified + locked boot, package and `VIP_APP_CERT_SHA256`. `VIP_ATTESTATION=prefer` (default) grants unattested phones with a per-network daily quota; `require` grants only attested ones |
+| 3-day trial again on a new account | `/vip/trial` keys: `acct:<id>` and every identity the account was seen with (`vip_identity_links`), inserted in one D1 batch with the grant: any used key rolls the batch back; parallel claims cannot both win |
+| Recovery code passed around, delete and re-add devices | `VIP_DEVICE_ADDS_PER_30D` (default 6) device adds per account per rolling 30 days, removals included in nothing |
+| Script farms | `VIP_REGISTER_PER_IP_HOUR` (default 30) per /24 or /48; mirror Workers forward the client address in `X-Mx-Client-Ip` + `X-Mx-Client-Sig` = HMAC-SHA256(`MIRROR_SECRET`, ip) |
+| One paid user shares the configs / configs keep working after expiry | VIP links with `{{uuid}}` / `{{pass}}` are filled per account from `VIP_CRED_SECRET`; `VIP_XUI_PANELS` keeps one 3X-UI client per account with `expiryTime` = plan end and `limitIp` = device limit, so the panel cuts it off by itself (synced on the personal list fetch and by the optional cron) |
+| Captured signed request sent with another body | v2 signatures (`X-Vip-Sign: 2`) cover SHA-256 of the body; the Worker says `sign_v2: true`, the app switches; `VIP_REQUIRE_SIGN_V2=on` once old apps are gone |
+| Expired account falls back to the shared list in the app | The app no longer falls back when the server answers `plan_expired` / `account_blocked` |
+| Claiming someone else's on-chain payment | `uniqueAmount`, `verifyTrc20`, `verifyBep20`, `verifyTon`: exact per-order amount, official USDT contract, confirmed, after the order, to our address (for the live sales code) |
+
+`/vipstats` shows the free-period lanes, attestation verdicts and how many VIP links are still shared by
+everyone. For the dashboard editor (one file), `node tools/telegram-bot/bundle.mjs` writes
+`dist/worker.single.js` with `vip-guard.js` inlined.
+
 ## Free list status from Telegram
 
 `/statusfree` shows the published free list (count, age, signature, rejection reasons), `/sources` each
