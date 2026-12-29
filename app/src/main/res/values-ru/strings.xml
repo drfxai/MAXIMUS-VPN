@@ -2526,4 +2526,9 @@
     <string name="network_decision_why_manual">ваш выбор</string>
     <string name="network_decision_why_manual_udp">UDP здесь фильтруется, эта конфигурация может отключаться; умное подключение выбрало бы путь TCP</string>
     <string name="network_decision_separator">;</string>
+
+    <string name="nodes_sub_detected">Обнаружена ссылка подписки. Она будет загружена и будет обновляться как подписка.</string>
+    <string name="nodes_sub_detected_in_text">В вставленном тексте найдена ссылка подписки: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d зеркал)</string>
+    <string name="nodes_sub_update_interval">Провайдер обновляет её каждые %1$d ч</string>
 </resources>

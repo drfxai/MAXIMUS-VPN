@@ -2508,4 +2508,9 @@
     <string name="network_decision_why_manual">انتخاب خودتان</string>
     <string name="network_decision_why_manual_udp">UDP در این شبکه فیلتر است و این پیکربندی ممکن است قطع شود؛ اتصال هوشمند یک مسیر TCP انتخاب می‌کرد</string>
     <string name="network_decision_separator">؛</string>
+
+    <string name="nodes_sub_detected">لینک اشتراک شناسایی شد. به‌عنوان اشتراک دانلود و به‌روز نگه داشته می‌شود.</string>
+    <string name="nodes_sub_detected_in_text">لینک اشتراک در متن چسبانده‌شده پیدا شد: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d آینه)</string>
+    <string name="nodes_sub_update_interval">ارائه‌دهنده هر %1$d ساعت آن را به‌روز می‌کند</string>
 </resources>

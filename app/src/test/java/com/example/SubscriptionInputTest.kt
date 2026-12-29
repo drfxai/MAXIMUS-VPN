@@ -31,4 +31,34 @@ class SubscriptionInputTest {
         assertTrue(message.contains("hostname"))
         assertFalse(message.contains("SecretPath"))
     }
+
+    @Test fun targetFindsTheSubscriptionInPastedTextAndImportLinks() {
+        val bare = SubscriptionInput.target("sub.example.com/user/path")!!
+        assertEquals("https://sub.example.com/user/path", bare.url)
+        assertFalse(bare.embedded)
+
+        val mirrors = SubscriptionInput.target("https://sub.example.com/a\nhttps://mirror.example.net/a")!!
+        assertEquals("https://sub.example.com/a", mirrors.url)
+        assertEquals(listOf("https://mirror.example.net/a"), mirrors.mirrors)
+        assertEquals("https://sub.example.com/a\nhttps://mirror.example.net/a", SubscriptionInput.sourcesText(mirrors))
+        assertEquals("https://sub.example.com/a" to listOf("https://mirror.example.net/a"),
+            SubscriptionSources.parseInput(SubscriptionInput.sourcesText(mirrors)))
+
+        val message = SubscriptionInput.target("Your link: https://panel.example.com/sub/u1 (30 days)")!!
+        assertEquals("https://panel.example.com/sub/u1", message.url)
+        assertTrue(message.embedded)
+
+        val clash = SubscriptionInput.target("clash://install-config?url=https%3A%2F%2Fpanel.example.com%2Fs%2F1&name=Panel")!!
+        assertEquals("https://panel.example.com/s/1", clash.url)
+        assertEquals("Panel", clash.name)
+
+        // The Hiddify "All Configurations" page is rewritten to its machine-readable endpoint here too.
+        val id = "8b0e2c4a-9f6d-4c1e-a7b3-2d5f8e1c0a91"
+        assertEquals("https://panel.example/UserPath/$id/sub/",
+            SubscriptionInput.target("Open https://panel.example/UserPath/$id/?allConfigs=true now")!!.url)
+
+        assertNull(SubscriptionInput.target("vless://11111111-2222-3333-4444-555555555555@a.example:443#n"))
+        assertNull(SubscriptionInput.target("hello world"))
+        assertNull(SubscriptionInput.target("https://192.168.1.1/sub and more"))
+    }
 }
