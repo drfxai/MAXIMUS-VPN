@@ -9,8 +9,9 @@ import kotlin.math.tan
  *
  * The map assets are built from Natural Earth 1:50m admin-0 countries (public domain) by
  * `scripts/vip-map/gen_world_map.py`: `assets/vip/vip_world.txt` holds the land outlines of the whole world (lat -58..84,
- * Antarctica left out) in the Miller projection, one SVG path per line, in map units (1 unit = 0.001 rad). [project]
- * puts a longitude/latitude in the same units, so markers and land line up.
+ * Antarctica left out) in the Miller projection, one SVG path per line, in map units (1 unit = 0.001 rad), and
+ * `assets/vip/vip_dots.txt` the dotted landmass on a [DOT_STEP]-unit grid. [project] puts a longitude/latitude in the
+ * same units, so markers, dots and land line up.
  *
  * The visible part of the map follows the servers: [fitPoints] frames every server and the "you" dot (a server in the
  * United States and one in Germany show the Atlantic between them), and falls back to [VIEW] (Europe to the Gulf) when
@@ -20,6 +21,9 @@ object VipGeo {
     private const val LON0 = -180.0
     private const val LAT_TOP = 84.0
     private const val LAT_BOTTOM = -58.0
+
+    /** The grid step of the dotted landmass, in map units (the asset's own "# step" line wins). */
+    const val DOT_STEP = 12f
 
     /** The whole map: lon -180..180, lat -58..84. */
     val WORLD: MapRect = MapRect(MapPoint(0f, 0f), project(180.0, LAT_BOTTOM))
@@ -54,11 +58,16 @@ object VipGeo {
 
     fun region(country: String?): Region? = anchor(country)?.region
 
+    /** Every country code the map can place. */
+    val countries: Set<String> get() = ANCHORS.keys
+
     /**
      * How the map is scaled into a canvas of [width] x [height] pixels: [toScreen] maps map units to pixels.
      */
     data class Fit(val scale: Float, val dx: Float, val dy: Float) {
         fun toScreen(p: MapPoint): Pair<Float, Float> = (p.x * scale + dx) to (p.y * scale + dy)
+        fun toMapX(px: Float): Float = (px - dx) / scale
+        fun toMapY(py: Float): Float = (py - dy) / scale
     }
 
     /** [view] covers the canvas (no empty bands) and stays centred. */
@@ -98,6 +107,16 @@ object VipGeo {
         return Fit(scale, dx, dy)
     }
 
+    /** The frames behind the map's region chips. */
+    val EUROPE: MapRect = MapRect(project(-12.0, 62.0), project(45.0, 35.0))
+    val AMERICAS: MapRect = MapRect(project(-128.0, 55.0), project(-60.0, 12.0))
+    /** World with nothing placed: the Americas through Asia. */
+    val WORLD_DEFAULT: MapRect = MapRect(project(-125.0, 65.0), project(110.0, -30.0))
+    /** The World chip never zooms in closer than about 150 degrees of longitude. */
+    const val WORLD_MIN_SPAN = 2600f
+
+    fun corners(r: MapRect): List<MapPoint> = listOf(r.topLeft, r.bottomRight)
+
     /** [v] within lo..hi; when float rounding leaves the range empty (the world exactly as wide as the canvas), the middle. */
     private fun clamp(v: Float, lo: Float, hi: Float): Float = if (lo > hi) (lo + hi) / 2f else v.coerceIn(lo, hi)
 
@@ -127,6 +146,44 @@ object VipGeo {
             }
         }
         return groups.mapIndexed { i, g -> Cluster(g.map { it.first }, centres[i].first, centres[i].second) }
+    }
+
+    /**
+     * The dotted landmass from `vip_dots.txt`: rows of "y x0-x1 x2-x3", each run a stretch of land cells [step] apart.
+     * Returns the cell centres as (x, y) pairs packed in one array, plus each dot's grid column and row so the map can
+     * thin them out when zoomed far out.
+     */
+    class Dots(val xy: FloatArray, val col: IntArray, val row: IntArray, val step: Float) {
+        val size: Int get() = col.size
+    }
+
+    fun parseDots(text: String): Dots {
+        var step = DOT_STEP
+        val xy = ArrayList<Float>(24_000)
+        val cols = ArrayList<Int>(12_000)
+        val rows = ArrayList<Int>(12_000)
+        text.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty()) return@forEach
+            if (line.startsWith("#")) {
+                line.removePrefix("#").trim().split(' ').takeIf { it.size == 2 && it[0] == "step" }?.get(1)?.toFloatOrNull()?.let { step = it }
+                return@forEach
+            }
+            val parts = line.split(' ')
+            val y = parts[0].toFloatOrNull() ?: return@forEach
+            val r = (y / step).toInt()
+            for (run in parts.drop(1)) {
+                val a = run.substringBefore('-').toIntOrNull() ?: continue
+                val b = run.substringAfter('-').toIntOrNull() ?: continue
+                var x = a
+                while (x <= b) {
+                    xy += x.toFloat(); xy += y
+                    cols += (x / step).toInt(); rows += r
+                    x += step.toInt().coerceAtLeast(1)
+                }
+            }
+        }
+        return Dots(xy.toFloatArray(), cols.toIntArray(), rows.toIntArray(), step)
     }
 
     private val ANCHORS: Map<String, Anchor> = mapOf(
