@@ -5,6 +5,7 @@ on:
     paths:
       - 'app/src/main/java/com/example/ui/**'
       - 'scripts/capture-connection-workspaces.py'
+      - 'scripts/ci/connection-ui-capture.sh'
       - '.github/workflows/connection-workspace-ui.yml'
   workflow_dispatch:
 
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -54,19 +55,23 @@ jobs:
 
       # Walks the current Home (#406/#407/#411: routing chips, Fast anti-sanction row, hero card off while
       # disconnected, no Secret Chat entry) and the connection workspaces in both themes. A failure blocks the PR.
-      # The emulator on hosted runners sometimes stops answering uiautomator for a minute; the walk starts once more
-      # from a cleared app before the check fails, so a UI regression still fails both attempts.
+      # scripts/ci/connection-ui-capture.sh keeps emulator trouble from deciding the check: it waits for adb and
+      # sys.boot_completed before installing, retries the install, and the walk recovers a dropped adb connection
+      # (reconnect, one adb server restart) and retries the dropped command. A UI failure still gets exactly one more
+      # walk from a cleared app, so a regression fails both; only an emulator/adb failure (exit 75) earns a restart of
+      # the emulator and another walk, three walks at most. The community launch pop-up is pre-hidden through the
+      # debug build's own "Don't show again" pref and still closed on screen if it shows.
       - name: Navigate Home and connection workspaces in both themes
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
+          cores: 3
+          ram-size: 4096M
           disable-animations: true
-          script: |
-            adb install app/build/outputs/apk/debug/app-debug.apk
-            mkdir -p app/build/workspace-captures && (nohup adb logcat -v threadtime > app/build/workspace-captures/logcat.txt 2>&1 &)
-            python3 scripts/capture-connection-workspaces.py || (echo "::warning title=Connection workspace capture::first attempt failed; retrying once from a cleared app" && mv app/build/workspace-captures/failure.png app/build/workspace-captures/failure-attempt1.png 2>/dev/null; mv app/build/workspace-captures/failure.xml app/build/workspace-captures/failure-attempt1.xml 2>/dev/null; python3 scripts/capture-connection-workspaces.py) || (free -m; sudo dmesg | grep -iE 'oom|killed process|qemu|segfault' | tail -20; tail -80 app/build/workspace-captures/logcat.txt; exit 1)
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash scripts/ci/connection-ui-capture.sh
 
       - name: Save raw screenshots as downloadable run artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

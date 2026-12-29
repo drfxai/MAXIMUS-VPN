@@ -32,10 +32,98 @@ def log(msg):
     print(time.strftime('%H:%M:%S'), msg, flush=True)
 
 
-def adb(*args, binary=False, check=True, timeout=90):
-    p = subprocess.run(['adb', *args], capture_output=True, text=not binary, timeout=timeout)
-    if check and p.returncode:
-        raise RuntimeError(f'adb {args[:4]} exit {p.returncode}: {(p.stderr or p.stdout)[:400]!r}')
+# Exit code the CI wrapper reads as "the emulator/adb broke, not the UI": it may restart the emulator and retry.
+EXIT_INFRA = 75
+_TRANSIENT = ('device offline', 'device not found', 'no devices/emulators found', 'device unauthorized',
+              'error: closed', 'protocol fault', 'connection reset', 'cannot connect to daemon')
+_adb_server_restarted = False
+
+
+class EmulatorInfraError(RuntimeError):
+    """adb lost the emulator and could not get it back: an infrastructure failure, not a UI regression."""
+
+
+def _raw_adb(args, binary=False, timeout=90):
+    return subprocess.run(['adb', *args], capture_output=True, text=not binary, timeout=timeout)
+
+
+def _text(out):
+    return out.decode('utf-8', 'replace') if isinstance(out, bytes) else (out or '')
+
+
+def device_ready():
+    """True once adb sees the emulator as a device and Android reports boot completed."""
+    try:
+        state = _raw_adb(['get-state'], timeout=15)
+        if state.returncode or state.stdout.strip() != 'device':
+            return False
+        boot = _raw_adb(['shell', 'getprop', 'sys.boot_completed'], timeout=20)
+        return boot.returncode == 0 and boot.stdout.strip() == '1'
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def wait_device(timeout=120):
+    """Wait for adb + sys.boot_completed; True when ready within [timeout] seconds."""
+    deadline = time.time() + timeout
+    try:
+        subprocess.run(['adb', 'wait-for-device'], capture_output=True, timeout=max(5, min(60, timeout)))
+    except subprocess.TimeoutExpired:
+        pass
+    while time.time() < deadline:
+        if device_ready():
+            return True
+        time.sleep(3)
+    return False
+
+
+def recover_device(reason):
+    """Bring a dropped adb connection back: reconnect, then (once per run) restart the adb server.
+
+    Raises EmulatorInfraError when the emulator does not come back, so the wrapper can tell infra from UI failures.
+    """
+    global _adb_server_restarted
+    log(f'adb lost the emulator ({reason}); reconnecting')
+    try:
+        _raw_adb(['reconnect', 'offline'], timeout=20)
+    except subprocess.TimeoutExpired:
+        pass
+    if wait_device(60):
+        return
+    if not _adb_server_restarted:
+        _adb_server_restarted = True
+        log('adb still offline; restarting the adb server once')
+        subprocess.run(['adb', 'kill-server'], capture_output=True, timeout=30)
+        subprocess.run(['adb', 'start-server'], capture_output=True, timeout=30)
+        if wait_device(120):
+            return
+    raise EmulatorInfraError(f'emulator unreachable over adb after recovery ({reason})')
+
+
+def adb(*args, binary=False, check=True, timeout=90, attempts=3):
+    """Run one adb command. A dropped connection (offline, exit 255 with no output, a hung call) is recovered and the
+    command retried, at most [attempts] times. A command that fails while the device is healthy is a real failure."""
+    for attempt in range(1, attempts + 1):
+        try:
+            p = _raw_adb(list(args), binary=binary, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if attempt == attempts:
+                raise EmulatorInfraError(f'adb {args[:4]} timed out {attempts}x after {timeout}s')
+            recover_device(f'adb {args[:3]} timed out')
+            continue
+        err = _text(p.stderr).lower()
+        transient = any(t in err for t in _TRANSIENT) or (p.returncode == 255 and not _text(p.stdout).strip())
+        if p.returncode and transient and attempt < attempts:
+            if device_ready():  # a one-off dropped shell channel: just try again
+                time.sleep(2)
+            else:
+                recover_device(f'adb {args[:3]} exit {p.returncode}: {err.strip()[:120]!r}')
+            continue
+        if p.returncode and transient and check:
+            raise EmulatorInfraError(f'adb {args[:4]} exit {p.returncode} after {attempts} tries: {err.strip()[:300]!r}')
+        if check and p.returncode:
+            raise RuntimeError(f'adb {args[:4]} exit {p.returncode}: {_text(p.stderr or p.stdout)[:400]!r}')
+        return p.stdout
     return p.stdout
 
 
@@ -120,11 +208,18 @@ def dismiss_popups(root=None):
                 break
             swipe(root, fraction=.35)
         return True
-    for label in ("Don't show again", 'Later'):
+    for label in ("Don't show again", 'Don\u2019t show again', 'Later'):
         node = find(label, root=root)
         if node is not None and (label != 'Later' or find('New update available', 'contains', root) is not None):
             log('closing launch pop-up: ' + label)
             tap_node(node)
+            return True
+    # The community pop-up's top-right "Close" (content-desc), for when its "Don't show again" is off screen.
+    if find('Join the Community', 'contains', root) is not None:
+        close = find('Close', root=root)
+        if close is not None:
+            log('closing launch pop-up: Close')
+            tap_node(close)
             return True
     return False
 
@@ -134,18 +229,20 @@ def wait_for(label, mode='exact', timeout=25):
     deadline = time.time() + timeout
     while True:
         root = hierarchy()
+        # Close a pop-up first, even past the deadline: one that opened late must never decide the check.
+        if dismiss_popups(root):
+            deadline = max(deadline, time.time() + 10)
+            continue
         node = find(label, mode, root)
-        if node is not None and not dismiss_popups(root):
+        if node is not None:
             return node
         if time.time() > deadline:
             raise AssertionError(f'Missing visible text: {label!r} ({mode})')
-        if node is None and dismiss_popups(root):
-            continue
         time.sleep(1.5)
 
 
-def require(label, mode='exact', settle=2.0):
-    tap_node(wait_for(label, mode), settle)
+def require(label, mode='exact', settle=2.0, timeout=25):
+    tap_node(wait_for(label, mode, timeout), settle)
 
 
 def screen_size(root):
@@ -213,7 +310,27 @@ def relaunch():
     adb('shell', 'am', 'start', '-W', '-n', ACTIVITY)
     time.sleep(6)
     # The bottom bar's "Tunnel" item is Home; wait_for closes the language picker and launch pop-ups first.
-    require('Tunnel')
+    # A cold start plus slow uiautomator dumps on the CI emulator can take well over 25 s.
+    require('Tunnel', timeout=90)
+
+
+# The app's own "Don't show again" choice for the community pop-up (LaunchPopups.kt, maximus_launch_popups).
+_LAUNCH_POPUP_PREFS = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+                       '    <boolean name="community_hidden" value="true" />\n</map>\n')
+
+
+def hide_community_popup():
+    """Pre-set the community pop-up's "Don't show again" in the debuggable build's private prefs (run-as).
+
+    Only a launch pop-up is skipped; nothing under test changes. dismiss_popups still closes it if this fails.
+    """
+    import base64
+    b64 = base64.b64encode(_LAUNCH_POPUP_PREFS.encode()).decode()
+    adb('shell', f"run-as {PACKAGE} sh -c 'mkdir -p shared_prefs && echo {b64} | base64 -d > "
+                 f"shared_prefs/maximus_launch_popups.xml'", check=False)
+    got = adb('shell', f'run-as {PACKAGE} cat shared_prefs/maximus_launch_popups.xml', check=False)
+    log('community pop-up pre-hidden' if 'community_hidden' in (got or '') else
+        'could not pre-hide the community pop-up; it will be closed on screen')
 
 
 def is_on(node):
@@ -379,7 +496,10 @@ def check_home(theme, captures, seen_text):
 
 
 def main():
+    if not wait_device(180):
+        raise EmulatorInfraError('emulator not ready (adb + sys.boot_completed) after 180 s')
     adb('shell', 'pm', 'clear', PACKAGE, check=False)
+    hide_community_popup()
     adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS', check=False)
     adb('shell', 'wm', 'size', '1080x2400')
     adb('shell', 'wm', 'density', '420')
@@ -473,12 +593,20 @@ def open_manager():
 if __name__ == '__main__':
     try:
         main()
+    except EmulatorInfraError as e:
+        print(f'::warning title=Connection workspace capture::emulator infrastructure failure: {e}', flush=True)
+        try:
+            print(_text(_raw_adb(['devices', '-l'], timeout=15).stdout))
+        except Exception:
+            pass
+        sys.exit(EXIT_INFRA)
     except Exception:
         try:
-            (OUT / 'failure.png').write_bytes(adb('exec-out', 'screencap', '-p', binary=True, check=False))
+            (OUT / 'failure.png').write_bytes(adb('exec-out', 'screencap', '-p', binary=True, check=False, attempts=1, timeout=30))
             root = _last_root
             try:
-                root = hierarchy(attempts=5)
+                if device_ready():  # a dead emulator would only spend minutes in recovery here
+                    root = hierarchy(attempts=5)
             except Exception:
                 pass
             if root is not None:
@@ -488,7 +616,7 @@ if __name__ == '__main__':
                     text, desc = label_of(node)
                     if text or desc:
                         print(f'  {text[:70]!r} | {desc[:50]!r} | {node.get("bounds")}')
-            print(adb('logcat', '-d', '-b', 'crash', check=False)[-3500:])
+            print(adb('logcat', '-d', '-b', 'crash', check=False, attempts=1, timeout=30)[-3500:])
         except Exception as e:  # never hide the original failure
             print('failure report incomplete:', e, file=sys.stderr)
         raise
