@@ -15,6 +15,7 @@ import com.example.vpn.godmode.PsiphonConduitBridge
 import com.example.xray.XrayLogManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +28,7 @@ import java.net.Socket
 
 /**
  * Watches the running connection with real requests through the tunnel and switches when it stops
- * carrying traffic (see WatchPolicy: about 18 seconds). GOD MODE then climbs the ladder of things that
+ * carrying traffic (see WatchPolicy: under 15 seconds). GOD MODE then climbs the ladder of things that
  * actually exist, each step tried only when the one before it found nothing:
  *
  * 1. the server the user chose, on the path this network remembers;
@@ -69,6 +70,21 @@ class FailoverManager(
      * Lantern, [com.example.vpn.connections.PsiphonChainMemory]): tried before the saved servers. Null: none.
      */
     private val engineFallback: ((VlessProfile) -> VlessProfile?)? = null,
+    /**
+     * Longest one watchdog request may take before it counts as failed ([WatchPolicy.probeCapMs]); the request itself
+     * may run on, its late answer is ignored. Issue #463: detection-to-switch under 15 s.
+     */
+    private val probeCapMs: () -> Long = { WatchPolicy.PROBE_CAP_MS },
+    /**
+     * True when the network's profile says UDP is filtered here ([com.example.vpn.netaware.NetworkProfileBook]): UDP
+     * configs are then left out of automatic failover and of the backup plan (issue #463, section 3.2).
+     */
+    private val udpFiltered: () -> Boolean = { false },
+    /**
+     * The watchdog declared [VlessProfile] dead after it had carried traffic (a mid-session death), once per
+     * monitoring run, before any switch or restart: the network profile penalises it. Null: not recorded.
+     */
+    private val onDeclaredDead: ((VlessProfile) -> Unit)? = null,
     private val onTriggerSwitch: (VlessProfile, String, Set<String>) -> Unit
 ) {
     enum class CascadeTier(val stageNumber: Int, val title: String, val badge: String) {
@@ -144,19 +160,29 @@ class FailoverManager(
                 val owner = savedProfile?.invoke() ?: currentProfile
                 val excluded = failedPathIds(all, currentProfile, owner, policy::isPenalized)
                 val frozenIds = runCatching { frozenOn(currentNetworkKey()) }.getOrDefault(emptySet())
-                val pool = withoutFrozen(vetted(eligibleFallbacks(all.filterNot { it.id in excluded }, currentProfile)), frozenIds, all)
+                val frozenFree = withoutFrozen(vetted(eligibleFallbacks(all.filterNot { it.id in excluded }, currentProfile)), frozenIds, all)
+                // Issue #463: never a UDP path in the backup plan of a UDP-filtered network.
+                val (pool, udpLeftOut) = com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(frozenFree,
+                    runCatching { udpFiltered() }.getOrDefault(false))
+                if (udpLeftOut.isNotEmpty()) XrayLogManager.i("FAILOVER", "Backup plan leaves out ${udpLeftOut.size} UDP config(s): " +
+                    "UDP is filtered on this network.")
                 val plan = SmartFailoverPolicy.plan(currentProfile,
-                    byFreshEvidence(pool), { com.example.vpn.connectivity.BackupEvidence.rank(it) })
+                    byFreshEvidence(pool), { com.example.vpn.connectivity.BackupEvidence.rank(it) }, diverseKindFallback = true)
                 _backupPlan.value = plan
                 fun label(b: SmartFailoverPolicy.Backup?, none: String) =
                     b?.let { "${it.kind} on ${it.failureDomain} (${com.example.vpn.connectivity.BackupEvidence.describe(it.profile)})" } ?: none
                 XrayLogManager.i("FAILOVER", "Backup plan: A ${label(plan.backupA, "none on another network")}, " +
                     "B ${label(plan.backupB, "none on a third network")}.")
+                com.example.vpn.netaware.NetworkDecisionLog.record("backup", "A ${label(plan.backupA, "none")}, B ${label(plan.backupB, "none")}" +
+                    if (udpLeftOut.isNotEmpty()) "; ${udpLeftOut.size} UDP config(s) left out (UDP filtered)" else "")
             }.onFailure { if (it is CancellationException) throw it }
 
+            var declaredDead = false
             while (isActive) {
-                // Every 12 s while healthy, every 3 s after a failed check (see WatchPolicy).
+                // Every 5 s while healthy, every 1.5 s after a failed check (see WatchPolicy).
                 delay(WatchPolicy.nextCheckDelayMs(strikes.consecutive()))
+                // Whether anything came back through the tunnel since the last look (native core only; null elsewhere).
+                val receivedNothing = passive?.receivedNothingSinceLastLook() == true
 
                 // While any strike is inside the window every check is a real request; otherwise data flowing
                 // through a recently verified tunnel stands in for one (PassiveHealth). A skipped check is no
@@ -169,7 +195,7 @@ class FailoverManager(
                 // A blocking probe can outlive a switch or disconnect; its result is stale then.
                 if (!isActive) break
                 if (!isHealthy) {
-                    val n = strikes.fail()
+                    val n = strikes.fail(zeroThroughput = receivedNothing)
                     // The same line every few seconds for minutes says nothing new (build 173): rate-limited.
                     checkWarn.admit()?.let { note ->
                         XrayLogManager.w("FAILOVER", "Node $safeName failed a real traffic check (${strikes.describe(n)}).$note")
@@ -181,8 +207,14 @@ class FailoverManager(
                                 "reason" to (lastCheckFailure ?: "unknown")), result = "FAIL")
                     }
 
-                    // Three failures inside the window, in a row or with passes between them.
+                    // Two failures in a row, one with nothing received, or three inside a minute (StrikeWindow).
                     if (strikes.shouldSwitch()) {
+                        if (!declaredDead) {
+                            declaredDead = true
+                            com.example.vpn.netaware.NetworkDecisionLog.record("watchdog", "$safeName stopped carrying traffic " +
+                                "(${strikes.describe(n)}${if (receivedNothing) ", nothing received" else ""}); switching.")
+                            runCatching { onDeclaredDead?.invoke(currentProfile) }
+                        }
                         // The cooldown must survive a service switch, which creates a new manager.
                         if (acquireFailoverCooldown(maxOf(25000L, policy.cooldownMs()))) {
                             attemptFailover(currentProfile, settings)
@@ -291,7 +323,13 @@ class FailoverManager(
         val probe = tunnelProbe ?: return com.example.vpn.health.LatencyExempt.exempt(profile) || checkHealth(profile, latencyThreshold)
         return try {
             com.example.vpn.diagnostics.ConnectionMetrics.activeTunnelChecks.incrementAndGet()
-            val latency = probe()
+            val cap = runCatching { probeCapMs() }.getOrDefault(WatchPolicy.PROBE_CAP_MS)
+            // The request runs beside the watchdog: a blocking request that outlives the cap is left to finish on its own.
+            val pending = scope.async { probe() }
+            val latency = kotlinx.coroutines.withTimeoutOrNull(cap) { pending.await() } ?: run {
+                pending.cancel()
+                throw java.util.concurrent.TimeoutException("watchdog request took longer than $cap ms")
+            }
             passive?.recordActiveSuccess()
             if (latency >= maxOf(latencyThreshold, REAL_REQUEST_LATENCY_FLOOR_MS)) {
                 XrayLogManager.d("FAILOVER", "Tunnel carried traffic in ${latency} ms; keeping the working connection.")
@@ -425,6 +463,9 @@ class FailoverManager(
         val frozenIds = runCatching { frozenOn(currentNetworkKey()) }.getOrDefault(emptySet())
         val nonDegraded = vetted(eligibleFallbacks(allProfiles.filterNot { it.id in excluded }, degradedProfile)).let { pool ->
             withoutFrozen(pool, frozenIds, allProfiles).ifEmpty { pool }
+        }.let { pool ->
+            // Issue #463: automatic failover never lands on a UDP path where the network profile says UDP is filtered.
+            com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(pool, runCatching { udpFiltered() }.getOrDefault(false)).first
         }
         // A filter that stops one node usually stops its whole kind (QUIC, a TLS fingerprint, a CDN
         // path), so the next node is of a kind that has not failed during this outage.

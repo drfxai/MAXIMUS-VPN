@@ -196,6 +196,7 @@ internal fun ServersOverlay(
                     onQuickHiddify = { quickHiddify = id },
                     onImportHiddifyConfigs = { vm.importSavedHiddify(id) },
                     onHiddifyTelegram = { telegramHiddify = id },
+                    onManageHiddify = { vm.openHiddifyPanel(id) },
                     onDismissFound = { vm.dismissFound(id) },
                     onCopy = copy,
                     onUninstall = { confirm = Confirm.Uninstall(id, it) },
@@ -208,6 +209,25 @@ internal fun ServersOverlay(
                     onEchRotation = { vm.cycleEchRotation(id) },
                     onDisableEch = { confirm = Confirm.DisableEch(id) }
                 )
+            )
+        }
+        is ServersRoute.Hiddify -> {
+            val id = route.id
+            val server = state.servers.firstOrNull { it.id == id } ?: return false
+            val hs by vm.hiddifyPanel.state.collectAsState()
+            BackHandler { vm.closeHiddifyPanel() }
+            HiddifyManageScreen(
+                vm.hiddifyPanel, hs, server.displayName,
+                panelVersion = server.facts?.hiddifyVersion?.ifBlank { null }
+                    ?: server.tool(ServerToolCatalog.HIDDIFY)?.settings?.get(com.example.panels.servers.panel.HiddifyPanelProvider.K_VERSION),
+                onBack = vm::closeHiddifyPanel,
+                onOpenOfficial = {
+                    vm.openHiddifyAdmin(id) { url ->
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure { Toast.makeText(context, context.getString(R.string.ui_could_not_open_hiddify_in), Toast.LENGTH_LONG).show() }
+                    }
+                },
+                copy = copy
             )
         }
     }

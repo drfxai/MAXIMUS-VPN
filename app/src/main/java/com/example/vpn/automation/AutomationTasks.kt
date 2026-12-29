@@ -84,7 +84,9 @@ class AutomationTasks(
             ownBlockOnly = ownBlockOnly,
             // An engine program's session leaves this app out of its own VPN: its sockets reach the phone's network.
             appOutsideTunnel = tunnelUp && runCatching { com.example.vpn.RayVpnService.appOutsideVpn }.getOrDefault(false),
-            ownConnecting = vpnActive && !tunnelUp && !ownBlockOnly && onlyOurs && state.isBusy
+            ownConnecting = vpnActive && !tunnelUp && !ownBlockOnly && onlyOurs && state.isBusy,
+            heavyNetwork = runCatching { app.networkMemory.profiles.profile(network()).heavyNow(System.currentTimeMillis()) }.getOrDefault(false),
+            pathWorking = state.status != ConnectionStatus.FAILED
         )
     }
 
@@ -124,12 +126,16 @@ class AutomationTasks(
         val caps: Map<String, List<TunnelCaps>> = specs.groupBy { it.domain }.entries.take(MAX_DOMAINS).associate { (domain, group) ->
             val ips = (verified.take(12) + group.flatMap { it.configured }.filterNot { it.startsWith("https://") })
                 .filter(BundledResolvers::publicIpv4).distinct().take(MAX_RESOLVERS)
-            val udp = TunnelResolverProbe.scan(ips, domain) { ip -> TunnelResolverProbe.probe(ip, domain, TunnelResolverProbe.Udp(ip)) }
+            // One pacer for every probe of this domain: at most PROBE_QPS queries a second leave the phone, like the tunnel itself.
+            val pacer = TunnelResolverProbe.Pacer(TunnelResolverProbe.PROBE_QPS)
+            val udp = TunnelResolverProbe.scan(ips, domain, parallelism = 2, deadlineMs = TunnelResolverProbe.scanDeadlineMs(ips.size)) { ip ->
+                TunnelResolverProbe.probe(ip, domain, TunnelResolverProbe.Paced(TunnelResolverProbe.Udp(ip), pacer))
+            }
             val doh = if (group.none { it.kind == EngineKind.DNSTT }) emptyList() else {
                 // dnstt accepts only IP-literal DoH URLs, so only the profiles' own DoH resolvers are candidates.
                 val urls = group.flatMap { it.configured }.filter { it.startsWith("https://") }.distinct()
-                TunnelResolverProbe.scan(urls, domain, parallelism = 3) { url ->
-                    TunnelResolverProbe.probe(url, domain, TunnelResolverProbe.Doh(url), kind = "doh")
+                TunnelResolverProbe.scan(urls, domain, parallelism = 2, deadlineMs = TunnelResolverProbe.scanDeadlineMs(urls.size)) { url ->
+                    TunnelResolverProbe.probe(url, domain, TunnelResolverProbe.Paced(TunnelResolverProbe.Doh(url), pacer), kind = "doh")
                 }
             }
             domain to (udp + doh)
@@ -331,7 +337,8 @@ class AutomationTasks(
         /** Seconds each real request through a scanned clean edge may take. */
         const val CLEAN_IP_VERIFY_SEC = 6
         const val MAX_DOMAINS = 3
-        const val MAX_RESOLVERS = 16
+        // Probes are paced to PROBE_QPS, so each resolver costs ~5 s; 8 keeps a domain under a minute.
+        const val MAX_RESOLVERS = 8
         /** A worker gets ten minutes; the ladder keeps well inside that with the scans before it. */
         const val LADDER_BUDGET_MS = 4 * 60_000L
         const val LADDER_REQUEST_SEC = 20

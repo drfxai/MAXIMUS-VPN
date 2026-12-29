@@ -73,6 +73,8 @@ sealed interface ServersRoute {
     data object Add : ServersRoute
     data object Wizard : ServersRoute
     data class Detail(val id: String) : ServersRoute
+    /** The Hiddify panel of a server, managed from the app (users, server, protocols, backup). */
+    data class Hiddify(val id: String) : ServersRoute
 }
 
 data class ServersState(
@@ -838,6 +840,38 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
             save(updated)
             onUrl(requireNotNull(hiddifyAdminUrl(id)) { "The recovered Hiddify link is invalid" })
         }
+    }
+
+    /** Hiddify's admin API v2 from the app; same DNS and no-redirect rules as the quick setup. */
+    val hiddifyPanel = HiddifyManagerController(
+        scope = viewModelScope,
+        servers = { _state.value.servers },
+        save = ::save,
+        message = { emit(ServersEvent.Message(it)) },
+        api = {
+            com.example.panels.servers.panel.HiddifyAdminApi(
+                http.newBuilder().dns(RayApplication.instance.subscriptionManager.managedPanelDns()).build())
+        },
+        recoverAdmin = { manager.hiddify.restoreAdminUrl(it) },
+        importSubscription = { name, url ->
+            val result = withContext(Dispatchers.IO) { RayApplication.instance.subscriptionManager.addAndSyncSubscription(name, url) }
+            check(result.isSuccess) { result.errorMessage ?: "No subscription data" }
+            result.addedCount
+        },
+        warpRead = { manager.hiddify.warpState(it) },
+        warpTry = { s, ips -> manager.hiddify.tryWarpEndpoints(s, ips) }
+    )
+
+    fun openHiddifyPanel(id: String) {
+        if (server(id)?.tool(ServerToolCatalog.HIDDIFY) == null) return
+        _state.update { it.copy(route = ServersRoute.Hiddify(id), error = "") }
+        hiddifyPanel.open(id)
+    }
+
+    fun closeHiddifyPanel() {
+        val id = (_state.value.route as? ServersRoute.Hiddify)?.id
+        hiddifyPanel.close()
+        _state.update { it.copy(route = id?.let { ServersRoute.Detail(it) } ?: ServersRoute.None) }
     }
 
     private fun hiddifyApi() = com.example.panels.servers.panel.HiddifyQuickSetup(

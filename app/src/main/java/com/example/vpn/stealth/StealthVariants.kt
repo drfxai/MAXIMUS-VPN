@@ -43,6 +43,8 @@ object StealthVariants {
     const val SPLIT_FIRST_THREE = "split-first-three"
     const val NOISE = "noise"
     const val NOISE_BURST = "noise-burst"
+    /** Hiddify's mixed-case SNI ([TlsTricks]); TLS only, never REALITY. */
+    const val MIXED_CASE_SNI = "mixed-case-sni"
 
     /** DoH resolver Xray asks for the site's ECH configuration (HTTPS record). */
     const val ECH_DNS = "https://1.1.1.1/dns-query"
@@ -112,6 +114,9 @@ object StealthVariants {
         }
         if (out.size < 2 && !hasTcpMask) {
             out += Variant(SPLIT_FIRST, "First packets split into random pieces", profile.copy(finalMask = withTcp(mask, packetFragment("1-3", "40-120")).toString()))
+        }
+        if (TlsTricks.mixedCaseApplies(profile) && !TlsTricks.mixedCaseOn(profile)) {
+            out += Variant(MIXED_CASE_SNI, "Server name in mixed case (wWw.ExAmPle.CoM)", TlsTricks.withMixedCase(profile))
         }
         out += recordSliceVariants(profile)
         return out

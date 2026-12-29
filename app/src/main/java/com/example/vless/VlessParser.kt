@@ -367,6 +367,9 @@ object VlessParser {
         extras.optString(com.example.vpn.engine.ProfileExtras.MLDSA65_VERIFY).takeIf { it.isNotBlank() }?.let {
             queryParams.add("pqv=${encodeUrl(it)}")
         }
+        com.example.vpn.stealth.TlsTricks.query(profile).forEach { (key, value) ->
+            queryParams.add("$key=${encodeUrl(value)}")
+        }
         com.example.vpn.engine.ProfileExtras.pattQuery(profile).forEach { (key, value) ->
             queryParams.add("$key=${encodeUrl(value)}")
         }

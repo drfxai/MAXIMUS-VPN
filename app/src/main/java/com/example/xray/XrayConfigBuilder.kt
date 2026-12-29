@@ -564,7 +564,9 @@ object XrayConfigBuilder {
             // TLS / REALITY Settings
             if (sec == "tls") {
                 val tlsObj = JSONObject().apply {
-                    if (profile.sni.isNotBlank()) put("serverName", profile.sni)
+                    // Hiddify's mixed-case SNI (mc=1, or the per-network ladder step): new letters on every build.
+                    if (profile.sni.isNotBlank()) put("serverName",
+                        if (com.example.vpn.stealth.TlsTricks.mixedCaseOn(profile)) com.example.vpn.stealth.TlsTricks.mixedCase(profile.sni) else profile.sni)
                     if (profile.fingerprint.isNotBlank()) {
                         // Xray's "unsafe" fingerprint means "use Go's standard TLS instead of a uTLS
                         // browser imitation" (needed for custom cipher suites). Certificates are still
@@ -661,7 +663,9 @@ object XrayConfigBuilder {
                         if (profile.host.isNotBlank()) put("host", profile.host)
                         put("mode", extras.optString(com.example.vpn.engine.ProfileExtras.XHTTP_MODE).ifBlank { "auto" })
                         // XHTTP speed profile for this network: fills only the keys the link does not set.
-                        put("extra", XhttpProfiles.apply(extras.optJSONObject(com.example.vpn.engine.ProfileExtras.XHTTP_EXTRA)))
+                        // A split download (downloadSettings) gets the VPN socket mark so its own dialer stays out of the tunnel.
+                        put("extra", XhttpSplit.prepareForXray(
+                            XhttpProfiles.apply(extras.optJSONObject(com.example.vpn.engine.ProfileExtras.XHTTP_EXTRA)), SO_MARK_VPN, profile.name))
                     }
                     put("xhttpSettings", xhttpObj)
                 }
@@ -693,6 +697,9 @@ object XrayConfigBuilder {
 
             put("sockopt", JSONObject().apply {
                 put("mark", SO_MARK_VPN)
+                // Issue #463: short TCP keepalive so carrier NAT keeps an idle tunnel's mapping (KeepalivePolicy).
+                put("tcpKeepAliveIdle", com.example.vpn.netaware.KeepalivePolicy.TCP_IDLE_S)
+                put("tcpKeepAliveInterval", com.example.vpn.netaware.KeepalivePolicy.TCP_INTERVAL_S)
             })
 
             // patterniha link fields stock Xray v26.11.9 also has: tut, esr, cp (dialMode needs the fork).

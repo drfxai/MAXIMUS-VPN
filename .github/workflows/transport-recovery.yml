@@ -29,3 +29,5 @@ jobs:
         run: bash tools/dns-validation/check-pacer.sh
       - name: Patched pinned dnstt client tests
         run: bash tools/dns-validation/check-dnstt.sh
+      - name: DNS tunnel end to end (client, server, SOCKS login)
+        run: bash tools/dns-validation/e2e-dnstt.sh
