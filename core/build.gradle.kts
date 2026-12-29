@@ -31,6 +31,8 @@ val sharedAndroidSources = listOf(
   // Phase A: one-tap import links (maximus://, hiddify://, v2rayng://, clash://, sing-box://), read by the Windows
   // `maximus:` URL protocol handler too.
   "com/example/vpn/engine/DeepLinkImport.kt",
+  // The subscription inside a pasted message or app import link (Nodes > Add on Android, Add subscription on Windows).
+  "com/example/vpn/subscription/PastedSubscription.kt",
   // The MASQUE engine's negotiated TLS key exchange (usque's report line; post-quantum badge on Home).
   "com/example/vpn/sidecar/TlsKeyExchange.kt",
   // Aether's MASQUE TLS client profiles (the same wire arguments on Android and Windows).
@@ -50,6 +52,7 @@ val sharedAndroidTests = listOf(
   "com/example/vpn/verify/ExitTruthTest.kt",
   "com/example/vpn/subscription/SubscriptionLinkTest.kt",
   "com/example/vpn/engine/DeepLinkImportTest.kt",
+  "com/example/vpn/subscription/PastedSubscriptionTest.kt",
   "com/example/vpn/sidecar/TlsKeyExchangeTest.kt",
   "com/example/vpn/smart/ThroughputVerdictTest.kt",
   "com/example/vpn/smart/BlockSignatureTest.kt",
