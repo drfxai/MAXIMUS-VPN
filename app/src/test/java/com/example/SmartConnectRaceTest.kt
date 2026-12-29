@@ -172,8 +172,6 @@ class SmartConnectRaceTest {
         assertEquals(WatchPolicy.WORST_CASE_DETECTION_MS, elapsed)
         assertTrue(elapsed < 15_000L)
     }
-        assertEquals(18_000L, elapsed)
-    }
 
     @Test fun thePathFinderSaysWhenNothingWorkedAndUsesTheNetworksMemory() {
         val memory = mutableMapOf<String, String>()
