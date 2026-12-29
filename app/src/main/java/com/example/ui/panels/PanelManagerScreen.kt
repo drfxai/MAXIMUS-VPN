@@ -475,6 +475,30 @@ fun PanelManagerScreen(
 
                 // TAB 3: CLEAN IP SCANNER
                 if (selectedTab == 3) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshAutoStatus() }
+                    // Scanner v2 automatic mode: configs that use a verified clean edge on this network, with Reset.
+                    if (state.autoOptimized > 0) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            border = BorderStroke(1.dp, PanelColors.SuccessGreen.copy(alpha = 0.5f))
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PanelColors.SuccessGreen, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.ui_auto_clean_ip_badge), color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(stringResource(R.string.ui_auto_clean_ip_status, state.autoOptimized),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp)
+                                }
+                                TextButton(onClick = { viewModel.resetAutoOverrides() }) {
+                                    Text(stringResource(R.string.ui_auto_clean_ip_reset), fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
                     CleanIpScannerCard(
                         scanning = state.busy,
                         scanPaused = state.scanPaused,
@@ -498,6 +522,9 @@ fun PanelManagerScreen(
                         onCustomSubnetChange = { viewModel.setCustomSubnet(it) },
                         speedTestEnabled = state.speedTestEnabled,
                         onSpeedTestToggle = { viewModel.setSpeedTestEnabled(it) },
+                        stage = state.scanStage,
+                        ipv6Enabled = state.ipv6Scan,
+                        onIpv6Toggle = { viewModel.setIpv6Scan(it) },
                         scanPort = scanPort,
                         onScanPortChange = { scanPort = it.filter(Char::isDigit) },
                         onStartScan = {
@@ -624,6 +651,58 @@ fun PanelManagerScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Scanner v2: export the list and one-tap apply to every config on the same server.
+                    if (state.edges.isNotEmpty() && !state.busy) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { copyWithToast(viewModel.exportPlain(), context.getString(R.string.ui_clean_ip_list_label)) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) { Text(stringResource(R.string.ui_clean_ip_copy_all), fontSize = 11.5.sp, maxLines = 1) }
+                            OutlinedButton(
+                                onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "clean-ips.csv")
+                                        putExtra(Intent.EXTRA_TEXT, viewModel.exportCsv())
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(send, context.getString(R.string.ui_clean_ip_share_chooser))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) { Text(stringResource(R.string.ui_clean_ip_share_csv), fontSize = 11.5.sp, maxLines = 1) }
+                        }
+                        if (state.matchingCount > 0) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                border = BorderStroke(1.dp, PanelColors.CyanAccent.copy(alpha = 0.5f))
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(stringResource(R.string.ui_clean_ip_apply_matching, state.matchingCount),
+                                            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(stringResource(R.string.ui_clean_ip_apply_matching_desc),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp)
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Button(
+                                        onClick = { viewModel.applyToMatching() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PanelColors.PrimaryBlue),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) { Text(stringResource(R.string.ui_clean_ip_apply), fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
@@ -1222,6 +1301,9 @@ private fun CleanIpScannerCard(
     onCustomSubnetChange: (String) -> Unit,
     speedTestEnabled: Boolean,
     onSpeedTestToggle: (Boolean) -> Unit,
+    stage: String = "",
+    ipv6Enabled: Boolean = false,
+    onIpv6Toggle: (Boolean) -> Unit = {},
     scanPort: String,
     onScanPortChange: (String) -> Unit,
     onStartScan: () -> Unit,
@@ -1719,6 +1801,30 @@ private fun CleanIpScannerCard(
                 }
             }
 
+            // Scanner v2: IPv6 (Cloudflare's v6 ranges, handshake scan verified through the config).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onIpv6Toggle(!ipv6Enabled) }
+                    .padding(vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .background(if (ipv6Enabled) PanelColors.PrimaryBlue else MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(4.dp))
+                        .border(1.dp, if (ipv6Enabled) PanelColors.CyanAccent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (ipv6Enabled) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(11.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.ui_clean_ip_ipv6), color = MaterialTheme.colorScheme.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.ui_clean_ip_ipv6_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp, lineHeight = 13.sp)
+                }
+            }
+
             // Scanning progress indicator
             if (scanning) {
                 val progress = if (scanTotal > 0) (tested.toFloat() / scanTotal.toFloat()).coerceIn(0f, 1f) else 0f
@@ -1748,6 +1854,9 @@ private fun CleanIpScannerCard(
                         color = PanelColors.PrimaryBlue,
                         trackColor = Color(0xFF1B2E4B)
                     )
+                    if (stage.isNotBlank()) {
+                        Text(text = stage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.5.sp, maxLines = 1)
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

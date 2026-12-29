@@ -2387,6 +2387,26 @@
     <string name="vip_help_enter_code">وارد کردن کد</string>
     <string name="vip_bootstrap_body">اینترنت شما به فهرست VIP نمی‌رسد. با یک اتصال کوتاه اولیه فهرست دریافت می‌شود و بعد به سرور VIP وصل می‌شوید.</string>
     <string name="vip_bootstrap_action">اتصال اولیه</string>
+    <string name="ui_clean_ip_stage_handshake">دست‌دادن TCP و TLS با نام کانفیگ</string>
+    <string name="ui_clean_ip_stage_narrow">جست‌وجوی دقیق‌تر در بهترین زیرشبکه‌ها</string>
+    <string name="ui_clean_ip_stage_trace">بررسی HTTP و دیتاسنتر</string>
+    <string name="ui_clean_ip_stage_speed">نمونه سرعت</string>
+    <string name="ui_clean_ip_stage_verify">درخواست واقعی از طریق کانفیگ</string>
+    <string name="ui_clean_ip_ipv6">شامل IPv6</string>
+    <string name="ui_clean_ip_ipv6_hint">محدوده‌های IPv6 کلودفلر هم اسکن می‌شوند؛ هر آدرس از طریق خود کانفیگ تأیید می‌شود</string>
+    <string name="ui_clean_ip_copy_all">کپی آی‌پی‌ها</string>
+    <string name="ui_clean_ip_share_csv">اشتراک فهرست</string>
+    <string name="ui_clean_ip_share_chooser">اشتراک آی‌پی‌های تمیز</string>
+    <string name="ui_clean_ip_list_label">فهرست آی‌پی تمیز</string>
+    <string name="ui_clean_ip_apply_matching">اعمال روی %1$d کانفیگ مشابه</string>
+    <string name="ui_clean_ip_apply_matching_desc">از هر کانفیگ با همان سرور و هاست، یک نسخه روی یکی از آی‌پی‌های تأییدشده ذخیره می‌شود. کانفیگ‌های اصلی تغییر نمی‌کنند.</string>
+    <string name="ui_clean_ip_apply">اعمال</string>
+    <string name="ui_auto_clean_ip">آی‌پی تمیز خودکار برای کانفیگ‌ها</string>
+    <string name="ui_auto_clean_ip_hint">وقتی کانفیگ CDN روی این شبکه کند یا مسدود است، یک آی‌پی تمیزِ تأییدشده به‌طور خودکار برایش استفاده می‌شود. SNI و Host تغییر نمی‌کنند و آدرس اصلی به‌عنوان پشتیبان می‌ماند.</string>
+    <string name="ui_auto_clean_ip_badge">آی‌پی بهینه شد</string>
+    <string name="ui_auto_clean_ip_status">%1$d کانفیگ روی این شبکه از آی‌پی تمیزِ تأییدشده استفاده می‌کنند</string>
+    <string name="ui_auto_clean_ip_reset">بازنشانی</string>
+    <string name="ui_auto_clean_ip_reset_done">آی‌پی تمیز خودکار برای %1$d کانفیگ روی این شبکه بازنشانی شد</string>
     <!-- Hiddify panel in the app (admin API v2) -->
     <string name="hd_title">پنل هیدیفای</string>
     <string name="hd_panel_version">پنل %1$s</string>

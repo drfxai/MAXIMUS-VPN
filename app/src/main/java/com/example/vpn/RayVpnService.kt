@@ -315,6 +315,9 @@ class RayVpnService : VpnService() {
         if (com.example.vpn.sidecar.Sidecars.isEngineProfile(owner) || owner.profileType == ProfileType.XRAY_JSON) return null
         val base = when {
             recipe.endpoint != null && !isLiteralIp(owner.address) -> com.example.vpn.smart.RouteRecipe.pinEndpoint(owner, recipe.endpoint)
+            // Scanner v2 automatic mode: a "clean IP" config (literal address) with a verified clean edge on this network.
+            recipe.endpoint != null && recipe.endpoint != owner.address.trim().removePrefix("[").removeSuffix("]") &&
+                com.example.vpn.cleanip.CdnEdgeScanner.fronted(owner) -> com.example.vpn.cleanip.AutoCleanIp.pin(owner, recipe.endpoint)
             resolved != null -> resolved
             isLiteralIp(owner.address) -> owner
             else -> resolveEndpoint(owner)
@@ -345,13 +348,17 @@ class RayVpnService : VpnService() {
         if (serverRepository.getAllProfilesOnce().none { it.id == owner.id }) return@runCatching null
         val recovery = activeRecovery
         val now = System.currentTimeMillis()
+        // Scanner v2: a connect through this network's clean-IP override keeps the override's kind and lifetime.
+        val override = runCatching { com.example.RayApplication.instance.cleanIpOverrides.get(network, owner.id, owner.effectiveFingerprint) }.getOrNull()
+            ?.takeIf { recovery == null && variant == null && it.ip == path.address.trim().removePrefix("[").removeSuffix("]") }
         val recipe = com.example.vpn.smart.RouteRecipe(
             network = network, profileId = owner.id, profileFingerprint = owner.effectiveFingerprint,
             variantKey = if (recovery == null) variant else null,
             recoveryKey = recovery?.recoveryProfileKey,
-            endpoint = path.address.takeIf { recovery == null && isLiteralIp(it) && !isLiteralIp(owner.address) },
-            kind = com.example.vpn.stealth.ConnectionKind.of(path),
-            latencyMs = latencyMs, verifiedAt = now, expiresAt = now + com.example.vpn.smart.RouteBook.TTL_MS
+            endpoint = path.address.takeIf { recovery == null && isLiteralIp(it) && (!isLiteralIp(owner.address) || override != null) },
+            kind = if (override != null) com.example.vpn.cleanip.AutoCleanIp.KIND else com.example.vpn.stealth.ConnectionKind.of(path),
+            latencyMs = latencyMs, verifiedAt = now,
+            expiresAt = if (override != null) override.at + com.example.vpn.cleanip.AutoCleanIp.TTL_MS else now + com.example.vpn.smart.RouteBook.TTL_MS
         )
         networkMemory.routes.recordVerified(recipe)
         network to recipe.id
@@ -2405,11 +2412,16 @@ class RayVpnService : VpnService() {
                             mutateState { it.copy(activeProfile = replay.owner, attemptedProfileId = replay.owner.id) }
                             XrayLogManager.i("SMART", "The route that worked on this network before carried traffic again " +
                                 "(${recipe.kind}, ${outcome.latencyMs} ms).")
+                            if (recipe.kind == com.example.vpn.cleanip.AutoCleanIp.KIND) XrayLogManager.i("CLEANIP",
+                                "IP optimized: ${com.example.core.SecretRedactor.redact(replay.owner.name)} uses this network's verified clean edge " +
+                                "(SNI and Host unchanged; its own address stays the fallback).")
                         }
                         outcome is com.example.xray.RealDelayProbe.Outcome.Failed -> {
                             networkMemory.routes.recordFailure(routeNetwork, recipe.id)
                             networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(replay.profile))
                             XrayLogManager.i("SMART", "The route that worked here before carried no traffic now; searching.")
+                            if (recipe.kind == com.example.vpn.cleanip.AutoCleanIp.KIND) XrayLogManager.i("CLEANIP",
+                                "Optimized IP carried no traffic now; falling back to the config's own address.")
                         }
                         else -> Unit
                     }
@@ -3622,6 +3634,13 @@ class RayVpnService : VpnService() {
                     activeRoute?.let { (net, id) -> networkMemory.routes.recordFailure(net, id) }
                     activeRoute = null
                     activeRecovery = null
+                    // Scanner v2 automatic mode: a CDN-fronted config that stalled asks for a clean-IP recheck on this
+                    // network (the upkeep's own freshness and budget rules decide whether it runs now).
+                    if (com.example.vpn.smartsni.SmartSniSettings.autoCleanIp &&
+                        runCatching { com.example.vpn.cleanip.CdnEdgeScanner.fronted(requestedProfile) }.getOrDefault(false)) runCatching {
+                        com.example.vpn.automation.AutomationScheduler.trigger(this@RayVpnService,
+                            com.example.vpn.automation.AutomationTrigger.CONNECT_FAILED, setOf(com.example.vpn.automation.AutomationTask.CLEAN_IP_SCAN))
+                    }
                     val degraded = requestedProfile.id
                     // The kind that just stopped carrying traffic goes last in the race.
                     networkMemory.recordFailure(
