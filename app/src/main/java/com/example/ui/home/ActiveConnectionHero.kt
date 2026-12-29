@@ -77,6 +77,15 @@ import java.util.Locale
 object ActiveHeroPolicy {
     const val DASH = "—"
 
+    /** Home shows the hero card for a connected tunnel; Unlock (DNS only) has its own status instead. */
+    fun shown(connected: Boolean, unlockMode: Boolean): Boolean = connected && !unlockMode
+
+    /**
+     * Whether the "Connected" headline over the Earth repeats uptime and ping. The hero card's top line and PING cell
+     * already show both, so the headline drops them while the card is on screen and keeps them wherever it is not.
+     */
+    fun headlineShowsStats(connected: Boolean, unlockMode: Boolean): Boolean = connected && !shown(connected, unlockMode)
+
     /** Uptime as m:ss under an hour, h:mm:ss after. Latin digits, like the rest of the timers. */
     fun uptime(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)
