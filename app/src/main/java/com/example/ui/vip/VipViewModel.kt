@@ -92,14 +92,16 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
             accounts.state.collect { a -> _state.update { it.copy(account = VipAccountUi.from(a, it.account)) } }
         }
         // The anonymous account and its personal signed link, set up on the first VIP open. The list does not wait
-        // for it: until it is ready (or when the server cannot be reached) the shared VIP list is used.
+        // for it: until it is ready (or when the server cannot be reached) free and no-config modes remain available; shared VIP is never used.
         setUpAccountOnce()
         viewModelScope.launch {
             publish(withContext(Dispatchers.IO) { serverRepository.getProfilesBySubscription(VipSubscription.URL).first() })
             loadSubscription()
             val s = _state.value
-            // Fetch the list when it is missing or due; nothing is tested until the user asks.
-            if (!s.subscribed || s.total == 0 || System.currentTimeMillis() >= s.nextUpdate) refresh()
+            // Refresh on open when missing, due, or last sync is older than 15 minutes, so an
+            // expired plan switches to free configs promptly instead of waiting 6 hours.
+            val now = System.currentTimeMillis()
+            if (!s.subscribed || s.total == 0 || now >= s.nextUpdate || now - s.lastUpdated > 15 * 60_000L) refresh()
         }
     }
 
@@ -155,13 +157,19 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun setUpAccount() {
-        val had = accounts.state.value.record != null
         val record = runCatching { accounts.ensureRegistered() }.getOrNull()
         refreshAccount()
-        if (!had && record != null) {
-            // Move the VIP subscription onto the new personal link right away.
-            _state.first { !it.syncing }
-            refresh()
+        if (record == null) return
+        // 1. The VIP list first, with the account's current key: nothing waits for attestation.
+        _state.first { !it.syncing }
+        refresh()
+        _state.first { !it.syncing }
+        // 2. Then, for an account made before attestation, rotate to an attested key. A failure is only a
+        //    note in the account sheet; the account and its list stay exactly as they are.
+        val attest = runCatching { accounts.reAttestIfNeeded() }.getOrDefault(VipAccounts.ReAttest.FAILED)
+        if (attest == VipAccounts.ReAttest.ROTATED) {
+            refreshAccount()
+            refreshList(quiet = true)
         }
     }
 
@@ -231,11 +239,14 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Creates the in-app purchase order for the chosen plan and payment method. */
-    fun buy(plan: String, method: String) {
+    fun buy(plan: String, method: String) = buyInternal(plan, method, gift = false)
+    fun buyGift(plan: String, method: String, recipientAccountId: String = "") =
+        buyInternal(plan, method, gift = true, recipientAccountId = recipientAccountId)
+    private fun buyInternal(plan: String, method: String, gift: Boolean, recipientAccountId: String = "") {
         if (_state.value.account.buyBusy) return
-        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null)) }
+        _state.update { it.copy(account = it.account.copy(buyBusy = true, buyMessage = null, buyOk = null, giftCode = null)) }
         viewModelScope.launch {
-            val r = accounts.createOrder(plan, method)
+            val r = accounts.createOrder(plan, method, gift = gift, recipientAccountId = recipientAccountId)
             val app = getApplication<Application>()
             _state.update {
                 it.copy(account = it.account.copy(
@@ -298,12 +309,14 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
                     buyBusy = false,
                     order = if (r.ok) null else it.account.order,
                     buyMessage = when {
+                        r.ok && r.giftCode.isNotBlank() -> "Gift code (save it now, shown once, valid 30 days): " + r.giftCode
                         r.ok -> app.getString(R.string.vip_buy_paid)
                         r.error == "payment_not_found" -> app.getString(R.string.vip_buy_not_found)
                         r.error == "tx_used" -> app.getString(R.string.vip_buy_tx_used)
                         else -> app.getString(R.string.vip_buy_failed, r.message.ifBlank { r.error })
                     },
-                    buyOk = r.ok
+                    buyOk = r.ok,
+                    giftCode = r.giftCode.ifBlank { null }
                 ))
             }
             if (r.ok) { refresh(); refreshAccount() }
@@ -332,23 +345,39 @@ class VipViewModel(app: Application) : AndroidViewModel(app) {
         if (accounts.state.value.record == null) setUpAccountOnce()
         _state.update { it.copy(syncing = true, message = if (quiet) it.message else null) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val sub = subscriptionRepository.getSubscriptionByUrl(VipSubscription.URL)
-                    if (sub != null) subscriptionManager.syncSubscription(sub)
-                    else subscriptionManager.addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val sub = subscriptionRepository.getSubscriptionByUrl(VipSubscription.URL)
+                        // A manual refresh replaces the whole VIP list with the verified one: stale
+                        // servers (even favourites) never survive it, so Locations always shows
+                        // exactly the configs the server sent.
+                        if (sub != null) subscriptionManager.syncSubscription(sub, forceVipReplace = !quiet)
+                        else subscriptionManager.addAndSyncSubscription(VipSubscription.NAME, VipSubscription.URL)
+                    }
                 }
-            }
-            loadSubscription()
-            val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
-            if (failed != null) {
-                XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
+                loadSubscription()
+                val failed = result.exceptionOrNull()?.message ?: result.getOrNull()?.takeIf { !it.isSuccess }?.errorMessage
+                if (failed != null) {
+                    XrayLogManager.w("VIP", "VIP list refresh failed: $failed")
+                    if (!quiet) _state.update { it.copy(message = getApplication<Application>().getString(R.string.vip_list_update_failed)) }
+                    scheduleRetry()
+                } else {
+                    failedRefreshes = 0
+                    // Verified and applied, with a note worth seeing (the plan has ended, so the free configs came).
+                    result.getOrNull()?.errorMessage?.let { note -> if (!quiet) _state.update { it.copy(message = note) } }
+                }
+                _state.update { it.copy(listFailed = failed != null) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A refresh must never die silently or leave the button busy forever.
+                XrayLogManager.w("VIP", "VIP list refresh failed: ${e.message}")
                 if (!quiet) _state.update { it.copy(message = getApplication<Application>().getString(R.string.vip_list_update_failed)) }
                 scheduleRetry()
-            } else {
-                failedRefreshes = 0
+            } finally {
+                _state.update { it.copy(syncing = false) }
             }
-            _state.update { it.copy(syncing = false, listFailed = failed != null) }
         }
     }
 

@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, generateKeyPairSync, sign as nodeSign, verify as nodeVerify } from "node:crypto";
 import worker, { vipRoute, vipSigningString, vipTokenHash, recoveryHash, normalizeRecovery, powHash, derToRaw, vipStatsText, cleanupVip, handle, VIP_MAX_SKEW_MS } from "./worker.js";
 
-const MIGRATION = readFileSync(new URL("./migrations/0001_vip_accounts.sql", import.meta.url), "utf8");
+const MIGRATION = ["0001_vip_accounts.sql", "0002_vip_orders.sql", "0003_vip_trial3_antifraud.sql", "0004_vip_antiabuse.sql", "0005_vip_orders_hardening.sql", "0006_vip_gift.sql", "0007_vip_referral.sql"]
+  .map((f) => readFileSync(new URL("./migrations/" + f, import.meta.url), "utf8")).join("\n");
 
 /** The part of Cloudflare's D1 API the Worker uses: prepare/bind/first/all/run and batch. */
 function fakeD1() {
@@ -285,10 +286,12 @@ async function fetchSigned(env, device, token, opts = {}) {
   const { data: acct, device } = await register(env);
   const later = T0 + 40 * 86_400_000;
   assert.equal((await fetchSigned(env, device, acct.token, { now: later })).status, 200);
-  const paid = { ...env, VIP_MODE: "paid" };
+  const paid = { ...env, VIP_MODE: "paid", CONFIGS: "vless://free-cred@198.51.100.20:443?security=tls#free-one" };
   const r = await fetchSigned(paid, device, acct.token, { now: later });
-  assert.equal(r.status, 402);
-  assert.equal(r.data.error, "plan_expired");
+  assert.equal(r.status, 200, "expired VIP falls back to free configs automatically");
+  const expiredPayload = Buffer.from(r.data.payload, "base64").toString();
+  assert.ok(expiredPayload.includes("#free-one") && !expiredPayload.includes("vip"), expiredPayload);
+  assert.equal(JSON.parse(r.data.manifest).account.tier, "free");
   const fresh = await fetchSigned(paid, device, acct.token);
   assert.equal(fresh.status, 200);
   assert.equal(JSON.parse(fresh.data.manifest).account.mode, "paid");
@@ -362,13 +365,13 @@ async function fetchSigned(env, device, token, opts = {}) {
   assert.equal(capped.status, 429);
 }
 
-// --- Activation codes are not available in phase 1.
+// --- Activation codes (phase 2): a bad code is refused, unsigned requests stay refused.
 {
   const env = vipEnv();
   const { device } = await register(env);
   const r = await call(env, "POST", "/vip/redeem", { headers: signedHeaders(device, "POST", "/vip/redeem"), body: { code: "ABC" } });
-  assert.equal(r.status, 501);
-  assert.equal(r.data.error, "codes_not_available");
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error, "bad_code");
   assert.equal((await call(env, "POST", "/vip/redeem", { body: { code: "ABC" } })).data.error, "unsigned");
 }
 
@@ -381,3 +384,115 @@ async function fetchSigned(env, device, token, opts = {}) {
 }
 
 console.log("telegram bot VIP accounts: all checks passed");
+
+// --- Regression: re-entering your own recovery code on the same phone adds no device.
+{
+  const env = vipEnv();
+  const first = await register(env);
+  const code = first.data.recovery_code;
+  const recover = async (d, extra = {}) =>
+    call(env, "POST", "/vip/recover", { body: { recovery_code: code, public_key: d.spki, ...(await solved(env, d)), ...extra } });
+  // The app now sends its current device id; below the limit it must still replace, not add.
+  const samePhone = newDevice();
+  const again = await recover(samePhone, { replace_device_id: first.device.id });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.devices, 1, "same-phone recovery keeps one device");
+  assert.equal(env.VIP_DB.raw.prepare("SELECT COUNT(*) AS n FROM vip_devices WHERE account_id = ?").get(first.data.account_id).n, 1);
+  // An extra device can be removed from this phone; this phone cannot remove itself.
+  const extra = newDevice();
+  assert.equal((await recover(extra)).data.devices, 2);
+  const self = await call(env, "DELETE", `/vip/devices/${samePhone.id}`,
+    { headers: signedHeaders(samePhone, "DELETE", `/vip/devices/${samePhone.id}`) });
+  assert.equal(self.status, 409);
+  assert.equal(self.data.error, "this_device");
+  const removed = await call(env, "DELETE", `/vip/devices/${extra.id}`,
+    { headers: signedHeaders(samePhone, "DELETE", `/vip/devices/${extra.id}`) });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.devices, 1);
+}
+console.log("telegram bot VIP same-phone recovery: all checks passed");
+
+// --- Referral: both +30 once per pair, repeat with another new friend, no self/reused.
+{
+  const env = vipEnv({ VIP_MODE: "paid", VIP_ATTESTATION: "prefer", VIP_REFERRAL_REQUIRE_ATTESTATION: "off" });
+  const id = (n) => ({ android_id: createHash("sha256").update("phone" + n).digest("hex") });
+  const reg = async (n, invite) => {
+    const d = newDevice();
+    const r = await call(env, "POST", "/vip/register", { body: { public_key: d.spki, install: id(n), invite_code: invite, ...(await solved(env, d)) } });
+    return { ...r, device: d };
+  };
+  const a = await reg(1); assert.equal(a.status, 201);
+  const ref = await call(env, "GET", "/vip/referral", { headers: signedHeaders(a.device, "GET", "/vip/referral") });
+  assert.match(ref.data.invite_code, /^MXI-/);
+  const expiry = (acct) => env.VIP_DB.raw.prepare("SELECT plan_expires_at AS e FROM vip_accounts WHERE id=?").get(acct).e;
+  const a0 = expiry(a.data.account_id);
+  const b = await reg(2, ref.data.invite_code);
+  assert.equal(b.data.referral.status, "rewarded");
+  assert.equal(expiry(a.data.account_id), a0 + 30 * 86_400_000, "referrer +30");
+  assert.equal(expiry(b.data.account_id), T0 + 60 * 86_400_000, "referee free 30 + referral 30");
+  // Same pair again via claim: no double.
+  const again = await call(env, "POST", "/vip/referral/claim", { headers: signedHeaders(b.device, "POST", "/vip/referral/claim"), body: { invite_code: ref.data.invite_code, install: id(2) } });
+  assert.equal(again.data.referral.status, "already_claimed");
+  // Reused phone (phone 2 identity, new account) gets nothing.
+  const reused = await reg(2, ref.data.invite_code);
+  assert.equal(reused.data.referral.status, "not_new_phone");
+  // Self: referrer phone identity claiming own code on new account is reused/self, no reward.
+  const self = await reg(1, ref.data.invite_code);
+  assert.ok(["not_new_phone", "self"].includes(self.data.referral.status));
+  // Another genuinely new friend: both rewarded again.
+  const a1 = expiry(a.data.account_id);
+  const c = await reg(3, ref.data.invite_code);
+  assert.equal(c.data.referral.status, "rewarded");
+  assert.equal(expiry(a.data.account_id), a1 + 30 * 86_400_000, "referrer +30 again");
+  assert.equal(expiry(c.data.account_id), T0 + 60 * 86_400_000);
+  console.log("referral checks passed");
+}
+
+// --- Re-attestation: an existing account rotates to a fresh key in place (same account/devices),
+// the old key and token stop working, and "require" mode refuses a missing attestation unchanged.
+{
+  const env = vipEnv({ VIP_MODE: "paid" });
+  const first = await register(env);
+  assert.equal(first.status, 201);
+  const next = newDevice();
+  const body = { public_key: next.spki, ...(await solved(env, next)) };
+  const r = await call(env, "POST", "/vip/attest", {
+    body, headers: signedHeaders(first.device, "POST", "/vip/attest"),
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.account_id, first.data.account_id);
+  assert.equal(r.data.device_id, next.id);
+  assert.equal(r.data.devices, 1);
+  assert.equal(r.data.attested, false);
+  assert.equal(r.data.attestation_reason, "missing");
+  // The new key + token fetch the personal manifest; the old key is dead.
+  assert.equal((await fetchSigned(env, next, r.data.token)).status, 200);
+  assert.equal((await fetchSigned(env, first.device, first.data.token)).status, 401);
+  // Require mode: no attestation, no rotation, and the reason is explicit.
+  const envReq = vipEnv({ VIP_MODE: "paid", VIP_ATTESTATION: "require" });
+  const a = await register(envReq);
+  const b = newDevice();
+  const refused = await call(envReq, "POST", "/vip/attest", {
+    body: { public_key: b.spki, ...(await solved(envReq, b)) },
+    headers: signedHeaders(a.device, "POST", "/vip/attest"),
+  });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.data.error, "attestation_failed");
+  assert.equal(refused.data.attestation_reason, "missing");
+  assert.equal((await fetchSigned(envReq, a.device, a.data.token)).status, 200);
+}
+
+// --- Template-only VIP list without VIP_CRED_SECRET: an explicit reason, never a silent empty or short list.
+{
+  const tpl = "vless://{{uuid}}@vip.example.com:443?security=tls&sni=vip.example.com&type=tcp#VIP%20Template";
+  const env = vipEnv({ VIP_CONFIGS: tpl });
+  const a = await register(env);
+  assert.equal(a.status, 201);
+  const r = await fetchSigned(env, a.device, a.data.token);
+  assert.equal(r.status, 503);
+  assert.equal(r.data.error, "vip_credentials_unavailable");
+  const withSecret = vipEnv({ VIP_CONFIGS: tpl, VIP_CRED_SECRET: "test-cred-secret" });
+  const b = await register(withSecret);
+  assert.equal((await fetchSigned(withSecret, b.device, b.data.token)).status, 200);
+  console.log("VIP template credentials checks passed");
+}

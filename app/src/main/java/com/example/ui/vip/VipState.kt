@@ -25,6 +25,10 @@ data class VipAccountUi(
     val freeMode: Boolean = true,
     val devices: Int = 0,
     val deviceLimit: Int = 3,
+    /** The plan's end (epoch ms) from the account/manifest `plan_expires`; 0 when it has none. */
+    val planExpires: Long = 0L,
+    /** The server says this account's VIP time is over. */
+    val expired: Boolean = false,
     val recoveryCode: String? = null,
     val codeBusy: Boolean = false,
     val codeMessage: String? = null,
@@ -39,9 +43,10 @@ data class VipAccountUi(
     val buyBusy: Boolean = false,
     val buyMessage: String? = null,
     val buyOk: Boolean? = null,
-    /** When the plan started and ends (epoch ms; 0 = unknown), as the Worker last reported them. */
+    /** One-time gift code from a paid gift order; shown once, copy or share it now. */
+    val giftCode: String? = null,
+    /** When the plan started (epoch ms; 0 = unknown), as the Worker last reported it. */
     val planStarted: Long = 0L,
-    val planExpires: Long = 0L,
     /** "active", or "blocked" by the admin. */
     val accountStatus: String = "active",
     /** The one-time 72-hour test was granted to (or already used by) this account or phone. */
@@ -66,11 +71,14 @@ data class VipAccountUi(
                 status = s.status,
                 plan = r?.plan ?: previous.plan,
                 freeMode = (r?.mode ?: "free") != "paid",
+                codeMessage = s.error ?: previous.codeMessage,
+                codeOk = if (s.error != null) false else previous.codeOk,
                 devices = r?.devices ?: 0,
+                planExpires = r?.planExpires ?: previous.planExpires,
+                expired = r?.expired ?: previous.expired,
                 deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
                 recoveryCode = r?.recoveryCode,
                 planStarted = r?.planStarted ?: 0L,
-                planExpires = r?.planExpires ?: 0L,
                 accountStatus = r?.accountStatus ?: "active",
                 trial72hClaimed = r?.trial72hClaimed ?: false
             )

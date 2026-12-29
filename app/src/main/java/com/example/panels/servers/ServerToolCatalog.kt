@@ -70,9 +70,9 @@ object ServerToolCatalog {
             HIDDIFY, "Hiddify", "Full panel with users, plans and many protocols",
             "Hiddify Manager: users, usage limits and many protocols in one panel. It uses ports 80 and 443 " +
                 "and its own web server, so it goes on a server with nothing else on it. Installed with " +
-                "Hiddify's official installer (GPL-3.0, by the Hiddify team), pinned to version 14.0.5.",
+                "Hiddify's official installer (GPL-3.0, by the Hiddify team), pinned to version 14.2.0.",
             ToolGroup.PANELS, abroad,
-            listOf("Downloads Hiddify's official installer for 14.0.5 and checks it against pinned SHA-256 values",
+            listOf("Downloads Hiddify's official installer for 14.2.0 and checks it against pinned SHA-256 values",
                 "Runs it as root: it installs its own web server, proxy cores and database as hiddify-* services",
                 "Takes ports 80 and 443", "Keeps the admin link only in this phone's encrypted store",
                 "If the installer stops halfway, Remove cleans up what it added"),

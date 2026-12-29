@@ -53,6 +53,7 @@ object UniversalImportEngine {
         val validProfiles = mutableListOf<VlessProfile>()
         val duplicateProfiles = mutableListOf<VlessProfile>()
         val invalidEntries = mutableListOf<String>()
+        val invalidReasons = mutableListOf<String>()
 
         for (source in sources) {
             val content = source.content.trim()
@@ -99,10 +100,12 @@ object UniversalImportEngine {
                     is ParsedItem.Invalid -> {
                         invalidCount++
                         invalidEntries.add("${parsedItem.reason}: ${parsedItem.rawSnippet}")
+                        invalidReasons.add(parsedItem.reason)
                     }
                     is ParsedItem.Unsupported -> {
                         unsupportedCount++
                         invalidEntries.add("${parsedItem.reason}: ${parsedItem.rawSnippet}")
+                        invalidReasons.add(parsedItem.reason)
                     }
                 }
             }
@@ -125,7 +128,8 @@ object UniversalImportEngine {
             unsupportedCount = unsupportedCount,
             validProfiles = validProfiles,
             duplicateProfiles = duplicateProfiles,
-            invalidEntries = invalidEntries
+            invalidEntries = invalidEntries,
+            invalidReasons = invalidReasons
         )
     }
 
@@ -210,6 +214,10 @@ object UniversalImportEngine {
 
     private fun parseSingleUri(uriString: String, fileName: String?, subUrl: String?): ParsedItem {
         val lower = uriString.lowercase()
+        // A {{uuid}}/{{pass}} placeholder the server never filled: name that cause for every scheme.
+        if (lower.contains("://") && VlessParser.isUnfilledTemplate(uriString.substringBefore('#'))) {
+            return ParsedItem.Invalid(uriString.take(60), VlessParser.UNFILLED_TEMPLATE)
+        }
         return when {
             lower.startsWith("vless://") -> {
                 when (val res = VlessParser.parse(uriString)) {
@@ -261,7 +269,8 @@ object UniversalImportEngine {
                 ParsedItem.Success(com.example.vpn.sidecar.DnsttSidecar.parse(uriString)
                     .copy(sourceFile = fileName, sourceSubscription = subUrl))
             } catch (e: IllegalArgumentException) {
-                ParsedItem.Invalid(uriString.take(60), e.message ?: "Invalid DNS tunnel link")
+                // Do not echo a credential-bearing input URI on an invalid import.
+                ParsedItem.Invalid("dnstt://[redacted]", e.message ?: "Invalid DNS tunnel link")
             }
             lower.startsWith("slipstream://") -> try {
                 // A QUIC-over-DNS tunnel (slipstream engine program) for the same near-total blackouts.

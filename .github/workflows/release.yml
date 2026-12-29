@@ -343,7 +343,21 @@ jobs:
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Android version $RELEASE_TAG" --draft
           fi
           # The hidden maximus-build line is what the in-app update check reads.
-          notes=$(printf 'Build %s\n\n<!-- maximus-build: %s -->' "$MAXIMUS_RELEASE_BUILD" "$MAXIMUS_RELEASE_BUILD")
+          # A hand-written body (cover, download buttons, changelog) is kept on a same-version rebuild: only the
+          # build marker moves on. A new release, or one whose body has no marker, gets the plain "Build N" notes.
+          gh release view "$RELEASE_TAG" --json body --jq .body > previous-notes.md 2>/dev/null || : > previous-notes.md
+          python3 - "$MAXIMUS_RELEASE_BUILD" previous-notes.md release-notes.md <<'PY'
+          import re, sys
+          build, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
+          body = open(src, encoding="utf-8").read().strip()
+          marker = re.compile(r"<!--\s*maximus-build:\s*\d+\s*-->")
+          if marker.search(body) and not re.fullmatch(r"Build \d+\s*" + marker.pattern, body):
+              body = marker.sub(f"<!-- maximus-build: {build} -->", body)
+          else:
+              body = f"Build {build}\n\n<!-- maximus-build: {build} -->"
+          open(dst, "w", encoding="utf-8").write(body + "\n")
+          PY
+          grep -qF "<!-- maximus-build: $MAXIMUS_RELEASE_BUILD -->" release-notes.md
           # Engines and source archives go to the companion release engines-<tag> (a published prerelease, never
           # Latest; scripts/release/engines-release.sh). The app release keeps only the APKs, the Windows installers
           # and update manifest, the resolver pack and the checksums. The URLs pinned in MaximusEngines.json (inside
@@ -387,7 +401,7 @@ jobs:
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$t" -f sha="$GITHUB_SHA"
             fi
           done
-          gh release edit "$RELEASE_TAG" --title "Android version $RELEASE_TAG" --notes "$notes" --draft=false --prerelease=false --latest
+          gh release edit "$RELEASE_TAG" --title "Android version $RELEASE_TAG" --notes-file release-notes.md --draft=false --prerelease=false --latest
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           test "$latest" = "$RELEASE_TAG" || { echo "Latest release is $latest, not $RELEASE_TAG"; exit 1; }
           # App release check. The Windows workflow (windows-desktop.yml) attaches its MSI, Setup.exe, portable ZIP,

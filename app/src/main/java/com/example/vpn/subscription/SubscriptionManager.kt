@@ -89,7 +89,13 @@ class SubscriptionManager(
     /** The base addresses of the VIP list, in order ([VipMirrors.BASES]; tests pass their own). */
     private val vipBases: List<String> = VipMirrors.BASES,
     /** How long one VIP address gets before the next one starts ([VipMirrors.ATTEMPT_TIMEOUT_MS]). */
-    private val vipStaggerMs: Long = VipMirrors.ATTEMPT_TIMEOUT_MS
+    private val vipStaggerMs: Long = VipMirrors.ATTEMPT_TIMEOUT_MS,
+    /** Active VIP plan: free configs are cut (hidden, not fetched) until the plan expires. */
+    private val vipActive: () -> Boolean = {
+        runCatching {
+            VipAccounts.get(com.example.RayApplication.instance).state.value.record?.isVipActive(clock()) == true
+        }.getOrDefault(false)
+    }
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
     private val answerHeaders = java.util.concurrent.ConcurrentHashMap<String, SubscriptionLink.Meta>()
@@ -135,6 +141,12 @@ class SubscriptionManager(
         /** The User-Agent of the app's own lists (free configs, official subscriptions). */
         const val APP_USER_AGENT = "Maximus-VPN/1.0 (Android; Linux)"
 
+        /** The VIP sync note when the phone has no personal account at the moment; the VIP servers stay. */
+        const val VIP_ACCOUNT_NOT_READY = "VIP account is not ready on this phone yet; the VIP servers already here stay in use"
+
+        /** The VIP sync note when the verified personal list is the free one because the plan has ended. */
+        const val VIP_PLAN_ENDED = "Your VIP plan has ended, so the server sent the free configs. Renew VIP to get the VIP servers back."
+
         /** The name of a subscription nobody named (before its panel's title is known). */
         const val DEFAULT_NAME = "Subscription"
 
@@ -147,6 +159,9 @@ class SubscriptionManager(
 
         /** The sync result while the user has the free list turned off. */
         const val FREE_OFF = "Free configs are off in Settings"
+
+        /** The sync result while an active VIP plan cuts the free list. */
+        const val FREE_HIDDEN_VIP = "Free configs are hidden while VIP is active"
 
         internal fun validateRedirectTarget(base: HttpUrl, location: String): HttpUrl {
             val target = base.resolve(location)
@@ -420,7 +435,7 @@ class SubscriptionManager(
      * whichever answers first with configurations. When all of them fail, the servers of the last good
      * copy are kept (and restored if they were deleted).
      */
-    suspend fun syncSubscription(subscription: SubscriptionInfo): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun syncSubscription(subscription: SubscriptionInfo, forceVipReplace: Boolean = false): SyncResult = withContext(Dispatchers.IO) {
         val sanitizedUrl = com.example.panels.servers.ServerLogSanitizer.redact(subscription.url)
         XrayLogManager.i("SUBSCRIPTION", "Syncing subscription '${subscription.name}' from $sanitizedUrl...")
 
@@ -431,6 +446,12 @@ class SubscriptionManager(
             return@withContext SyncResult(subscription.id, 0, 0, 0, false, errMsg)
         }
 
+        if (FreeConfigList.isList(subscription.url) && vipActive()) {
+            // Active VIP: only the VIP configs show; slow free configs would confuse beginners.
+            deleteAllFree()
+            XrayLogManager.i("SUBSCRIPTION", "VIP is active; free configs are cut and '${subscription.name}' was not downloaded.")
+            return@withContext SyncResult(subscription.id, 0, 0, 0, false, FREE_HIDDEN_VIP)
+        }
         if (FreeConfigList.isList(subscription.url) && !freeListEnabled()) {
             XrayLogManager.i("SUBSCRIPTION", "Free configs are off in Settings; '${subscription.name}' was not downloaded.")
             return@withContext SyncResult(subscription.id, 0, 0, 0, false, FREE_OFF)
@@ -443,7 +464,16 @@ class SubscriptionManager(
         val officialId = OfficialSigning.idFor(subscription.url)
         val extraMirrors = if (signedOfficial) OfficialSubscriptions.mirrorsFor(subscription.url, officialMirrorBases) else emptyList()
         if (signedOfficial && subscription.url == VipSubscription.URL) {
-            personalVip(subscription)?.let { return@withContext it }
+            personalVip(subscription, forceVipReplace)?.let { return@withContext it }
+            // This build has personal VIP accounts, but no account is on the phone right now (being set up, or
+            // dropped after its link was revoked). The shared list may fill an EMPTY VIP list, but it never
+            // replaces VIP servers already here.
+            if (vipPersonal() != null && serverRepository.getProfilesBySubscription(subscription.url).first().isNotEmpty()) {
+                val message = VIP_ACCOUNT_NOT_READY
+                XrayLogManager.w("VIP", "No VIP account on this phone right now; the VIP servers already here are kept.")
+                subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+                return@withContext SyncResult(subscription.id, 0, 0, 0, false, message)
+            }
         }
         // The VIP list: get.drfxai.top, go.drfxai.top, then workers.dev (the subscription's own address), the address
         // that answered last first. A copy that does not verify is refused and the next address is tried.
@@ -543,32 +573,75 @@ class SubscriptionManager(
     /**
      * The VIP list from this account's personal signed link: the manifest must verify with the official key and
      * name this account ([OfficialSigning.personalId]). Null (use the shared list) when the install has no account
-     * yet or anything fails; the personal link never makes the VIP list worse than the shared one.
+     * yet or a network/server error happens; a failed result (no fallback) when the server refuses the account
+     * itself ([VipEntitlementRefused]: plan over, blocked).
      */
-    private suspend fun personalVip(subscription: SubscriptionInfo): SyncResult? {
+    private suspend fun personalVip(subscription: SubscriptionInfo, forceReplace: Boolean = false): SyncResult? {
         val source = vipPersonal() ?: return null
         val fetched = try {
             source.fetch() ?: return null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: VipEntitlementRefused) {
+            // The account's plan is over (or it is blocked): no fallback to the shared list, which would hand
+            // an expired account the VIP servers anyway.
+            XrayLogManager.w("VIP", "Personal VIP list refused (${e.error}); the shared list is not used for this account.")
+            val message = e.serverMessage.ifBlank { "VIP plan expired" }
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         } catch (e: Exception) {
-            XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); using the shared VIP list.")
-            return null
+            XrayLogManager.w("VIP", "Personal VIP link failed (${com.example.panels.servers.ServerLogSanitizer.redact(e.message.orEmpty())}); shared list is not used for VIP.")
+            val message = "VIP refresh failed: ${e.message.orEmpty().ifBlank { e.javaClass.simpleName }}; free and no-config modes remain available"
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
         val id = OfficialSigning.personalId(fetched.first)
         val verified = try {
             OfficialSigning.verify(fetched.second, id, officialSequences.last(id), officialKey, clock())
         } catch (e: OfficialSigning.Refused) {
-            XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; using the shared VIP list.")
-            return null
+            XrayLogManager.w("VIP", "Personal VIP list refused: ${e.message}; shared list is not used for VIP.")
+            val message = "VIP list could not be verified: ${e.message.orEmpty()}; free and no-config modes remain available"
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, 0, 0, 0, false, message)
         }
         verified.account?.let { runCatching { source.verified(it) } }
         val importResult = parse(verified.payload, subscription)
-        if (importResult.validProfiles.isEmpty()) return null
+        // Signature and manifest checks above are strict. Past them, one config this app cannot read never
+        // throws away the rest: the readable ones are applied and the skipped ones are counted in a note.
+        val skippedReasons = importResult.invalidReasons
+        if (importResult.validProfiles.isEmpty()) {
+            val message = if (skippedReasons.isNotEmpty()) VipListNote.noneReadable(skippedReasons.size, skippedReasons)
+                else "VIP list was empty; free and no-config modes remain available"
+            XrayLogManager.w("VIP", message)
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), message)
+            return SyncResult(subscription.id, importResult.configurationsFound, 0, 0, false, message)
+        }
+        val skippedNote = if (skippedReasons.isNotEmpty()) VipListNote.skipped(skippedReasons.size, skippedReasons) else null
+        skippedNote?.let { XrayLogManager.w("VIP", it) }
         recordSuccess(subscription, subscription.url, importResult.configurationsFound, 0)
         // The personal address holds the token, so the subscription's own address stands for it in logs and snapshots.
         val outcome = SubscriptionFetcher.Outcome.Fetched(subscription.url, verified.payload, importResult.validProfiles.size, emptyList())
-        return replaceOfficial(subscription, importResult, outcome, id, verified.sequence)
+        val downgrade = verified.account?.let { it.expired || it.tier == "free" } == true
+        val result = replaceOfficial(subscription, importResult, outcome, id, verified.sequence, forceReplace = downgrade || forceReplace)
+        if (result.isSuccess && downgrade) {
+            // Verified, but this account's VIP time is over: the server sent the free configs. Say so instead
+            // of silently showing free servers under VIP.
+            subscriptionRepository.updateSyncStatus(subscription.id, nodeCountOf(subscription), VIP_PLAN_ENDED)
+        }
+        if (result.isSuccess) {
+            val account = verified.account
+            if (account != null && account.tier == "vip" && !account.expired) {
+                // Active VIP: cut every free config (favourites too); they return automatically on expiry.
+                val cut = deleteAllFree()
+                if (cut > 0) XrayLogManager.i("VIP", "VIP active: $cut free configs cut from the list.")
+            } else if (downgrade && freeListEnabled()) {
+                // Expired VIP: free configs come back automatically.
+                subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)?.let { syncSubscription(it) }
+            }
+        }
+        if (!result.isSuccess) return result
+        val note = listOfNotNull(if (downgrade) VIP_PLAN_ENDED else null, skippedNote).joinToString(" ").ifBlank { null }
+        return if (note != null) result.copy(errorMessage = note) else result
     }
 
     /**
@@ -581,11 +654,14 @@ class SubscriptionManager(
         importResult: com.example.data.model.UniversalImportResult,
         outcome: SubscriptionFetcher.Outcome.Fetched,
         officialId: String,
-        sequence: Long?
+        sequence: Long?,
+        forceReplace: Boolean = false
     ): SyncResult {
         val saved = serverRepository.getProfilesBySubscription(subscription.url).first()
-        val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds())
-        serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert)
+        val plan = OfficialSwap.plan(saved, importResult.validProfiles, inUseIds(), forceReplace)
+        // Updates ride the same transaction (insert replaces by id): kept servers get the fresh
+        // name/fields, so a server-side rename is visible after refresh.
+        serverRepository.replaceAtomically(plan.delete.map { it.id }, plan.insert + plan.update)
         sequence?.let { officialSequences.record(officialId, it) }
         snapshots?.runCatching { save(subscription.id, outcome.url, outcome.payload) }
         val viaMirror = outcome.url.takeIf { it != subscription.url }
@@ -765,7 +841,7 @@ class SubscriptionManager(
         if (!refreshing.compareAndSet(false, true)) return emptyList()
         try {
             val candidates = subscriptionRepository.getAllOnce().filter {
-                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && !freeListEnabled())
+                it.autoRefresh && it.url.isNotBlank() && !(FreeConfigList.isList(it.url) && (!freeListEnabled() || vipActive()))
             }
             // A failed subscription is retried on its backoff, not after every connect (Build 190 diagnostic: HTTP 404).
             val due = candidates.filter { SubscriptionHealth.isDue(it, health.get(it.id), now) }
@@ -824,6 +900,10 @@ class SubscriptionManager(
             val saved = serverRepository.getProfilesBySubscription(FreeConfigList.URL).first()
             saved.filter { it.id != keepId }.forEach { serverRepository.delete(it.id) }
             XrayLogManager.i("SUBSCRIPTION", "Free configs turned off: ${saved.count { it.id != keepId }} free servers removed.")
+            return@withContext null
+        }
+        if (vipActive()) {
+            deleteAllFree()
             return@withContext null
         }
         val sub = subscriptionRepository.getSubscriptionByUrl(FreeConfigList.URL)

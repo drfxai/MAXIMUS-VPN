@@ -96,6 +96,57 @@ object TunnelResolverProbe {
 
     const val BURST = 10
 
+    /**
+     * Probe queries a second over every resolver probed in one run: the same cap dnstt-client keeps, since networks
+     * block a client that sends more than about 5 DNS queries a second.
+     */
+    const val PROBE_QPS = 4
+    /** Upper bound of the queries one [probe] sends. */
+    const val QUERIES_PER_PROBE = 20
+
+    /** A [scan] deadline that leaves room for [count] probes at [qps] queries a second. */
+    fun scanDeadlineMs(count: Int, qps: Int = PROBE_QPS): Long =
+        maxOf(45_000L, count.toLong() * QUERIES_PER_PROBE * 1_000L / qps + 10_000L)
+
+    /** Spaces queries at most [qps] a second over every probe that shares it. */
+    class Pacer(qps: Int, private val now: () -> Long = System::nanoTime, private val sleep: (Long) -> Unit = { Thread.sleep(it) }) {
+        private val intervalNs = 1_000_000_000L / qps.coerceAtLeast(1)
+        private var next = 0L
+
+        fun await() {
+            val waitNs: Long
+            synchronized(this) {
+                val t = now()
+                val at = if (next > t) next else t
+                next = at + intervalNs
+                waitNs = at - t
+            }
+            if (waitNs > 0) sleep(TimeUnit.NANOSECONDS.toMillis(waitNs).coerceAtLeast(1))
+        }
+    }
+
+    /**
+     * [inner] with every query through [pacer]. A burst is sent one query at a time at the pacer's rate (each answer
+     * awaited in parallel), which is what the tunnel client's own traffic looks like.
+     */
+    class Paced(private val inner: Transport, private val pacer: Pacer) : Transport {
+        override fun exchange(query: ByteArray, timeoutMs: Int, tcp: Boolean): ByteArray? {
+            pacer.await()
+            return inner.exchange(query, timeoutMs, tcp)
+        }
+
+        override fun burst(queries: List<ByteArray>, timeoutMs: Int): List<ByteArray> {
+            val out = java.util.Collections.synchronizedList(mutableListOf<ByteArray>())
+            val threads = queries.map { q ->
+                pacer.await()
+                Thread { runCatching { inner.burst(listOf(q), timeoutMs) }.getOrNull()?.let { out.addAll(it) } }
+                    .apply { isDaemon = true; start() }
+            }
+            threads.forEach { it.join(timeoutMs + 500L) }
+            return synchronized(out) { out.toList() }
+        }
+    }
+
     /** Measures [resolver] for [domain] through [transport]. Blocking. */
     fun probe(
         resolver: String,

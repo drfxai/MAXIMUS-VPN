@@ -73,6 +73,8 @@ class RayVpnService : VpnService() {
         const val ACTION_TRY_ANOTHER_SERVER = "com.drfxai.maximusvpn.ACTION_TRY_ANOTHER_SERVER"
         const val EXTRA_PROFILE_ID = "com.drfxai.maximusvpn.EXTRA_PROFILE_ID"
         const val EXTRA_SMART = "com.drfxai.maximusvpn.EXTRA_SMART"
+        /** Smart Connect limited to one subscription's configs (its "Auto" group, SubscriptionGroup). */
+        const val EXTRA_SMART_GROUP = "com.drfxai.maximusvpn.EXTRA_SMART_GROUP"
         /** "Connect anyway": start the selected server even though its real pre-flight failed. */
         const val EXTRA_FORCE = "com.drfxai.maximusvpn.EXTRA_FORCE"
         /**
@@ -91,6 +93,8 @@ class RayVpnService : VpnService() {
         private const val SUBSCRIPTION_REFRESH_DELAY_MS = 5_000L
         /** How long a connect may spend in the LAB's fast recovery before it reports no verified path. */
         internal const val FAST_RECOVERY_MS = 300_000L
+        /** Issue #463: a first wave with less of the saved phase left than this is not started (the search goes on). */
+        private const val MIN_FIRST_WAVE_MS = 3_000L
         /** How often a Smart Connect retry ([scheduleSmartRetry]) checks whether its attempt ended. */
         private const val SMART_RETRY_POLL_MS = 2_000L
         // The agent's last resort: revive dead Cloudflare-fronted configs. Bounded so a failed connect
@@ -597,6 +601,7 @@ class RayVpnService : VpnService() {
                 manualSameEngineRetries = 0
                 recoveryCheckRetries = 0
                 smartStarted = smart
+                smartGroup = if (smart) intent?.getStringExtra(EXTRA_SMART_GROUP)?.trim()?.takeIf { it.isNotEmpty() } else null
                 smartRetries = 0
                 cancelSmartRetry()
                 connectJob?.cancel()
@@ -1048,13 +1053,17 @@ class RayVpnService : VpnService() {
         /** Automatic work (failover, auto-reconnect) carries the intent it started in; a newer one drops it. */
         ticket: Long? = null,
         /** Start [profile] exactly as given for this attempt only (the ~16 KB freeze retry, see [onFreeze]). */
-        pinned: Boolean = false
+        pinned: Boolean = false,
+        /** Issue #463: a failover replacement verified before the old tunnel was stopped ([failoverMakeBeforeBreak]). */
+        preverified: com.example.vpn.smart.ServerRace.Winner? = null,
+        /** Issue #463: the failover preparation just raced the first wave's paths; this search does not race them again. */
+        skipFirstWave: Boolean = false
     ): Unit = connectionMutex.withLock {
         if (ticket != null && !lifecycle.isCurrent(ticket)) {
             XrayLogManager.i("VPN", "Dropped an automatic reconnect: a newer Connect or Disconnect came after it.")
             return@withLock
         }
-        connectLocked(profile, smart, exclude, startedByUser, force, pinned = pinned)
+        connectLocked(profile, smart, exclude, startedByUser, force, pinned = pinned, preverified = preverified, skipFirstWave = skipFirstWave)
     }
 
     /** The session was started with the power button: only the selected config, as saved (see [EXTRA_EXACT]). */
@@ -1099,6 +1108,9 @@ class RayVpnService : VpnService() {
     private val freezeRescued: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     @Volatile private var freezeSwitches = 0
 
+    /** The subscription this session's Smart Connect and failover pick from ("Auto" on its header), or null for every server. */
+    @Volatile private var smartGroup: String? = null
+
     /** What worked on each carrier or Wi-Fi: stealth alternates, kinds of connection, probe time limits. */
     private val networkMemory: com.example.vpn.smart.NetworkMemory get() = com.example.RayApplication.instance.networkMemory
 
@@ -1124,8 +1136,13 @@ class RayVpnService : VpnService() {
         routeNetwork: String = network
     ): com.example.vpn.smart.ServerRace.Winner? {
         // Profiles carried by an engine program cannot be measured before it runs, so they are not raced.
-        val all = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
+        val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
             .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
+        val group = smartGroup
+        val all = com.example.vpn.smart.SubscriptionGroup.limit(saved, group)
+        if (group != null) XrayLogManager.i("SMART", if (all.size < saved.size)
+            "Auto group: racing the ${all.size} config(s) of ${com.example.vpn.smart.SubscriptionGroup.describe(group)}."
+            else "Auto group: ${com.example.vpn.smart.SubscriptionGroup.describe(group)} has no config to race; using every saved server.")
         val intel = runCatching { com.example.RayApplication.instance.iranIntel.current() }.getOrNull()
         // What the LAB's Full Analysis found working here, and what the download check measured through each server here.
         val proven = if (compare) runCatching { com.example.RayApplication.instance.lab.provenOn(routeNetwork).toSet() }.getOrDefault(emptySet())
@@ -1140,7 +1157,10 @@ class RayVpnService : VpnService() {
             preferred = proven, penaltyMs = penalty
         )
         // UDP where UDP is blocked, IPv6 where there is no IPv6: skipped, not hammered (TransportCapabilityEngine).
-        val ordered = com.example.vpn.connectivity.TransportCapabilityEngine.order(ranked, transportCapabilities(network))
+        val ordered = com.example.vpn.connectivity.TransportCapabilityEngine.order(ranked, transportCapabilities(network)).let {
+            // Issue #463: automatic picks never start a UDP-only path where the network profile says UDP is filtered.
+            com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(it, com.example.vpn.netaware.NetworkAware.udpFiltered(routeNetwork)).first
+        }
         // Servers that failed a real request on this network moments ago are not raced again (ConnectivityBrain).
         val book = com.example.vpn.connectivity.ConnectivityBrain.book
         val freezes = networkMemory.freezes
@@ -1187,6 +1207,8 @@ class RayVpnService : VpnService() {
                 timeoutSec.coerceAtLeast(com.example.vpn.smart.ServerRace.FULL_MIN_TIMEOUT_SEC),
                 maxBatches = com.example.vpn.smart.ServerRace.FULL_BATCHES, onFailure = {
                 networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(it))
+                runCatching { networkMemory.profiles.recordConnectFailure(routeNetwork, it.effectiveFingerprint,
+                    com.example.vpn.netaware.PathFamily.of(it)) }
             }, disguiseOnly = dead, shouldStop = { raceJob?.isActive == false },
                 contenders = if (compare) com.example.vpn.smart.ContenderPick.CONTENDERS else 1,
                 seed = raceSeed, preferred = proven, penaltyMs = penalty)
@@ -1214,7 +1236,9 @@ class RayVpnService : VpnService() {
         val working = networkMemory.workingKinds(network)
         val failing = networkMemory.recentFailures(network)
         val udpKinds = setOf("QUIC", "WireGuard")
-        val udpFailing = failing.any { it in udpKinds } && working.none { it in udpKinds }
+        val udpFailing = (failing.any { it in udpKinds } && working.none { it in udpKinds }) ||
+            // Issue #463: the network profile's UDP-filtered verdict (kept for days, not 30 minutes).
+            com.example.vpn.netaware.NetworkAware.udpFiltered(com.example.vpn.netaware.NetworkAware.key(this))
         // Measurements older than ten minutes may describe another network: treated as not measured.
         val measured = com.example.vpn.smart.NetworkCapabilityDetector.last
             ?.takeIf { System.currentTimeMillis() - it.measuredAt < 10 * 60_000L }
@@ -1415,9 +1439,11 @@ class RayVpnService : VpnService() {
         startedByUser: Boolean = false,
         force: Boolean = false,
         reuseSidecar: VlessProfile? = null,
-        pinned: Boolean = false
+        pinned: Boolean = false,
+        preverified: com.example.vpn.smart.ServerRace.Winner? = null,
+        skipFirstWave: Boolean = false
     ): Unit = withContext(Dispatchers.IO) {
-        ConnectRun(userProfile, smart, exclude, startedByUser, force, reuseSidecar, pinned).execute()
+        ConnectRun(userProfile, smart, exclude, startedByUser, force, reuseSidecar, pinned, preverified, skipFirstWave).execute()
     }
 
     /**
@@ -1433,7 +1459,11 @@ class RayVpnService : VpnService() {
         val startedByUser: Boolean = false,
         val force: Boolean = false,
         val reuseSidecar: VlessProfile? = null,
-        val pinned: Boolean = false
+        val pinned: Boolean = false,
+        /** Issue #463: a failover replacement that carried a real request before the old tunnel was stopped. */
+        val preverified: com.example.vpn.smart.ServerRace.Winner? = null,
+        /** Issue #463: the failover preparation already raced the first wave's paths on this network. */
+        val skipFirstWave: Boolean = false
     ) {
         // The saved profile the connection belongs to; a same-server switch below can change it.
         private var requestedProfile = if (settingsRepository.getSettings().preferredEngine == EngineType.SING_BOX &&
@@ -1542,6 +1572,28 @@ class RayVpnService : VpnService() {
         private var sidecarEngine: com.example.vpn.sidecar.SidecarEngine? = null
         private var startTime: Long = 0L
         private var xrayExhausted: Boolean = false
+        /** Issue #463: this network's profile when the search was planned (null before [observeNetworkProfile]). */
+        private var netProfile: com.example.vpn.netaware.NetworkProfileBook.Profile? = null
+        /** Why the path was chosen, when the network-aware engine chose it (first wave, manual UDP warning). */
+        private var netWhy: com.example.vpn.netaware.DecisionReason.Why? = null
+        /** Configs left out of the automatic pick on this network, with why. */
+        private val netSkipped = mutableListOf<com.example.vpn.netaware.DecisionReason.Skipped>()
+        /** The selected config is UDP-only and this network filters UDP: an automatic search does not start on it. */
+        private var udpSkipSelected: Boolean = false
+        /**
+         * Issue #463: Smart Connect's time boxes apply (saved phase, then the rescue phase with every recovery engine
+         * time-boxed). A manual pick, a locked exit or "Connect anyway" keep their own limits.
+         */
+        private val smartBoxed: Boolean get() = raceFirst && !lockExit && !force && !exact
+        /** A make-before-break swap: when the old tunnel was stopped for the verified replacement (0: not a swap). */
+        private val swapStartedAt: Long = if (preverified != null) System.currentTimeMillis() else 0L
+
+        /** What is left of the saved phase ([com.example.vpn.netaware.ConnectBudget.savedPhaseMs]); null when not time-boxed. */
+        private fun savedPhaseLeftMs(): Long? {
+            if (!smartBoxed) return null
+            return com.example.vpn.netaware.ConnectBudget.savedSearchLeftMs(netProfile?.learned == true,
+                System.currentTimeMillis() - connectStartedAt)
+        }
 
         private suspend fun frozenWide(): Set<String> {
             if (!raceFirst) return emptySet()
@@ -1586,12 +1638,247 @@ class RayVpnService : VpnService() {
             mutateState { it.copy(activeProfile = win.owner, attemptedProfileId = win.owner.id) }
         }
 
+        /**
+         * Issue #463: reads this network's profile, feeds it the classification just made (UDP filtered, DNS poisoned,
+         * heavy), and decides what an automatic search must not start on (a UDP-only selected config where UDP is
+         * filtered). A manual pick of such a config is allowed and gets a clear warning instead.
+         */
+        private fun observeNetworkProfile() {
+            runCatching {
+                val now = System.currentTimeMillis()
+                val book = networkMemory.profiles
+                val report = _environment.value
+                if (report != null) {
+                    val signals = report.signals
+                    if (com.example.vpn.smart.NetworkEnvironment.Signal.UDP_FILTERED in signals) book.recordUdp(routeNetwork, filtered = true)
+                    if (com.example.vpn.smart.NetworkEnvironment.Signal.DNS_POISONED in signals)
+                        book.recordDns(routeNetwork, com.example.vpn.netaware.NetworkProfileBook.DnsStatus.POISONED)
+                    if (report.level == com.example.vpn.smart.NetworkEnvironment.Level.HEAVY ||
+                        report.level == com.example.vpn.smart.NetworkEnvironment.Level.NO_VERIFIED_EGRESS) book.recordHeavy(routeNetwork, true)
+                }
+                // A fresh measurement that found every UDP probe silent counts too; an open reading never lifts a verdict
+                // learned from a UDP config dying here (Irancell answers UDP DNS while it cuts QUIC data).
+                val measured = com.example.vpn.smart.NetworkCapabilityDetector.last
+                    ?.takeIf { com.example.vpn.smart.SmartConnectPlan.freshReading(it, routeNetwork, now) != null }
+                if (measured != null && com.example.vpn.smart.NetworkClassifier.summarize(measured).udpBlocked) book.recordUdp(routeNetwork, filtered = true)
+                val prof = book.profile(routeNetwork)
+                netProfile = prof
+                netWhy = null
+                netSkipped.clear()
+                val label = com.example.vpn.netaware.NetworkAware.label(network)
+                com.example.vpn.netaware.NetworkDecisionLog.record("network", "$label: ${prof.summary(now)}" +
+                    (report?.let { "; level ${it.level.name.lowercase()}" } ?: ""))
+                val udpSelected = com.example.vpn.netaware.PathFamily.of(requestedProfile) == com.example.vpn.netaware.PathFamily.Family.UDP
+                val safe = com.example.core.SecretRedactor.redact(requestedProfile.name)
+                udpSkipSelected = udpSelected && prof.udpFiltered(now) && raceFirst && !lockExit && !force
+                if (udpSkipSelected) {
+                    netSkipped += com.example.vpn.netaware.DecisionReason.Skipped(safe, com.example.vpn.netaware.PathScorer.SkipReason.UDP_FILTERED)
+                    com.example.vpn.netaware.NetworkDecisionLog.record("skip", "$safe: needs UDP, UDP is filtered on $label; not picked automatically")
+                } else if (udpSelected && prof.udpFiltered(now) && (exact || !raceFirst)) {
+                    // The user's own pick: started as chosen, with an honest warning (smart-only fallbacks stay off).
+                    netWhy = com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING
+                    XrayLogManager.w("SMART", "$safe needs UDP, and UDP is filtered on $label: it may disconnect. " +
+                        "Smart Connect would pick a TCP path here.")
+                    val warning = com.example.vpn.netaware.DecisionReason(network = label, udpFiltered = true, heavy = prof.heavyNow(now),
+                        chosen = safe, why = com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING)
+                    mutateState { if (it.attemptId == attemptId) it.copy(networkDecision = warning) else it }
+                    com.example.vpn.netaware.NetworkDecisionLog.record("manual", warning.englishLine())
+                }
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+
+        /**
+         * The hard budget left for the saved-path search after the first wave: the rest of the saved phase (15 s on a
+         * learned network, 30 s elsewhere, counted from Connect), or null for the existing stage limits (not Smart).
+         */
+        private fun savedSearchBudgetMs(): Long? = if (netProfile == null) null else savedPhaseLeftMs()
+
+        /**
+         * The saved phase ended without a path: the user gets a clear result now (no saved path answered on this
+         * network within the phase), and the rescue tiers run next, time-boxed.
+         */
+        private fun onSavedSearchBudget() {
+            if (raced) return
+            provenDead = true
+            firstFailed = true
+            runCatching { tracker.finishRunning(verified = false) }
+            val phaseMs = com.example.vpn.netaware.ConnectBudget.savedPhaseMs(netProfile?.learned == true)
+            val label = com.example.vpn.netaware.NetworkAware.label(network)
+            val rescueSec = com.example.vpn.netaware.ConnectBudget.RESCUE_MS / 1000
+            XrayLogManager.w("SMART", "No saved server carried traffic on $label within ${phaseMs / 1000}s " +
+                "(${System.currentTimeMillis() - connectStartedAt} ms since Connect); trying the rescue methods next (up to ${rescueSec}s).")
+            showForegroundNotification("No saved server answered on $label; trying rescue methods (up to ${rescueSec}s)...")
+            com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "saved phase (${phaseMs / 1000} s) ended without a path; " +
+                "rescue tiers next: ${com.example.vpn.netaware.RescuePlan.ORDER.drop(1).joinToString(" → ") { it.title }}")
+        }
+
+        /**
+         * Issue #463, make-before-break: the failover replacement already carried a real request through a separate test
+         * core while the old tunnel stood, so this connect adopts it directly: the search is skipped and the dead window
+         * is only the tunnel rebuild and the start of the new core.
+         */
+        private fun adoptPreverified() {
+            val win = preverified ?: return
+            if (raced || !raceFirst) return
+            runCatching { adopt(win) }.onFailure {
+                if (it is CancellationException) throw it
+                XrayLogManager.w("FAILOVER", "The verified replacement could not be used (${com.example.core.SecretRedactor.redact(it.message.orEmpty())}); " +
+                    "the failover search runs.")
+                return
+            }
+            netWhy = com.example.vpn.netaware.DecisionReason.Why.RACE_WINNER
+            val name = com.example.core.SecretRedactor.redact(win.owner.name)
+            XrayLogManager.i("FAILOVER", "Make-before-break: $name carried a real request in ${win.latencyMs} ms before the old tunnel " +
+                "was stopped; switching to it.")
+            com.example.vpn.netaware.NetworkDecisionLog.record("failover", "make-before-break: $name verified before the switch; " +
+                "search skipped")
+        }
+
+        /**
+         * Issue #463, first wave: on a network with a learned, heavy or UDP-filtered profile, the last good path and the
+         * best scored saved TCP paths are resolved through the DNS ladder (system DNS, DoH, cache, clean IP) and raced
+         * together: one parallel batch of real requests, [com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC] each,
+         * [com.example.vpn.netaware.ConnectBudget.LEARNED_NETWORK_MS] in all. The fastest verified path wins. UDP-only
+         * configs are left out where UDP is filtered. Saved configs only (the same pool and visibility rules as the
+         * saved-server race); engine routes keep their own remembered-route replay.
+         */
+        private suspend fun raceFirstWave() {
+            if (raced || !raceFirst || lockExit || force || xrayExhausted || aetherLast) return
+            if (skipFirstWave) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("race", "first wave skipped: the failover preparation just raced it")
+                return
+            }
+            val started = System.currentTimeMillis()
+            val prof = netProfile ?: return
+            // The first wave is part of the saved phase: it never runs past it.
+            val waveMs = minOf(com.example.vpn.netaware.ConnectBudget.LEARNED_NETWORK_MS,
+                savedPhaseLeftMs() ?: com.example.vpn.netaware.ConnectBudget.LEARNED_NETWORK_MS)
+            if (waveMs < MIN_FIRST_WAVE_MS) return
+            if (!prof.learned && !prof.heavyNow(started) && !prof.udpFiltered(started)) return
+            val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
+                .filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
+            val pool = com.example.vpn.smart.SubscriptionGroup.limit(saved, smartGroup)
+            val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(network), pool)
+            val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = exclude + frozen,
+                limit = com.example.vpn.smart.ServerRace.FULL_LIMIT).filterNot { recentlyFailed(it) }
+            val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, started)
+            wave.ranking.skipped.forEach { sk ->
+                sk.skip?.let { netSkipped += com.example.vpn.netaware.DecisionReason.Skipped(sk.candidate.label, it) }
+            }
+            com.example.vpn.netaware.NetworkDecisionLog.record("score",
+                com.example.vpn.netaware.PathScorer.describe(wave.ranking).joinToString("; ").ifBlank { "no saved config to score" })
+            if (wave.racers.isEmpty()) return
+            showForegroundNotification("Racing the paths that worked on this network...")
+            val attempt = kotlinx.coroutines.currentCoroutineContext()[Job]
+            // Every candidate's name through the DNS ladder at once; a slow resolver never holds the others up.
+            val resolved = com.example.vpn.netaware.BudgetedRace<VlessProfile>(
+                perRacerMs = com.example.vpn.netaware.ConnectBudget.RESOLVE_MS,
+                totalMs = minOf(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS + 500L, waveMs)
+            ).settle(wave.racers.map { p ->
+                com.example.vpn.netaware.BudgetedRace.Racer<VlessProfile>(com.example.core.SecretRedactor.redact(p.name)) {
+                    if (p.profileType == ProfileType.XRAY_JSON || isLiteralIp(p.address)) p
+                    else bounded(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS) { resolveEndpoint(p) }
+                }
+            }, stop = { attempt?.isActive == false })
+            val pairs = wave.racers.zip(resolved).mapNotNull { (owner, path) -> path?.let { owner to it } }
+            if (pairs.isEmpty()) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("race", "first wave: no candidate resolved; the search goes on")
+                return
+            }
+            val left = (waveMs - (System.currentTimeMillis() - started)).coerceAtLeast(1_000L)
+            val outcomes = withTimeoutOrNull(left) {
+                com.example.vpn.Abandonable.run { probeAll(pairs.map { it.second }, com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC) }
+            }
+            val elapsed = System.currentTimeMillis() - started
+            if (outcomes == null || outcomes.size != pairs.size) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("race", "first wave: no verified path within ${elapsed} ms; the search goes on")
+                return
+            }
+            val laps = pairs.zip(outcomes).map { (pair, outcome) ->
+                val name = com.example.core.SecretRedactor.redact(pair.first.name)
+                when (outcome) {
+                    is com.example.xray.RealDelayProbe.Outcome.Delay -> "$name verified in ${outcome.latencyMs} ms"
+                    is com.example.xray.RealDelayProbe.Outcome.Failed -> {
+                        networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(pair.second))
+                        networkMemory.profiles.recordConnectFailure(routeNetwork, pair.first.effectiveFingerprint,
+                            com.example.vpn.netaware.PathFamily.of(pair.first))
+                        "$name failed"
+                    }
+                    is com.example.xray.RealDelayProbe.Outcome.NotRun -> "$name not run"
+                }
+            }
+            val verified = pairs.zip(outcomes).mapNotNull { (pair, outcome) ->
+                (outcome as? com.example.xray.RealDelayProbe.Outcome.Delay)?.let {
+                    com.example.vpn.smart.ServerRace.Winner(pair.second, pair.first, it.latencyMs)
+                }
+            }.sortedBy { it.latencyMs }
+            com.example.vpn.netaware.NetworkDecisionLog.record("race", "first wave (${pairs.size} parallel, ${elapsed} ms): " +
+                laps.joinToString("; "))
+            val winner = verified.firstOrNull() ?: return
+            adopt(winner)
+            smartRunnersUp = verified.drop(1)
+            netWhy = if (winner.owner.effectiveFingerprint == prof.lastGood) com.example.vpn.netaware.DecisionReason.Why.LAST_GOOD
+                else com.example.vpn.netaware.DecisionReason.Why.RACE_WINNER
+            XrayLogManager.i("SMART", "First wave: ${com.example.core.SecretRedactor.redact(winner.owner.name)} carried a real " +
+                "request in ${winner.latencyMs} ms (${pairs.size} raced in parallel, ${elapsed} ms).")
+        }
+
+        /** Issue #463: what this connect taught the network profile, and the reason shown on Home and in the report. */
+        private fun recordNetworkAwareSuccess(timeToTrafficMs: Long, latencyMs: Long?) {
+            runCatching {
+                val book = networkMemory.profiles
+                val family = com.example.vpn.netaware.PathFamily.of(profile)
+                book.recordSuccess(routeNetwork, requestedProfile.effectiveFingerprint, family, timeToTrafficMs, latencyMs)
+                val host = requestedProfile.address.trim().removePrefix("[").removeSuffix("]")
+                if (host.isNotBlank() && !isLiteralIp(host) && isLiteralIp(profile.address) &&
+                    !com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)) {
+                    networkMemory.addresses.recordVerified(routeNetwork, host, profile.address.trim().removePrefix("[").removeSuffix("]"))
+                }
+                val now = System.currentTimeMillis()
+                val label = com.example.vpn.netaware.NetworkAware.label(network)
+                val why = netWhy ?: if (exact) com.example.vpn.netaware.DecisionReason.Why.MANUAL_PICK
+                    else com.example.vpn.netaware.DecisionReason.Why.BEST_SCORE
+                val reason = com.example.vpn.netaware.DecisionReason(
+                    network = label,
+                    udpFiltered = book.profile(routeNetwork).udpFiltered(now),
+                    heavy = book.profile(routeNetwork).heavyNow(now),
+                    skipped = netSkipped.toList(),
+                    chosen = com.example.core.SecretRedactor.redact(requestedProfile.name),
+                    why = why,
+                    dnsStep = lastLadderStep
+                )
+                lastLadderStep = null
+                mutateState { if (it.attemptId == attemptId) it.copy(networkDecision = reason) else it }
+                XrayLogManager.i("NETAWARE", reason.englishLine())
+                com.example.vpn.netaware.NetworkDecisionLog.record("decision", reason.englishLine() +
+                    " Time to verified traffic: $timeToTrafficMs ms.")
+                if (swapStartedAt > 0L) {
+                    val deadMs = System.currentTimeMillis() - swapStartedAt
+                    XrayLogManager.i("FAILOVER", "Make-before-break swap: the tunnel was rebuilt on the verified replacement and carried " +
+                        "traffic again after $deadMs ms.")
+                    com.example.vpn.netaware.NetworkDecisionLog.record("failover", "make-before-break swap: dead window $deadMs ms " +
+                        "(tunnel rebuild, core start, traffic check)")
+                }
+            }
+        }
+
         suspend fun execute() {
             try {
                 if (checkPermissionAndProfile()) return
                 if (planSearch()) return
-                if (searchRememberedAndSelected()) return
-                if (searchStealthAndOthers()) return
+                // Issue #463: under Smart Connect the saved phase (first wave plus the saved-path search) has a hard budget
+                // (15 s on a learned network, 30 s elsewhere); past it the user gets a clear result and the rescue tiers
+                // (DNS tunnel, no-config, Psiphon / Tor / Lantern last) run time-boxed instead of minutes of "preparing".
+                val savedBudget = savedSearchBudgetMs()
+                if (savedBudget == null) {
+                    if (searchRememberedAndSelected()) return
+                    if (searchStealthAndOthers()) return
+                } else {
+                    val ended = if (savedBudget <= 0L) null
+                        else withTimeoutOrNull(savedBudget) { searchRememberedAndSelected() || searchStealthAndOthers() }
+                    if (ended == true) return
+                    if (ended == null) onSavedSearchBudget()
+                }
                 if (searchRecovery()) return
                 if (buildTunnel()) return
                 if (startEngine()) return
@@ -1891,6 +2178,8 @@ class RayVpnService : VpnService() {
                             "(based on: ${report.signals.joinToString { it.name.lowercase().replace('_', ' ') }}); GOD MODE proxies everything and tests every server.")
                     }
                 }
+            // Issue #463: the persistent network profile (UDP / DNS / heavy verdicts, learned paths) steers this search.
+            observeNetworkProfile()
             // Which stages this connect may run, steered by what was measured on this network (not by guesses).
             plan = com.example.vpn.smart.SmartConnectPlan.of(com.example.vpn.smart.SmartConnectPlan.Input(
                 godMode = policy.mode == com.example.data.model.OperationalMode.GOD_MODE,
@@ -1961,7 +2250,9 @@ class RayVpnService : VpnService() {
             // first. On a link that looks like Iran's filter, Lantern is raced first even with nothing remembered here.
             // Build 200 Iran rig: on a fresh install the firewall probe (started at Connect) named the block a few seconds
             // after this decision; a search that could fetch Lantern now waits briefly for it (IranFastPath.PROBE_WAIT_MS).
-            if (!raced && runCatching { com.example.vpn.smart.IranFastPath.waitForProbe(smartSearch = raceFirst, lockExit = lockExit,
+            // Issue #463: under Smart Connect's time boxes nothing waits before the saved race (the probe only steers
+            // Lantern, which now runs in the rescue phase).
+            if (!raced && !smartBoxed && runCatching { com.example.vpn.smart.IranFastPath.waitForProbe(smartSearch = raceFirst, lockExit = lockExit,
                     force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
                     lanternDownloadable = com.example.vpn.sidecar.Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar)) }
                     .getOrDefault(false) && com.example.vpn.connectivity.FirewallProbe.inFlight) {
@@ -1980,6 +2271,14 @@ class RayVpnService : VpnService() {
             }.getOrDefault(false), blockIranian)
             // Lantern is an in-app download: on such a link, fetch it now so the race below (and stage F) can use it.
             if (!raced && runCatching { com.example.vpn.smart.IranFastPath.fetchLantern(smartSearch = raceFirst, lockExit = lockExit,
+                    force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
+                    lanternDownloadable = com.example.vpn.sidecar.Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar),
+                    iranLike = iranLike) }.getOrDefault(false) && smartBoxed) {
+                // Issue #463: the download starts for the rescue phase and the next connect; the saved race never waits for it.
+                runCatching { com.example.vpn.sidecar.EngineDownloads.download(this@RayVpnService, com.example.vpn.sidecar.RadianceSidecar.binary) }
+                XrayLogManager.i("SMART", "This network looks like Iran's filter and Lantern is not on this phone yet: its download " +
+                    "started; the saved servers are raced first meanwhile.")
+            } else if (!raced && runCatching { com.example.vpn.smart.IranFastPath.fetchLantern(smartSearch = raceFirst, lockExit = lockExit,
                     force = force, lanternInstalled = com.example.vpn.sidecar.LanternRelayHop.available(),
                     lanternDownloadable = com.example.vpn.sidecar.Sidecars.canDownload(com.example.vpn.sidecar.RadianceSidecar),
                     iranLike = iranLike) }.getOrDefault(false)) {
@@ -2007,9 +2306,26 @@ class RayVpnService : VpnService() {
                     cloudflareBlocked = cloudflareBlocked || blockIranian, level = _environment.value?.level,
                     states = plan.reading?.let { it.restrictions + it.primary }.orEmpty())
             }.getOrDefault(false)
-            if (!raced && raceFirst && !lockExit && !force && !aetherLast && !xrayExhausted) {
-                val replayBudget = if (lanternFirst) maxOf(com.example.vpn.smart.IranFastPath.LANTERN_FIRST_MS, if (compare) 30_000L else 0L)
-                    else if (compare) 30_000L else 90_000L
+            // Issue #463: a failover replacement verified before the old tunnel stopped is adopted as is (make-before-break).
+            adoptPreverified()
+            // Issue #463: the last good path and the best scored saved TCP paths race first, in parallel, time-boxed.
+            raceFirstWave()
+            // Issue #463: under Smart Connect's time boxes a remembered engine route (Lantern, Psiphon, Tor...) is not
+            // replayed before the saved servers: it runs in the rescue phase, where the routes verified on this network go
+            // first. The decision log shows the saved paths were raced first.
+            if (!raced && smartBoxed && !aetherLast && !xrayExhausted) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "remembered engine routes" +
+                    (if (lanternFirst) " and Lantern-first" else "") + " deferred to the rescue phase: saved paths are raced first")
+                if (lanternFirst) XrayLogManager.i("SMART", "This network looks like Iran's filter: the saved servers are raced first " +
+                    "(time-boxed), then Lantern and the other recovery engines.")
+            }
+            if (!raced && raceFirst && !lockExit && !force && !aetherLast && !xrayExhausted && !smartBoxed) {
+                val learnedHere = netProfile?.learned == true
+                val replayBudget = (if (lanternFirst) maxOf(com.example.vpn.smart.IranFastPath.LANTERN_FIRST_MS, if (compare) 30_000L else 0L)
+                    else if (compare) 30_000L else 90_000L).let {
+                        // A learned network: the remembered engine route gets at most the unknown-heavy budget, not 90 s.
+                        if (learnedHere) minOf(it, com.example.vpn.netaware.ConnectBudget.UNKNOWN_HEAVY_MS) else it
+                    }
                 if (lanternFirst) XrayLogManager.i("SMART", "This network looks like Iran's filter: Lantern is raced first " +
                     "(up to ${replayBudget / 1000}s), then the saved servers.")
                 val earlyOutcome = withTimeoutOrNull(replayBudget) {
@@ -2050,8 +2366,10 @@ class RayVpnService : VpnService() {
                 // Smart Connect replays only a route whose upload and download went through here and whose
                 // download did not stall since; anything weaker competes in the comparison instead.
                 val frozenA = frozenWide()
+                val udpFilteredHere = netProfile?.udpFiltered(System.currentTimeMillis()) == true
                 val remembered = networkMemory.routes.forNetwork(routeNetwork).filter {
                     it.profileId !in exclude && it.profileId !in frozenA &&
+                        !(udpFilteredHere && it.kind in setOf("QUIC", "WireGuard")) &&
                         (!compare || it.bidirectional && networkMemory.speeds.sample(routeNetwork, it.profileId)?.stalled != true)
                 }
                 val ordered = remembered.filter { it.profileId == requestedProfile.id } +
@@ -2111,8 +2429,9 @@ class RayVpnService : VpnService() {
                 val first = finder.firstPath(requestedProfile, profile)
                 chosenVariant = first.variantKey
                 val frozenFirst = frozenHold(requestedProfile)
-                val skip = recentlyFailed(first.profile) || frozenFirst
-                if (frozenFirst) XrayLogManager.i("SMART", com.example.vpn.smart.FrozenGuard.skipLine(com.example.core.SecretRedactor.redact(requestedProfile.name)))
+                val skip = recentlyFailed(first.profile) || frozenFirst || udpSkipSelected
+                if (udpSkipSelected) XrayLogManager.i("SMART", "Selected server skipped: it needs UDP, and UDP is filtered on this network.")
+                else if (frozenFirst) XrayLogManager.i("SMART", com.example.vpn.smart.FrozenGuard.skipLine(com.example.core.SecretRedactor.redact(requestedProfile.name)))
                 else if (skip) XrayLogManager.i("SMART", "Selected server skipped: it failed a real request on this network moments ago.")
                 when (val outcome = if (initialResolutionFailed) com.example.xray.RealDelayProbe.Outcome.Failed("selected server DNS resolution failed", request = false)
                     else if (skip) com.example.xray.RealDelayProbe.Outcome.Failed("failed moments ago on this network", request = false)
@@ -2318,10 +2637,28 @@ class RayVpnService : VpnService() {
             // so the connection attempt can always be cancelled rather than running on for minutes.
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
 
+            // Issue #463: under Smart Connect every rescue step below shares one time box (25 s, 10 s per engine), started
+            // only now that the saved phase is over, so it can never delay or block the saved-config race.
+            val box = if (smartBoxed && !raced && provenDead) com.example.vpn.netaware.RescueBox(System.currentTimeMillis()) else null
+            if (box != null) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "saved paths raced first " +
+                    "(${box.startedAt - connectStartedAt} ms since Connect); ${box.describe()}")
+            }
+            /** Runs a rescue step inside the box (cut to what is left of it), or as before without one; null when skipped. */
+            suspend fun <T> boxed(wantedMs: Long, what: String, step: suspend () -> T?): T? {
+                if (box == null) return step()
+                val windowMs = box.stepWindow(wantedMs, System.currentTimeMillis())
+                if (windowMs == null) {
+                    com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "$what skipped: the rescue time box is used up")
+                    return null
+                }
+                return withTimeoutOrNull(windowMs) { step() }
+            }
+
             if (!raced && provenDead && !force && !lockExit && (raceFirst || settings.autoFailoverEnabled) &&
                 plan.early(com.example.vpn.smart.EmergencyTransport.WARP)) {
                 tracker.start(com.example.vpn.smart.SearchStage.EMERGENCY)
-                warpPath(timeouts.alternateSec)?.let { adopt(it) }
+                boxed(com.example.vpn.netaware.ConnectBudget.RESCUE_ENGINE_MS, "WARP") { warpPath(timeouts.alternateSec) }?.let { adopt(it) }
                 tracker.finish(com.example.vpn.smart.SearchStage.EMERGENCY, verified = raced)
             }
 
@@ -2333,14 +2670,21 @@ class RayVpnService : VpnService() {
                 showForegroundNotification("No server answered; trying recovery methods...")
                 tracker.start(com.example.vpn.smart.SearchStage.RECOVERY)
                 val skipRefs = setOf(com.example.vpn.connectivity.PathRef.of(requestedProfile), com.example.vpn.connectivity.PathRef.of(userProfile))
-                val deadline = System.currentTimeMillis() + FAST_RECOVERY_MS
+                // Issue #463: under Smart Connect Psiphon / Tor / Lantern run last, inside the rescue box (every network,
+                // learned or not); a manual flow keeps the existing window.
+                val recoveryMs = box?.remaining(System.currentTimeMillis())
+                    ?: com.example.vpn.netaware.ConnectBudget.recoveryMs(timeBoxed = false, default = FAST_RECOVERY_MS)
+                if (box != null) com.example.vpn.netaware.NetworkDecisionLog.record("rescue",
+                    "recovery engines time-boxed: ${recoveryMs / 1000} s left, ${box.engineMs / 1000} s per engine")
+                val deadline = box?.deadlineMs ?: (System.currentTimeMillis() + recoveryMs)
                 val outcome = runCatching {
-                    withTimeoutOrNull(FAST_RECOVERY_MS + 1_000L) {
+                    withTimeoutOrNull(recoveryMs + 1_000L) {
                         com.example.RayApplication.instance.lab.fastRecovery(skipRefs + exclude + requestedProfile.id + userProfile.id + frozenWide(), deadline,
                             engineWindow = { test -> engineWindow(test) }, mode = settings.operationalMode,
                             resolveForRecovery = { p -> if (isLiteralIp(p.address)) p else resolveEndpoint(p) },
                             heldBackAether = deferredAether,
-                            smartLongSearch = smartStarted && !exactSession) { step ->
+                            smartLongSearch = smartStarted && !exactSession,
+                            timeBox = box) { step ->
                             tracker.note(com.example.vpn.smart.SearchStage.RECOVERY, step)
                             showForegroundNotification(step)
                         }
@@ -2384,8 +2728,10 @@ class RayVpnService : VpnService() {
                 (cleanIpDeferred || plan.deferred(com.example.vpn.smart.EmergencyTransport.WARP))) {
                 tracker.start(com.example.vpn.smart.SearchStage.EMERGENCY)
                 showForegroundNotification("Trying Cloudflare-based methods last...")
-                if (cleanIpDeferred) cleanIpPath(requestedProfile, timeouts.alternateSec)?.let { adopt(it) }
-                if (!raced && plan.deferred(com.example.vpn.smart.EmergencyTransport.WARP)) warpPath(timeouts.alternateSec)?.let { adopt(it) }
+                if (cleanIpDeferred) boxed(com.example.vpn.netaware.ConnectBudget.RESCUE_ENGINE_MS, "clean IP (Cloudflare blocked here)") {
+                    cleanIpPath(requestedProfile, timeouts.alternateSec) }?.let { adopt(it) }
+                if (!raced && plan.deferred(com.example.vpn.smart.EmergencyTransport.WARP)) boxed(com.example.vpn.netaware.ConnectBudget.RESCUE_ENGINE_MS,
+                    "WARP (Cloudflare blocked here)") { warpPath(timeouts.alternateSec) }?.let { adopt(it) }
                 tracker.finish(com.example.vpn.smart.SearchStage.EMERGENCY, verified = raced)
             }
 
@@ -2394,13 +2740,17 @@ class RayVpnService : VpnService() {
             // that comes back. Bounded in time; never in Trade (its exit is pinned). The winning recipe is
             // saved to the ledger, so even a cut-short run helps the next connect.
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (!raced && provenDead && !force && !lockExit && recoveryExhausted &&
+            // Issue #463: inside the rescue box revival runs only on what is left of it.
+            val reviveMs = if (box == null) CONFIG_REVIVE_MS else box.stepWindow(CONFIG_REVIVE_MS, System.currentTimeMillis())
+            if (box != null && reviveMs == null && !raced && recoveryExhausted)
+                com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "config revival skipped: the rescue time box is used up")
+            if (!raced && provenDead && !force && !lockExit && recoveryExhausted && reviveMs != null &&
                 (raceFirst || settings.autoFailoverEnabled)) {
                 ladder.advance(com.example.vpn.connectivity.RecoveryStage.RECOVERY_ENGINES)
                 showForegroundNotification("Reviving configurations...")
                 tracker.start(com.example.vpn.smart.SearchStage.REVIVAL)
                 mutateState { if (it.attemptId == attemptId) it.copy(reviving = true) else it }
-                val reviveDeadline = System.currentTimeMillis() + CONFIG_REVIVE_MS
+                val reviveDeadline = System.currentTimeMillis() + (reviveMs ?: CONFIG_REVIVE_MS)
                 val attemptJob = kotlinx.coroutines.currentCoroutineContext()[Job]
                 val frozenG = frozenWide()
                 val saved = runCatching { serverRepository.getAllProfilesOnce() }.getOrDefault(emptyList())
@@ -3088,6 +3438,7 @@ class RayVpnService : VpnService() {
                 com.example.vpn.diagnostics.ConnectionMetrics.recordConnectTime(connectMs)
                 XrayLogManager.i("VPN", ConnectTiming.describe(connectMs, verifiedAt - connectStartedAt))
                 onTrafficVerified(requestedProfile, check.first)
+                recordNetworkAwareSuccess(verifiedAt - connectStartedAt, check.first)
                 // A pinned restart that brings traffic back ends its notice (PinnedRecovery).
                 if (pinnedRestartNote != null) {
                     pinnedRestartNote = null
@@ -3257,6 +3608,10 @@ class RayVpnService : VpnService() {
                         null -> null
                     }
                 },
+                // Issue #463: single-hop watchdog requests are capped so a dead path is left in under 15 s.
+                probeCapMs = { com.example.vpn.smart.WatchPolicy.probeCapMs(probeStepMs()) },
+                udpFiltered = { com.example.vpn.netaware.NetworkAware.udpFiltered(com.example.vpn.netaware.NetworkAware.key(this@RayVpnService)) },
+                onDeclaredDead = { dead -> recordMidSessionDeath(dead) },
                 onTriggerSwitch = onTriggerSwitch@{ newProfile, reason, excluded ->
                     if (exactSession) {
                         // Failover checks staysOnSelected first; this only catches a switch already under way.
@@ -3283,9 +3638,12 @@ class RayVpnService : VpnService() {
                         // so it never brings the tunnel back after the user disconnected.
                         connectJob = serviceScope.launch(AttemptTicket(ticket)) {
                             try {
-                                XrayLogManager.w("FAILOVER", "Executing auto-failover, '${newProfile.name}' first: $reason")
-                                // Race the saved servers so the switch lands on one that carries traffic now.
-                                connect(newProfile, smart = true, exclude = excluded + degraded, ticket = ticket)
+                                XrayLogManager.w("FAILOVER", "Executing auto-failover, " +
+                                    "'${com.example.core.SecretRedactor.redact(newProfile.name)}' first: $reason")
+                                // Issue #463, make-before-break: the replacement is verified while the old tunnel still
+                                // stands; only then is the tunnel rebuilt on it. Without a verified one, the saved servers are
+                                // raced after the teardown as before.
+                                failoverMakeBeforeBreak(newProfile, excluded + degraded, ticket)
                             } finally {
                                 lifecycle.endSwitch()
                             }
@@ -3960,15 +4318,159 @@ class RayVpnService : VpnService() {
                     check(usesTls) { "the network's DNS points the server at a filtering address" }
                 }
                 resolvedHosts[hostName.lowercase()] = resolved.address
-                return com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, resolved.address)
+                val pinned = com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, resolved.address)
+                // XHTTP split download (downloadSettings): its own host is looked up the same way, outside the tunnel.
+                val downloadHost = com.example.xray.XhttpSplit.downloadHostName(profile) ?: return pinned
+                val downloadIp = if (downloadHost.equals(hostName, ignoreCase = true)) resolved.address else runCatching {
+                    EndpointResolver.resolve(
+                        downloadHost,
+                        system = { network.getAllByName(it).toList() },
+                        open = { url -> network.openConnection(url) as java.net.HttpURLConnection },
+                        private = privateServerLookup,
+                        doh = dnsProfile?.resolverOrder ?: EndpointResolver.DOH_ENDPOINTS,
+                        skipSystem = dnsProfile?.skipSystemFor(downloadHost) == true,
+                        onOutcome = { resolver, outcome, ms -> dns?.record(networkKey, resolver, downloadHost, outcome, ms) }
+                    ).address
+                }.getOrNull()
+                if (downloadIp == null) {
+                    XrayLogManager.w("VPN", "XHTTP split download: its host could not be looked up outside the tunnel; Xray resolves it.")
+                    return pinned
+                }
+                resolvedHosts[downloadHost.lowercase()] = downloadIp
+                return com.example.xray.XhttpSplit.pinDownload(pinned, downloadIp)
             } catch (e: Exception) {
                 lastError = e
             }
         }
+        // Issue #463: DNS failure never eliminates a candidate on its own. System DNS and DoH failed: the address this
+        // host had when traffic was last verified on this network, then a verified clean CDN edge (SNI / Host kept).
+        ladderFallback(profile, hostName)?.let { return it }
         throw IllegalStateException(
             "cannot resolve the server address '$hostName'" +
                 ((lastError?.cause ?: lastError)?.message?.let { " ($it)" } ?: if (networks.isEmpty()) " (no internet connection)" else "")
         )
+    }
+
+    /**
+     * Steps 3 and 4 of the DNS ladder ([com.example.vpn.netaware.ResolveLadder]) for [profile] whose [hostName] did not
+     * resolve over system DNS nor DoH: the verified address cache of this network, then a clean CDN edge for the same
+     * SNI from [com.example.vpn.cleanip.CleanIpCache]. Only for TLS / REALITY configs, so the server's name (or REALITY
+     * key) is still checked on the new address. Logs the step, never the address. Null when neither has an answer.
+     */
+    private fun ladderFallback(profile: VlessProfile, hostName: String): VlessProfile? = runCatching {
+        if (hostName.isBlank() || isLiteralIp(hostName)) return@runCatching null
+        val usesTls = profile.security.equals("tls", true) || profile.security.equals("reality", true)
+        if (!usesTls) return@runCatching null
+        val network = com.example.vpn.netaware.NetworkAware.key(this)
+        val app = com.example.RayApplication.instance
+        val answer = com.example.vpn.netaware.ResolveLadder.fallback(hostName,
+            cache = { host -> networkMemory.addresses.lookup(network, host) },
+            cleanIp = { _ ->
+                if (!com.example.vpn.cleanip.CdnEdgeScanner.fronted(profile)) null else {
+                    val sni = profile.sni.ifBlank { profile.host }.ifBlank { hostName }
+                    com.example.vpn.cleanip.Cdn.entries.firstNotNullOfOrNull { cdn -> app.cleanIpCache.best(network, cdn, sni).firstOrNull() }
+                }
+            }) ?: return@runCatching null
+        runCatching { networkMemory.profiles.recordDns(network, com.example.vpn.netaware.NetworkProfileBook.DnsStatus.FAILING) }
+        lastLadderStep = answer.step
+        val safe = com.example.core.SecretRedactor.redact(profile.name)
+        XrayLogManager.w("VPN", "[DIAGNOSTICS] '$safe': system DNS and DNS-over-HTTPS failed; ${answer.step.label}.")
+        com.example.vpn.netaware.NetworkDecisionLog.record("dns", "$safe: system DNS and DoH failed; ${answer.step.label}")
+        resolvedHosts[hostName.lowercase()] = answer.address
+        com.example.vpn.smart.RouteRecipe.pinEndpoint(profile, answer.address)
+    }.getOrNull()
+
+    /** The DNS ladder step that last answered past DoH ([ladderFallback]), for the decision reason; null otherwise. */
+    @Volatile private var lastLadderStep: com.example.vpn.netaware.ResolveLadder.Step? = null
+
+    /**
+     * Issue #463, section 3.6: make-before-break failover. The replacement candidates ([first], the failover's pick, then
+     * the best scored saved TCP paths of this network, from the same pool and visibility rules as Smart Connect's first
+     * wave) are resolved and carry a real request through a separate test core on its own port while the old core and
+     * its TUN keep running ([com.example.vpn.netaware.MakeBeforeBreak]). A verified one is switched to directly; with
+     * none the failover search runs as before. A Disconnect or a newer Connect (the [ticket] stops being current, or the
+     * job is cancelled) ends the preparation at once and nothing is switched.
+     */
+    private suspend fun failoverMakeBeforeBreak(first: VlessProfile, exclude: Set<String>, ticket: Long) {
+        val job = kotlinx.coroutines.currentCoroutineContext()[Job]
+        val stop = { job?.isActive == false || !lifecycle.isCurrent(ticket) }
+        val candidates = runCatching { failoverCandidates(first, exclude) }
+            .onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        if (candidates.isEmpty()) {
+            connect(first, smart = true, exclude = exclude, ticket = ticket)
+            return
+        }
+        showForegroundNotification("Connection lost; checking a replacement before switching...")
+        val label: (VlessProfile) -> String = { com.example.core.SecretRedactor.redact(it.name) }
+        com.example.vpn.netaware.MakeBeforeBreak<VlessProfile>().run(
+            candidates, label,
+            resolve = { p ->
+                if (p.profileType == ProfileType.XRAY_JSON || isLiteralIp(p.address)) p
+                else bounded(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS) { resolveEndpoint(p) }
+            },
+            verify = { paths ->
+                com.example.vpn.Abandonable.run {
+                    com.example.xray.RealDelayProbe.measure(paths, com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC)
+                }.map { (it as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+            },
+            stop = stop
+        ) { prepared ->
+            com.example.vpn.netaware.NetworkDecisionLog.record("failover", prepared.describe(label))
+            val win = prepared.winner
+            if (win != null) {
+                XrayLogManager.i("FAILOVER", "Replacement ${label(win.owner)} carried a real request in ${win.latencyMs} ms while the old " +
+                    "tunnel was still up; switching to it now.")
+                showForegroundNotification("Switching to ${label(win.owner)} (verified)...")
+                connect(win.owner, smart = true, exclude = exclude, ticket = ticket,
+                    preverified = com.example.vpn.smart.ServerRace.Winner(win.path, win.owner, win.latencyMs))
+            } else {
+                XrayLogManager.w("FAILOVER", "No replacement carried traffic before the switch (${prepared.tried} checked in " +
+                    "${prepared.elapsedMs} ms); racing the saved servers after the teardown.")
+                connect(first, smart = true, exclude = exclude, ticket = ticket, skipFirstWave = prepared.tried > 0)
+            }
+        }.also { prepared ->
+            if (prepared.switch == com.example.vpn.netaware.MakeBeforeBreak.Switch.STOPPED) {
+                com.example.vpn.netaware.NetworkDecisionLog.record("failover", prepared.describe(label))
+                XrayLogManager.i("FAILOVER", "Failover preparation stopped (Disconnect or a newer Connect); nothing was switched.")
+            }
+        }
+    }
+
+    /**
+     * The make-before-break candidates: [first] and the best scored saved configs of this network (same pool, group and
+     * freeze rules as the first wave; engine programs and UDP on a UDP-filtered network left out), without [exclude].
+     */
+    private suspend fun failoverCandidates(first: VlessProfile, exclude: Set<String>): List<VlessProfile> {
+        val now = System.currentTimeMillis()
+        val routeKey = com.example.vpn.netaware.NetworkAware.key(this)
+        val prof = networkMemory.profiles.profile(routeKey)
+        val saved = serverRepository.getAllProfilesOnce().filter { !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }
+        val pool = com.example.vpn.smart.SubscriptionGroup.limit(saved, smartGroup)
+        val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(com.example.vpn.smart.NetworkKey.current(this)), pool)
+        val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = exclude + frozen, limit = com.example.vpn.smart.ServerRace.FULL_LIMIT)
+        val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, now, exclude = exclude,
+            width = com.example.vpn.netaware.ConnectBudget.MAX_RACE_WIDTH)
+        val udpFiltered = prof.udpFiltered(now)
+        return com.example.vpn.netaware.MakeBeforeBreak.candidates(first, wave.racers, exclude + frozen, id = { it.id },
+            skip = { p ->
+                com.example.vpn.sidecar.Sidecars.isEngineProfile(p) ||
+                    (udpFiltered && com.example.vpn.netaware.PathFamily.of(p) == com.example.vpn.netaware.PathFamily.Family.UDP)
+            })
+    }
+
+    /** The watchdog declared [running] dead after it had carried traffic: the network profile penalises it (issue #463). */
+    private fun recordMidSessionDeath(running: VlessProfile) {
+        runCatching {
+            val network = com.example.vpn.netaware.NetworkAware.key(this)
+            val owner = _vpnState.value.activeProfile ?: running
+            val sessionMs = _vpnState.value.verifiedAt?.let { System.currentTimeMillis() - it }
+            val family = com.example.vpn.netaware.PathFamily.of(running)
+            networkMemory.profiles.recordMidSessionDeath(network, owner.effectiveFingerprint, family, sessionMs)
+            com.example.vpn.netaware.NetworkDecisionLog.record("learn", "${com.example.core.SecretRedactor.redact(owner.name)} " +
+                "(${family.name.lowercase()}) died mid-session after ${(sessionMs ?: 0L) / 1000} s on " +
+                "${com.example.vpn.netaware.NetworkAware.label(network)}; penalised there" +
+                if (family == com.example.vpn.netaware.PathFamily.Family.UDP) "; UDP marked filtered" else "")
+        }
     }
 
     /**
@@ -4410,7 +4912,7 @@ class RayVpnService : VpnService() {
         if (engineId !in com.example.vpn.sidecar.AetherIdentityRegistrar.CARRIER_ENGINES) return
         val upstream = runCatching {
             com.example.vpn.sidecar.AetherIdentityRegistrar.upstream(context.socksPort,
-                context.socksUser.takeIf { launch.socksAuth }, context.socksPass.takeIf { launch.socksAuth })
+                launch.resolvedSocksUser(context.socksUser), launch.resolvedSocksPass(context.socksPass))
         }.getOrNull() ?: return
         serviceScope.launch(Dispatchers.IO) {
             fun current() = sidecar === watched && watched.isAlive

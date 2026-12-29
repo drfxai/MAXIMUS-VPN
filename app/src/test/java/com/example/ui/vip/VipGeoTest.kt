@@ -62,10 +62,10 @@ class VipGeoTest {
             assertTrue("x $x inside", x >= insets.left - 1f && x <= w - insets.right + 1f)
             assertTrue("y $y inside", y >= insets.top - 1f && y <= h - insets.bottom + 1f)
         }
-        // The world still covers the whole canvas: no empty band anywhere.
-        val (x0, y0) = fit.toScreen(VipGeo.WORLD.topLeft)
-        val (x1, y1) = fit.toScreen(VipGeo.WORLD.bottomRight)
-        assertTrue(x0 <= 0.5f && y0 <= 0.5f && x1 >= w - 0.5f && y1 >= h - 0.5f)
+        // The world still spans the canvas's width (top to bottom the pins win over the dark band past the Arctic).
+        val (x0, _) = fit.toScreen(VipGeo.WORLD.topLeft)
+        val (x1, _) = fit.toScreen(VipGeo.WORLD.bottomRight)
+        assertTrue(x0 <= 0.5f && x1 >= w - 0.5f)
     }
 
     @Test fun oneServerDoesNotFillTheScreen() {
@@ -123,5 +123,46 @@ class VipGeoTest {
         val west = clusters.first { c -> c.items.any { it.profile.id == "ams" } }
         assertTrue(west.items.any { it.country == "DE" })
         assertNotNull(clusters.firstOrNull { c -> c.items.all { it.country == "AE" } })
+    }
+
+    private val w = 1170f
+    private val h = 1008f
+    private val insets = VipGeo.Insets(left = 96f, top = 312f, right = 96f, bottom = 120f)
+
+    private fun onScreen(fit: VipGeo.Fit, code: String): Boolean {
+        val (x, y) = fit.toScreen(VipGeo.position(code)!!)
+        return x in (insets.left - 1f)..(w - insets.right + 1f) && y in (insets.top - 1f)..(h - insets.bottom + 1f)
+    }
+
+    private fun coversCanvas(fit: VipGeo.Fit) {
+        val (x0, _) = fit.toScreen(VipGeo.WORLD.topLeft)
+        val (x1, _) = fit.toScreen(VipGeo.WORLD.bottomRight)
+        assertTrue("the world spans the canvas's width", x0 <= 0.5f && x1 >= w - 0.5f)
+    }
+
+    @Test fun usServersAndTheUserInIranAreBothFramed() {
+        val fit = VipGeo.fitPoints(listOf(VipGeo.position("US")!!, VipGeo.position("IR")!!), w, h, insets)
+        assertTrue("US pin inside the safe area", onScreen(fit, "US"))
+        assertTrue("you (IR) inside the safe area", onScreen(fit, "IR"))
+        coversCanvas(fit)
+    }
+
+    @Test fun onlyUsServersCentreOnAmerica() {
+        val fit = VipGeo.fitPoints(listOf(VipGeo.position("US")!!), w, h, insets)
+        assertTrue(onScreen(fit, "US"))
+        val (x, _) = fit.toScreen(VipGeo.position("US")!!)
+        assertEquals("one pin sits in the middle of the safe area", (insets.left + w - insets.right) / 2f, x, 1f)
+        coversCanvas(fit)
+    }
+
+    @Test fun mixedUsAndEuropeKeepEveryPinOnScreen() {
+        val codes = listOf("US", "DE", "NL", "FI", "IR")
+        val fit = VipGeo.fitPoints(codes.map { VipGeo.position(it)!! }, w, h, insets)
+        codes.forEach { assertTrue("$it on screen", onScreen(fit, it)) }
+        coversCanvas(fit)
+    }
+
+    @Test fun nothingToPlaceFallsBackToEurope() {
+        assertEquals(VipGeo.fit(w, h), VipGeo.fitPoints(emptyList(), w, h, insets))
     }
 }

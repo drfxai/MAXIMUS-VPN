@@ -57,15 +57,26 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val planExpires: Long,
         val devices: Int,
         val deviceLimit: Int,
+        /** The server verifies body-covering v2 signatures (it said `sign_v2: true`). */
+        val signV2: Boolean = false,
+        /** Signed-manifest tier: "vip" while the plan runs, "free" after expiry. */
+        val tier: String = "",
+        val expired: Boolean = false,
+        /** The server verified this device key's Android attestation. */
+        val attested: Boolean = false,
         val planStarted: Long = 0L,
         /** "active", or "blocked" by the admin. */
         val accountStatus: String = "active",
         /** The one-time 72-hour test was granted to (or already used by) this account or phone. */
         val trial72hClaimed: Boolean = false
     ) {
+        /** Active VIP: free configs are cut/hidden so beginners only see the VIP list. */
+        fun isVipActive(now: Long): Boolean = tier == "vip" && !expired && (planExpires == 0L || planExpires > now)
+
         fun toJson(): String = JSONObject().put("account_id", accountId).put("device_id", deviceId).put("token", token)
             .put("recovery_code", recoveryCode ?: "").put("key_alias", keyAlias).put("plan", plan).put("mode", mode)
             .put("plan_expires", planExpires).put("devices", devices).put("device_limit", deviceLimit)
+            .put("sign_v2", signV2).put("tier", tier).put("expired", expired).put("attested", attested)
             .put("plan_started", planStarted).put("status", accountStatus).put("trial72h", trial72hClaimed).toString()
 
         val view: VipAccountProtocol.AccountView
@@ -82,8 +93,10 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 Record(o.getString("account_id"), o.getString("device_id"), o.getString("token"),
                     o.optString("recovery_code").takeIf { it.isNotBlank() }, o.getString("key_alias"),
                     o.optString("plan", "launch_free"), o.optString("mode", "free"), o.optLong("plan_expires", 0L),
-                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optLong("plan_started", 0L),
-                    o.optString("status", "active").ifBlank { "active" }, o.optBoolean("trial72h", false))
+                    o.optInt("devices", 1), o.optInt("device_limit", 3), o.optBoolean("sign_v2", false),
+                    o.optString("tier"), o.optBoolean("expired", false), o.optBoolean("attested", false),
+                    o.optLong("plan_started", 0L), o.optString("status", "active").ifBlank { "active" },
+                    o.optBoolean("trial72h", false))
             }.getOrNull()
         }
     }
@@ -107,7 +120,9 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         val ok: Boolean,
         val error: String = "",
         val message: String = "",
-        val order: VipAccountProtocol.Order? = null
+        val order: VipAccountProtocol.Order? = null,
+        val giftCode: String = "",
+        val giftCodeExpiresAt: Long = 0L
     )
 
     private val app = context.applicationContext
@@ -135,25 +150,44 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     private fun load(): Record? = Record.fromJson(secure.getAndDecrypt(STORE_KEY))
 
-    private fun save(record: Record?) {
-        secure.encryptAndSave(STORE_KEY, record?.toJson().orEmpty())
-        _state.value = State(if (record != null) Status.READY else Status.NONE, record)
+    private fun save(record: Record?, error: String? = null) {
+        val kept = record?.let { if (serverSignsV2 && !it.signV2) it.copy(signV2 = true) else it }
+        secure.encryptAndSave(STORE_KEY, kept?.toJson().orEmpty())
+        _state.value = State(if (kept != null) Status.READY else Status.NONE, kept, error)
     }
+
+    /** Learned from any server answer: this Worker verifies v2 signatures (the body is covered too). */
+    @Volatile private var serverSignsV2 = false
 
     /**
      * Registers this install once. Safe to call on every VIP open: it returns at once when the account exists,
      * and waits [RETRY_AFTER_MS] after a failure before trying the network again.
      */
     suspend fun ensureRegistered(now: Long = System.currentTimeMillis()): Record? = lock.withLock {
+        // An existing account is returned at once. Re-attestation is NOT done here: it runs separately
+        // ([reAttestIfNeeded]) after the VIP list refresh, so a slow or refused attestation can never hold
+        // up or block an otherwise valid account's list.
         _state.value.record?.let { return@withLock it }
         if (now - lastFailedAt < RETRY_AFTER_MS) return@withLock null
+        // This phone was dropped from its account (device removed elsewhere, or a link the server no longer
+        // knows). Do not open a new, empty account behind the user's back: say how to rejoin with the recovery
+        // code. Removing a device stays the owner's decision, so nothing rejoins automatically. After
+        // [LOST_HOLD_MS] a new account is set up as before.
+        lostRecovery(now)?.let { code ->
+            _state.value = State(Status.NONE, null,
+                "This phone is no longer on its VIP account. If you did not remove it, enter the recovery code $code in the VIP sheet to bring it back.")
+            return@withLock null
+        }
         _state.value = _state.value.copy(status = Status.REGISTERING, error = null)
         val alias = newAlias()
         try {
-            val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject()) }
+            val pendingInvite = app.getSharedPreferences("vip_referral", Context.MODE_PRIVATE).getString("pending_invite", null)
+            val issued = withContext(Dispatchers.IO) { issue("/vip/register", alias, JSONObject().apply { pendingInvite?.let { put("invite_code", it) } }) }
             val record = Record(issued.accountId, issued.deviceId, issued.token, issued.recoveryCode, alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.planStarted, issued.status)
-            save(record)
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.signV2,
+                attested = issued.attested, planStarted = issued.planStarted, accountStatus = issued.status)
+            save(record, error = if (issued.attested) null else
+                "VIP attestation was not accepted (${issued.attestationReason.ifBlank { "missing" }}); free and no-config modes remain available.")
             XrayLogManager.i("VIP", "VIP account ready; the VIP list now comes from this device's personal signed link.")
             record
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -170,12 +204,104 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     }
 
     /**
+     * Rotates this account's device key to a fresh attested key (POST /vip/attest, signed by the old
+     * key). The account, plan and device count do not change; only device id and token are replaced.
+     */
+    private suspend fun reAttest(existing: Record): Record {
+        val alias = newAlias()
+        try {
+            val (code, text) = withContext(Dispatchers.IO) {
+                mirrors.call { base -> call(Request.Builder().url(base + "/vip/challenge").get()) }
+            }
+            if (code != 200) throw refused(code, text)
+            val challenge = JSONObject(text)
+            val spki = createKey(alias, VipAccountProtocol.attestationChallenge(challenge.getString("challenge")))
+            val chain = attestationChain(alias) ?: throw NoAttestationChain()
+            val newDeviceId = VipAccountProtocol.deviceId(spki)
+            val ctx = currentCoroutineContext()
+            val solution = withContext(Dispatchers.Default) {
+                VipAccountProtocol.solvePow(challenge.getString("challenge"), newDeviceId, challenge.getInt("bits")) { ctx.isActive }
+            } ?: throw java.io.IOException("proof of work refused")
+            val body = JSONObject()
+                .put("public_key", java.util.Base64.getEncoder().encodeToString(spki))
+                .put("challenge", challenge.getString("challenge"))
+                .put("solution", solution)
+                .put("attestation", chain)
+            VipInstallIdentity.signals(app)?.let { body.put("install", it) }
+            val (code2, text2) = withContext(Dispatchers.IO) { signedCall(existing, "POST", "/vip/attest", body.toString()) }
+            if (code2 !in 200..299) throw refused(code2, text2)
+            if (VipAccountProtocol.serverSignsV2(text2)) serverSignsV2 = true
+            val issued = VipAccountProtocol.parseIssued(text2)
+            // A 2xx means the server HAS rotated the device: the old key and token are gone there. The new
+            // ones must be kept even when the attestation itself was not accepted ("prefer" mode), or the
+            // phone would hold a dead device and lose the account on the next request.
+            val next = existing.copy(
+                deviceId = issued.deviceId, token = issued.token, keyAlias = alias,
+                plan = issued.plan, mode = issued.mode, planExpires = issued.planExpires,
+                devices = issued.devices, deviceLimit = issued.deviceLimit, attested = issued.attested
+            )
+            save(next, error = if (issued.attested) null else
+                "VIP attestation was not accepted (${issued.attestationReason.ifBlank { "missing" }}); the VIP account itself is unchanged.")
+            deleteKey(existing.keyAlias)
+            XrayLogManager.i("VIP", "VIP device key rotated on the same account (attested: ${issued.attested}).")
+            return next
+        } catch (e: Exception) {
+            if (_state.value.record?.keyAlias != alias) deleteKey(alias)
+            throw e
+        }
+    }
+
+    /** Result of [reAttestIfNeeded]. */
+    enum class ReAttest { NOT_NEEDED, WAITING, ROTATED, FAILED }
+
+    /**
+     * Re-attests an account made before attestation was required (its key is plain). Called after the VIP
+     * list refresh, never in front of it: the account keeps working with its current key whatever happens
+     * here. A refusal is shown in the account sheet and not retried for a day ([VipAccountProtocol.reAttestRetryAt]).
+     */
+    suspend fun reAttestIfNeeded(now: Long = System.currentTimeMillis()): ReAttest = lock.withLock {
+        val existing = _state.value.record ?: return@withLock ReAttest.NOT_NEEDED
+        if (existing.attested) return@withLock ReAttest.NOT_NEEDED
+        val prefs = app.getSharedPreferences(ATTEST_PREFS, Context.MODE_PRIVATE)
+        if (now < prefs.getLong("retry_at", 0L)) return@withLock ReAttest.WAITING
+        try {
+            val next = reAttest(existing)
+            prefs.edit().remove("retry_at").remove("reason").apply()
+            if (next.deviceId != existing.deviceId) ReAttest.ROTATED else ReAttest.NOT_NEEDED
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val definitive = (e is ServerRefused && VipAccountProtocol.isDefinitiveAttestRefusal(e.code, e.error)) ||
+                e is NoAttestationChain
+            val why = (e as? ServerRefused)?.let { "${it.error}: ${it.serverMessage}" } ?: (e.message ?: e.javaClass.simpleName)
+            prefs.edit().putLong("retry_at", VipAccountProtocol.reAttestRetryAt(now, definitive)).putString("reason", why).apply()
+            XrayLogManager.w("VIP", "VIP re-attestation failed ($why); the account keeps its current key and its VIP list.")
+            // Only a note: the record and the list are untouched.
+            _state.value = _state.value.copy(error = "VIP attestation failed: $why. The VIP account and list are not affected.")
+            ReAttest.FAILED
+        }
+    }
+
+    private class NoAttestationChain : java.io.IOException("this phone did not produce an attestation certificate chain")
+
+    /**
      * An activation code, or, for a code that looks like MXR-…, a recovery: this phone joins the
      * account the code belongs to. This account's own recovery code on this phone is a no-op, so
      * the phone is never counted as an extra device.
      */
     suspend fun submitCode(code: String): CodeResult = lock.withLock {
         val text = code.trim()
+        if (text.uppercase().startsWith("MXI")) {
+            val record = _state.value.record ?: return@withLock CodeResult.NotAvailableYet
+            return@withLock try {
+                val body = JSONObject().put("invite_code", text)
+                VipInstallIdentity.signals(app)?.let { body.put("install", it) }
+                val (c, b) = withContext(Dispatchers.IO) { signedCall(record, "POST", "/vip/referral/claim", body.toString()) }
+                val status = runCatching { JSONObject(b).getJSONObject("referral").getString("status") }.getOrDefault("")
+                if (c in 200..299 && status == "rewarded") CodeResult.Activated
+                else CodeResult.Failed(status.ifBlank { "referral" }, "Invite: $status")
+            } catch (e: Exception) { CodeResult.Failed("network", e.message ?: "network") }
+        }
         if (VipAccountProtocol.isOwnRecoveryCode(text, _state.value.record?.recoveryCode)) {
             return@withLock CodeResult.AlreadyOnThisDevice
         }
@@ -208,9 +334,13 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             val issued = withContext(Dispatchers.IO) { issue("/vip/recover", alias, body) }
             val previous = _state.value.record
             save(Record(issued.accountId, issued.deviceId, issued.token, code.trim().uppercase(), alias, issued.plan,
-                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.planStarted, issued.status,
-                trial72hClaimed = previous?.takeIf { it.accountId == issued.accountId }?.trial72hClaimed ?: false))
+                issued.mode, issued.planExpires, issued.devices, issued.deviceLimit, issued.signV2,
+                attested = issued.attested, planStarted = issued.planStarted, accountStatus = issued.status,
+                trial72hClaimed = previous?.takeIf { it.accountId == issued.accountId }?.trial72hClaimed ?: false),
+                error = if (issued.attested) null else
+                    "VIP attestation was not accepted (${issued.attestationReason.ifBlank { "missing" }}).")
             previous?.let { if (it.keyAlias != alias) deleteKey(it.keyAlias) }
+            clearLostRecoveryCode()
             CodeResult.Recovered
         } catch (e: kotlinx.coroutines.CancellationException) {
             deleteKey(alias)
@@ -258,6 +388,17 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         }
     }
 
+    /** This account's invite code/link for sharing MAXIMUS (both sides +30 days). */
+    suspend fun referral(): Pair<String, String>? = lock.withLock {
+        val record = _state.value.record ?: return@withLock null
+        try {
+            val (code, body) = withContext(Dispatchers.IO) { signedCall(record, "GET", "/vip/referral", null) }
+            if (code !in 200..299) return@withLock null
+            val o = JSONObject(body)
+            o.optString("invite_code") to o.optString("invite_link")
+        } catch (e: Exception) { null }
+    }
+
     /** Live plans, prices and payment methods from GET /vip/store, or null when unreachable. */
     suspend fun loadStore(): VipAccountProtocol.Store? = withContext(Dispatchers.IO) {
         runCatching {
@@ -267,11 +408,13 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
     }
 
     /** Creates (or reuses) an in-app purchase order bound to this account. */
-    suspend fun createOrder(plan: String, method: String): ActionResult = lock.withLock {
+    suspend fun createOrder(plan: String, method: String, gift: Boolean = false, recipientAccountId: String = ""): ActionResult = lock.withLock {
         val record = _state.value.record ?: return@withLock ActionResult(false, "no_account")
         withContext(Dispatchers.IO) {
             runCatching {
-                val json = JSONObject().put("plan", plan).put("method", method).toString()
+                val jsonObj = JSONObject().put("plan", plan).put("method", method)
+                if (gift) { jsonObj.put("gift", true); if (recipientAccountId.isNotBlank()) jsonObj.put("recipient_account_id", recipientAccountId.trim()) }
+                val json = jsonObj.toString()
                 val (code, body) = signedCall(record, "POST", "/vip/orders", json)
                 val err = VipAccountProtocol.errorOf(body)
                 when {
@@ -295,6 +438,8 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
                 when {
                     err != null -> ActionResult(false, err.first, err.second)
                     code in 200..299 -> {
+                        val o = JSONObject(body)
+                        if (o.optBoolean("gift")) return@runCatching ActionResult(true, giftCode = o.optString("gift_code"), giftCodeExpiresAt = o.optLong("gift_code_expires_at"))
                         save(record.with(VipAccountProtocol.parseAccountView(body, record.view)))
                         ActionResult(true)
                     }
@@ -334,25 +479,53 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     // ---- VipPersonalSource (called by SubscriptionManager on the IO thread)
 
-    override fun fetch(): Pair<String, String>? {
-        val record = _state.value.record ?: return null
+    override fun fetch(): Pair<String, String>? = fetchWith(_state.value.record ?: return null, retried = false)
+
+    private fun fetchWith(record: Record, retried: Boolean): Pair<String, String> {
         val (code, body) = signedCall(record, "GET", VipSubscription.personalPath(record.token), null)
         if (code == 200) return record.accountId to body
         val err = VipAccountProtocol.errorOf(body)
-        // This device was removed or its link revoked: forget the account so the next VIP open starts over.
-        if (code == 401 && err != null && err.first in setOf("unknown_device", "bad_token")) {
-            XrayLogManager.w("VIP", "This device's VIP account is no longer valid (${err.first}); it is set up again on the next VIP open.")
-            deleteKey(record.keyAlias)
-            save(null)
+        when (VipAccountProtocol.staleCredential(code, body, record.deviceId, _state.value.record?.deviceId)) {
+            // The key was rotated (re-attestation or recovery) while this request was on its way: the answer is
+            // about the old key. Ask again with the current one; never forget the account for it.
+            VipAccountProtocol.StaleCredential.RETRY_WITH_CURRENT -> {
+                val current = _state.value.record
+                if (!retried && current != null) return fetchWith(current, retried = true)
+            }
+            // This device was removed or its link revoked: forget the device, but keep the recovery code so the
+            // user can rejoin the same account instead of silently getting an empty new one.
+            VipAccountProtocol.StaleCredential.FORGET -> {
+                XrayLogManager.w("VIP", "This device's VIP link is no longer valid (${err?.first}); the recovery code is kept so the same account can be rejoined.")
+                record.recoveryCode?.let { rememberLostRecoveryCode(it) }
+                deleteKey(record.keyAlias)
+                if (_state.value.record?.deviceId == record.deviceId) {
+                    save(null, error = "This phone is no longer on its VIP account (${err?.first}).")
+                }
+            }
+            VipAccountProtocol.StaleCredential.NONE -> Unit
         }
-        throw java.io.IOException("HTTP $code${err?.let { ": ${it.first}" }.orEmpty()}")
+        // The server says this account may not have the list (plan over, blocked): say so, so the caller does
+        // not fall back to the shared list.
+        if (VipAccountProtocol.isEntitlementRefusal(code, body)) throw VipEntitlementRefused(err?.first.orEmpty(), err?.second.orEmpty())
+        throw java.io.IOException("HTTP $code${err?.let { ": ${it.first}${if (it.second.isNotBlank()) " (${it.second})" else ""}" }.orEmpty()}")
     }
+
+    /** The recovery code of the account this phone was dropped from, while it is still offered. */
+    private fun lostRecovery(now: Long): String? {
+        val parts = secure.getAndDecrypt(LOST_KEY).split('|')
+        val code = parts.getOrNull(0)?.takeIf { VipAccountProtocol.looksLikeRecoveryCode(it) } ?: return null
+        val at = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+        if (now - at > LOST_HOLD_MS) { clearLostRecoveryCode(); return null }
+        return code
+    }
+    private fun rememberLostRecoveryCode(code: String) = secure.encryptAndSave(LOST_KEY, "$code|${System.currentTimeMillis()}")
+    private fun clearLostRecoveryCode() = secure.encryptAndSave(LOST_KEY, "")
 
     override fun verified(info: OfficialSigning.AccountInfo) {
         val record = _state.value.record ?: return
         if (record.accountId != info.id) return
         val next = record.copy(plan = info.plan.ifBlank { record.plan }, mode = info.mode, planExpires = info.planExpires,
-            devices = info.devices, deviceLimit = info.deviceLimit,
+            devices = info.devices, deviceLimit = info.deviceLimit, tier = info.tier, expired = info.expired,
             planStarted = info.planStarted.takeIf { it > 0L } ?: record.planStarted,
             accountStatus = info.status.ifBlank { record.accountStatus })
         if (next != record) save(next)
@@ -365,11 +538,18 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     /** Challenge, proof of work and register/recover with a new Keystore key under [alias]. */
     private suspend fun issue(path: String, alias: String, body: JSONObject): VipAccountProtocol.Issued {
-        val spki = createKey(alias)
-        val deviceId = VipAccountProtocol.deviceId(spki)
+        // The challenge comes first: the new key is attested against it, so the server knows the attestation
+        // was made for this registration and not replayed from another phone.
         val (code, text) = mirrors.call { base -> call(Request.Builder().url(base + "/vip/challenge").get()) }
         if (code != 200) throw refused(code, text)
         val challenge = JSONObject(text)
+        val spki = createKey(alias, VipAccountProtocol.attestationChallenge(challenge.getString("challenge")))
+        val deviceId = VipAccountProtocol.deviceId(spki)
+        val chain = attestationChain(alias)
+        if (chain == null) {
+            XrayLogManager.w("VIP", "No attestation certificate chain on this phone; the server may refuse the free VIP period.")
+        } else body.put("attestation", chain)
+        VipInstallIdentity.signals(app)?.let { body.put("install", it) }
         val bits = challenge.getInt("bits")
         val ctx = currentCoroutineContext()
         val solution = withContext(Dispatchers.Default) {
@@ -379,6 +559,7 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
             .put("challenge", challenge.getString("challenge")).put("solution", solution)
         val (code2, text2) = mirrors.call { base -> call(Request.Builder().url(base + path).post(body.toString().toRequestBody(JSON))) }
         if (code2 !in 200..299) throw refused(code2, text2)
+        if (VipAccountProtocol.serverSignsV2(text2)) serverSignsV2 = true
         return VipAccountProtocol.parseIssued(text2)
     }
 
@@ -392,13 +573,14 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
         fun attempt(): Pair<Int, String> = mirrors.call { base ->
             val headers = VipAccountProtocol.signedHeaders(record.deviceId, method, path, { data ->
                 Signature.getInstance("SHA256withECDSA").run { initSign(key); update(data); sign() }
-            }, timestamp = System.currentTimeMillis() + clockOffsetMs)
+            }, timestamp = System.currentTimeMillis() + clockOffsetMs, body = json, v2 = record.signV2 || serverSignsV2)
             val builder = Request.Builder().url(base + path).header("Accept", "application/json")
             headers.forEach { (k, v) -> builder.header(k, v) }
             builder.method(method, json?.toRequestBody(JSON))
             call(builder)
         }
         val first = attempt()
+        if (VipAccountProtocol.serverSignsV2(first.second)) serverSignsV2 = true
         val err = VipAccountProtocol.errorOf(first.second)
         if (first.first == 401 && err?.first == "stale_timestamp") {
             val serverTime = runCatching { JSONObject(first.second).getLong("server_time") }.getOrNull() ?: return first
@@ -432,17 +614,39 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     private fun newAlias(): String = KEY_PREFIX + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
 
-    /** A new non-exportable P-256 signing key; returns its public key as SPKI bytes. */
-    private fun createKey(alias: String): ByteArray {
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
-        generator.initialize(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .build()
-        )
-        return generator.generateKeyPair().public.encoded
+    /**
+     * A new non-exportable P-256 signing key; returns its public key as SPKI bytes. With [attestationChallenge]
+     * the Keystore also signs a certificate chain about the key (Android Key Attestation); a phone whose
+     * Keystore cannot attest still gets a plain key.
+     */
+    private fun createKey(alias: String, attestationChallenge: ByteArray? = null): ByteArray {
+        fun generate(challenge: ByteArray?): ByteArray {
+            val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+            generator.initialize(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .apply { if (challenge != null) setAttestationChallenge(challenge) }
+                    .build()
+            )
+            return generator.generateKeyPair().public.encoded
+        }
+        if (attestationChallenge == null) return generate(null)
+        return try {
+            generate(attestationChallenge)
+        } catch (e: Exception) {
+            XrayLogManager.w("VIP", "Key attestation is not available on this phone (${e.javaClass.simpleName}); using a plain key.")
+            deleteKey(alias)
+            generate(null)
+        }
     }
+
+    /** The key's attestation certificate chain (leaf first), Base64 DER, or null when there is none. */
+    private fun attestationChain(alias: String): org.json.JSONArray? = runCatching {
+        val chain = KeyStore.getInstance(KEYSTORE).apply { load(null) }.getCertificateChain(alias) ?: return null
+        if (chain.size < 2) return null
+        org.json.JSONArray().apply { chain.forEach { put(java.util.Base64.getEncoder().encodeToString(it.encoded)) } }
+    }.getOrNull()
 
     private fun privateKey(alias: String): PrivateKey? = runCatching {
         KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(alias, null) as? PrivateKey
@@ -454,6 +658,10 @@ class VipAccounts private constructor(context: Context) : VipPersonalSource {
 
     companion object {
         private const val STORE_KEY = "vip_account_v1"
+        /** The recovery code of an account this phone was dropped from, so it can rejoin the same account. */
+        private const val LOST_KEY = "vip_account_lost_recovery_v1"
+        private const val ATTEST_PREFS = "vip_attest"
+        private const val LOST_HOLD_MS = 7 * 24 * 3_600_000L
         private const val KEYSTORE = "AndroidKeyStore"
         private const val KEY_PREFIX = "maximus_vip_device_"
         private const val RETRY_AFTER_MS = 5 * 60_000L

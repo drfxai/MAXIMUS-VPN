@@ -3,6 +3,7 @@ package com.example.ui.vip
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.core.RepeatMode
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.vpn.subscription.VipAccounts
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How long a revealed recovery code stays on screen. */
 private const val REVEAL_MS = 30_000L
@@ -127,6 +129,45 @@ private fun LeftBar(remaining: Float, color: Color, track: Color, modifier: Modi
     }
 }
 
+/** The plan's remaining time, or null while setting up or in free (launch) mode, where no end is enforced. */
+internal fun planTimeOf(a: VipAccountUi, persian: Boolean, now: Long = System.currentTimeMillis()): VipFormat.PlanTime? {
+    if (a.freeMode || a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE) return null
+    return VipFormat.planTime(a.planExpires, a.expired, now, persian)
+}
+
+/**
+ * The plan's time. On the full card ([short] false) it takes two lines, "30 days left" over "until 25 Jan 2027", so the
+ * end date is never cut off next to the chip; the collapsed strip keeps one line, "3 days left • until 8 Dey", without
+ * the year.
+ */
+@Composable
+private fun PlanTimeLine(t: VipFormat.PlanTime, persian: Boolean, color: Color, size: androidx.compose.ui.unit.TextUnit, short: Boolean) {
+    val left = when (t.left) {
+        VipFormat.PlanLeft.NO_EXPIRY -> stringResource(R.string.vip_plan_no_expiry)
+        VipFormat.PlanLeft.DAYS -> stringResource(R.string.vip_plan_days_left, VipFormat.num(t.days, persian))
+        VipFormat.PlanLeft.ONE_DAY -> stringResource(R.string.vip_plan_one_day_left)
+        VipFormat.PlanLeft.UNDER_A_DAY -> stringResource(R.string.vip_plan_under_a_day)
+        VipFormat.PlanLeft.EXPIRED -> stringResource(R.string.vip_plan_expired)
+    }
+    val date = if (short) t.shortDate else t.date
+    val until = if (date.isEmpty()) "" else
+        stringResource(if (t.left == VipFormat.PlanLeft.EXPIRED) R.string.vip_plan_ended_on else R.string.vip_plan_until, date)
+    if (!short) {
+        Column {
+            VText(left, color, size, FontWeight.SemiBold)
+            if (until.isNotEmpty()) VText(until, color.copy(alpha = color.alpha * 0.8f), size * 0.92f, FontWeight.Medium)
+        }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        VText(left, color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false))
+        if (until.isNotEmpty()) {
+            Dot(color)
+            VText(until, color, size, FontWeight.SemiBold, Modifier.weight(1f, fill = false))
+        }
+    }
+}
+
 /** "MXR-ABCDE-…-WXYZ" shown like a card number: the first group, two masked groups, the last four characters. */
 internal fun maskRecoveryCode(code: String): String {
     val groups = code.trim().split('-').filter { it.isNotEmpty() }
@@ -135,13 +176,12 @@ internal fun maskRecoveryCode(code: String): String {
 }
 
 /**
- * The collapsed sheet: a grab handle and the gold strip with the active plan and the time it has left ("2 days left ·
- * ends Dec 27" and a bar). Tap or drag it up to open the full card.
+ * The collapsed sheet: a grab handle and the gold strip with the active plan and the time it has left ("3 days left •
+ * until 8 Dey"). Tap or drag it up to open the full card.
  */
 @Composable
 internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modifier: Modifier, onOpen: () -> Unit) {
     val open = stringResource(R.string.vip_open_account)
-    val locale = rememberVipLocale()
     val now = remember(a) { System.currentTimeMillis() }
     val plan = a.planStatus(now)
     Column(
@@ -161,9 +201,11 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
         ) {
             EmvChip(Modifier.size(30.dp, 22.dp))
             Spacer(Modifier.width(10.dp))
+            val time = planTimeOf(a, persian)
             Column(Modifier.weight(1f)) {
                 VText(planTitle(a, plan, persian), c.onGold, 15.sp, FontWeight.ExtraBold)
-                VText(
+                if (time != null) PlanTimeLine(time, persian, c.goldLabel, 12.sp, short = true)
+                else VText(
                     when {
                         a.status == VipAccounts.Status.REGISTERING || a.status == VipAccounts.Status.NONE -> stringResource(R.string.vip_account_setting_up)
                         plan.blocked -> stringResource(R.string.vip_account_blocked_short)
@@ -173,20 +215,9 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
                     c.goldLabel, 12.sp, FontWeight.SemiBold
                 )
             }
-            if (a.status == VipAccounts.Status.READY && plan.hasExpiry) {
-                Column(horizontalAlignment = Alignment.End) {
-                    VText(timeLeft(plan, persian), if (plan.expired) Color(0xFF7A1010) else c.onGold, 17.sp, FontWeight.ExtraBold, lineHeight = 20.sp)
-                    if (!plan.expired) {
-                        VText(stringResource(R.string.vip_left_ends, VipPlan.shortDate(plan.expiresAt, locale)), c.goldLabel, 11.sp, FontWeight.SemiBold, lineHeight = 14.sp)
-                    }
-                    plan.remaining?.let { r ->
-                        Spacer(Modifier.height(3.dp))
-                        LeftBar(r, c.onGold, c.onGold.copy(alpha = 0.18f), Modifier.width(88.dp))
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-            } else if (a.status == VipAccounts.Status.READY) {
-                DeviceCount(a, persian, c.onGold)
+            if (a.status == VipAccounts.Status.READY) {
+                // With the plan's time on the strip, the device count drops its pips to leave room.
+                DeviceCount(a, persian, c.onGold, pips = time == null)
                 Spacer(Modifier.width(10.dp))
             }
             Box(Modifier.size(28.dp).clip(CircleShape).background(c.onGold.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -198,13 +229,15 @@ internal fun AccountPeek(c: VipPalette, a: VipAccountUi, persian: Boolean, modif
 
 /** "2 of 3" and three pips (filled = used). */
 @Composable
-private fun DeviceCount(a: VipAccountUi, persian: Boolean, color: Color) {
+private fun DeviceCount(a: VipAccountUi, persian: Boolean, color: Color, pips: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         VText(stringResource(R.string.vip_x_of_y, VipFormat.num(a.devices, persian), VipFormat.num(a.deviceLimit, persian)), color, 13.sp, FontWeight.Bold)
-        Spacer(Modifier.width(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            repeat(a.deviceLimit.coerceIn(1, 6)) { i ->
-                Box(Modifier.size(16.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < a.devices) color else color.copy(alpha = 0.22f)))
+        if (pips) {
+            Spacer(Modifier.width(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(a.deviceLimit.coerceIn(1, 6)) { i ->
+                    Box(Modifier.size(16.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < a.devices) color else color.copy(alpha = 0.22f)))
+                }
             }
         }
     }
@@ -341,6 +374,7 @@ internal fun AccountSheetContent(c: VipPalette, a: VipAccountUi, persian: Boolea
         Spacer(Modifier.height(16.dp))
         TrialSection(c, a, persian, actions)
         PurchaseSection(c, a, persian, actions)
+        ShareMaximusSection(c)
     }
 }
 
@@ -457,21 +491,17 @@ private fun FullGoldCard(c: VipPalette, a: VipAccountUi, persian: Boolean, revea
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Ltr { VText("MAXIMUS VIP", c.onGold, 13.sp, FontWeight.ExtraBold, letterSpacing = 3.sp) }
                 Spacer(Modifier.weight(1f))
-                val plan = a.planStatus(remember(a) { System.currentTimeMillis() })
-                val badge = when {
-                    a.freeMode -> stringResource(R.string.vip_account_free_badge)
-                    a.status == VipAccounts.Status.READY && plan.hasExpiry -> timeLeft(plan, persian)
-                    else -> null
-                }
-                if (badge != null) Box(
-                    Modifier.height(28.dp).clip(VipShapes.pill).background(if (plan.expired) Color(0xE67A1010) else Color(0xE61B1407)).padding(horizontal = 10.dp),
+                // The plan's time is on the card below the plan name, so the badge only marks free (launch) mode.
+                if (a.freeMode) Box(
+                    Modifier.height(28.dp).clip(VipShapes.pill).background(Color(0xE61B1407)).padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center
-                ) { VText(badge, Color(0xFFF5DCA0), 11.sp, FontWeight.Bold) }
+                ) { VText(stringResource(R.string.vip_account_free_badge), Color(0xFFF5DCA0), 11.sp, FontWeight.Bold) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     VText(stringResource(R.string.vip_active_plan), c.goldLabel, 11.sp, FontWeight.Bold)
-                    VText(planTitle(a, a.planStatus(remember(a) { System.currentTimeMillis() }), persian), c.onGold, 24.sp, FontWeight.ExtraBold, lineHeight = 34.sp)
+                    VText(planTitle(a, a.planStatus(remember(a) { System.currentTimeMillis() }), persian), c.onGold, 26.sp, FontWeight.ExtraBold, lineHeight = 32.sp)
+                    planTimeOf(a, persian)?.let { PlanTimeLine(it, persian, c.onGold, 13.sp, short = false) }
                 }
                 EmvChip(Modifier.size(36.dp, 28.dp))
                 Spacer(Modifier.width(6.dp))
@@ -614,6 +644,8 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
     var plan by rememberSaveable { mutableStateOf("vip_1m") }
     var method by rememberSaveable { mutableStateOf("usdt_bep20") }
     var tx by rememberSaveable { mutableStateOf("") }
+    var giftRecipient by rememberSaveable { mutableStateOf("") }
+    var giftCopied by rememberSaveable { mutableStateOf(false) }
     var addressCopied by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(addressCopied) { if (addressCopied) { delay(2_000); addressCopied = false } }
 
@@ -734,11 +766,42 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                         if (a.buyBusy) CircularProgressIndicator(Modifier.size(18.dp), color = c.onGold, strokeWidth = 2.dp)
                         else VText(stringResource(R.string.vip_buy_create_order), c.onGold, 14.sp, FontWeight.ExtraBold)
                     }
+                    if (store.giftAvailable) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            Modifier.fillMaxWidth().height(48.dp).clip(VipShapes.form).background(c.bg)
+                                .border(1.dp, c.surface3, VipShapes.form).padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Key, null, tint = c.text3, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (giftRecipient.isEmpty()) VText(stringResource(R.string.vip_gift_recipient_hint), c.text3, 13.sp)
+                                BasicTextField(
+                                    giftRecipient, { giftRecipient = it.take(80) }, singleLine = true,
+                                    cursorBrush = SolidColor(c.gold),
+                                    textStyle = TextStyle(color = c.text1, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        VText(stringResource(R.string.vip_gift_recipient_note), c.text2, 11.sp, maxLines = 3, lineHeight = 15.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier.fillMaxWidth().height(44.dp).clip(VipShapes.form).background(c.bg)
+                                .border(1.dp, c.gold, VipShapes.form)
+                                .clickable(enabled = !a.buyBusy, role = Role.Button) { actions.onBuyGift(plan, method, giftRecipient.trim()) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VText(stringResource(R.string.vip_gift_buy), c.goldText, 13.sp, FontWeight.Bold)
+                        }
+                    }
                 } else {
                     VText(
                         stringResource(
                             R.string.vip_buy_pay_exact,
-                            priceText(order.amount) + " " + order.currency, order.network
+                            order.exactAmountText + " " + order.currency, order.network
                         ),
                         c.text1, 13.sp, FontWeight.Bold, maxLines = 3, lineHeight = 19.sp
                     )
@@ -787,6 +850,24 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                 }
             }
         }
+        a.giftCode?.let { code ->
+            Spacer(Modifier.height(10.dp))
+            VText(stringResource(R.string.vip_gift_code_title), c.goldText, 12.sp, FontWeight.Bold, maxLines = 2, lineHeight = 17.sp)
+            Spacer(Modifier.height(6.dp))
+            Ltr { VText(code, c.text1, 15.sp, FontWeight.ExtraBold, family = FontFamily.Monospace) }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(c, Icons.Rounded.ContentCopy,
+                    stringResource(if (giftCopied) R.string.vip_copied_short else R.string.vip_gift_copy), enabled = true) {
+                    copySensitive(context, code); giftCopied = true
+                }
+                Chip(c, Icons.Rounded.ShoppingBag, stringResource(R.string.vip_gift_share), enabled = true) {
+                    val shareText = context.getString(R.string.vip_gift_share_text, code)
+                    context.startActivity(Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText), null))
+                }
+            }
+        }
         a.buyMessage?.let { message ->
             Spacer(Modifier.height(8.dp))
             VText(
@@ -795,6 +876,59 @@ private fun PurchaseSection(c: VipPalette, a: VipAccountUi, persian: Boolean, ac
                 12.sp, maxLines = 3, lineHeight = 17.sp
             )
         }
+    }
+}
+
+
+/** Share MAXIMUS: invite link + QR + offline signed-APK share. Both sides get +30 days VIP per new friend. */
+@Composable
+private fun ShareMaximusSection(c: VipPalette) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var invite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showQr by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { invite = runCatching { VipAccounts.get(context).referral() }.getOrNull() }
+    val link = invite?.second?.takeIf { it.isNotBlank() } ?: "https://get.drfxai.top/app"
+    val text = "MAXIMUS VPN - install with my invite and we both get 30 days VIP free:\n$link" +
+        (invite?.first?.takeIf { it.isNotBlank() }?.let { "\nInvite code: $it" } ?: "")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        VText("Share MAXIMUS · both get 30 days VIP", c.goldText, 13.sp, FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    context.startActivity(android.content.Intent.createChooser(send, "Share MAXIMUS").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, contentAlignment = Alignment.Center) { VText("Share link", c.goldText, 13.sp, FontWeight.Bold) }
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) { showQr = true }, contentAlignment = Alignment.Center) { VText("QR code", c.goldText, 13.sp, FontWeight.Bold) }
+            Box(Modifier.weight(1f).height(44.dp).clip(VipShapes.form).background(c.bg).border(1.dp, c.gold, VipShapes.form)
+                .clickable(role = Role.Button) {
+                    scope.launch {
+                        runCatching {
+                            val info = com.example.vpn.share.ApkSelfShare.info(context)
+                            val hash = com.example.vpn.share.ApkSelfShare.sha256(context, info)
+                            val uri = com.example.vpn.share.ApkSelfShare.prepare(context, info)
+                            context.startActivity(com.example.vpn.share.ApkSelfShare.chooser(uri, "Share MAXIMUS",
+                                com.example.vpn.share.ApkShareModel.shareText(info.versionName, hash) + "\n" + text)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }, contentAlignment = Alignment.Center) { VText("Offline APK", c.goldText, 13.sp, FontWeight.Bold) }
+        }
+    }
+    if (showQr) {
+        AlertDialog(onDismissRequest = { showQr = false }, confirmButton = {
+            Box(Modifier.clickable(role = Role.Button) { showQr = false }.padding(8.dp)) { VText("Close", c.goldText, 14.sp, FontWeight.Bold) }
+        }, title = { VText("Scan to install MAXIMUS", c.text1, 16.sp, FontWeight.ExtraBold) }, text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                com.example.ui.share.QrCodeImage(link, Modifier.size(220.dp))
+                Spacer(Modifier.height(8.dp))
+                VText("Both get 30 days VIP free", c.text2, 13.sp)
+                invite?.first?.let { Ltr { VText(it, c.goldText, 13.sp, FontWeight.Bold, family = FontFamily.Monospace) } }
+            }
+        })
     }
 }
 

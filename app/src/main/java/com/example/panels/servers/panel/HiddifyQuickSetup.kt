@@ -10,7 +10,7 @@ import java.net.URI
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** Official HiddifyPanel v14.0.5 API contract, audited at a3a08d66.
+/** Official HiddifyPanel API contract, audited at v14.0.5 (a3a08d66) and re-checked at v14.2.0 (9f811a25).
  * No redirects: an admin key must never be forwarded to another origin.
  * Mutations are never automatically retried after an ambiguous response. */
 class HiddifyQuickSetup(client: OkHttpClient = OkHttpClient()) {

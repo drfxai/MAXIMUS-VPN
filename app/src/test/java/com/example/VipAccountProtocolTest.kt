@@ -181,4 +181,71 @@ class VipAccountProtocolTest {
         assertNull(shared.account)
         assertEquals("official-vip", OfficialSigning.idFor("https://maximus-bot.drpouriafx.workers.dev/vip"))
     }
+
+    @Test fun v2SignaturesCoverTheBodyAndAreSentOnlyWhenAsked() {
+        val device = ecKeys()
+        val sign: (ByteArray) -> ByteArray = { data -> Signature.getInstance("SHA256withECDSA").run { initSign(device.private); update(data); sign() } }
+        val v1 = VipAccountProtocol.signedHeaders("d".repeat(32), "POST", "/vip/trial", sign, timestamp = 1L, nonce = "nonce-000000000001", body = "{}")
+        assertFalse("v1 unless the server said sign_v2", v1.containsKey("X-Vip-Sign"))
+        val body = "{\"a\":1}"
+        val v2 = VipAccountProtocol.signedHeaders("d".repeat(32), "post", "/vip/trial", sign, timestamp = 1L, nonce = "nonce-000000000002", body = body, v2 = true)
+        assertEquals("2", v2["X-Vip-Sign"])
+        // Same text as the Worker's vipSigningStringV2 (SHA-256 of {"a":1} from node:crypto).
+        val text = "v2\nPOST\n/vip/trial\n1\nnonce-000000000002\n015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+        assertEquals(text, VipAccountProtocol.signingStringV2("post", "/vip/trial", 1L, "nonce-000000000002", body))
+        val sig = java.util.Base64.getDecoder().decode(v2["X-Vip-Signature"])
+        assertTrue(Signature.getInstance("SHA256withECDSA").run { initVerify(device.public); update(text.toByteArray()); verify(sig) })
+        assertTrue(VipAccountProtocol.serverSignsV2("{\"sign_v2\":true,\"plan\":\"trial\"}"))
+        assertFalse(VipAccountProtocol.serverSignsV2("{\"plan\":\"trial\"}"))
+    }
+
+    @Test fun attestationChallengeAndInstallSignalsMatchTheWorker() {
+        // Values from node:crypto: sha256("maximus-vip-attest:abc"), sha256("aid:1234").
+        assertEquals("ba036c53d91fe2b83f65b706fe5a0aa374fbc5a49f83ebcf0342bf266e9ec358", hex(VipAccountProtocol.attestationChallenge("abc")))
+        assertEquals("853ef014e816b1843d8e9a609a930e495c1476f1d8a6bbeb8fc03a3a9e7367d3", VipAccountProtocol.installSignal("aid", "1234"))
+        assertNull("a blank id is not a signal", VipAccountProtocol.installSignal("aid", " "))
+        assertNull("the shared emulator ANDROID_ID is not a signal", VipAccountProtocol.installSignal("aid", "9774d56d682e549c"))
+    }
+
+    @Test fun onlyAccountRefusalsStopTheSharedFallback() {
+        assertTrue(VipAccountProtocol.isEntitlementRefusal(402, "{\"error\":\"plan_expired\",\"message\":\"x\"}"))
+        assertTrue(VipAccountProtocol.isEntitlementRefusal(403, "{\"error\":\"account_blocked\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(503, "{\"error\":\"plan_expired\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(401, "{\"error\":\"bad_signature\"}"))
+        assertFalse(VipAccountProtocol.isEntitlementRefusal(500, "oops"))
+    }
+
+    @Test fun exactAmountTextSurvivesVerbatim() {
+        val o = VipAccountProtocol.parseOrder("{\"order_id\":\"0123456789ab\",\"amount\":2.000437,\"amount_text\":\"2.000437\",\"gift\":true}")
+        assertEquals("2.000437", o.exactAmountText)
+        assertTrue(o.gift)
+        val o2 = VipAccountProtocol.parseOrder("{\"order_id\":\"0123456789ab\",\"amount\":2.8,\"amount_text\":\"2.800000123\"}")
+        assertEquals("2.800000123", o2.exactAmountText)
+    }
+
+    @Test fun aRotatedKeyNeverMakesThePhoneForgetItsAccount() {
+        val old = "a".repeat(32)
+        val rotated = "b".repeat(32)
+        val unknown = "{\"error\":\"unknown_device\",\"message\":\"This device is not registered (or was removed).\"}"
+        val badToken = "{\"error\":\"bad_token\"}"
+        // Re-attestation rotated the key while the list request (signed with the old key) was on its way.
+        assertEquals(VipAccountProtocol.StaleCredential.RETRY_WITH_CURRENT, VipAccountProtocol.staleCredential(401, unknown, old, rotated))
+        assertEquals(VipAccountProtocol.StaleCredential.RETRY_WITH_CURRENT, VipAccountProtocol.staleCredential(401, badToken, old, rotated))
+        // The key used is still the current one: the device really was removed.
+        assertEquals(VipAccountProtocol.StaleCredential.FORGET, VipAccountProtocol.staleCredential(401, unknown, old, old))
+        // Anything else is an ordinary failure that keeps the account.
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(401, "{\"error\":\"stale_timestamp\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(403, "{\"error\":\"attestation_failed\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(503, "{\"error\":\"no_configs\"}", old, old))
+        assertEquals(VipAccountProtocol.StaleCredential.NONE, VipAccountProtocol.staleCredential(401, unknown, old, null))
+    }
+
+    @Test fun aRefusedAttestationWaitsADayANetworkErrorFiveMinutes() {
+        // The live Worker's answer for an unattested key in require mode (checked 2026-12-26).
+        assertTrue(VipAccountProtocol.isDefinitiveAttestRefusal(403, "attestation_failed"))
+        assertFalse(VipAccountProtocol.isDefinitiveAttestRefusal(503, "vip_accounts_unavailable"))
+        assertFalse(VipAccountProtocol.isDefinitiveAttestRefusal(401, "unsigned"))
+        assertEquals(1_000L + 24 * 3_600_000L, VipAccountProtocol.reAttestRetryAt(1_000L, definitive = true))
+        assertEquals(1_000L + 5 * 60_000L, VipAccountProtocol.reAttestRetryAt(1_000L, definitive = false))
+    }
 }

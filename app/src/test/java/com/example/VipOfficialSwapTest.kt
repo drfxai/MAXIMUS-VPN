@@ -148,4 +148,13 @@ class VipOfficialSwapTest {
         assertTrue(guarded.delete.isEmpty())
         assertEquals(2, guarded.retained)
     }
+
+    @Test fun forceReplacePurgesFavouriteAndProtectedStaleVip() {
+        val vipUrl = VipSubscription.URL
+        val saved = listOf(parsed(1, vipUrl), parsed(2, vipUrl).copy(isFavorite = true), parsed(3, vipUrl))
+        val fresh = listOf(parsed(9, vipUrl))
+        val plan = OfficialSwap.plan(saved, fresh, protectedIds = setOf(saved[2].id), forceReplace = true)
+        assertEquals(3, plan.delete.size)
+        assertEquals(0, plan.retained)
+    }
 }
