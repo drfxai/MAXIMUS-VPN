@@ -2510,5 +2510,5 @@
     <string name="network_decision_why_race">سریع‌ترین مسیر تأییدشده در مسابقهٔ مسیرها</string>
     <string name="network_decision_why_manual">انتخاب خودتان</string>
     <string name="network_decision_why_manual_udp">UDP در این شبکه فیلتر است و این پیکربندی ممکن است قطع شود؛ اتصال هوشمند یک مسیر TCP انتخاب می‌کرد</string>
-    <string name="network_decision_separator">"؛ "</string>
+    <string name="network_decision_separator">؛</string>
 </resources>

@@ -2528,5 +2528,5 @@
     <string name="network_decision_why_race">самый быстрый проверенный путь в гонке</string>
     <string name="network_decision_why_manual">ваш выбор</string>
     <string name="network_decision_why_manual_udp">UDP здесь фильтруется, эта конфигурация может отключаться; умное подключение выбрало бы путь TCP</string>
-    <string name="network_decision_separator">"; "</string>
+    <string name="network_decision_separator">;</string>
 </resources>

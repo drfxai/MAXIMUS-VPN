@@ -2521,5 +2521,5 @@
     <string name="network_decision_why_race">fastest verified path in the race</string>
     <string name="network_decision_why_manual">your own pick</string>
     <string name="network_decision_why_manual_udp">UDP is filtered here, so this config may disconnect; Smart Connect would pick a TCP path</string>
-    <string name="network_decision_separator">"; "</string>
+    <string name="network_decision_separator">;</string>
 </resources>

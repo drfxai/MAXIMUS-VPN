@@ -1930,7 +1930,8 @@ private fun NetworkDecisionText(d: com.example.vpn.netaware.DecisionReason) {
         com.example.vpn.netaware.DecisionReason.Why.MANUAL_PICK -> R.string.network_decision_why_manual
         com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING -> R.string.network_decision_why_manual_udp
     })
-    val separator = stringResource(R.string.network_decision_separator)
+    // The resource holds the punctuation only (quoted strings are not allowed); the space is added here.
+    val separator = stringResource(R.string.network_decision_separator) + " "
     val warning = d.why == com.example.vpn.netaware.DecisionReason.Why.MANUAL_UDP_WARNING
     Text(listOfNotNull(head, skipped, chosen, dns, why).joinToString(separator),
         color = if (warning) AppTheme.colors.primary else AppTheme.colors.textSecondary, fontSize = 12.sp,
