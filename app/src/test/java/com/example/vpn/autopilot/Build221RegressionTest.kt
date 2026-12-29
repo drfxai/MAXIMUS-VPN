@@ -142,6 +142,20 @@ class Build221RegressionTest {
         assertFalse(listOfNotNull(plan.backupA, plan.backupB).any { it.profile.id == "hy2" })
     }
 
+    @Test fun aPathThatJustDiedIsNotRacedInTheImmediateFailoverEvenWithUdpLast() {
+        val r1 = AutopilotFixtures.reality("r1")
+        val w1 = AutopilotFixtures.ws("w1")
+        val g1 = AutopilotFixtures.grpc("g1")
+        val hy2 = AutopilotFixtures.hy2()
+        book.recordSuccess(IRANCELL, r1.effectiveFingerprint, PathFamily.Family.TCP, 3_000, 600)
+        // Same clock reading for the success and the death (a fast death, or a coarse clock): it still counts as died here.
+        book.recordMidSessionDeath(IRANCELL, r1.effectiveFingerprint, PathFamily.Family.TCP, sessionMs = 60_000)
+        val ranking = PathScorer.rank(listOf(hy2, r1, w1, g1).map { PathScorer.Candidate(it, it.effectiveFingerprint, family(it), it.name) },
+            book.profile(IRANCELL), now)
+        assertEquals(PathScorer.SkipReason.DIED_HERE_RECENTLY, ranking.skipped.single { it.candidate.item.id == "r1" }.skip)
+        assertEquals(listOf("w1", "g1", "hy2"), ranking.eligible.map { it.candidate.item.id })
+    }
+
     @Test fun threeDeathsAround107sTeachARotationThatComesBeforeTheKillWindow() {
         listOf(107_000L, 112_000L, 125_000L).forEach {
             now += 600_000
