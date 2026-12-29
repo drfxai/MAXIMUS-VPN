@@ -56,10 +56,10 @@ import com.example.ai.UsageMode
 import com.example.ui.theme.AppTheme
 import java.util.Locale
 
-enum class AiPageTab(val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    CHAT("Co-Pilot", Icons.Default.ChatBubble),
-    MODES("Modes", Icons.Default.Tune),
-    DIAGNOSTICS("Diagnostics", Icons.Default.Troubleshoot)
+enum class AiPageTab(@androidx.annotation.StringRes val titleRes: Int, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    CHAT(R.string.ai_tab_chat, Icons.Default.ChatBubble),
+    MODES(R.string.ai_tab_modes, Icons.Default.Tune),
+    DIAGNOSTICS(R.string.ai_tab_diagnostics, Icons.Default.Troubleshoot)
 }
 
 @Composable
@@ -263,13 +263,13 @@ fun AiAgentScreen(
                                 ) {
                                     Icon(
                                         imageVector = tab.icon,
-                                        contentDescription = tab.title,
+                                        contentDescription = stringResource(tab.titleRes),
                                         modifier = Modifier.size(14.dp),
                                         tint = if (isSelected) AppTheme.colors.primary else AppTheme.colors.textSecondary
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = tab.title,
+                                        text = stringResource(tab.titleRes),
                                         fontSize = 11.5.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) AppTheme.colors.primary else AppTheme.colors.textSecondary
@@ -310,7 +310,7 @@ fun AiAgentScreen(
                         selectedTab = AiPageTab.CHAT
                     },
                     onReviveCleanIp = { isp ->
-                        viewModel.sendMessage("Revive my active configuration using a Clean IP for $isp operator.")
+                        viewModel.askCleanIp(isp)
                         selectedTab = AiPageTab.CHAT
                     }
                 )
@@ -350,11 +350,25 @@ fun AiChatTabContent(
         uri?.let { viewModel.attachImage(context, it) }
     }
 
-    // File picker launcher
+    // File picker launcher (text files only: logs and configs)
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         uri?.let { viewModel.attachFile(context, it) }
+    }
+
+    // Dictation result: appended to what is already typed, so it can be edited before sending.
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) textInput = (textInput.trimEnd() + " " + spoken).trim()
+    }
+
+    // One-off notes from the view model (an attachment refused, no speech recogniser).
+    LaunchedEffect(uiState.notice) {
+        uiState.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearNotice()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -425,11 +439,11 @@ fun AiChatTabContent(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val suggestions = listOf(
-                "🎮 Gaming Setup" to "Configure my VPN for Gaming Mode with lowest ping and UDP direct.",
-                "🎬 4K Cinema" to "Optimize my connection for 4K streaming and unblock Netflix/YouTube.",
-                "🔍 Deep Diagnostic" to "Diagnose my current connection: check real logs, ping latency, and DNS health.",
-                "🛡️ Clean IP Revival" to "Revive my active configuration using a Clean IP to bypass filtering.",
-                "🤖 AI Tasks" to "Configure AI Tasks mode for direct OpenAI and Gemini access."
+                "🔍 " + stringResource(R.string.ai_chip_diagnose) to stringResource(R.string.ai_prompt_diagnose),
+                "🐢 " + stringResource(R.string.ai_chip_slow) to stringResource(R.string.ai_prompt_slow),
+                "🎮 " + stringResource(R.string.ai_mode_gaming) to stringResource(R.string.ai_prompt_usage_mode, stringResource(R.string.ai_mode_gaming)),
+                "📺 " + stringResource(R.string.ai_mode_youtube) to stringResource(R.string.ai_prompt_usage_mode, stringResource(R.string.ai_mode_youtube)),
+                "🛡️ " + stringResource(R.string.ai_chip_clean_ip) to stringResource(R.string.ai_prompt_clean_ip, "MCI / Irancell")
             )
             suggestions.forEach { (label, prompt) ->
                 Surface(
@@ -526,7 +540,7 @@ fun AiChatTabContent(
                                     Spacer(modifier = Modifier.width(6.dp))
                                 }
                                 Text(
-                                    text = uiState.attachedFileName ?: "Attached Image",
+                                    text = uiState.attachedFileName ?: stringResource(R.string.ai_attached_image),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = AppTheme.colors.textPrimary,
@@ -572,34 +586,24 @@ fun AiChatTabContent(
                         )
                     }
 
-                    // Voice Dictation Button
-                    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-                    val scale by infiniteTransition.animateFloat(
-                        initialValue = 1f,
-                        targetValue = if (isListening) 1.2f else 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(600, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "scale"
-                    )
-
+                    // Voice dictation through the phone's own speech recogniser (a system screen that holds the
+                    // microphone permission itself, so this app needs none). The words land in the text field to edit.
                     IconButton(
                         onClick = {
-                            if (isListening) {
-                                viewModel.stopVoiceInput()
-                            } else {
-                                viewModel.startVoiceInput()
+                            val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                                putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                             }
+                            try { voiceLauncher.launch(intent) } catch (_: android.content.ActivityNotFoundException) { viewModel.voiceUnavailable() }
                         },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .scale(if (isListening) scale else 1f)
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = "Voice Input",
-                            tint = if (isListening) Color(0xFFE53935) else AppTheme.colors.textSecondary,
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = stringResource(R.string.ai_voice_input),
+                            tint = AppTheme.colors.textSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -621,28 +625,39 @@ fun AiChatTabContent(
                         )
                     )
 
-                    // Send Button
+                    // Send Button (turns into Stop while a reply is on its way)
+                    val canSend = textInput.isNotBlank() || uiState.attachedBitmap != null || uiState.attachedFileContent != null
                     IconButton(
                         onClick = {
-                            if (textInput.isNotBlank() || uiState.attachedBitmap != null || uiState.attachedFileContent != null) {
+                            if (uiState.isProcessing) {
+                                viewModel.stopRequest()
+                            } else if (canSend) {
                                 viewModel.sendMessage(textInput)
                                 textInput = ""
                             }
                         },
-                        enabled = !uiState.isProcessing && (textInput.isNotBlank() || uiState.attachedBitmap != null || uiState.attachedFileContent != null),
+                        enabled = uiState.isProcessing || canSend,
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(
-                                if (textInput.isNotBlank() || hasAttachment) AppTheme.colors.primary else AppTheme.colors.surfaceElevated
+                                if (canSend || uiState.isProcessing) AppTheme.colors.primary else AppTheme.colors.surfaceElevated
                             )
                     ) {
                         if (uiState.isProcessing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(26.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = stringResource(R.string.ai_stop),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         } else {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
@@ -716,7 +731,7 @@ fun AiModesTabContent(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = mode.displayName,
+                                    text = stringResource(mode.nameRes),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AppTheme.colors.textPrimary
@@ -753,52 +768,11 @@ fun AiModesTabContent(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = mode.description,
+                        text = stringResource(mode.descriptionRes),
                         fontSize = 11.sp,
                         color = AppTheme.colors.textSecondary,
                         lineHeight = 15.sp
                     )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Mode parameter chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        when (mode) {
-                            UsageMode.GAMING -> {
-                                ModeParamChip("MTU: 1400")
-                                ModeParamChip("DNS: 1.1.1.1")
-                                ModeParamChip(stringResource(R.string.ui_udp_direct))
-                                ModeParamChip(stringResource(R.string.ui_ping_60ms))
-                            }
-                            UsageMode.STREAMING -> {
-                                ModeParamChip(stringResource(R.string.ui_buffer_16kb))
-                                ModeParamChip("DNS: Google 8.8.8.8")
-                                ModeParamChip(stringResource(R.string.ui_desync_balanced))
-                                ModeParamChip(stringResource(R.string.ui_t_4k_unblocked))
-                            }
-                            UsageMode.AI_TASKS -> {
-                                ModeParamChip(stringResource(R.string.ui_ai_services))
-                                ModeParamChip(stringResource(R.string.ui_zero_packet_loss))
-                                ModeParamChip(stringResource(R.string.ui_direct_tls))
-                                ModeParamChip("MTU: 1480")
-                            }
-                            UsageMode.YOUTUBE -> {
-                                ModeParamChip(stringResource(R.string.ui_quic_udp_stream))
-                                ModeParamChip(stringResource(R.string.ui_google_cdn_edge))
-                                ModeParamChip(stringResource(R.string.ui_fast_buffering))
-                            }
-                            UsageMode.DOWNLOADING -> {
-                                ModeParamChip(stringResource(R.string.ui_multi_tcp_window))
-                                ModeParamChip(stringResource(R.string.ui_max_throughput))
-                                ModeParamChip("MTU: 1500")
-                            }
-                        }
-                    }
                 }
             }
         }
