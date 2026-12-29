@@ -62,7 +62,7 @@ object PathScorer {
                       profile: NetworkProfileBook.Profile, now: Long): SkipReason? = when {
         family == PathFamily.Family.UDP && profile.udpFiltered(now) -> SkipReason.UDP_FILTERED
         stats != null && stats.lastDeathAt > 0 && now - stats.lastDeathAt in 0 until RECENT_DEATH_HOLD_MS &&
-            stats.lastDeathAt > stats.lastSuccessAt -> SkipReason.DIED_HERE_RECENTLY
+            stats.lastDeathAt >= stats.lastSuccessAt -> SkipReason.DIED_HERE_RECENTLY
         else -> null
     }
 
