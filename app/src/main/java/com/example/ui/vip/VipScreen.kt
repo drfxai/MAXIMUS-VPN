@@ -37,7 +37,9 @@ fun VipScreen(
                 onBuy = viewModel::buy,
                 onBuyGift = viewModel::buyGift,
                 onClaimOrder = viewModel::claimOrder,
-                onBootstrap = viewModel::startBootstrap
+                onBootstrap = viewModel::startBootstrap,
+                onClaimTrial = viewModel::claimTrial,
+                onMapRegion = viewModel::setMapRegion
             )
         }
     )

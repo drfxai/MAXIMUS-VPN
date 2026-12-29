@@ -38,7 +38,9 @@ data class VipPalette(
     val mapLand: Color,
     val mapStroke: Color,
     /** Cards in the waiting and offline states sit a step below [surface1]. */
-    val sunken: Color
+    val sunken: Color,
+    /** The dotted landmass on the map. */
+    val mapDot: Color = Color(0xFF2C3D69)
 ) {
     /** The primary call to action: 135 degrees, shine to gold at 45% to deep gold. */
     val goldCta: Brush get() = Brush.linearGradient(0f to goldShine, 0.45f to gold, 1f to goldDeep, start = Offset.Zero, end = Offset.Infinite)
@@ -64,7 +66,8 @@ data class VipPalette(
             onGold = Color(0xFF1B1407), goldLabel = Color(0xFF3D2B0C),
             success = Color(0xFF15803D), successBg = Color(0xFFDCF5E4), warning = Color(0xFFB45309),
             error = Color(0xFFDC2626), errorBg = Color(0xFFFDE4E4), info = Color(0xFF2563EB),
-            mapLand = Color(0xFFE6DFCF), mapStroke = Color(0xFFD3C8B1), sunken = Color(0xFFF2EEE4)
+            mapLand = Color(0xFFE6DFCF), mapStroke = Color(0xFFD3C8B1), sunken = Color(0xFFF2EEE4),
+            mapDot = Color(0xFFC9BC9F)
         )
     }
 }
