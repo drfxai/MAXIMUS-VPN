@@ -84,8 +84,9 @@ func TestMaximusDohBootstrapAndFallback(t *testing.T) {
             if err != nil { t.Fatal(err) }
             defer instance.Close()
             beforeBad, beforeGood := failed.Load(), answered.Load()
-            resolver := instance.DNS()
-            ips, _, err := resolver.LookupIP("maximus-probe.invalid", dns.IPOption{IPv4Enable: true})
+            // v26.12.20 (new ctx mechanism, b813aa5): DNS is a field of the instance and LookupIP takes a context.
+            resolver := instance.DNS
+            ips, _, err := resolver.LookupIP(instance.Ctx, "maximus-probe.invalid", dns.IPOption{IPv4Enable: true})
             if err != nil || len(ips) != 1 || ips[0].String() != "203.0.113.42" {
                 t.Fatalf("bootstrap and fallback failed: %v %v", ips, err)
             }

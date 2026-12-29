@@ -242,6 +242,7 @@ private fun XrayConfigEditor(
                                     draft, com.example.vpn.engine.ProfileExtras.XHTTP_MODE, if (it == "auto") null else it
                                 )
                             }
+                            XhttpSplitEditor(draft) { draft = it }
                         }
                     }
                 }
@@ -265,6 +266,13 @@ private fun XrayConfigEditor(
                 }
                 if (security == "tls") {
                     EditDropdown("ALPN", draft.alpn, ALPNS) { draft = draft.copy(alpn = it) }
+                    EditSwitch(
+                        title = stringResource(R.string.ui_tls_mixed_case),
+                        subtitle = stringResource(R.string.ui_tls_mixed_case_sub),
+                        checked = com.example.vpn.stealth.TlsTricks.mixedCaseOn(draft)
+                    ) { on ->
+                        draft = com.example.vpn.engine.ProfileExtras.with(draft, com.example.vpn.engine.ProfileExtras.TLS_MIXED_CASE, if (on) true else null)
+                    }
                     EditField(stringResource(R.string.ui_cipher_suites), draft.cipherSuites, monospace = true) { draft = draft.copy(cipherSuites = it) }
                     EditSwitch(
                         title = "allowInsecure",
@@ -478,6 +486,8 @@ private fun DnsTunnelEditor(
     var qps by remember(profile.id) { mutableStateOf(initial?.qps ?: DnsttSidecar.DEFAULT_QPS) }
     var perResolver by remember(profile.id) { mutableStateOf(initial?.perResolver ?: false) }
     var alphabet by remember(profile.id) { mutableStateOf(initial?.alphabet.orEmpty()) }
+    var socksUser by remember(profile.id) { mutableStateOf(initial?.socksUser.orEmpty()) }
+    var socksPass by remember(profile.id) { mutableStateOf(initial?.socksPass.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -487,7 +497,8 @@ private fun DnsTunnelEditor(
     val built: Result<VlessProfile> = runCatching {
         val s = DnsttSidecar.validate(
             pubkey, domain, DnsttSidecar.parseResolverLines(resolvers), initial?.utls.orEmpty(), qps.toString(),
-            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver, alphabet
+            backups.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }, perResolver, alphabet,
+            socksUser, socksPass
         )
         DnsttSidecar.withSettings(profile.copy(name = name.trim().ifEmpty { "DNS tunnel ${s.domain}" }), s)
     }
@@ -534,8 +545,7 @@ private fun DnsTunnelEditor(
                     stringResource(R.string.ui_one_per_line_up_to, DnsttSidecar.MAX_BACKUP_DOMAINS), backups, monospace = true, minLines = 2,
                     placeholder = "t.example.net", keyboardType = KeyboardType.Uri
                 ) { backups = it }
-                Hint("When the tunnel domain stops answering for about 15 seconds, the app moves to the next one " +
-                    "without dropping the connection. Your server must answer them all (the Install Center sets this up).")
+                Hint(stringResource(R.string.ui_dnstt_backup_domains_hint))
             }
 
             EditSection(stringResource(R.string.ui_resolvers)) {
@@ -547,13 +557,19 @@ private fun DnsTunnelEditor(
                     val v = RESOLVER_PRESETS.first { it.first == label }.second
                     resolvers = (resolvers.trimEnd().takeIf { it.isNotEmpty() }?.plus("\n").orEmpty()) + v
                 }
-                Hint("https:// is DoH, tls:// is DoT, and a plain address is UDP. Queries are shared between them. " +
-                    "A resolver that stops answering is rested for a while; fake \"name does not exist\" answers never count against it.")
+                Hint(stringResource(R.string.ui_dnstt_resolvers_hint))
             }
 
             EditSection(stringResource(R.string.ui_query_names)) {
                 EditField(stringResource(R.string.ui_query_alphabet), alphabet, monospace = true, placeholder = "default", keyboardType = KeyboardType.Ascii) { alphabet = it }
                 Hint(stringResource(R.string.ui_query_alphabet_hint))
+            }
+
+            EditSection(stringResource(R.string.ui_socks_login)) {
+                EditField(stringResource(R.string.ui_socks_username), socksUser, monospace = true) { socksUser = it }
+                EditField(stringResource(R.string.ui_socks_password), socksPass, monospace = true,
+                    keyboardType = KeyboardType.Password, password = true) { socksPass = it }
+                Hint(stringResource(R.string.ui_socks_login_hint))
             }
 
             EditSection(stringResource(R.string.ui_query_rate)) {
@@ -590,6 +606,8 @@ private fun DnsTunnelEditor(
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
+                // DNS tunnels are slow by design: about 1.2 KB down per query.
+                Hint(stringResource(R.string.ui_dnstt_speed_hint, (total * DnsttSidecar.BYTES_PER_QUERY + 512) / 1_024))
             }
         }
     }
@@ -717,6 +735,7 @@ private fun EditField(
     minLines: Int = 1,
     placeholder: String = "",
     keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
     onValueChange: (String) -> Unit
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -728,6 +747,8 @@ private fun EditField(
             minLines = minLines,
             maxLines = if (minLines == 1) 1 else 8,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                else androidx.compose.ui.text.input.VisualTransformation.None,
             textStyle = TextStyle(
                 color = AppTheme.colors.textPrimary,
                 fontSize = if (monospace) 12.sp else 13.sp,
@@ -1090,4 +1111,36 @@ private fun SoarEditor(profile: VlessProfile, onBack: () -> Unit,
     }
     if (discard) ConfirmDialog(stringResource(R.string.ui_discard_changes), stringResource(R.string.ui_unsaved_edits_will_be_lost), "Discard", { onBack() }, { discard = false })
     if (remove) ConfirmDialog(stringResource(R.string.ui_delete_node), stringResource(R.string.ui_remove_this_soar_profile), "Delete", { remove = false; onDelete() }, { remove = false })
+}
+
+/** XHTTP split up/down (Xray `downloadSettings`): the download half from another address, often REALITY direct. */
+@Composable
+private fun XhttpSplitEditor(draft: VlessProfile, onChange: (VlessProfile) -> Unit) {
+    val current = com.example.xray.XhttpSplit.of(draft)
+    var on by remember { mutableStateOf(current != null) }
+    EditSwitch(
+        title = stringResource(R.string.ui_xhttp_split),
+        subtitle = stringResource(R.string.ui_xhttp_split_sub),
+        checked = on
+    ) {
+        on = it
+        if (!it) onChange(com.example.xray.XhttpSplit.withDownload(draft, null))
+    }
+    if (!on) return
+    val d = current ?: com.example.xray.XhttpSplit.Download(address = "")
+    fun set(next: com.example.xray.XhttpSplit.Download) = onChange(com.example.xray.XhttpSplit.withDownload(draft, next))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditField(stringResource(R.string.ui_xhttp_split_address), d.address, Modifier.weight(1f)) { set(d.copy(address = it.trim())) }
+        EditField(stringResource(R.string.ui_port), d.port.toString(), Modifier.width(92.dp), keyboardType = KeyboardType.Number) {
+            set(d.copy(port = it.filter(Char::isDigit).take(5).toIntOrNull()?.coerceIn(1, 65535) ?: 443))
+        }
+    }
+    EditDropdown("TLS", d.security, com.example.xray.XhttpSplit.SECURITIES) { set(d.copy(security = it)) }
+    if (d.security != "none") EditField("SNI", d.sni) { set(d.copy(sni = it.trim())) }
+    if (d.security == "reality") {
+        EditField("publicKey (pbk)", d.publicKey, monospace = true) { set(d.copy(publicKey = it.trim())) }
+        EditField("shortId (sid)", d.shortId, monospace = true) { set(d.copy(shortId = it.trim())) }
+    }
+    EditField(stringResource(R.string.ui_host), d.host) { set(d.copy(host = it.trim())) }
+    EditField(stringResource(R.string.ui_path), d.path, monospace = true) { set(d.copy(path = it.trim())) }
 }

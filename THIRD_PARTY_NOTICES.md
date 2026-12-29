@@ -37,7 +37,8 @@ The Android application bundles the official XTLS/libXray release `v26.11.9` and
   (`libdnstt.so`); source https://www.bamsoftware.com/git/dnstt.git, built by `scripts/engines/dnstt.sh` with
   `scripts/engines/dnstt-query-rate.patch` (a query rate cap), `scripts/engines/dnstt-multipath.patch` (several
   resolvers, backup domains), `scripts/engines/dnstt-timing-jitter.patch` and `scripts/engines/dnstt-alphabet.patch`
-  (query names in a custom alphabet instead of base32) applied. The Install Center's dnstt-server adds
+  (query names in a custom alphabet instead of base32) and `scripts/engines/dnstt-session-watch.patch` (exit when the
+  session dies, resolver order) applied. The Install Center's dnstt-server adds
   `scripts/server-tools/dnstt-server-domains.patch` and `scripts/server-tools/dnstt-server-alphabet.patch`. The patches
   are this project's own work (AGPL-3.0-only; the upstream code stays CC0).
 - usque `v4.2.1` (Diniboy1123, commit `6aa03fc97d12848dce34eedbd187fb1077b5d1ea`), MIT License. A Cloudflare WARP client over MASQUE
@@ -750,6 +751,18 @@ The original upstream binary is SHA-256 pinned separately for amd64 and arm64; i
 The license is included at app/src/main/assets/licenses/spoof-tunnel-Apache-2.0.txt.
 The MAXIMUS integration is original code; no Hashem Pro panel code or licensing logic is copied.
 
+## BackPack tunnel engine (managed servers, AGPL-3.0)
+
+Maximus Tunnel can install BackPack v2.2.0 (by AminMGMT) on the user's own Iran and abroad servers as a second
+tunnel engine (reverse tunnel: main link or standby backup). Upstream: https://github.com/AminMGMT/BackPack — GNU
+Affero General Public License v3.0 (the same license as MAXIMUS VPN). The unmodified official release archives
+(`backpack_linux_amd64.tar.gz`, `backpack_linux_arm64.tar.gz`) are downloaded from that project's GitHub release and
+SHA-256 pinned in `BackPackScripts.kt` (the values of its published `SHA256SUMS`); BackPack is not linked into or
+shipped with the Android APK, and its corresponding source is the upstream `v2.2.0` tag. The MAXIMUS integration
+(config rendering, install, status and uninstall scripts) is original code written from BackPack's documentation and
+its `tunnelspec` preset values; no BackPack code is copied. BackPack is not developed or endorsed by the MAXIMUS VPN
+maintainers.
+
 ## ByeDPI
 
 The separate native fake-SNI helper is built from hufrea/byedpi at ba532298de7b28cfe854aea83d061369d13ca290 (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.
@@ -772,7 +785,7 @@ The application's license does not restrict recipients' rights in this separate 
 ## Galaxy Connections runtimes
 
 * Aether 2.5.2, patterniha/Aether (the PattNG fork) revision `3834cfa5d74a01fee14f8bbd1c301f1663073e30`, the commit tagged `v2.5.2` (https://github.com/patterniha/Aether/releases/tag/v2.5.2; release 2026-12-14; bumped from 2.4.0 `d58f9d56` on 2026-12-16, no new Rust crates in its Cargo.lock), AGPL-3.0-only. Used features added in 2.5: HTTP/3 openers (`--opener`), several MASQUE server names (`--masque-sni a,b,c`), the HTTP/3 handshake through Psiphon (`--handshake-via`, Psiphon is the separately listed psiphon-tunnel-core, GPL-3.0) and the NAT64 exit for WireGuard over MASQUE (`--nat64`). Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs. The Windows app downloads the same revision with the same patch, built for x86_64-pc-windows-msvc by scripts/windows/build-aether.sh, as `MAXIMUS-VPN-Windows-engine-aether-2.5.2-*.zip` (aether.exe, LICENSE.txt, TRADEMARK.md, SOURCE.txt and the patch files); its corresponding source is the same `Aether-source.tar.gz`.
-* Direct Serverless uses the separate patterniha/Xray-core executable, revision `be084ade21cd469ae036342107325a631ba23996` (v26.12.15), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream). Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
+* Direct Serverless uses the separate patterniha/Xray-core executable, revision `ee532fc6af51f5b05c38ca6ace641bfd169664f5` (v26.12.20, the lightweight tag `v26.12.20`; bumped from v26.12.15 `be084ade` on 2026-12-23), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream); v26.12.20 rewrote the `Decoy222` grammar (methods `hello`, `swap`, `hex`, `get`, `post`, `embed`; the drop word is optional; `hellostart`, `hostname` and `auto-ipopt` were removed) and added Windows support. Its windows/amd64 and windows/386 builds (the Windows downloadable Serverless engine) embed the unmodified WinDivert 2.2.2 driver (`WinDivert64.sys` SHA-256 `8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2`, `WinDivert32.sys` `2f43f4251be4d72dd56c91bf6cce475d379eb9ba6c4dda2be3022ea633d5e807`, identical to basil00/WinDivert release `WinDivert-2.2.2-A.zip`), dual-licensed LGPL-3.0 or GPL-2.0; its license is `transport/internet/decoy/windivert/assets/LICENSE.txt` in `Serverless-source.tar.gz`, and its source is https://github.com/basil00/WinDivert/tree/v2.2.2. The driver is only installed when a `Decoy222` dialMode runs on Windows as administrator; the Android builds do not carry it. Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
 
 * SOAR DNS tunnel client: getlantern/soar revision `2a113bf20907a305c6bfb4b0f49141a88a10b5ce` (v0.2.6), Apache-2.0 (assets/licenses/soar-Apache-2.0.txt), built unmodified with the original MAXIMUS SOCKS adapter in tools/soar-client by scripts/engines/soar.sh. The optional personal-server installer (panels/servers/DnsServerScripts) installs `soar-server` v0.2.6 from the Go module proxy.
 
@@ -780,7 +793,7 @@ The application's license does not restrict recipients' rights in this separate 
 
 ## patterniha link fields and the fork Xray sidecar (2026-11-23)
 
-- The fork Xray sidecar (vpn/sidecar/ForkXraySidecar) runs the same patterniha/Xray-core executable as Direct Serverless (revision `be084ade21cd469ae036342107325a631ba23996`, v26.12.15, MPL-2.0, see above). The `dialMode` check in vpn/engine/PatternihaFields is written from the grammar documented in its transport/internet/dialmode.go; the TLS-complete Happy Eyeballs settings in vpn/sidecar/ForkHappyEyeballs follow the JSON names in its infra/conf; no code is copied.
+- The fork Xray sidecar (vpn/sidecar/ForkXraySidecar) runs the same patterniha/Xray-core executable as Direct Serverless (revision `ee532fc6af51f5b05c38ca6ace641bfd169664f5`, v26.12.20, MPL-2.0, see above). The `dialMode` check in vpn/engine/PatternihaFields is written from the grammar documented in its transport/internet/dialmode.go; the TLS-complete Happy Eyeballs settings in vpn/sidecar/ForkHappyEyeballs follow the JSON names in its infra/conf; no code is copied.
 - [patterniha/PattN at 4a3369a](https://github.com/patterniha/PattN/tree/4a3369a) (GPL-3.0, a v2rayN fork) was read as a reference only, no code copied: its share-link keys (`dialMode`, `tut`, `esr`, `cp`, `cs`, `vcn`, `pcs`, `fm`, `echOutbound`, also inside VMess JSON), its rule that `tcpUserTimeout` is written only where the outbound connects over TCP, and its use of `echOutbound` as the `echSockopt.dialerProxy` of the ECH config lookup.
 
 ## Aether gateway discovery and retry references
@@ -918,8 +931,8 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` with the MAXIMUS patch, including the `fe515ae` fail-closed pin backport, by `scripts/engines/usque.sh`);
   **Xray-core v26.11.9** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
   `1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d`; its `LICENSE` ships in the ZIP); patterniha's
-  **Xray fork v26.12.15** ("Serverless", MPL-2.0, commit `be084ade`, `scripts/engines/serverless.sh`; corresponding source as
-  `Serverless-source.tar.gz` on the release); **Mihomo v1.19.34** (GPL-3.0, `scripts/engines/mihomo.sh`); **dnstt**
+  **Xray fork v26.12.20** ("Serverless", MPL-2.0, commit `ee532fc6`, `scripts/engines/serverless.sh`; corresponding source as
+  `Serverless-source.tar.gz` on the release; embeds the WinDivert 2.2.2 driver, LGPL-3.0 or GPL-2.0, see Galaxy Connections runtimes); **Mihomo v1.19.34** (GPL-3.0, `scripts/engines/mihomo.sh`); **dnstt**
   `v1.20260501.0` with this project's patches (CC0-1.0, `scripts/engines/dnstt.sh`).
 
 ## Cinzel typeface (SIL Open Font License 1.1) — Windows installer artwork only
@@ -1030,7 +1043,7 @@ block classification (`BlockSignature`); no address is sent to any lookup servic
 
 ## Server tools security update (2026-12-22)
 
-Release `server-tools-v5` of the Install Center server programs (`scripts/server-tools/build.sh`) builds dnstt-server,
+Release `server-tools-v6` of the Install Center server programs (`scripts/server-tools/build.sh`) builds dnstt-server,
 Hysteria and the SOCKS helper with Go `go1.26.12` (BSD 3-Clause, https://go.dev/LICENSE) instead of `go1.26.8`, for
 GO-2026-6607 / CVE-2026-97031 (crypto/tls ECH memory exhaustion reachable through the Hysteria2 server's QUIC handshake),
 and moves the Hysteria2 server from `v2.13.0` to `v2.14.1` (MIT License, https://github.com/apernet/hysteria, modules
@@ -1042,3 +1055,14 @@ Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.12.0` (G
 installer pinned to the release commit `0ed4e0355cf1fe94a396d60cb637745a2ded28ec`), the same release Maximus Manager
 installs, instead of `v3.8.5`. 3X-UI is downloaded and run on the user's own server only; none of its code is in this
 repository.
+
+- Test fixture only (not shipped in the app or the Worker): `tools/telegram-bot/fixtures/attestation-google-sample-tee.json`
+  holds a sample Android Key Attestation certificate chain from https://github.com/google/android-key-attestation
+  (`src/test/resources/der/algorithm_EC_SecurityLevel_TEE`), Copyright Google LLC, Apache License 2.0
+  (https://www.apache.org/licenses/LICENSE-2.0).
+
+## VIP world map — Natural Earth (2026-12-26)
+
+The VIP map asset `app/src/main/assets/vip/vip_world.txt` (land outlines of the whole world) is derived from Natural
+Earth 1:50m Admin 0 – Countries (public domain, https://www.naturalearthdata.com/about/terms-of-use/), projected and
+simplified by `scripts/vip-map/gen_world_map.py`. It replaces the earlier Europe-only `vip_map.txt` from the same source.

@@ -37,13 +37,36 @@ android {
     require(hubPublicKey.all { it.isLetterOrDigit() || it in "+/=" }) { "HUB_PUBLIC_KEY must be base64" }
     buildConfigField("String", "HUB_PUBLIC_KEY", "\"$hubPublicKey\"")
     // Public half of OFFICIAL_SIGNING_KEY: with it, the official subscription is accepted only when signed.
-    val officialPublicKey = System.getenv("OFFICIAL_PUBLIC_KEY").orEmpty().trim()
+    // The official key (ECDSA P-256, SPKI DER, base64) is pinned here so every build, including CI builds
+    // without the OFFICIAL_PUBLIC_KEY repository variable, verifies the signed /sub and personal VIP lists.
+    // It was checked against the live Worker's sub.signed and vip.signed envelopes. The variable, when set,
+    // still takes precedence (key rotation). Public key only; the private key lives only in the Worker secret.
+    val pinnedOfficialPublicKey =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeuqu5XdRB6L7PdqIJ1s9OWQOUJsRdptVAk9vtYm0fw8VtYiplZ6cqui7McsIaiBBzw3yK6Z7pY7DxMsK29Hbow=="
+    val officialPublicKey = System.getenv("OFFICIAL_PUBLIC_KEY").orEmpty().trim().ifEmpty { pinnedOfficialPublicKey }
     require(officialPublicKey.all { it.isLetterOrDigit() || it in "+/=" }) { "OFFICIAL_PUBLIC_KEY must be base64" }
     buildConfigField("String", "OFFICIAL_PUBLIC_KEY", "\"$officialPublicKey\"")
     // Independent copies of the official subscription (comma-separated base addresses, see docs/SUBSCRIPTIONS.md).
     val officialMirrors = System.getenv("OFFICIAL_MIRRORS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
     require(officialMirrors.all { it.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?")) }) { "OFFICIAL_MIRRORS must be https base addresses" }
     buildConfigField("String", "OFFICIAL_MIRRORS", "\"${officialMirrors.joinToString(",")}\"")
+    // VIP first-install bootstrap tunnel (com.example.vpn.subscription.VipBootstrap): a share link for a separate,
+    // rate/volume-limited user, used only to fetch the VIP list when every VIP address fails. Never committed (public
+    // repo): the release workflow passes the VIP_BOOTSTRAP_CONFIG secret; a Gradle property of the same name works for
+    // local builds. Empty switches the bootstrap path off. Stored base64-encoded so any link survives as a Java string.
+    // A value that is not one share link is dropped with a warning (the build never fails over it; the value is not printed).
+    val vipBootstrapRaw = (System.getenv("VIP_BOOTSTRAP_CONFIG") ?: (project.findProperty("VIP_BOOTSTRAP_CONFIG") as String?)).orEmpty().trim()
+    val vipBootstrapConfig = vipBootstrapRaw.takeIf { it.contains("://") && !it.contains('\n') }.orEmpty()
+    if (vipBootstrapRaw.isNotEmpty() && vipBootstrapConfig.isEmpty()) {
+      logger.warn("VIP_BOOTSTRAP_CONFIG is not a single share link; the VIP bootstrap stays off in this build")
+    }
+    buildConfigField("String", "VIP_BOOTSTRAP_CONFIG",
+      "\"${Base64.getEncoder().encodeToString(vipBootstrapConfig.toByteArray(Charsets.UTF_8))}\"")
+    // Where the VIP help state sends users for an activation code or subscription link (the bot's t.me link).
+    // Empty: the project's Telegram (https://t.me/DrFXAi).
+    val vipTelegramUrl = (System.getenv("VIP_TELEGRAM_URL") ?: (project.findProperty("VIP_TELEGRAM_URL") as String?)).orEmpty().trim()
+    require(vipTelegramUrl.isEmpty() || vipTelegramUrl.matches(Regex("https://t\\.me/[A-Za-z0-9_]{3,64}"))) { "VIP_TELEGRAM_URL must be https://t.me/<name>" }
+    buildConfigField("String", "VIP_TELEGRAM_URL", "\"$vipTelegramUrl\"")
 
     // Which build made a diagnostic report. CI sets GITHUB_SHA; local builds say "unknown".
     val gitCommit = System.getenv("GITHUB_SHA").orEmpty().take(12).filter { it.isLetterOrDigit() }.ifEmpty { "unknown" }
@@ -211,11 +234,9 @@ dependencies {
   implementation(libs.androidx.startup.runtime)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // OkHttp 5 (Android artifact via Gradle metadata). Retrofit, Moshi and logging-interceptor were never imported and are gone.
   implementation(libs.okhttp)
   implementation("com.github.mwiede:jsch:2.28.9")
   // Ed25519 SSH keys for Maximus Manager (JSch bc.* classes). MIT licence.
@@ -228,18 +249,17 @@ dependencies {
   implementation("info.guardianproject:tor-android:0.4.9.17") { exclude(group = "org.jetbrains.kotlin") }
   implementation("info.guardianproject:jtorctl:0.4.5.7")
   implementation(libs.zxing.core)
-  implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.json)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation("com.squareup.okhttp3:mockwebserver:4.10.0")
+  testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
   // Maximus Manager: a real SSH server inside the unit tests (Apache-2.0, CC0).
   testImplementation("org.apache.sshd:sshd-core:2.16.0")
   testImplementation("net.i2p.crypto:eddsa:0.3.0")
-  testImplementation("com.squareup.okhttp3:okhttp-tls:4.10.0")
+  testImplementation("com.squareup.okhttp3:okhttp-tls:5.5.1")
   testImplementation(libs.robolectric)
   testImplementation(libs.androidx.work.testing)
   testImplementation(libs.roborazzi)

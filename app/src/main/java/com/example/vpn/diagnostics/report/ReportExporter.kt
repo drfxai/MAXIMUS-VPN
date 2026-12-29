@@ -57,7 +57,8 @@ object ReportExporter {
                 val profile = state.activeProfile ?: state.attemptedProfileId?.let { id ->
                     com.example.vpn.connections.BuiltinConnections.resolve(com.example.RayApplication.instance, id) }
                 com.example.vpn.diagnostics.EngineStages.engineOf(profile)
-            }.getOrNull()
+            }.getOrNull(),
+            networkDecisions = com.example.vpn.netaware.NetworkDecisionLog.lines()
         )
     }
 

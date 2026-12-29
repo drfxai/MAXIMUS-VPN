@@ -73,6 +73,8 @@ sealed interface ServersRoute {
     data object Add : ServersRoute
     data object Wizard : ServersRoute
     data class Detail(val id: String) : ServersRoute
+    /** The Hiddify panel of a server, managed from the app (users, server, protocols, backup). */
+    data class Hiddify(val id: String) : ServersRoute
 }
 
 data class ServersState(
@@ -346,6 +348,60 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
         emit(ServersEvent.Message("Operation acknowledged after SSH inspection; check installed services and profiles before retrying."))
     }
 
+    /** The tunnel web panel's files from assets/tunnel-web; null when one of them cannot be read. */
+    private fun tunnelWebFiles(): Map<String, String>? = runCatching {
+        val assets = getApplication<Application>().assets
+        com.example.panels.servers.tunnel.TunnelWeb.FILES.associateWith { name ->
+            assets.open("tunnel-web/$name").use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+    }.getOrNull()
+
+    /**
+     * The phone's own key for tunnel backups made without a passphrase, kept in the Android Keystore.
+     * The backup format picks its own random IV per file, so the key allows a caller-provided IV.
+     */
+    private fun tunnelBackupKey(): javax.crypto.SecretKey? = runCatching {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(TUNNEL_BACKUP_KEY, null) as? javax.crypto.SecretKey) ?: run {
+            val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            gen.init(
+                android.security.keystore.KeyGenParameterSpec.Builder(TUNNEL_BACKUP_KEY,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .setRandomizedEncryptionRequired(false)
+                    .build()
+            )
+            gen.generateKey()
+        }
+    }.getOrNull()
+
+    private val tunnelManager = TunnelManager(fetchProgram = ::downloadProgram, webFiles = ::tunnelWebFiles)
+
+    private val tunnelDashboard = TunnelDashboardController(
+        scope = viewModelScope,
+        servers = { _state.value.servers },
+        save = ::save,
+        message = { emit(ServersEvent.Message(it)) },
+        manager = tunnelManager,
+        history = com.example.panels.servers.tunnel.TunnelHistoryStore(java.io.File(getApplication<Application>().filesDir, "tunnel-history")),
+        backups = com.example.panels.servers.tunnel.TunnelBackupStore(java.io.File(getApplication<Application>().filesDir, "tunnel-backups")),
+        keystoreKey = ::tunnelBackupKey,
+        openUrl = { url ->
+            runCatching {
+                getApplication<Application>().startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { emit(ServersEvent.Message("No browser could open the web panel")) }
+        },
+        restoreProfile = { iran, spec, abroad ->
+            val old = iran.tool(com.example.panels.servers.ServerToolCatalog.MAXIMUS_TUNNEL)?.profileId
+            storeProfile(old, com.example.panels.servers.tunnel.TunnelConfigs.entryProfile(spec, iran, abroad))
+        }
+    )
+
     /** Maximus Tunnel: the Tunnel tab, its setup and the tunnel page. */
     val tunnel = TunnelController(
         scope = viewModelScope,
@@ -357,7 +413,9 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
         testProfile = ::testProfile,
         storeProfile = ::storeProfile,
         deleteProfile = { RayApplication.instance.serverRepository.delete(it) },
-        manager = TunnelManager(fetchProgram = ::downloadProgram)
+        manager = tunnelManager,
+        backpack = com.example.panels.servers.tunnel.BackPackManager(fetchProgram = ::downloadProgram),
+        dashboard = tunnelDashboard
     )
 
     private fun server(id: String?) = _state.value.servers.firstOrNull { it.id == id }
@@ -537,7 +595,8 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun toolRow(s: ManagedServer, id: String, f: ServerFacts?, st: ServersState): ToolRowUi? {
         val t = s.tool(id) ?: return null
-        val title = ServerToolCatalog.byId(id)?.title ?: id
+        val title = ServerToolCatalog.byId(id)?.title
+            ?: com.example.panels.servers.tunnel.BackPackRole.byTool(id)?.let { "BackPack · ${it.id}" } ?: id
         val units = ToolScripts.UNITS[id]
         val running = units == null || f != null && units.all { f.active(it) }
         val status = when {
@@ -575,6 +634,9 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
                     canRestart = true, canLogs = true, canUninstall = false, canOpenTunnel = spec != null)
             }
             ServerToolCatalog.HIDDIFY -> hiddifyRow(t, f)
+            // BackPack tunnels are managed (and removed from both servers) on the Tunnel tab.
+            in com.example.panels.servers.tunnel.BackPackRole.TOOL_IDS -> ToolRowUi(id, title, if (f == null) "Unknown" else "On", true,
+                "Managed on the Tunnel tab", canUninstall = false)
             ServerToolCatalog.KEY_LOGIN -> null // shown in the security card
             ServerToolCatalog.FIREWALL -> ToolRowUi(id, title, if (f?.firewall == "ufw-active") "On" else if (f == null) "Unknown" else "Off",
                 f == null || f.firewall == "ufw-active", "UFW")
@@ -778,6 +840,38 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
             save(updated)
             onUrl(requireNotNull(hiddifyAdminUrl(id)) { "The recovered Hiddify link is invalid" })
         }
+    }
+
+    /** Hiddify's admin API v2 from the app; same DNS and no-redirect rules as the quick setup. */
+    val hiddifyPanel = HiddifyManagerController(
+        scope = viewModelScope,
+        servers = { _state.value.servers },
+        save = ::save,
+        message = { emit(ServersEvent.Message(it)) },
+        api = {
+            com.example.panels.servers.panel.HiddifyAdminApi(
+                http.newBuilder().dns(RayApplication.instance.subscriptionManager.managedPanelDns()).build())
+        },
+        recoverAdmin = { manager.hiddify.restoreAdminUrl(it) },
+        importSubscription = { name, url ->
+            val result = withContext(Dispatchers.IO) { RayApplication.instance.subscriptionManager.addAndSyncSubscription(name, url) }
+            check(result.isSuccess) { result.errorMessage ?: "No subscription data" }
+            result.addedCount
+        },
+        warpRead = { manager.hiddify.warpState(it) },
+        warpTry = { s, ips -> manager.hiddify.tryWarpEndpoints(s, ips) }
+    )
+
+    fun openHiddifyPanel(id: String) {
+        if (server(id)?.tool(ServerToolCatalog.HIDDIFY) == null) return
+        _state.update { it.copy(route = ServersRoute.Hiddify(id), error = "") }
+        hiddifyPanel.open(id)
+    }
+
+    fun closeHiddifyPanel() {
+        val id = (_state.value.route as? ServersRoute.Hiddify)?.id
+        hiddifyPanel.close()
+        _state.update { it.copy(route = id?.let { ServersRoute.Detail(it) } ?: ServersRoute.None) }
     }
 
     private fun hiddifyApi() = com.example.panels.servers.panel.HiddifyQuickSetup(
@@ -990,9 +1084,11 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
     /** A pinned server program downloaded on this phone, for a server that cannot reach GitHub. Checked by the caller. */
     private fun downloadProgram(name: String): ByteArray? {
         val client = http.newBuilder().readTimeout(60, TimeUnit.SECONDS).followRedirects(true).build()
-        val base = if (name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
+        val backpack = name in com.example.panels.servers.tunnel.BackPackScripts.SHA256
+        val base = if (backpack) com.example.panels.servers.tunnel.BackPackScripts.BASE_URL
+            else if (name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
             com.example.panels.servers.tunnel.SpoofCarrierScripts.BASE_URL else ServerBinaries.BASE_URL
-        require(name in ServerBinaries.SHA256 || name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
+        require(backpack || name in ServerBinaries.SHA256 || name in com.example.panels.servers.tunnel.SpoofCarrierScripts.hashes.keys.map { "spoof-linux-$it" })
         return client.newCall(Request.Builder().url("$base/$name").build()).execute().use { r ->
             if (!r.isSuccessful) return null
             val body = r.body ?: return null
@@ -1462,6 +1558,7 @@ class ServersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val TUNNEL_BACKUP_KEY = "maximus_tunnel_backup_v1"
         fun locationLabel(l: ServerLocation) = if (l == ServerLocation.IRAN) "Iran" else "Abroad"
     }
 }

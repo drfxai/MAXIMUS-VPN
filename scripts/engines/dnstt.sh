@@ -16,7 +16,13 @@
 # dnstt-alphabet.patch adds -alphabet: query names in a custom 32-character alphabet (a-z, 0-9) behind a marker
 # character instead of base32, in random-length labels, because Iran cuts plain-UDP DNS flows whose names look
 # like base32 (Xray-core PR #7457). Default stays base32. Servers with dnstt-server-alphabet.patch answer both;
-# against an older server the client goes back to base32 after a run of NXDOMAIN answers.
+# against an older server the client goes back to base32 after a run of NXDOMAIN answers, for a while (2 min,
+# doubling to 32 min), then tries the custom alphabet again; one good custom answer keeps it for good.
+#
+# dnstt-session-watch.patch (applied last) makes the client exit with a DNSTT_SESSION_DEAD log line when its smux
+# session dies or the server never answers the handshake (-handshake-timeout, default 90s), instead of keeping a
+# dead local port open; keeps -doh/-dot/-udp in command-line order (first = preferred, takes 3 of 4 queries with a
+# shared rate limit); and rests a resolver that failed before after 3 queries/5s instead of 8/10s.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
@@ -31,5 +37,6 @@ patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-multipat
 
 patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-timing-jitter.patch"
 patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-alphabet.patch"
+patch -d "$SRC" -p1 --forward --batch --silent < "$(dirname "$0")/dnstt-session-watch.patch"
 
 build_main "$SRC" ./dnstt-client dnstt

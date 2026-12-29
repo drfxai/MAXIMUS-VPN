@@ -111,7 +111,9 @@ data class TunnelTabUi(
     val hasIran: Boolean,
     val hasAbroad: Boolean,
     /** A server pair without a tunnel yet. */
-    val canAddMore: Boolean
+    val canAddMore: Boolean,
+    /** BackPack tunnels (main or backup) on these servers. */
+    val backpack: List<BackPackCardUi> = emptyList()
 )
 
 enum class TunnelStage(val index: Int) { PICK(0), CHECK(1), OPTIONS(2), RUNNING(3), FAILED(3), DONE(4) }
@@ -141,6 +143,8 @@ data class TunnelSetupUi(
     /** Link tuning and the watchdog (TunnelSpec.tuning / watchdog); on for every new or updated tunnel. */
     val tuning: Boolean = true,
     val watchdog: Boolean = true,
+    /** The web panel on the Iran server (TunnelSpec.webPanel); on for every new tunnel, loopback only. */
+    val webPanel: Boolean = true,
     /** Forwarded ports as typed, one per line: 8443=203.0.113.7:443. */
     val forwardsText: String = "",
     val steps: List<String> = emptyList(),
@@ -209,7 +213,12 @@ data class TunnelActions(
     val onRestart: () -> Unit = {},
     val onLogs: () -> Unit = {},
     val onEdit: () -> Unit = {},
-    val onRemove: () -> Unit = {}
+    val onRemove: () -> Unit = {},
+    /** BackPack: from the tab, open a tunnel (iranId, role); from a tunnel page, add a backup link. */
+    val onBackPack: () -> Unit = {},
+    val onOpenBackPack: (String, com.example.panels.servers.tunnel.BackPackRole) -> Unit = { _, _ -> },
+    /** Opens the tunnel's dashboard. */
+    val onDashboard: () -> Unit = {}
 )
 
 internal fun transportShort(t: TunnelTransport) = when (t) {
@@ -311,6 +320,7 @@ internal fun TunnelTab(ui: TunnelTabUi, actions: TunnelActions) {
             }
             Text(stringResource(R.string.ui_tap_a_tunnel_for_its), color = Sv.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
         }
+        if (ui.hasIran && ui.hasAbroad) BackPackSection(ui.backpack, true, actions.onOpenBackPack, actions.onBackPack)
     }
 }
 
@@ -546,6 +556,11 @@ private fun OptionsStage(ui: TunnelSetupUi, actions: TunnelActions) {
         RowDivider(14.dp)
         ListRow(stringResource(R.string.ui_tunnel_watchdog), subtitle = stringResource(R.string.ui_tunnel_watchdog_sub), trailing = {
             Switch(ui.watchdog, { actions.onChange(ui.copy(watchdog = it)) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
+        })
+        RowDivider(14.dp)
+        ListRow(stringResource(R.string.tp_web_panel), subtitle = stringResource(R.string.tp_web_setup_sub), trailing = {
+            Switch(ui.webPanel, { actions.onChange(ui.copy(webPanel = it)) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Sv.Accent, uncheckedTrackColor = Sv.Raised, uncheckedBorderColor = Sv.CardBorder))
         })
     }
@@ -867,6 +882,8 @@ internal fun TunnelDetailScreen(ui: TunnelDetailUi, actions: TunnelActions) {
         }
         if (ui.error.isNotBlank()) Notice(ui.error, NoticeKind.ERROR)
 
+        PrimaryButton(stringResource(R.string.tp_open_dashboard), actions.onDashboard, Modifier.fillMaxWidth(), Icons.Rounded.NetworkCheck)
+
         SectionLabel("Paths abroad") { TextAction("Check now", actions.onCheck, enabled = !ui.checking, icon = Icons.Rounded.NetworkCheck) }
         PathsCard(ui.paths)
 
@@ -911,6 +928,8 @@ internal fun TunnelDetailScreen(ui: TunnelDetailUi, actions: TunnelActions) {
             ManageRow(Icons.Rounded.Tune, stringResource(R.string.ui_change_settings), stringResource(R.string.ui_ways_across_rotation_camouflage_new), actions.onEdit)
             RowDivider(58.dp)
             ManageRow(Icons.Rounded.RestartAlt, stringResource(R.string.ui_restart), stringResource(R.string.ui_both_servers), actions.onRestart)
+            RowDivider(58.dp)
+            ManageRow(Icons.Rounded.Add, stringResource(R.string.ui_bp_add_backup), stringResource(R.string.ui_bp_add_backup_sub), actions.onBackPack)
             RowDivider(58.dp)
             ManageRow(Icons.AutoMirrored.Rounded.Subject, stringResource(R.string.ui_logs), stringResource(R.string.ui_iran_server_last_40_lines), actions.onLogs)
             RowDivider(58.dp)

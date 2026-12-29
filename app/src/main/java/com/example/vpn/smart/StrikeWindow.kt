@@ -1,19 +1,20 @@
 package com.example.vpn.smart
 
 /**
- * The failover watchdog's strikes: failed real traffic checks (and reported tunnel errors) counted inside a sliding
- * [windowMs], not only in a row.
+ * The failover watchdog's strikes (issue #463, section 3.5): failed real traffic checks and reported tunnel errors.
  *
- * Build 150 on a filtered mobile network (cellular): the running server answered one small request now and then while bulk
- * transfers were dead (download timeout, upload stalled at 16384 B). The old counter went 1/3, 2/3, then a lucky
- * small request reset it to 0 and the next failure started again at 1/3: five minutes without a failover. Here a
- * strike stays until it ages out of the window, so three failures within three minutes switch even with passes
- * in between.
+ * A connection is left when ([shouldSwitch]):
+ * - [toSwitch] (2) checks fail in a row; or
+ * - one check fails while nothing at all was received since the last check ([fail] with `zeroThroughput`); or
+ * - [INTERMITTENT_STRIKES] failures land inside [windowMs] (one minute) with passes between them: build 150's
+ *   filtered link answered one small request now and then while bulk transfers were dead.
  *
- * - [fail] adds a strike (a real check that failed, or a tunnel error).
+ * The old rule (three failures inside three minutes) is gone: in the 2026-12-29 Irancell report it let a dead tunnel
+ * stand for most of the outage.
+ *
  * - [pass] is a real check that carried traffic: it ends the current run of failures ([consecutive], which sets the
  *   re-check cadence) but never erases strikes inside the window. Only [SUSTAINED_PASSES] real passes in a row with
- *   no failure between them clear the window: a connection that recovered for good does not carry old strikes.
+ *   no failure between them clear the window.
  * - A skipped check (passive evidence: traffic was flowing) is neither: it is not a real check, so it never resets
  *   anything ([maySkip] says when a skip is allowed at all).
  *
@@ -27,15 +28,20 @@ class StrikeWindow(
     private val strikes = ArrayDeque<Long>()
     private var passesInARow = 0
     private var consecutive = 0
+    private var deadOnArrival = false
 
-    /** A failed real check or tunnel error; returns the strikes now inside the window. */
+    /**
+     * A failed real check or tunnel error; returns the strikes now inside the window. [zeroThroughput]: nothing was
+     * received through the tunnel since the previous check, so this one failure is enough to switch.
+     */
     @Synchronized
-    fun fail(): Int {
+    fun fail(zeroThroughput: Boolean = false): Int {
         val now = clock()
         prune(now)
         strikes.addLast(now)
         passesInARow = 0
         consecutive++
+        if (zeroThroughput) deadOnArrival = true
         return strikes.size
     }
 
@@ -44,6 +50,7 @@ class StrikeWindow(
     fun pass() {
         prune(clock())
         consecutive = 0
+        deadOnArrival = false
         passesInARow++
         if (passesInARow >= SUSTAINED_PASSES) strikes.clear()
     }
@@ -56,9 +63,9 @@ class StrikeWindow(
     @Synchronized
     fun consecutive(): Int = consecutive
 
-    /** Enough strikes inside the window to leave this connection. */
+    /** Two failures in a row, one failure with nothing received, or [INTERMITTENT_STRIKES] inside the window. */
     @Synchronized
-    fun shouldSwitch(): Boolean = count() >= toSwitch
+    fun shouldSwitch(): Boolean = consecutive >= toSwitch || (consecutive >= 1 && deadOnArrival) || count() >= INTERMITTENT_STRIKES
 
     /** Passive evidence may stand in for a real check only while there is no strike inside the window. */
     @Synchronized
@@ -66,18 +73,19 @@ class StrikeWindow(
 
     /** A switch was made or monitoring stopped: start over. */
     @Synchronized
-    fun reset() { strikes.clear(); passesInARow = 0; consecutive = 0 }
+    fun reset() { strikes.clear(); passesInARow = 0; consecutive = 0; deadOnArrival = false }
 
-    /** "2/3 in 3 min" for the log line. */
-    fun describe(n: Int = count()): String = "$n/$toSwitch in ${windowMs / 60_000} min"
+    /** "1/2 in a row, 1 in 1 min" for the log line. */
+    fun describe(n: Int = count()): String = "${consecutive()}/$toSwitch in a row, $n in ${windowMs / 60_000} min"
 
     private fun prune(now: Long) {
         while (strikes.isNotEmpty() && now - strikes.first() !in 0 until windowMs) strikes.removeFirst()
     }
 
     companion object {
-        /** Three failures inside this window leave the connection, with or without passes between them. */
-        const val WINDOW_MS = 3 * 60_000L
+        /** [INTERMITTENT_STRIKES] failures inside this window leave the connection, with or without passes between them. */
+        const val WINDOW_MS = 60_000L
+        const val INTERMITTENT_STRIKES = 3
         /** Real passes in a row (about half a minute at the healthy cadence) that clear the window. */
         const val SUSTAINED_PASSES = 3
 

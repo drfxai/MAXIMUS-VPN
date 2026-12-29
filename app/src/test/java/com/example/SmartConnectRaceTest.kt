@@ -161,14 +161,16 @@ class SmartConnectRaceTest {
         assertEquals(listOf("REALITY"), reloaded.workingKinds("cell:${NetworkMemory.MAX_NETWORKS + 1}"))
     }
 
-    @Test fun aDeadConnectionIsGivenUpInAboutEighteenSeconds() {
+    @Test fun aDeadConnectionIsGivenUpInUnderFifteenSeconds() {
+        // Issue #463: two failed checks in a row switch; worst case = healthy wait + capped request + recheck + capped request.
         var elapsed = 0L
         var failures = 0
         while (failures < WatchPolicy.FAILURES_TO_SWITCH) {
-            elapsed += WatchPolicy.nextCheckDelayMs(failures)
+            elapsed += WatchPolicy.nextCheckDelayMs(failures) + WatchPolicy.PROBE_CAP_MS
             failures++
         }
-        assertEquals(18_000L, elapsed)
+        assertEquals(WatchPolicy.WORST_CASE_DETECTION_MS, elapsed)
+        assertTrue(elapsed < 15_000L)
     }
 
     @Test fun thePathFinderSaysWhenNothingWorkedAndUsesTheNetworksMemory() {

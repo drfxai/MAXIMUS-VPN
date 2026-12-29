@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Maximus Tunnel</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="health"></span><b>Maximus Tunnel</b> <span class="muted" id="sub"></span></div>
+  <div class="tools">
+    <select id="lang" aria-label="Language"><option value="en">EN</option><option value="fa">فا</option><option value="ru">RU</option></select>
+    <button id="logout" class="ghost hidden" data-t="logout">Sign out</button>
+  </div>
+</header>
+<main>
+  <section id="login" class="card hidden">
+    <h2 data-t="signin">Sign in</h2>
+    <p class="muted" data-t="signinText">Paste the token the MAXIMUS VPN app shows for this tunnel.</p>
+    <form id="loginForm" autocomplete="off">
+      <input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="200">
+      <button type="submit" data-t="signin">Sign in</button>
+    </form>
+    <p id="loginError" class="error"></p>
+  </section>
+  <section id="dash" class="hidden">
+    <div class="grid">
+      <div class="card"><div class="label" data-t="latency">Latency</div><div class="big" id="lat">—</div><svg id="latChart" class="chart" viewBox="0 0 300 60" preserveAspectRatio="none"></svg></div>
+      <div class="card"><div class="label" data-t="throughput">Throughput</div><div class="big" id="thr">—</div><svg id="thrChart" class="chart" viewBox="0 0 300 60" preserveAspectRatio="none"></svg></div>
+      <div class="card"><div class="label" data-t="server">Iran server</div><div id="sys"></div></div>
+      <div class="card"><div class="label" data-t="watchdog">Watchdog</div><div id="watch"></div></div>
+    </div>
+    <div class="card"><div class="label" data-t="paths">Paths</div><table id="paths"></table></div>
+    <div class="card"><div class="label" data-t="services">Services</div><div id="svc" class="chips"></div></div>
+    <div class="card">
+      <div class="label" data-t="actions">Actions</div>
+      <div class="row">
+        <button data-action="speedtest" data-t="speedtest">Speed test</button>
+        <button data-action="watchdog" class="ghost" data-t="checkNow">Check now</button>
+        <button data-action="restart" class="ghost danger" data-confirm="1" data-t="restart">Restart tunnel</button>
+      </div>
+      <div id="speed" class="muted"></div>
+      <p class="muted small" data-t="appOnly">Moving ports, updating and removing the tunnel change both servers, so they stay in the app.</p>
+    </div>
+    <div class="card">
+      <div class="label" data-t="logs">Logs</div>
+      <div class="row"><select id="logUnit"><option value="tunnel">tunnel</option><option value="watch">watchdog</option><option value="backpack">BackPack</option></select><button id="logBtn" class="ghost" data-t="load">Load</button></div>
+      <pre id="logs"></pre>
+    </div>
+  </section>
+</main>
+</body>
+</html>
