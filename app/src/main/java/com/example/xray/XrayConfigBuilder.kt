@@ -697,6 +697,9 @@ object XrayConfigBuilder {
 
             put("sockopt", JSONObject().apply {
                 put("mark", SO_MARK_VPN)
+                // Issue #463: short TCP keepalive so carrier NAT keeps an idle tunnel's mapping (KeepalivePolicy).
+                put("tcpKeepAliveIdle", com.example.vpn.netaware.KeepalivePolicy.TCP_IDLE_S)
+                put("tcpKeepAliveInterval", com.example.vpn.netaware.KeepalivePolicy.TCP_INTERVAL_S)
             })
 
             // patterniha link fields stock Xray v26.11.9 also has: tut, esr, cp (dialMode needs the fork).

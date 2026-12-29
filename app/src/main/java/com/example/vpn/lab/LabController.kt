@@ -665,6 +665,13 @@ class LabController(
         heldBackAether: VlessProfile? = null,
         /** Build 184: Smart Connect's own search: direct Psiphon and Shir o Khorshid get the longer window (SmartLongSearch). */
         smartLongSearch: Boolean = false,
+        /**
+         * Issue #463: Smart Connect's rescue phase. Every engine is cut to the box's per-engine window and the whole run to
+         * its deadline; DNS tunnels and no-config methods are raced before Psiphon / Tor / Lantern; the plain saved
+         * configs (already raced in the saved phase) are not tested again; nothing waits for a download. Null: the
+         * existing windows (LAB, manual flows).
+         */
+        timeBox: com.example.vpn.netaware.RescueBox? = null,
         onProgress: (String) -> Unit = {}
     ): FastRecoveryOutcome {
         // Build 190 diagnostic: a LAB analysis must never block recovery. It is stopped and recovery takes the core.
@@ -699,7 +706,7 @@ class LabController(
             }
             // Fake-SNI whitelist mode: decoy pool, per-network TTL ladder and MD5 decoy, ordered by this carrier's firewall.
             val firewall = com.example.vpn.connectivity.NetworkFirewalls.detect(currentIdentity)
-            val fakeSni = if (rememberedOnly) emptyList() else withTimeoutOrNull(12_000L) {
+            val fakeSni = if (rememberedOnly) emptyList() else withTimeoutOrNull(timeBox?.prepWindow(12_000L) ?: 12_000L) {
                 kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                     com.example.vpn.smart.FakeSniRecovery.candidates(saved, resolveForRecovery, firewall,
                         com.example.vpn.smart.FakeSniMemory.state(currentIdentity),
@@ -728,7 +735,12 @@ class LabController(
                     blockIranian = iranianHere)) {
                 val binary = com.example.vpn.sidecar.RadianceSidecar.binary
                 val waitMs = com.example.vpn.smart.IranFastPath.recoveryFetchWindow(deadlineMs - System.currentTimeMillis())
-                if (waitMs > 0) {
+                if (timeBox != null) {
+                    // The rescue box has no room for a download: it starts for the next connect, nothing waits for it.
+                    runCatching { com.example.vpn.sidecar.EngineDownloads.download(context, binary) }
+                    XrayLogManager.i("SMART", "Recovery: Lantern is not on this phone; its download started for the next connect " +
+                        "(the rescue phase is time-boxed and does not wait for it).")
+                } else if (waitMs > 0) {
                     onProgress("Downloading Lantern for this network")
                     XrayLogManager.i("SMART", "Recovery: this network blocks like Iran's filter and Lantern is not on this phone: " +
                         "downloading it first (up to ${waitMs / 1000}s), then it goes first.")
@@ -775,6 +787,10 @@ class LabController(
                 com.example.vpn.smart.EngineRouteHints.preferred(context, currentIdentity, eligible).ifEmpty {
                     if (lanternFirst) builtIn.filter { com.example.vpn.sidecar.RadianceSidecar.handles(it) }.take(1) else emptyList()
                 }
+            } else if (timeBox != null) {
+                // The plain saved configs were raced in the saved phase; the box is for the rescue tiers (saved DNS tunnels
+                // and other engine configs stay).
+                saved.filter { Sidecars.isEngineProfile(it) } + builtIn
             } else saved + builtIn
             val unordered = poolProfiles.distinctBy { com.example.vpn.connectivity.PathRef.of(it) }
                 .filter { it.id !in exclude && com.example.vpn.connectivity.PathRef.of(it) !in exclude }
@@ -857,7 +873,8 @@ class LabController(
                 XrayLogManager.i("SMART", "Recovery: Irancell with Cloudflare blocked (cf=0): one capped WARP attempt " +
                     "(MASQUE over HTTP/2, ${com.example.vpn.connections.IrancellWarp.BUDGET_MS / 1000}s) before Tor and the other engines.")
                 val began = System.currentTimeMillis()
-                val windowMs = minOf(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
+                val windowMs = timeBox?.engineWindow(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
+                    System.currentTimeMillis()) ?: minOf(com.example.vpn.smart.RecoveryEngineCaps.IRANCELL_WARP_WINDOW_MS,
                     (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L))
                 val r = withTimeoutOrNull(windowMs) {
                     engineWindow { EngineProbe.testProfile(context, irancellWarp, ENGINE_TIMEOUT_SEC, requests = 2, mode = mode, keep = true) }
@@ -882,36 +899,51 @@ class LabController(
             // the first that carries a request wins and the rest are stopped. Unfinished checks stay fresh for
             // the serial search below; definitive failures are recorded so it does not repeat them.
             val parallel = com.example.vpn.smart.ParallelEngineRound.concurrency(device.metered, lowBattery)
-            val round = if (rememberedOnly) emptyList() else com.example.vpn.smart.ParallelEngineRound.pick(
-                pool.filter { Sidecars.isEngineProfile(it.profile) }
-                    .sortedWith(compareByDescending<FullAnalysis.Pick> {
-                        it.family == PathFamily.RADIANCE && (candidates.getValue(it.profile.id).provenHere || lanternFirstHere)
-                    }.thenByDescending { planner.score(candidates.getValue(it.profile.id)) })
-                    .map { pk ->
-                        val chain = com.example.vpn.sidecar.ChainRunner.readChain(pk.profile)
-                        val engines = chain?.hops?.map { it.engineId }.orEmpty()
-                            .ifEmpty { listOf(engineIds[pk.profile.id] ?: pk.profile.id) }
-                        com.example.vpn.smart.ParallelEngineRound.Entry(
-                            pk.profile.id, if (chain == null) engines.single() else engines.joinToString("+", prefix = "chain:"),
-                            tor = pk.family in PathFamily.TOR_FAMILIES || TorSidecar.ID in engines,
-                            engines = engines.toSet()
-                        )
-                    },
-                // Capped engines (ByeDPI on metered / cf=0 networks) run in the serial search, where their caps hold.
-                exclude = recent.keys + parallelExcluded(cap, pool) + (if (caps.constrained) pool.filter {
-                    caps.left(engineIds[it.profile.id]) != null }.map { it.profile.id } else emptyList()), limit = parallel)
-            if (round.isNotEmpty() && currentCoroutineContext().isActive &&
-                deadlineMs - System.currentTimeMillis() > com.example.vpn.smart.ParallelEngineRound.WINDOW_MS) {
+            val roundOrder = pool.filter { Sidecars.isEngineProfile(it.profile) }
+                .sortedWith(compareByDescending<FullAnalysis.Pick> {
+                    it.family == PathFamily.RADIANCE && (candidates.getValue(it.profile.id).provenHere || lanternFirstHere)
+                }.thenByDescending { planner.score(candidates.getValue(it.profile.id)) })
+                .map { pk ->
+                    val chain = com.example.vpn.sidecar.ChainRunner.readChain(pk.profile)
+                    val engines = chain?.hops?.map { it.engineId }.orEmpty()
+                        .ifEmpty { listOf(engineIds[pk.profile.id] ?: pk.profile.id) }
+                    com.example.vpn.smart.ParallelEngineRound.Entry(
+                        pk.profile.id, if (chain == null) engines.single() else engines.joinToString("+", prefix = "chain:"),
+                        tor = pk.family in PathFamily.TOR_FAMILIES || TorSidecar.ID in engines,
+                        engines = engines.toSet()
+                    )
+                }
+            // Capped engines (ByeDPI on metered / cf=0 networks) run in the serial search, where their caps hold.
+            val roundExclude = recent.keys + parallelExcluded(cap, pool) + (if (caps.constrained) pool.filter {
+                caps.left(engineIds[it.profile.id]) != null }.map { it.profile.id } else emptyList())
+            // Issue #463: in the rescue box the lighter tiers (DNS tunnels, no-config methods) get the first round and
+            // Psiphon / Tor / Lantern the second, each round cut to the box's per-engine window.
+            val roundGroups = if (rememberedOnly) emptyList()
+                else if (timeBox != null) com.example.vpn.netaware.RescueBox.rounds(roundOrder) { it.engines }
+                else listOf(roundOrder)
+            var roundWon = false
+            for ((roundIndex, group) in roundGroups.withIndex()) {
+                if (roundWon || !currentCoroutineContext().isActive) break
+                val round = com.example.vpn.smart.ParallelEngineRound.pick(group, exclude = roundExclude, limit = parallel)
+                if (round.isEmpty()) continue
+                val roundMs = if (timeBox != null) timeBox.roundWindow(com.example.vpn.smart.ParallelEngineRound.WINDOW_MS, System.currentTimeMillis())
+                    else com.example.vpn.smart.ParallelEngineRound.WINDOW_MS.takeIf { deadlineMs - System.currentTimeMillis() > it }
+                if (roundMs == null) break
+                if (timeBox != null) {
+                    val tier = com.example.vpn.netaware.RescueBox.tierOf(round.flatMap { it.engines })
+                    com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "round ${roundIndex + 1} (${tier?.title ?: "engines"}, " +
+                        "${roundMs / 1000} s): ${round.joinToString { it.engineKey }}")
+                }
                 onProgress("Checking ${round.size} recovery engines at once")
                 XrayLogManager.i("SMART", "Recovery: parallel check of ${round.joinToString { it.engineKey }}")
                 var outcome: com.example.vpn.smart.ParallelEngineRound.Outcome<EngineProbe.Result>? = null
                 val parallelBegan = System.currentTimeMillis()
-                withTimeoutOrNull(com.example.vpn.smart.ParallelEngineRound.WINDOW_MS + 15_000L) {
+                withTimeoutOrNull(if (timeBox != null) roundMs + ROUND_GRACE_MS else com.example.vpn.smart.ParallelEngineRound.WINDOW_MS + 15_000L) {
                     engineWindow {
                         outcome = com.example.vpn.smart.ParallelEngineRound.race<EngineProbe.Result>(round.map { e ->
                             val pk = byId.getValue(e.id)
                             e.id to { EngineProbe.testProfile(context, pk.profile, ENGINE_TIMEOUT_SEC, requests = 2, mode = mode, keep = true) }
-                        }, passed = { it.outcomes.lastOrNull() == true }, timeoutMs = com.example.vpn.smart.ParallelEngineRound.WINDOW_MS)
+                        }, passed = { it.outcomes.lastOrNull() == true }, timeoutMs = roundMs)
                         EngineProbe.Result("parallel", ConnectionStage.NOT_TESTED, null, null, true)
                     }
                 }
@@ -921,7 +953,10 @@ class LabController(
                 } }
                 summary.add("parallel(${round.joinToString("+") { it.engineKey }})", System.currentTimeMillis() - parallelBegan,
                     outcome?.winner?.let { "won by ${engineIds[it.first] ?: it.first}" } ?: "nothing carried traffic")
-                outcome?.winner?.let { (id, _) -> XrayLogManager.i("SMART", "Recovery: ${byId[id]?.profile?.name?.let(com.example.core.SecretRedactor::redact)} won the parallel check") }
+                outcome?.winner?.let { (id, _) ->
+                    roundWon = true
+                    XrayLogManager.i("SMART", "Recovery: ${byId[id]?.profile?.name?.let(com.example.core.SecretRedactor::redact)} won the parallel check")
+                }
             }
             var lastFailure: String? = null
             loop@ while (currentCoroutineContext().isActive && System.currentTimeMillis() < deadlineMs) {
@@ -944,10 +979,12 @@ class LabController(
                             val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1)
                             // No engine can start and carry a request in a few seconds; starting one now
                             // only logs a "timed out after 0s" test at the very end of the search.
-                            if (remaining < MIN_ENGINE_WINDOW_MS) break@loop
+                            if (timeBox == null && remaining < MIN_ENGINE_WINDOW_MS) break@loop
                             // Cap startup and traffic validation at the remaining overall budget.
                             // Cancellation releases the child processes before the next route starts.
-                            val normalMs = com.example.vpn.smart.RecoveryAttemptPolicy.window(engine?.id, remaining, smartLongSearch)
+                            val usualMs = com.example.vpn.smart.RecoveryAttemptPolicy.window(engine?.id, remaining, smartLongSearch)
+                            // Issue #463: in the rescue box every engine (Psiphon, Tor, Lantern too) gets the box's own window.
+                            val normalMs = if (timeBox != null) timeBox.engineWindow(usualMs, System.currentTimeMillis()) ?: break@loop else usualMs
                             // Metered or cf=0: ByeDPI and Tor share hard per-search caps (RecoveryEngineCaps).
                             val fake = com.example.vpn.smart.FakeSniRecovery.isCandidate(pk.profile)
                             val capWindow = caps.window(engine?.id, normalMs)
@@ -1604,6 +1641,8 @@ class LabController(
         const val STEP_RECHECK = "Known network: rechecking what worked"
         const val ENGINE_TIMEOUT_SEC = 20
         private const val MIN_ENGINE_WINDOW_MS = 20_000L
+        /** A time-boxed parallel round's grace past its window, for stopping the engines it started. */
+        private const val ROUND_GRACE_MS = 1_000L
         /** Configs in the candidate pool of one analysis; the planner tests only as many as the budget allows. */
         const val MAX_POOL = 24
         /** Tests after which, with nothing passed, the AI checkpoint is asked again. */

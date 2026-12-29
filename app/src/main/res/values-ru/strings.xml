@@ -2515,4 +2515,18 @@
     <string name="ps_group_auto">Авто</string>
     <string name="ps_group_auto_started">Умное подключение внутри этой подписки</string>
     <string name="ps_group_auto_permission">Подключитесь один раз кнопкой питания, чтобы разрешить VPN, затем снова нажмите «Авто»</string>
+    <!-- Issue #463: why the network-aware engine chose a path (Home). -->
+    <string name="network_decision_udp_filtered">%1$s: UDP фильтруется</string>
+    <string name="network_decision_heavy">%1$s: сильная фильтрация</string>
+    <string name="network_decision_checked">%1$s: сеть проверена</string>
+    <string name="network_decision_skipped">%1$s пропущен</string>
+    <string name="network_decision_selected">выбран %1$s</string>
+    <string name="network_decision_dns_cache">использован сохранённый адрес</string>
+    <string name="network_decision_dns_clean_ip">использован чистый IP</string>
+    <string name="network_decision_why_last_good">последний путь, работавший в этой сети</string>
+    <string name="network_decision_why_best_score">самый стабильный путь в этой сети</string>
+    <string name="network_decision_why_race">самый быстрый проверенный путь в гонке</string>
+    <string name="network_decision_why_manual">ваш выбор</string>
+    <string name="network_decision_why_manual_udp">UDP здесь фильтруется, эта конфигурация может отключаться; умное подключение выбрало бы путь TCP</string>
+    <string name="network_decision_separator">;</string>
 </resources>
