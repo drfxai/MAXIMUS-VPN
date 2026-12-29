@@ -162,8 +162,15 @@ class FailoverManager(
                 val frozenIds = runCatching { frozenOn(currentNetworkKey()) }.getOrDefault(emptySet())
                 val frozenFree = withoutFrozen(vetted(eligibleFallbacks(all.filterNot { it.id in excluded }, currentProfile)), frozenIds, all)
                 // Issue #463: never a UDP path in the backup plan of a UDP-filtered network.
-                val (pool, udpLeftOut) = com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(frozenFree,
+                val (udpSafe, udpLeftOut) = com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(frozenFree,
                     runCatching { udpFiltered() }.getOrDefault(false))
+                // MAXIMUS Autopilot (P0 item 8): no plain path (no TLS / REALITY, credentials in the clear), no Trojan
+                // without TLS and no insecure TLS in a backup plan; domain + TLS paths only.
+                val (pool, plainLeftOut) = com.example.vpn.autopilot.PathSafety.forBackup(udpSafe) {
+                    com.example.vpn.sidecar.Sidecars.isEngineProfile(it)
+                }
+                if (plainLeftOut.isNotEmpty()) XrayLogManager.i("FAILOVER", "Backup plan leaves out ${plainLeftOut.size} plain or " +
+                    "insecure config(s): backups use TLS / REALITY paths only.")
                 if (udpLeftOut.isNotEmpty()) XrayLogManager.i("FAILOVER", "Backup plan leaves out ${udpLeftOut.size} UDP config(s): " +
                     "UDP is filtered on this network.")
                 val plan = SmartFailoverPolicy.plan(currentProfile,
@@ -466,6 +473,12 @@ class FailoverManager(
         }.let { pool ->
             // Issue #463: automatic failover never lands on a UDP path where the network profile says UDP is filtered.
             com.example.vpn.netaware.NetworkAware.withoutUdpWhereFiltered(pool, runCatching { udpFiltered() }.getOrDefault(false)).first
+        }.let { pool ->
+            // MAXIMUS Autopilot: never a plain / insecure path as the automatic pick (P0 item 8), and routes burned on this
+            // network (rotated away from or died here in the last 10+ minutes) rest unless nothing else is left (item 3).
+            val safe = com.example.vpn.autopilot.PathSafety.forBackup(pool) { com.example.vpn.sidecar.Sidecars.isEngineProfile(it) }.first
+            val net = runCatching { com.example.vpn.netaware.NetworkAware.key(RayApplication.instance) }.getOrDefault("")
+            com.example.vpn.autopilot.BurnedRoutes.shared.usable(net, safe) { it.effectiveFingerprint }
         }
         // A filter that stops one node usually stops its whole kind (QUIC, a TLS fingerprint, a CDN
         // path), so the next node is of a kind that has not failed during this outage.
