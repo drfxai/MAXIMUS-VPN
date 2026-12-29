@@ -55,7 +55,7 @@ object CleanEdgePlan {
      * spent on one /24 that the filter may drop as a whole.
      */
     fun candidates(remembered: List<String>, websocket: List<String>, handshake: List<String>, limit: Int = MAX_CANDIDATES): List<String> {
-        val clean = { l: List<String> -> l.map { it.trim() }.filter { CdnRanges.ipv4(it) != null } }
+        val clean = { l: List<String> -> l.map { it.trim() }.filter { CdnRanges.isIp(it) } }
         val first = clean(remembered).distinct()
         return (first + CdnRanges.diverse(clean(websocket + handshake).filter { it !in first })).take(limit)
     }

@@ -1061,8 +1061,19 @@ repository.
   (`src/test/resources/der/algorithm_EC_SecurityLevel_TEE`), Copyright Google LLC, Apache License 2.0
   (https://www.apache.org/licenses/LICENSE-2.0).
 
-## VIP world map — Natural Earth (2026-12-26)
+## VIP world map — Natural Earth (2026-12-25)
 
-The VIP map asset `app/src/main/assets/vip/vip_world.txt` (land outlines of the whole world) is derived from Natural
-Earth 1:50m Admin 0 – Countries (public domain, https://www.naturalearthdata.com/about/terms-of-use/), projected and
-simplified by `scripts/vip-map/gen_world_map.py`. It replaces the earlier Europe-only `vip_map.txt` from the same source.
+The VIP map assets `app/src/main/assets/vip/vip_world.txt` (land outlines) and `vip_dots.txt` (dotted landmass) are
+derived from Natural Earth 1:50m Admin 0 – Countries (public domain, https://www.naturalearthdata.com/about/terms-of-use/),
+projected and simplified by `scripts/vip-map/gen_world_map.py`. They replace the earlier Europe-only `vip_map.txt`
+from the same source.
+
+## Maximus Manager post-quantum options (2026-12-23)
+
+Maximus Manager's Xray and 3X-UI installs can turn on VLESS Encryption (`mlkem768x25519plus`, ML-KEM-768 + X25519)
+and REALITY's ML-DSA-65 signature. No code was copied and no library was added: the keys are made on the user's server
+by the Xray it already runs (`xray vlessenc`, `xray mldsa65` — Xray-core `v26.11.9`, MPL-2.0, above, whose ML-KEM and
+ML-DSA come from the Go standard library's `crypto/mlkem` and `crypto/mldsa`, BSD 3-Clause), or by 3X-UI `v3.12.0`'s
+own API (`getNewVlessEnc`, `getNewmldsa65`). The app only writes the configs and links (see
+docs/MAXIMUS_MANAGER_POST_QUANTUM.md). `tools/xray-pq-validation/check.py` downloads the same pinned server Xray in CI to
+test them.

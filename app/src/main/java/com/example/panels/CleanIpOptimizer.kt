@@ -249,9 +249,22 @@ class CleanIpOptimizer(private val openSocket: () -> Socket = { directSocket() }
          * A handshake-scanned edge of [cdn] that carried a real request through [profileName]'s own config in
          * [latencyMs]: shown and saved like a WebSocket-checked one (the request is the origin check).
          */
-        fun verifiedCdnEdge(ip: String, cdn: com.example.vpn.cleanip.Cdn, latencyMs: Long, profileName: String): Result = Result(
-            ip = ip, medianMs = latencyMs.coerceAtLeast(1), jitterMs = 0, successes = 3, totalTries = 3,
-            country = cdn.label, operatorTag = "${cdn.label} CDN",
+        fun verifiedCdnEdge(
+            ip: String,
+            cdn: com.example.vpn.cleanip.Cdn,
+            latencyMs: Long,
+            profileName: String,
+            /** Scanner v2: the colo that answered the edge's HTTP check ([com.example.vpn.cleanip.EdgeTrace]). */
+            colo: String? = null,
+            /** Scanner v2: handshake jitter and the small download, when measured. */
+            jitterMs: Long = 0,
+            downloadKbps: Long = 0
+        ): Result = Result(
+            ip = ip, medianMs = latencyMs.coerceAtLeast(1), jitterMs = jitterMs.coerceAtLeast(0), successes = 3, totalTries = 3,
+            country = colo ?: cdn.label,
+            flagEmoji = com.example.vpn.cleanip.EdgeTrace.flag(colo),
+            operatorTag = if (colo != null) "${cdn.label} CDN · $colo" else "${cdn.label} CDN",
+            downloadSpeedKbps = downloadKbps.coerceAtLeast(0),
             verificationStatus = "Real request through '$profileName' carried traffic",
             originVerified = true
         )

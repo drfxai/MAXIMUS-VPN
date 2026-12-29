@@ -2248,6 +2248,8 @@
     <string name="home_conn_chip_leak_on">محافظت از نشت روشن</string>
     <string name="home_conn_chip_leak_off">محافظت از نشت خاموش</string>
     <string name="home_conn_leak_on_detail">«VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» برای Maximus روشن است: برنامه‌ها حتی هنگام راه‌اندازی دوباره تونل، بیرون از آن به اینترنت دسترسی ندارند.</string>
+    <string name="leak_advice_always_on_only">حالت «VPN همیشه روشن» فعال است، اما وقتی تونل دوباره راه‌اندازی می‌شود ترافیک هنوز مستقیم و بدون VPN می‌رود. گزینه «مسدود کردن اتصال‌های بدون VPN» را برای Maximus روشن کنید.</string>
+    <string name="leak_advice_off">اگر Android برنامه Maximus را متوقف کند یا شبکه عوض شود، برنامه‌ها ممکن است چند لحظه بدون VPN به اینترنت وصل شوند. «VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» را برای Maximus روشن کنید.</string>
     <string name="home_conn_chip_partial">برخی سایت‌ها ناقص</string>
     <string name="home_conn_chip_bulk">دانلودهای حجیم متوقف می‌شوند</string>
     <string name="home_conn_chip_decoy">Decoy: فقط برخی سایت‌ها</string>
@@ -2284,12 +2286,7 @@
     <string name="vip_region_south">اروپای جنوبی</string>
     <string name="vip_region_middle_east">خاورمیانه</string>
     <string name="vip_region_asia">قفقاز و آسیای میانه</string>
-    <string name="vip_region_africa">شمال آفریقا</string>
-    <string name="vip_region_north_america">آمریکای شمالی</string>
-    <string name="vip_region_south_america">آمریکای جنوبی</string>
-    <string name="vip_region_east_asia">شرق آسیا</string>
-    <string name="vip_region_south_asia">جنوب و جنوب شرق آسیا</string>
-    <string name="vip_region_oceania">اقیانوسیه</string>
+    <string name="vip_region_africa">آفریقا</string>
     <string name="vip_online_of">%1$s آنلاین از %2$s سرور</string>
     <string name="vip_servers_untested">%1$s سرور، هنوز تست نشده</string>
     <string name="vip_refresh">به‌روزرسانی فهرست VIP</string>
@@ -2390,6 +2387,26 @@
     <string name="vip_help_enter_code">وارد کردن کد</string>
     <string name="vip_bootstrap_body">اینترنت شما به فهرست VIP نمی‌رسد. با یک اتصال کوتاه اولیه فهرست دریافت می‌شود و بعد به سرور VIP وصل می‌شوید.</string>
     <string name="vip_bootstrap_action">اتصال اولیه</string>
+    <string name="ui_clean_ip_stage_handshake">دست‌دادن TCP و TLS با نام کانفیگ</string>
+    <string name="ui_clean_ip_stage_narrow">جست‌وجوی دقیق‌تر در بهترین زیرشبکه‌ها</string>
+    <string name="ui_clean_ip_stage_trace">بررسی HTTP و دیتاسنتر</string>
+    <string name="ui_clean_ip_stage_speed">نمونه سرعت</string>
+    <string name="ui_clean_ip_stage_verify">درخواست واقعی از طریق کانفیگ</string>
+    <string name="ui_clean_ip_ipv6">شامل IPv6</string>
+    <string name="ui_clean_ip_ipv6_hint">محدوده‌های IPv6 کلودفلر هم اسکن می‌شوند؛ هر آدرس از طریق خود کانفیگ تأیید می‌شود</string>
+    <string name="ui_clean_ip_copy_all">کپی آی‌پی‌ها</string>
+    <string name="ui_clean_ip_share_csv">اشتراک فهرست</string>
+    <string name="ui_clean_ip_share_chooser">اشتراک آی‌پی‌های تمیز</string>
+    <string name="ui_clean_ip_list_label">فهرست آی‌پی تمیز</string>
+    <string name="ui_clean_ip_apply_matching">اعمال روی %1$d کانفیگ مشابه</string>
+    <string name="ui_clean_ip_apply_matching_desc">از هر کانفیگ با همان سرور و هاست، یک نسخه روی یکی از آی‌پی‌های تأییدشده ذخیره می‌شود. کانفیگ‌های اصلی تغییر نمی‌کنند.</string>
+    <string name="ui_clean_ip_apply">اعمال</string>
+    <string name="ui_auto_clean_ip">آی‌پی تمیز خودکار برای کانفیگ‌ها</string>
+    <string name="ui_auto_clean_ip_hint">وقتی کانفیگ CDN روی این شبکه کند یا مسدود است، یک آی‌پی تمیزِ تأییدشده به‌طور خودکار برایش استفاده می‌شود. SNI و Host تغییر نمی‌کنند و آدرس اصلی به‌عنوان پشتیبان می‌ماند.</string>
+    <string name="ui_auto_clean_ip_badge">آی‌پی بهینه شد</string>
+    <string name="ui_auto_clean_ip_status">%1$d کانفیگ روی این شبکه از آی‌پی تمیزِ تأییدشده استفاده می‌کنند</string>
+    <string name="ui_auto_clean_ip_reset">بازنشانی</string>
+    <string name="ui_auto_clean_ip_reset_done">آی‌پی تمیز خودکار برای %1$d کانفیگ روی این شبکه بازنشانی شد</string>
     <!-- Hiddify panel in the app (admin API v2) -->
     <string name="hd_title">پنل هیدیفای</string>
     <string name="hd_panel_version">پنل %1$s</string>
@@ -2511,4 +2528,9 @@
     <string name="network_decision_why_manual">انتخاب خودتان</string>
     <string name="network_decision_why_manual_udp">UDP در این شبکه فیلتر است و این پیکربندی ممکن است قطع شود؛ اتصال هوشمند یک مسیر TCP انتخاب می‌کرد</string>
     <string name="network_decision_separator">؛</string>
+
+    <string name="nodes_sub_detected">لینک اشتراک شناسایی شد. به‌عنوان اشتراک دانلود و به‌روز نگه داشته می‌شود.</string>
+    <string name="nodes_sub_detected_in_text">لینک اشتراک در متن چسبانده‌شده پیدا شد: %1$s</string>
+    <string name="nodes_sub_detected_mirrors">(+%1$d آینه)</string>
+    <string name="nodes_sub_update_interval">ارائه‌دهنده هر %1$d ساعت آن را به‌روز می‌کند</string>
 </resources>
