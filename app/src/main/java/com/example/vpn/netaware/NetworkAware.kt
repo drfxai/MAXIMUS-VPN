@@ -49,7 +49,7 @@ object NetworkAware {
             .map { PathScorer.Candidate(it, it.effectiveFingerprint, family(it), label(it)) }
             .filter { it.family != PathFamily.Family.DNS_TUNNEL }
         val ranking = PathScorer.rank(candidates, profile, now)
-        return Wave(ranking.top(ConnectBudget.width(ranking.eligible.size, width)), ranking)
+        return Wave(ranking.top(ConnectBudget.width(ranking.eligible.size, width)).map { it.item }, ranking)
     }
 
     /**
