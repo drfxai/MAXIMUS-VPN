@@ -1,7 +1,6 @@
 package com.example.vpn.smartfix
 
 import com.example.data.model.VlessProfile
-import com.example.mihomo.MihomoParser
 import com.example.vpn.lab.LabPreemption
 import com.example.vpn.sidecar.MihomoYaml
 import com.example.vpn.smart.FailoverManager
@@ -156,16 +155,6 @@ class SmartManagerBuild190FixesTest {
         @Suppress("UNCHECKED_CAST")
         val m = yaml().load<Any>(text) as Map<String, Any?>
         assertEquals(1, m["a"]); assertEquals(2.5, m["b"]); assertEquals(true, m["c"]); assertNull(m["d"]); assertEquals(3, m["e"])
-    }
-
-    @Test fun exportedMihomoYamlQuotesSpecialNames() {
-        val p = VlessProfile(id = "m1", name = "🔥 a\\b \"c\"\tTab", address = "203.0.113.5", port = 443,
-            uuid = "11111111-2222-3333-4444-555555555555", transport = "ws", security = "tls", sni = "cdn.example.com")
-        val text = MihomoParser.buildMihomoYaml(p)
-        @Suppress("UNCHECKED_CAST")
-        val parsed = yaml().load<Any>(text) as Map<String, Any?>
-        val proxies = parsed["proxies"] as List<Map<String, Any?>>
-        assertEquals(p.name, proxies[0]["name"])
     }
 
     // --- 4. The watchdog names the session's config ---

@@ -86,7 +86,11 @@ class RayApplication : Application() {
             loadWinners = { prefs.getString("verified_winners", null) },
             saveWinners = { prefs.edit().putString("verified_winners", it).apply() },
             loadPsiphonRegions = { prefs.getString("psiphon_regions", null) },
-            savePsiphonRegions = { prefs.edit().putString("psiphon_regions", it).apply() }
+            savePsiphonRegions = { prefs.edit().putString("psiphon_regions", it).apply() },
+            loadProfiles = { prefs.getString("network_profiles", null) },
+            saveProfiles = { prefs.edit().putString("network_profiles", it).apply() },
+            loadAddresses = { prefs.getString("verified_addresses", null) },
+            saveAddresses = { prefs.edit().putString("verified_addresses", it).apply() }
         )
     }
 

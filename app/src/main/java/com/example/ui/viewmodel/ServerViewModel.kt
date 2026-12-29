@@ -223,9 +223,11 @@ class ServerViewModel(
     fun rapidCreateVlessTcpConfig(
         panel: ManagedPanel? = _selected3xuiPanel.value,
         targetPort: Int? = null,
+        allowVlessEncryptionWithoutTls: Boolean = false,
         onComplete: (InboundGenerationResult) -> Unit = {}
     ) = runGeneration(panel, "a VLESS TCP configuration", onComplete) { target ->
-        threeXUiGenerator.generateRapidVlessTcp(panel = target, targetPort = targetPort)
+        threeXUiGenerator.generateRapidVlessTcp(panel = target, targetPort = targetPort,
+            allowVlessEncryptionWithoutTls = allowVlessEncryptionWithoutTls)
     }
 
     fun generateAndAdd3xuiConfig(
@@ -235,6 +237,8 @@ class ServerViewModel(
         customPort: Int? = null,
         customHostOrSni: String? = null,
         customPath: String? = null,
+        /** The user's explicit opt-in to VLESS Encryption without TLS after the Xray #7508 warning. */
+        allowVlessEncryptionWithoutTls: Boolean = false,
         onComplete: (InboundGenerationResult) -> Unit = {}
     ) = runGeneration(panel, "${protocol.displayName} + ${security.displayName} inbound", onComplete) { target ->
         threeXUiGenerator.generateInbound(
@@ -243,7 +247,8 @@ class ServerViewModel(
             security = security,
             customPort = customPort,
             customHostOrSni = customHostOrSni,
-            customPath = customPath
+            customPath = customPath,
+            allowVlessEncryptionWithoutTls = allowVlessEncryptionWithoutTls
         )
     }
 
@@ -296,6 +301,20 @@ class ServerViewModel(
 
     fun setSortOption(option: ServerSortOption) {
         _sortOption.value = option
+    }
+
+    /**
+     * "Auto" on a subscription's header: Smart Connect with the race limited to that subscription's configs
+     * ([com.example.vpn.smart.SubscriptionGroup]), starting from one that worked here. False when the VPN
+     * permission is still needed (the start config is selected; the user connects once with the power button).
+     */
+    fun autoConnectGroup(group: String, members: List<VlessProfile>, working: Set<String>): Boolean {
+        val start = com.example.vpn.smart.SubscriptionGroup.start(members, selectedProfileId.value) { it.id in working } ?: return true
+        settingsRepository.setSelectedProfileId(start.id)
+        if (android.net.VpnService.prepare(RayApplication.instance) != null) return false
+        XrayLogManager.i("UI", "Auto group: Smart Connect within ${com.example.vpn.smart.SubscriptionGroup.describe(group)} (${members.size} configs).")
+        com.example.vpn.VpnController.startVpn(RayApplication.instance, start, smart = true, group = group)
+        return true
     }
 
     fun selectServer(profile: VlessProfile) {

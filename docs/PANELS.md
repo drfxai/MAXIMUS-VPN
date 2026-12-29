@@ -7,7 +7,8 @@
 2. The SSH login is retried with growing timeouts and a reduced key-exchange list, because a
    stalled password handshake is common on busy servers and mobile networks. Wrong passwords and
    host-key mismatches are reported immediately and never retried.
-3. The signed 3X-UI installer runs unattended. A re-run reuses an existing installation.
+3. The 3X-UI installer (pinned to the release commit; the same 3X-UI release as Maximus Manager, currently v3.12.0)
+   runs unattended. A re-run reuses an existing installation.
 4. Android blocks plain-HTTP connections, so the installer also creates a self-signed certificate
    over the authenticated SSH session, applies it to the panel and records its SHA-256
    fingerprint. The app only talks to the panel when it presents exactly that certificate
@@ -32,6 +33,13 @@ copy button, plus the outcome of the checks.
 
 **Custom inbound** offers WebSocket, xHTTP, Reality and RAW. TLS requires a certificate on the
 server and is refused with an explanation when the panel has none.
+
+Security **None** on a VLESS transport (RAW, WebSocket, HTTPUpgrade, xHTTP) needs VLESS Encryption, because Xray
+clients refuse plain VLESS to a public address. Upstream Xray's VLESS Encryption server does not time out connections
+that never finish the handshake ([XTLS/Xray-core#7508](https://github.com/XTLS/Xray-core/issues/7508), fix pending in
+#7510), so anyone who finds the port can tie up the server. Until a 3X-UI release ships a fixed Xray, such an inbound is
+only created after you tick the warning's opt-in; otherwise use Reality (recommended) or TLS. The protocol test leaves
+the WebSocket and HTTPUpgrade families off by default for the same reason.
 
 ## BPB worker on Cloudflare
 

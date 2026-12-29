@@ -25,8 +25,9 @@ trap 'rm -rf "$stage"' EXIT
 export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.26.11}"
 
 # --- Tor Expert Bundle (official, pinned SHA-256) ---
-TOR_VERSION=16.0.3
-bash "$root/scripts/engines/tor-expert-bundle.sh" windows-x86_64 "$stage/tor"
+# The manifest label and the bundle that is fetched come from this one value (they had drifted: 16.0.3 vs 16.0.4).
+TOR_VERSION=16.0.4
+TOR_BUNDLE_VERSION="$TOR_VERSION" bash "$root/scripts/engines/tor-expert-bundle.sh" windows-x86_64 "$stage/tor"
 test -s "$stage/tor/tor/tor.exe"
 test -s "$stage/tor/tor/pluggable_transports/lyrebird.exe"
 
@@ -46,7 +47,7 @@ mkdir -p "$stage/xray"
 unzip -q -o "$stage/xray.zip" xray.exe geoip.dat geosite.dat LICENSE -d "$stage/xray"
 
 # --- Serverless (patterniha Xray fork), built from the pinned commit ---
-SERVERLESS_VERSION=26.12.15
+SERVERLESS_VERSION=26.12.20
 mkdir -p "$stage/serverless"
 (ENGINE_TARGET=windows-amd64 OUT="$stage/serverless-build" bash "$root/scripts/engines/serverless.sh")
 mv "$stage/serverless-build/libserverless.so" "$stage/serverless/xray-serverless.exe"

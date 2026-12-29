@@ -16,7 +16,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-$ROOT/build/server-tools}"
 VERIFY="${VERIFY:-1}"
-export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.26.8}"
+# go1.26.12: go1.26.9+ is needed for GO-2026-6607 / CVE-2026-97031 (crypto/tls ECH memory exhaustion, reachable
+# through QUICConn.Start on the Hysteria2 server); .12 is the newest 1.26 patch release.
+export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.26.12}"
 if [ "${GONOSUMDB:-}${GOPRIVATE:-}${GOINSECURE:-}" != "" ] || [ "${GOSUMDB:-}" = "off" ]; then
   echo "Refusing to build with the Go checksum database turned off for any module" >&2
   exit 2
@@ -26,7 +28,7 @@ DNSTT_MODULE=www.bamsoftware.com/git/dnstt.git
 DNSTT_VERSION=v1.20260501.0
 DNSTT_SUM="h1:8i4tQWwBCrhsn6+c8fpjSIyaa+u0MOvdOa1FIxNOz6M="
 
-HY_VERSION=v2.13.0
+HY_VERSION=v2.14.1
 
 # Xray-core's go.mod keeps the v1 module path, so its v26.11.9 tag is fetched by commit
 # (676eaf66f8f0, the same release as the app's libXray v26.11.9, so the phone, the Iran server and
@@ -54,9 +56,9 @@ copy_checked() { # MODULE VERSION EXPECTED_SUM -> writable copy
   printf '%s\n' "$work"
 }
 
-HY_APP_SUM="h1:sNJUoka4hR5ruvF/SFop26JlOkgqWc48hX0P8/jOzVc="
-HY_CORE_SUM="h1:6hWhxnbGAH04VpInXrq/AVoH+kscha4YECx7Tj2yc9Y="
-HY_EXTRAS_SUM="h1:cenZ6WcsvwyNvRAUjqNxjDcyAJH7GeGP8DLuSRFSfyo="
+HY_APP_SUM="h1:MFsLPr5b0N2LUjq9gCQdlrvFroqxOxZysY3tlF0pvWA="
+HY_CORE_SUM="h1:9P8atfDRXZsoN9l3oL3IRrmDj/Mqer68jiuFGtB7Wfw="
+HY_EXTRAS_SUM="h1:68L36m1xo32Es4kdPX/Q8LYTHpOXuj9hQ/gDPPvZ6Ak="
 [ "$VERIFY" = 1 ] || { HY_APP_SUM=""; HY_CORE_SUM=""; HY_EXTRAS_SUM=""; XRAY_SUM=""; }
 
 work="$(mktemp -d)"

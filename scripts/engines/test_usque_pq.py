@@ -1,4 +1,4 @@
-"""Tests for the usque post-quantum patch (usque-pq.py). The Go side runs real TLS/QUIC handshakes in go-engines.yml."""
+"""Tests for the usque patch (usque-pq.py): post-quantum key exchange and the fe515ae fail-closed pin backport. The Go side runs real TLS/QUIC handshakes in go-engines.yml."""
 from __future__ import annotations
 
 import importlib.util
@@ -31,6 +31,10 @@ class UsquePqPatchTest(unittest.TestCase):
         self.assertEqual(out.count('maximusReportTLSGroup("h2"'), 2)
         # The HTTPS proxy's own handshake is never reported as the MASQUE one.
         self.assertIn('if dialTLSConfig == tlsConfig {\n\t\t\t\tmaximusReportTLSGroup("h2"', out)
+        # Backport of upstream fe515ae: the key pin fails closed without a certificate.
+        self.assertIn('if len(rawCerts) == 0 {', out)
+        self.assertIn('return errors.New("endpoint sent no certificate")', out)
+        self.assertNotIn('if len(rawCerts) == 0 {\n\t\t\t\treturn nil', out)
         self.assertTrue((root / 'api' / 'maximus_pq.go').is_file())
         self.assertFalse((root / 'api' / 'maximus_pq_test.go').exists())
 

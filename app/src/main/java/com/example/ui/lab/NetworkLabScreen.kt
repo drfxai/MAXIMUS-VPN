@@ -516,6 +516,8 @@ fun NetworkLabScreen(onNavigateBack: () -> Unit, viewModel: NetworkLabViewModel 
     onBuiltinConnection: (Boolean) -> Unit = {}, initialSection: LabSection? = null) {
     val state by viewModel.state.collectAsState()
     val lab = RayApplication.instance.lab
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val secretChatOnHome by com.example.vpn.lab.LabFlags.secretChatOnHome(context).collectAsState()
     val closeSection: () -> Unit = {
         viewModel.open(null)
         if (initialSection != null) onNavigateBack()
@@ -528,8 +530,8 @@ fun NetworkLabScreen(onNavigateBack: () -> Unit, viewModel: NetworkLabViewModel 
         viewModel.refreshNetwork()
     }
     NetworkLabContent(
-        state = if (initialSection == null) state else state.copy(section = initialSection),
-        actions = remember(viewModel, onBuiltinConnection, initialSection, onNavigateBack) {
+        state = (if (initialSection == null) state else state.copy(section = initialSection)).copy(secretChatOnHome = secretChatOnHome),
+        actions = remember(viewModel, onBuiltinConnection, initialSection, onNavigateBack, context) {
             NetworkLabActions(
                 onOpen = { if (it == null) closeSection() else viewModel.open(it) }, onPick = viewModel::pick, onRun = viewModel::run, onFullAnalysis = viewModel::fullAnalysis, onCancel = lab::cancel,
                 onAutomation = lab::setAutomation, onRefreshNetwork = { viewModel.refreshNetwork() }, onRetest = { viewModel.open(LabSection.LIVE); lab.retest(it) },
@@ -541,7 +543,8 @@ fun NetworkLabScreen(onNavigateBack: () -> Unit, viewModel: NetworkLabViewModel 
                 onScanEndpoints = viewModel::scanEndpoints, onStopEndpoints = viewModel::stopEndpoints, onScanCleanIps = viewModel::scanCleanIps,
                 onSaveFronted = viewModel::saveFronted, onWarpSplit = viewModel::setWarpSplit,
                 onChainHops = viewModel::chainHops, onTestChain = viewModel::testChain, onCancelChainTest = viewModel::cancelChainTest, onChainRegion = viewModel::chainRegion, onSaveChain = viewModel::saveChain, onPsiphonSettings = viewModel::savePsiphonSettings,
-                onBuiltinConnection = onBuiltinConnection
+                onBuiltinConnection = onBuiltinConnection,
+                onSecretChatOnHome = { com.example.vpn.lab.LabFlags.setSecretChatOnHome(context, it) }
             )
         },
         relativeTime = ::relative

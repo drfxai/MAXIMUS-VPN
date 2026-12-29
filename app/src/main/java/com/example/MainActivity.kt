@@ -35,6 +35,7 @@ import com.example.ui.importing.DeepLinkConfirmDialog
 import com.example.ui.importing.DeepLinkInbox
 import com.example.vpn.engine.DeepLinkImport
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -95,6 +96,12 @@ class MainActivity : ComponentActivity() {
         // Reopened from Recents: the link was already answered when it first arrived.
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val link = intent.dataString ?: return
+        // Referral invite: maximus://invite/MXI-... or https://get.drfxai.top/app?invite=MXI-...
+        Regex("MXI-[0-9A-Z-]{10,}").find(link.uppercase())?.value?.let { invite ->
+            getSharedPreferences("vip_referral", MODE_PRIVATE).edit().putString("pending_invite", invite).apply()
+            Toast.makeText(this, "Invite saved: you and your friend get 30 days VIP", Toast.LENGTH_LONG).show()
+            return
+        }
         when (DeepLinkInbox.offer(link)) {
             DeepLinkInbox.Offer.WAITING -> Unit
             DeepLinkInbox.Offer.BUSY -> Toast.makeText(this, getString(R.string.deeplink_busy), Toast.LENGTH_LONG).show()
@@ -152,6 +159,25 @@ class MainActivity : ComponentActivity() {
         needsLanguageChoice = LanguageStore.needsFirstLaunchChoice(this)
         if (!needsLanguageChoice) requestNotificationPermissionIfNeeded()
 
+        // Maximus Tunnel server-down alerts: checked in the background, and every few minutes while the app
+        // is open, when an alert shows as a dialog here instead of a notification.
+        com.example.ui.panels.servers.TunnelAlerts.schedule(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                com.example.ui.panels.servers.TunnelAlerts.foreground = true
+                try {
+                    while (true) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { com.example.ui.panels.servers.TunnelAlerts.runOnce(this@MainActivity) }
+                        }
+                        kotlinx.coroutines.delay(com.example.ui.panels.servers.TunnelAlerts.FOREGROUND_MS)
+                    }
+                } finally {
+                    com.example.ui.panels.servers.TunnelAlerts.foreground = false
+                }
+            }
+        }
+
         setContent {
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
 
@@ -166,6 +192,10 @@ class MainActivity : ComponentActivity() {
                         DeepLinkConfirmDialog(request,
                             onAdd = { shown -> DeepLinkInbox.take(shown)?.let(::addFromLink) },
                             onCancel = { DeepLinkInbox.clear() })
+                    }
+                    val tunnelAlerts by com.example.ui.panels.servers.TunnelAlerts.events.collectAsStateWithLifecycle()
+                    if (!needsLanguageChoice) tunnelAlerts.firstOrNull()?.let { e ->
+                        com.example.ui.panels.servers.TunnelAlertDialog(e) { com.example.ui.panels.servers.TunnelAlerts.dismiss(e) }
                     }
                     if (needsLanguageChoice) {
                         LanguagePickerScreen(

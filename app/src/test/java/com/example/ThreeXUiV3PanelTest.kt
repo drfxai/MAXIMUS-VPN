@@ -146,7 +146,7 @@ class ThreeXUiV3PanelTest {
     fun staleTokenFallsBackToCsrfProtectedLogin() {
         val fake = V3Panel(token = "current-token")
         server.dispatcher = fake
-        val result = generator().generateInbound(panel("old-token"), ThreeXUiProtocol.XHTTP, ThreeXUiSecurity.NONE)
+        val result = generator().generateInbound(panel("old-token"), ThreeXUiProtocol.XHTTP, ThreeXUiSecurity.NONE, allowVlessEncryptionWithoutTls = true)
 
         assertEquals(1, fake.logins)
         assertEquals(1, fake.inbounds.size)
@@ -158,7 +158,7 @@ class ThreeXUiV3PanelTest {
     fun loginWithoutTokenWorks() {
         val fake = V3Panel(token = "unused")
         server.dispatcher = fake
-        generator().generateRapidVlessTcp(panel(""))
+        generator().generateRapidVlessTcp(panel(""), allowVlessEncryptionWithoutTls = true)
         assertEquals(1, fake.inbounds.size)
     }
 

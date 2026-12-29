@@ -242,7 +242,8 @@ class ThreeXUiConfigGeneratorTest {
     fun rapidVlessTcpMatchesTheClassicLinkFormat() {
         val fake = FakePanel()
         val result = generator(fake).generateRapidVlessTcp(
-            httpPanel, targetPort = 31280, targetUuid = "11111111-2222-3333-4444-555555555555"
+            httpPanel, targetPort = 31280, targetUuid = "11111111-2222-3333-4444-555555555555",
+            allowVlessEncryptionWithoutTls = true
         )
         assertEquals("tcp", result.profile.transport)
         assertEquals("none", result.profile.security)
@@ -259,7 +260,7 @@ class ThreeXUiConfigGeneratorTest {
         val fake = FakePanel()
         val result = generator(fake).generateInbound(
             httpPanel, ThreeXUiProtocol.WEBSOCKET, ThreeXUiSecurity.NONE,
-            customHostOrSni = "cdn.example.com", customPath = "/ws"
+            customHostOrSni = "cdn.example.com", customPath = "/ws", allowVlessEncryptionWithoutTls = true
         )
         assertEquals(8080, result.port)
         assertEquals("ws", result.profile.transport)
@@ -304,9 +305,9 @@ class ThreeXUiConfigGeneratorTest {
     fun customPortInUseIsRejected() {
         val fake = FakePanel()
         val gen = generator(fake)
-        gen.generateInbound(httpPanel, ThreeXUiProtocol.RAW, ThreeXUiSecurity.NONE, customPort = 40000)
+        gen.generateInbound(httpPanel, ThreeXUiProtocol.RAW, ThreeXUiSecurity.NONE, customPort = 40000, allowVlessEncryptionWithoutTls = true)
         try {
-            gen.generateInbound(httpPanel, ThreeXUiProtocol.RAW, ThreeXUiSecurity.NONE, customPort = 40000)
+            gen.generateInbound(httpPanel, ThreeXUiProtocol.RAW, ThreeXUiSecurity.NONE, customPort = 40000, allowVlessEncryptionWithoutTls = true)
             fail("duplicate port")
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message.orEmpty().contains("already used"))
@@ -439,7 +440,8 @@ class ThreeXUiConfigGeneratorTest {
     fun httpUpgradeLinkCarriesPathAndHost() {
         val fake = FakePanel()
         val result = generator(fake).generateInbound(
-            httpPanel, ThreeXUiProtocol.HTTPUPGRADE, ThreeXUiSecurity.NONE, customHostOrSni = "cdn.example.com"
+            httpPanel, ThreeXUiProtocol.HTTPUPGRADE, ThreeXUiSecurity.NONE, customHostOrSni = "cdn.example.com",
+            allowVlessEncryptionWithoutTls = true
         )
         assertEquals(8080, result.port)
         assertEquals("httpupgrade", result.profile.transport)
@@ -456,6 +458,60 @@ class ThreeXUiConfigGeneratorTest {
         val parsed = VlessParser.parse(result.clientUri)
         assertTrue(parsed is AppResult.Success)
         assertEquals("httpupgrade", (parsed as AppResult.Success).data.transport)
+    }
+
+    @Test
+    fun vlessWithoutTlsIsRefusedWithoutTheOptInAndNeverReachesThePanel() {
+        // Xray #7508: upstream VLESS Encryption servers do not time out unauthenticated sockets.
+        for (protocol in listOf(ThreeXUiProtocol.RAW, ThreeXUiProtocol.WEBSOCKET, ThreeXUiProtocol.HTTPUPGRADE, ThreeXUiProtocol.XHTTP)) {
+            val fake = FakePanel()
+            try {
+                generator(fake).generateInbound(httpPanel, protocol, ThreeXUiSecurity.NONE)
+                fail("$protocol + NONE must need the opt-in")
+            } catch (e: com.example.panels.VlessEncryptionOptInRequired) {
+                assertTrue(e.message.orEmpty().contains("7508"))
+            }
+            assertTrue("$protocol: nothing may be created", fake.inbounds.isEmpty())
+            assertEquals("$protocol: the panel is not even contacted", 0, fake.loginCalls)
+        }
+        val fake = FakePanel()
+        try {
+            generator(fake).generateRapidVlessTcp(httpPanel)
+            fail("the rapid VLESS TCP flow must need the opt-in too")
+        } catch (e: com.example.panels.VlessEncryptionOptInRequired) {
+            assertTrue(fake.inbounds.isEmpty())
+        }
+    }
+
+    @Test
+    fun vlessEncryptionIsOnlyUsedAfterTheOptIn() {
+        val fake = FakePanel()
+        val result = generator(fake).generateInbound(
+            httpPanel, ThreeXUiProtocol.RAW, ThreeXUiSecurity.NONE, allowVlessEncryptionWithoutTls = true
+        )
+        val settings = JSONObject(fake.inbounds[0].getString("settings"))
+        assertEquals(fake.vlessDecryption, settings.getString("decryption"))
+        assertEquals(fake.vlessEncryption, result.profile.encryption)
+        // Inbounds with transport security never carry a VLESS Encryption key, opt-in or not.
+        val reality = FakePanel()
+        generator(reality).generateInbound(httpPanel, ThreeXUiProtocol.REALITY, ThreeXUiSecurity.REALITY, allowVlessEncryptionWithoutTls = true)
+        assertEquals("none", JSONObject(reality.inbounds[0].getString("settings")).getString("decryption"))
+    }
+
+    @Test
+    fun onlyVlessWithoutTransportSecurityNeedsTheOptIn() {
+        for (protocol in ThreeXUiProtocol.values()) for (security in protocol.allowedSecurities) {
+            val expected = !protocol.isUdp && security == ThreeXUiSecurity.NONE
+            assertEquals("$protocol + $security", expected, ThreeXUiConfigGenerator.needsVlessEncryptionOptIn(protocol, security))
+        }
+        assertFalse(ThreeXUiConfigGenerator.UPSTREAM_XRAY_7508_FIXED)
+        // The protocol test never opts in by itself, so VLESS-without-TLS families are off by default.
+        val defaults = com.example.vpn.lab.LabFamily.defaultServerFamilies
+        assertFalse(com.example.vpn.lab.LabFamily.WEBSOCKET in defaults)
+        assertFalse(com.example.vpn.lab.LabFamily.HTTPUPGRADE in defaults)
+        assertTrue(com.example.vpn.lab.LabFamily.REALITY in defaults)
+        assertTrue(com.example.vpn.lab.LabFamily.WIREGUARD in defaults)
+        assertTrue(com.example.vpn.lab.LabFamily.HYSTERIA2 in defaults)
     }
 
     @Test

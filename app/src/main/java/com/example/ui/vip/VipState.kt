@@ -17,6 +17,54 @@ fun FreeNode.secureLabel(): String? = when (profile.protocolType) {
     }
 }
 
+/** The anonymous VIP account card: plan, devices and the recovery code. No usage numbers in phase 1. */
+data class VipAccountUi(
+    val status: com.example.vpn.subscription.VipAccounts.Status = com.example.vpn.subscription.VipAccounts.Status.NONE,
+    val plan: String = "launch_free",
+    /** VIP_MODE=free on the server: everything is free during launch and the expiry is not enforced. */
+    val freeMode: Boolean = true,
+    val devices: Int = 0,
+    val deviceLimit: Int = 3,
+    /** The plan's end (epoch ms) from the account/manifest `plan_expires`; 0 when it has none. */
+    val planExpires: Long = 0L,
+    /** The server says this account's VIP time is over. */
+    val expired: Boolean = false,
+    val recoveryCode: String? = null,
+    val codeBusy: Boolean = false,
+    val codeMessage: String? = null,
+    /** How [codeMessage] reads: true for a success, false for an error, null for a neutral note. */
+    val codeOk: Boolean? = null,
+    /** The account's devices as the server lists them; empty until loaded. */
+    val deviceItems: List<com.example.vpn.subscription.VipAccountProtocol.DeviceInfo> = emptyList(),
+    val devicesBusy: Boolean = false,
+    /** Live store (plans, prices, methods); null until loaded or when unreachable. */
+    val store: com.example.vpn.subscription.VipAccountProtocol.Store? = null,
+    val order: com.example.vpn.subscription.VipAccountProtocol.Order? = null,
+    val buyBusy: Boolean = false,
+    val buyMessage: String? = null,
+    val buyOk: Boolean? = null,
+    /** One-time gift code from a paid gift order; shown once, copy or share it now. */
+    val giftCode: String? = null
+) {
+    companion object {
+        fun from(s: com.example.vpn.subscription.VipAccounts.State, previous: VipAccountUi = VipAccountUi()): VipAccountUi {
+            val r = s.record
+            return previous.copy(
+                status = s.status,
+                plan = r?.plan ?: previous.plan,
+                freeMode = (r?.mode ?: "free") != "paid",
+                codeMessage = s.error ?: previous.codeMessage,
+                codeOk = if (s.error != null) false else previous.codeOk,
+                devices = r?.devices ?: 0,
+                planExpires = r?.planExpires ?: previous.planExpires,
+                expired = r?.expired ?: previous.expired,
+                deviceLimit = r?.deviceLimit ?: previous.deviceLimit,
+                recoveryCode = r?.recoveryCode
+            )
+        }
+    }
+}
+
 data class VipUiState(
     /** The MAXIMUS VIP subscription exists on this install. */
     val subscribed: Boolean = false,
@@ -29,8 +77,44 @@ data class VipUiState(
     val nodes: List<FreeNode> = emptyList(),
     /** The VPN is connected through one of these servers right now. */
     val connectedHere: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    val account: VipAccountUi = VipAccountUi(),
+    /** The VIP server the VPN runs through right now, when [connectedHere]. */
+    val connectedId: String? = null,
+    val connectedSeconds: Long = 0L,
+    /** The tunnel's own ping, when measured. */
+    val connectedPingMs: Long? = null,
+    /** A connection to a VIP server is being set up (or switched, or stopped). */
+    val connectingHere: Boolean = false,
+    /** The server "Test all" is measuring now, and how far the run is. */
+    val testingId: String? = null,
+    val testDone: Int = 0,
+    val testTotal: Int = 0,
+    /** Where this phone is (ISO code from the mobile network or SIM), for the "you" dot on the map; null when unknown. */
+    val userCountry: String? = null,
+    /** The last VIP list refresh failed at every address (get.drfxai.top, go.drfxai.top, workers.dev). */
+    val listFailed: Boolean = false,
+    /** This build carries a VIP bootstrap config ([com.example.vpn.subscription.VipBootstrap]). */
+    val bootstrapConfigured: Boolean = false,
+    /** This build can run the bootstrap tunnel. */
+    val bootstrapAvailable: Boolean = false,
+    /** "اتصال اولیه" ran on this screen and did not bring a list. */
+    val bootstrapTried: Boolean = false,
+    val bootstrapBusy: Boolean = false,
+    /** Where the help state sends the user for an activation code or subscription link. */
+    val telegramUrl: String = com.example.vpn.subscription.VipBootstrap.DEFAULT_TELEGRAM
 ) {
+    /** What the screen shows while it has no servers; servers on the phone always win over a failed refresh. */
+    val emptyStep: com.example.vpn.subscription.VipBootstrap.Step
+        get() = com.example.vpn.subscription.VipBootstrap.decide(
+            hasServers = nodes.isNotEmpty(),
+            fetching = syncing || loading || bootstrapBusy,
+            mirrorsAllFailed = listFailed,
+            configured = bootstrapConfigured,
+            runnerAvailable = bootstrapAvailable,
+            bootstrapTried = bootstrapTried
+        )
+
     val total: Int get() = nodes.size
     val online: List<FreeNode> get() = nodes.filter { it.online }
     val encrypted: Int get() = nodes.count { it.secureLabel() != null }
@@ -43,6 +127,8 @@ data class VipUiState(
                 when (it.health) { NodeHealth.FAST, NodeHealth.SLOW -> 0; NodeHealth.QUEUED -> 1; NodeHealth.OFFLINE -> 2 }
             }.thenBy { it.latencyMs ?: Long.MAX_VALUE }
         )
+
+    val connectedNode: FreeNode? get() = connectedId?.let { id -> nodes.firstOrNull { it.profile.id == id } }
 
     /** The server "Connect VIP" uses: the fastest online one. */
     val best: FreeNode? get() = online.minByOrNull { it.latencyMs ?: Long.MAX_VALUE }

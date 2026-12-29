@@ -15,6 +15,7 @@
 # MAXIMUS patch (scripts/engines/usque-pq.py): every MASQUE handshake (HTTP/3 and HTTP/2) offers the post-quantum hybrid
 # key exchange X25519MLKEM768 first with X25519 as the fallback, and prints the group it negotiated
 # (MAXIMUS_USQUE_TLS_GROUP:<h2|h3>:<id>) so the app shows its post-quantum badge only for a real hybrid handshake.
+# The same script backports upstream fe515ae4d64d (v5.0.0): the endpoint key pin fails closed when no certificate is sent.
 # USQUE_SELFTEST=1 also runs the patch's tests (real local TLS and QUIC handshakes) on the build host first.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"

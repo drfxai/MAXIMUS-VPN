@@ -14,7 +14,7 @@ import java.util.Base64
  * (public) name is ours to choose, so Smart SNI can pick one that passes on the current network.
  *
  * Engines (verified against the sources pinned for this build, see work/build181/notes.md "Phase 6"):
- * - Server: 3X-UI v3.8.5 bundles Xray-core v26.9.9. Its `POST /panel/api/server/getNewEchCert` (form `sni`) runs
+ * - Server: 3X-UI v3.8.5 (Xray-core v26.9.9) when this was written; v3.12.0 (Xray-core v26.11.9) since Dec 2026 keeps it. Its `POST /panel/api/server/getNewEchCert` (form `sni`) runs
  *   `xray tls ech --serverName <sni>` on the server and answers `{echServerKeys, echConfigList}`; the inbound stores
  *   them as `streamSettings.tlsSettings.echServerKeys` and `tlsSettings.settings.echConfigList` (the panel's client
  *   block, used for its share links). Xray reads `echServerKeys` as base64 of repeated

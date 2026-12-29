@@ -3,6 +3,7 @@ package com.example.vpn.lab
 import com.example.data.model.ProtocolType
 import com.example.data.model.VlessProfile
 import com.example.panels.InboundGenerationResult
+import com.example.panels.ThreeXUiConfigGenerator
 import com.example.panels.ThreeXUiProtocol
 import com.example.panels.ThreeXUiSecurity
 import com.example.xray.RealDelayProbe.Outcome
@@ -35,9 +36,21 @@ enum class LabFamily(
 
     val canCreateOnServer: Boolean get() = serverProtocol != null
 
+    /**
+     * VLESS without TLS or Reality (WebSocket, HTTPUpgrade) is only created after the user's opt-in to VLESS Encryption
+     * (Xray #7508, see [ThreeXUiConfigGenerator.needsVlessEncryptionOptIn]); the lab never opts in on its own, so these
+     * families are not tested by default and report why when picked by hand.
+     */
+    val needsVlessEncryptionOptIn: Boolean
+        get() = serverProtocol != null && serverSecurity != null &&
+            ThreeXUiConfigGenerator.needsVlessEncryptionOptIn(serverProtocol, serverSecurity)
+
     companion object {
         /** Families a 3X-UI server can create, in the order they are tried. */
         val serverFamilies: List<LabFamily> = values().filter { it.canCreateOnServer }
+
+        /** Families the server test runs unless the user changes the selection. */
+        val defaultServerFamilies: List<LabFamily> = serverFamilies.filterNot { it.needsVlessEncryptionOptIn }
 
         private val CDN_TRANSPORTS = setOf("ws", "grpc", "xhttp", "splithttp", "httpupgrade", "http", "h2")
 

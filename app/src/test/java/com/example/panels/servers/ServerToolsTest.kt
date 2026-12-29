@@ -432,4 +432,40 @@ class ServerToolsTest {
         assertEquals(2, merged.qps)
         assertTrue(merged.perResolver)
     }
+
+    @Test fun dnsTunnelSocksHelperRequiresALoginAndKeepsLegacyServersWorking() {
+        val fresh = ToolScripts.dnsttInstall("t.example.com", "amd64", 34567, 45678, newKey = false).text
+        assertTrue(fresh.contains("ExecStart=/usr/local/bin/maximus-socks -listen 127.0.0.1:45678 -auth-file /etc/maximus/dnstt/socks.auth " +
+            "-legacy-file /etc/maximus/dnstt/socks.legacy"))
+        // An existing install without a login file becomes legacy (old links keep working); a key change ends that.
+        assertTrue(fresh.contains("if [ \"\$FRESH\" = 0 ] && [ 0 = 0 ]"))
+        assertTrue(fresh.contains("write_file \"\$DIR/socks.legacy\" 0640"))
+        assertTrue(fresh.contains("result SOCKS_USER"))
+        assertTrue(fresh.contains("result SOCKS_PASS"))
+        assertTrue(fresh.contains("result SOCKS_LEGACY"))
+        val renewed = ToolScripts.dnsttInstall("t.example.com", "amd64", 34567, 45678, newKey = true).text
+        assertTrue(renewed.contains("if [ 1 = 1 ]; then"))
+        assertTrue(renewed.contains("rm -f \"\$DIR/socks.legacy\""))
+        // IPv6 queries to port 53 reach the tunnel too.
+        assertTrue(fresh.contains("ip6tables -t nat -A PREROUTING -p udp --dport 53 -m comment --comment maximus-dnstt -j REDIRECT"))
+
+        // The reported login reaches the profile and the link; a malformed one is dropped.
+        val login = ToolProfiles.dnsttSocksLogin(mapOf("SOCKS_USER" to "u0123456789ab", "SOCKS_PASS" to "a".repeat(40)))
+        assertEquals("u0123456789ab", login[ToolProfiles.DNSTT_SOCKS_USER])
+        assertTrue(ToolProfiles.dnsttSocksLogin(mapOf("SOCKS_USER" to "u0", "SOCKS_PASS" to "x")).isEmpty())
+        assertTrue(ToolProfiles.dnsttSocksLogin(emptyMap()).isEmpty())
+        val tool = InstalledTool(ServerToolCatalog.DNSTT, port = 53, settings = mapOf(
+            ToolProfiles.DNSTT_DOMAIN to "t.example.com", ToolProfiles.DNSTT_PUBKEY to "a".repeat(64)) + login)
+        val server = ManagedServer(name = "de", host = "203.0.113.7", location = ServerLocation.ABROAD)
+        val sidecar = com.example.vpn.sidecar.DnsttSidecar
+        val fromLink = sidecar.settings(sidecar.parse(ToolProfiles.dnsttLink(server, tool)))
+        assertTrue(fromLink.hasSocksAuth)
+        assertEquals("a".repeat(40), fromLink.socksPass)
+        assertTrue(fromLink.resolvers.size > 1)
+        assertTrue(fromLink.resolvers.any { it.kind == com.example.vpn.sidecar.DnsttSidecar.ResolverKind.UDP })
+        assertTrue(sidecar.settings(ToolProfiles.dnsttProfile(server, tool)).hasSocksAuth)
+        // A server installed before logins: link without one, as before.
+        val old = tool.copy(settings = tool.settings - ToolProfiles.DNSTT_SOCKS_USER - ToolProfiles.DNSTT_SOCKS_PASS)
+        assertFalse(sidecar.settings(sidecar.parse(ToolProfiles.dnsttLink(server, old))).hasSocksAuth)
+    }
 }

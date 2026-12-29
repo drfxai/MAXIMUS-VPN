@@ -7,16 +7,16 @@ package com.example.panels.servers
  * refuses any file whose hash differs, wherever it came from.
  */
 object ServerBinaries {
-    const val RELEASE_TAG = "server-tools-v4"
+    const val RELEASE_TAG = "server-tools-v6"
     const val BASE_URL = "https://github.com/drfxai/MAXIMUS-VPN/releases/download/$RELEASE_TAG"
 
     val SHA256: Map<String, String> = mapOf(
-        "dnstt-server-linux-amd64" to "528439fc4a751ced0b3c27840cded3b501ca6298ce0902efaf19a7f6549cae91",
-        "dnstt-server-linux-arm64" to "163b6a94faafc38d4cbdd56b73d04028db25906812ddaaa8ad5cf5d29748709d",
-        "hysteria-linux-amd64" to "17d92c287c49f3eeffb0cfdbecc610e03164482fa8518d3b791a5d1df4dbc7c2",
-        "hysteria-linux-arm64" to "c0788f9ae2ae91f05fc90265e4793963811c9d325ff5276eed9a3fe1b0e16534",
-        "maximus-socks-linux-amd64" to "7628ca100349b4a2d7739a3c6427e6638443f73db4073118f3a460084458d19d",
-        "maximus-socks-linux-arm64" to "5a42edbbc9c06017de567e91351b822c70749f4f66559ff774b7aa5bfcea21ab",
+        "dnstt-server-linux-amd64" to "6e86ffb10476bcba5a06a8a33fa2f59c25e697c948b6ed71ce3db4e3f112f195",
+        "dnstt-server-linux-arm64" to "7eb2427ad6eeec57e181c206e379eabdc2881d88a34700ed90508ce154c28f2e",
+        "hysteria-linux-amd64" to "443fee54255e6dfd0aa3be60806f25c9c3bcc98355a7d4fba3984b48bdbe2424",
+        "hysteria-linux-arm64" to "ed123a50dbfc937bfc91c27099bc449bc4be71c95ca18dc1705882257c9e101a",
+        "maximus-socks-linux-amd64" to "f90a2dd4d0ddb5d64f9b7df3ab45ac7b31049fc7b66d1340898564a4fb7590d6",
+        "maximus-socks-linux-arm64" to "3c208d37caad403afb55e93cf109a8de9d12025dad87c992017544aa452c44a7",
         "xray-linux-amd64" to "92407aa48cb4b8aa1799995be878d0beb1cc8a9ddf4d9c2e964dd1cdb032b59d",
         "xray-linux-arm64" to "6e26e727b5b04e064dbf331b4a53043f894d357054273a107ba76b090490c2d3"
     )
@@ -235,7 +235,9 @@ object ToolScripts {
         require(dnsPort != 53 && dnsPort != socksPort) { "The internal ports must differ from 53 and each other" }
         val socksUnit = unit(
             "Maximus loopback SOCKS helper for the DNS tunnel",
-            listOf("ExecStart=/usr/local/bin/maximus-socks -listen 127.0.0.1:$socksPort")
+            // The login is required unless the legacy marker exists (a server installed before logins, until its key is replaced).
+            listOf("ExecStart=/usr/local/bin/maximus-socks -listen 127.0.0.1:$socksPort -auth-file $DNSTT_DIR/socks.auth " +
+                "-legacy-file $DNSTT_DIR/socks.legacy")
         )
         val dnsttUnit = unit(
             "Maximus DNS tunnel (dnstt)",
@@ -299,6 +301,12 @@ object ToolScripts {
             if [ "§action" = add ]; then
               "§t" -t nat -C PREROUTING -p udp --dport 53 -m comment --comment maximus-dnstt -j REDIRECT --to-ports "§port" 2>/dev/null \
                 || "§t" -t nat -A PREROUTING -p udp --dport 53 -m comment --comment maximus-dnstt -j REDIRECT --to-ports "§port" || exit 23
+              # IPv6 too, best effort: a server whose name server record is an IPv6 address needs it, and a host without IPv6 NAT keeps IPv4.
+              if command -v ip6tables >/dev/null 2>&1; then
+                ip6tables -t nat -C PREROUTING -p udp --dport 53 -m comment --comment maximus-dnstt -j REDIRECT --to-ports "§port" 2>/dev/null \
+                  || ip6tables -t nat -A PREROUTING -p udp --dport 53 -m comment --comment maximus-dnstt -j REDIRECT --to-ports "§port" 2>/dev/null \
+                  || echo 'IPv6 UDP 53 redirect not available; IPv4 only' >&2
+              fi
             elif [ "§action" = del ]; then
               for t in iptables ip6tables; do
                 command -v "§t" >/dev/null 2>&1 || continue
@@ -328,6 +336,17 @@ object ToolScripts {
               printf '%s\n' "§ALPHA" | write_file "§DIR/alphabet" 0640
             fi
             §SUDO chown root:maximus "§DIR/alphabet"; §SUDO chmod 640 "§DIR/alphabet"
+            # The SOCKS login behind the tunnel, kept with the key. A server installed before logins existed keeps
+            # accepting clients without one (legacy marker) so its old links still work, until the key is replaced.
+            if [ ${if (newKey) 1 else 0} = 1 ] || ! §SUDO grep -Eqx 'u[0-9a-f]{12}:[0-9a-f]{40}' "§DIR/socks.auth" 2>/dev/null; then
+              if [ "§FRESH" = 0 ] && [ ${if (newKey) 1 else 0} = 0 ] && ! §SUDO test -e "§DIR/socks.auth"; then
+                printf 'clients without a SOCKS login are accepted\n' | write_file "§DIR/socks.legacy" 0640
+              fi
+              SU="u§(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"; SP="§(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')"
+              printf '%s:%s\n' "§SU" "§SP" | write_file "§DIR/socks.auth" 0640
+            fi
+            if [ ${if (newKey) 1 else 0} = 1 ]; then §SUDO rm -f "§DIR/socks.legacy"; fi
+            §SUDO chown root:maximus "§DIR/socks.auth"; §SUDO chmod 640 "§DIR/socks.auth"
 
             step 4
             write_file /etc/systemd/system/maximus-socks.service 0644 <<'UNIT'
@@ -350,6 +369,10 @@ object ToolScripts {
             result ALPHABET "§(§SUDO cat "§DIR/alphabet" | tr -d ' \n')"
             result DNS_PORT $dnsPort
             result SOCKS_PORT $socksPort
+            SOCKS_LOGIN="§(§SUDO cat "§DIR/socks.auth" | tr -d ' \n')"
+            result SOCKS_USER "§{SOCKS_LOGIN%%:*}"
+            result SOCKS_PASS "§{SOCKS_LOGIN#*:}"
+            if §SUDO test -e "§DIR/socks.legacy"; then result SOCKS_LEGACY 1; else result SOCKS_LEGACY 0; fi
             """,
             DNSTT_STEPS,
             mapOf("SOCKS_UNIT" to socksUnit, "DNSTT_UNIT" to dnsttUnit, "DNS_PREFLIGHT" to DnsServerScripts.LISTENER_PREFLIGHT)
