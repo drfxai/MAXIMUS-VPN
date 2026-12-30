@@ -71,6 +71,15 @@ class RayVpnService : VpnService() {
         const val ACTION_RECONNECT = "com.drfxai.maximusvpn.ACTION_RECONNECT"
         /** "Try another server" on a connection whose large downloads stall: the stall failover, asked by the user. */
         const val ACTION_TRY_ANOTHER_SERVER = "com.drfxai.maximusvpn.ACTION_TRY_ANOTHER_SERVER"
+        /** Issue #463: "Keep rescuing" on the protection-lost warning ([com.example.vpn.safety.UnprotectedWarning]). */
+        const val ACTION_KEEP_RESCUING = "com.drfxai.maximusvpn.ACTION_KEEP_RESCUING"
+        /** Issue #463: "Block traffic" on the protection-lost warning: no more automatic rescue, the block stays. */
+        const val ACTION_BLOCK_TRAFFIC = "com.drfxai.maximusvpn.ACTION_BLOCK_TRAFFIC"
+        /** The high-priority channel of the protection-lost warning. */
+        const val ALERT_CHANNEL_ID = "maximus_vpn_alerts"
+        const val ALERT_NOTIFICATION_ID = 1002
+        /** A session of the current Connect reached CONNECTED (issue #463: never released silently after that). */
+        @Volatile internal var verifiedThisConnect = false
         const val EXTRA_PROFILE_ID = "com.drfxai.maximusvpn.EXTRA_PROFILE_ID"
         const val EXTRA_SMART = "com.drfxai.maximusvpn.EXTRA_SMART"
         /** Smart Connect limited to one subscription's configs (its "Auto" group, SubscriptionGroup). */
@@ -157,6 +166,7 @@ class RayVpnService : VpnService() {
             val previous = _vpnState.value
             val next = stamped(state)
             _vpnState.value = next
+            if (next.status == ConnectionStatus.CONNECTED) verifiedThisConnect = true
             stageChange(previous, next)
         }
 
@@ -167,6 +177,7 @@ class RayVpnService : VpnService() {
                 val current = _vpnState.value
                 val next = stamped(change(current))
                 if (_vpnState.compareAndSet(current, next)) {
+                    if (next.status == ConnectionStatus.CONNECTED) verifiedThisConnect = true
                     stageChange(current, next)
                     return
                 }
@@ -504,6 +515,11 @@ class RayVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_KEEP_RESCUING || intent?.action == ACTION_BLOCK_TRAFFIC) {
+            onUnprotectedChoice(if (intent.action == ACTION_KEEP_RESCUING) com.example.vpn.safety.UnprotectedWarning.Choice.KEEP_RESCUING
+                else com.example.vpn.safety.UnprotectedWarning.Choice.BLOCK_TRAFFIC)
+            return START_STICKY
+        }
         if (intent?.action == ACTION_TRY_ANOTHER_SERVER) {
             val s = _vpnState.value
             val running = s.activeProfile
@@ -550,6 +566,8 @@ class RayVpnService : VpnService() {
             if (!showForegroundNotification("Starting Always-on Maximus VPN...")) return START_NOT_STICKY
             lifecycle.newIntent()
             userSession = false
+            failoverStarted = false
+            verifiedThisConnect = false
             userConnectAt = 0L
             connectJob?.cancel()
             val connectTicket = lifecycle.current()
@@ -600,6 +618,11 @@ class RayVpnService : VpnService() {
                 // "Time from connect to verified traffic" runs from this tap, across any fallback (ConnectTiming).
                 userConnectAt = System.currentTimeMillis()
                 userSession = true
+                // Issue #463: a new Connect by the user: nothing the failover started or verified before carries over.
+                failoverStarted = false
+                verifiedThisConnect = false
+                cancelUnprotectedWarning()
+                runCatching { com.example.vpn.autopilot.ChurnGuard.shared.onUserConnect() }
                 // The user's choice for this session: reconnects and mode switches keep it until the next Connect.
                 exactSession = exact
                 // "رفع تحریم سریع": its failed connect keeps the block, so AI apps never reach the services from Iran.
@@ -1087,6 +1110,11 @@ class RayVpnService : VpnService() {
     @Volatile private var userConnectAt = 0L
     /** The session was started by the user's Connect (not Always-on); see [endFailedSession]. */
     @Volatile private var userSession = false
+    /**
+     * Issue #463: the running attempt was started by the failover (or a hand-off from the Autopilot), not by the user's
+     * Connect: its failure is never released as the user's own failed Connect ([com.example.vpn.safety.UnprotectedWarning]).
+     */
+    @Volatile private var failoverStarted = false
 
     /**
      * Paths that also carried traffic when Smart Connect compared them, best first: the next one is used when
@@ -3843,6 +3871,7 @@ class RayVpnService : VpnService() {
                         XrayLogManager.i("FAILOVER", "A switch is already pending; this one is ignored ($reason).")
                     } else {
                         mutateState { com.example.data.model.ConnectionVerification.onSwitching(it) }
+                        failoverStarted = true
                         com.example.vpn.diagnostics.ConnectionMetrics.failoverSwitches.incrementAndGet()
                         // Through connectJob, so a Connect or Disconnect cancels it, and with the intent it began in,
                         // so it never brings the tunnel back after the user disconnected.
@@ -3876,6 +3905,23 @@ class RayVpnService : VpnService() {
             if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
                 disconnectResources()
                 throw CancellationException("Connect attempt stopped")
+            }
+            // Issue #463 (build 222): a DNS tunnel is one rescue rung; its failure continues the ladder, never ends the Connect.
+            val dnsttEngines = listOfNotNull(com.example.vpn.sidecar.Sidecars.forProfile(requestedProfile)?.id)
+            val dnsttConfigured = runCatching { settingsRepository.getSettings() }.getOrNull()
+            if (com.example.vpn.autopilot.RescueLadder.continuesAfterFailure(dnsttEngines, exact = exactSession,
+                    autoFailover = dnsttConfigured?.autoFailoverEnabled == true,
+                    alreadyContinued = com.example.vpn.autopilot.RescueLadder.DNSTT_FAILED_MARKER in exclude)) {
+                XrayLogManager.w("VPN", "DNS tunnel ${com.example.core.SecretRedactor.redact(requestedProfile.name)} failed " +
+                    "(${com.example.core.SecretRedactor.redact(e.message.orEmpty()).take(160)}); it is one rescue candidate, the " +
+                    "rescue ladder continues.")
+                com.example.vpn.netaware.NetworkDecisionLog.record("rescue", "DNS tunnel failed; continuing the rescue ladder")
+                runCatching { onDnsTunnelFailed(requestedProfile) }
+                showForegroundNotification("DNS tunnel failed; trying the next rescue method...")
+                disconnectResources()
+                connectLocked(userProfile, smart = true, exclude = exclude + requestedProfile.id +
+                    com.example.vpn.autopilot.RescueLadder.DNSTT_FAILED_MARKER)
+                return
             }
             XrayLogManager.e("VPN", "Fatal error establishing VPN connection: ${e.message}", e)
             val failedNetwork = runCatching { com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService) }.getOrNull()
@@ -4058,9 +4104,85 @@ class RayVpnService : VpnService() {
         val settings = runCatching { settingsRepository.getSettings() }.getOrNull()
             ?: return if (protectionRequested) com.example.vpn.safety.FailClosedPolicy.AfterFailure.MODE_OR_AUTOMATIC
                 else com.example.vpn.safety.FailClosedPolicy.AfterFailure.NO_BLOCK
+        // Issue #463: a failover-started attempt, or a Connect verified earlier, is never released silently.
+        if (unprotectedDecision(settings) == com.example.vpn.safety.UnprotectedWarning.Decision.WARN_AND_HOLD)
+            return com.example.vpn.safety.FailClosedPolicy.AfterFailure.MODE_OR_AUTOMATIC
         return com.example.vpn.safety.FailClosedPolicy.afterFailedConnect(protectionRequested = protectionRequested,
-            startedByUser = userSession, mode = settings.operationalMode,
+            startedByUser = com.example.vpn.safety.UnprotectedWarning.startedByUser(userSession, failoverStarted),
+            mode = settings.operationalMode, killSwitchEnabled = settings.killSwitchEnabled || antiSanctionSession)
+    }
+
+    private fun unprotectedDecision(settings: AppSettings): com.example.vpn.safety.UnprotectedWarning.Decision =
+        com.example.vpn.safety.UnprotectedWarning.decide(protectionRequested = protectionRequested, userSession = userSession,
+            failoverStarted = failoverStarted, verifiedThisConnect = verifiedThisConnect, mode = settings.operationalMode,
             killSwitchEnabled = settings.killSwitchEnabled || antiSanctionSession)
+
+    /** Automatic rescue was stopped from the warning ("Block traffic"); a new Connect clears it. */
+    @Volatile private var rescueBlockedByUser = false
+
+    /**
+     * Issue #463: the high-priority "protection lost" warning with "Keep rescuing" and "Block traffic". The traffic block
+     * stays while it shows; the user decides.
+     */
+    private fun showUnprotectedWarning() {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(NotificationChannel(ALERT_CHANNEL_ID, "VPN protection alerts",
+                    NotificationManager.IMPORTANCE_HIGH).apply { description = "When the VPN stops protecting traffic" })
+            }
+            fun action(a: String, code: Int): PendingIntent = PendingIntent.getService(this, code,
+                Intent(this, RayVpnService::class.java).apply { action = a },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_maximus)
+                .setColor(NOTIFICATION_ACCENT)
+                .setContentTitle(com.example.vpn.safety.UnprotectedWarning.TITLE)
+                .setContentText(com.example.vpn.safety.UnprotectedWarning.TEXT)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(com.example.vpn.safety.UnprotectedWarning.TEXT))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ERROR)
+                .setContentIntent(openAppPendingIntent())
+                .setAutoCancel(true)
+                .addAction(android.R.drawable.ic_menu_rotate, "Keep rescuing", action(ACTION_KEEP_RESCUING, 11))
+                .addAction(android.R.drawable.ic_lock_lock, "Block traffic", action(ACTION_BLOCK_TRAFFIC, 12))
+                .build()
+            manager.notify(ALERT_NOTIFICATION_ID, n)
+        }.onFailure { XrayLogManager.w("VPN", "Could not show the protection-lost warning: ${it.javaClass.simpleName}") }
+    }
+
+    private fun cancelUnprotectedWarning() {
+        rescueBlockedByUser = false
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(ALERT_NOTIFICATION_ID) }
+    }
+
+    /** The user's answer on the protection-lost warning. */
+    private fun onUnprotectedChoice(choice: com.example.vpn.safety.UnprotectedWarning.Choice) {
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(ALERT_NOTIFICATION_ID) }
+        when (choice) {
+            com.example.vpn.safety.UnprotectedWarning.Choice.BLOCK_TRAFFIC -> {
+                rescueBlockedByUser = true
+                cancelSmartRetry()
+                XrayLogManager.i("VPN", "Protection lost: you chose to block traffic. No automatic rescue runs; apps stay " +
+                    "blocked until you connect or disconnect.")
+                if (protectionRequested) showForegroundNotification("Traffic blocked: no VPN path. Connect or disconnect.")
+            }
+            com.example.vpn.safety.UnprotectedWarning.Choice.KEEP_RESCUING -> {
+                rescueBlockedByUser = false
+                val profile = activeProfile
+                if (profile == null || _vpnState.value.isTunnelUp && _vpnState.value.isConnected) return
+                XrayLogManager.i("VPN", "Protection lost: you chose to keep rescuing; searching again (traffic stays blocked meanwhile).")
+                if (!showForegroundNotification("Rescuing the connection; traffic stays blocked meanwhile...")) return
+                lifecycle.newIntent()
+                connectJob?.cancel()
+                val ticket = lifecycle.current()
+                connectJob = serviceScope.launch(AttemptTicket(ticket)) { settleConnect(ticket) {
+                    // The session's own kind: Smart Connect searches again; the user's own pick restarts the same config.
+                    connect(profile, smart = smartStarted && !exactSession)
+                } }
+                armConnectDeadline(ticket)
+            }
+        }
     }
 
     /** The sentence about the traffic block that ends a failure message; empty when no block was requested. */
@@ -4112,9 +4234,15 @@ class RayVpnService : VpnService() {
     private fun endFailedSession(blockedNotice: String) {
         val settings = runCatching { settingsRepository.getSettings() }.getOrNull()
         noteBlockInFailure(afterFailedConnect())
-        if (protectionRequested && settings != null && com.example.vpn.safety.FailClosedPolicy.mayReleaseAfterFailedConnect(
-                startedByUser = userSession, mode = settings.operationalMode,
-                killSwitchEnabled = settings.killSwitchEnabled || antiSanctionSession)) {
+        val decision = settings?.let { unprotectedDecision(it) }
+        if (decision == com.example.vpn.safety.UnprotectedWarning.Decision.WARN_AND_HOLD) {
+            // Issue #463 (build 222): this used to release the block silently after a failover's attempt failed.
+            XrayLogManager.w("VPN", "Connection failed after ${if (failoverStarted) "a failover" else "a verified session"} in this " +
+                "Connect: the traffic block is kept (never released silently); asking you to keep rescuing or block traffic.")
+            com.example.vpn.netaware.NetworkDecisionLog.record("safety", "no silent release: block held, warning shown")
+            showUnprotectedWarning()
+        }
+        if (protectionRequested && decision != null && com.example.vpn.safety.UnprotectedWarning.releases(decision)) {
             supervisor.release(com.example.vpn.safety.MaximusVpnSupervisor.Release.CONNECT_FAILED_BY_USER)
             XrayLogManager.i("VPN", "Connection failed: the traffic block is released (Daily mode, Kill Switch off); " +
                 "apps use the network directly until you connect again.")
@@ -4127,7 +4255,8 @@ class RayVpnService : VpnService() {
             stopSelf()
         }
         // Build 184: a failed Smart Connect search tries Psiphon / Shir o Khorshid again later (SmartLongSearch).
-        scheduleSmartRetry(lifecycle.current(), manual = exactSession,
+        // Issue #463: "Block traffic" on the protection-lost warning stops the automatic rescue until the next Connect.
+        if (!rescueBlockedByUser) scheduleSmartRetry(lifecycle.current(), manual = exactSession,
             exitLocked = settings != null && com.example.vpn.safety.OperatingModePolicy.of(settings.operationalMode).lockExit)
     }
 
@@ -4848,6 +4977,7 @@ class RayVpnService : VpnService() {
             HotSwap.NOT_ELIGIBLE -> Unit
         }
         if (!lifecycle.isCurrent(ticket) || !lifecycle.tryBeginSwitch()) return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.FAILED
+        failoverStarted = true
         connectJob = serviceScope.launch(AttemptTicket(ticket)) {
             try {
                 connect(owner, smart = true, ticket = ticket,
