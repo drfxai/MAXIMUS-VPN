@@ -44,11 +44,13 @@ object NetworkAware {
      */
     fun firstWave(saved: List<VlessProfile>, profile: NetworkProfileBook.Profile, now: Long, exclude: Set<String> = emptySet(),
                   width: Int = ConnectBudget.RACE_WIDTH, family: (VlessProfile) -> PathFamily.Family = PathFamily::of,
-                  label: (VlessProfile) -> String = { com.example.core.SecretRedactor.redact(it.name) }): Wave {
+                  label: (VlessProfile) -> String = { com.example.core.SecretRedactor.redact(it.name) },
+                  /** Autopilot v2: score points per config ([com.example.vpn.autopilot.AutopilotScore]); 0 = off. */
+                  bonus: (VlessProfile) -> Double = { 0.0 }): Wave {
         val candidates = saved.filter { it.id !in exclude }
             .map { PathScorer.Candidate(it, it.effectiveFingerprint, family(it), label(it)) }
             .filter { it.family != PathFamily.Family.DNS_TUNNEL }
-        val ranking = PathScorer.rank(candidates, profile, now)
+        val ranking = PathScorer.rank(candidates, profile, now) { bonus(it.item) }
         return Wave(ranking.top(ConnectBudget.width(ranking.eligible.size, width)).map { it.item }, ranking)
     }
 

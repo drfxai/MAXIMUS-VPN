@@ -2544,4 +2544,16 @@
     <string name="nodes_sub_detected_in_text">Subscription link found in the pasted text: %1$s</string>
     <string name="nodes_sub_detected_mirrors">(+%1$d mirrors)</string>
     <string name="nodes_sub_update_interval">Provider updates it every %1$d h</string>
+    <string name="ui_autopilot">Autopilot</string>
+    <string name="ui_autopilot_off">Off: Smart Connect without network check, warm standby or proactive switching</string>
+    <string name="ui_autopilot_idle">Checks your network at Connect, picks the best path and switches before a path dies</string>
+    <string name="ui_autopilot_checking">Checking this network…</string>
+    <string name="ui_autopilot_testing">Testing paths in parallel…</string>
+    <string name="ui_autopilot_protecting">Protecting the connection</string>
+    <string name="ui_autopilot_protecting_standby">Protecting the connection · backup path ready</string>
+    <string name="ui_autopilot_switching">Moving to a verified path…</string>
+    <string name="ui_autopilot_net_open">network open</string>
+    <string name="ui_autopilot_net_filtered">network filtered</string>
+    <string name="ui_autopilot_net_heavy">heavy filtering</string>
+    <string name="ui_autopilot_net_whitelist">whitelist (only domestic paths)</string>
 </resources>

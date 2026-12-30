@@ -331,6 +331,13 @@ data class AppSettings(
     val scoringProfile: ScoringProfile = ScoringProfile.BALANCED,
     val autoFailoverEnabled: Boolean = true,
     /**
+     * Autopilot v2 (Smart Connect only; a manual pick is never touched): measure the network at Connect, rank paths by
+     * what works on this network (per path kind, upload, conditions), keep a warm standby on every network and rotate
+     * make-before-break. Off: Smart Connect and the failover watchdog behave as before, without the Autopilot's ranking,
+     * standby and proactive rotation.
+     */
+    val autopilotEnabled: Boolean = true,
+    /**
      * The power button starts the config selected in Nodes first and, only when it carries no real traffic
      * on this network, lets automatic failover and the recovery engines find another path (subject to
      * [autoFailoverEnabled] and Trade mode). Off: the power button starts only the selected config, as saved.

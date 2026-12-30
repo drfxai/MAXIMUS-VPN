@@ -1203,6 +1203,17 @@ class RayVpnService : VpnService() {
             val prof = networkMemory.profiles.profile(routeNetwork)
             val (udp, tcp) = list.partition { com.example.vpn.netaware.PathScorer.udpLast(com.example.vpn.netaware.PathFamily.of(it), prof) }
             tcp + udp
+        }.let { list ->
+            // Autopilot v2: only a strong signal (conditions measured at this Connect, what each path kind did on this
+            // network, failed uploads) moves a config; within a bucket the race's own order (speeds, LAB, intel) holds.
+            if (!autopilotOn()) list else {
+                val bonus = autopilotBonus(routeNetwork)
+                com.example.vpn.autopilot.AutopilotScore.reorder(list, bonus).also { re ->
+                    if (re != list) com.example.vpn.netaware.NetworkDecisionLog.record("autopilot", "race order adjusted: " +
+                        re.take(5).joinToString("; ") { "${com.example.core.SecretRedactor.redact(it.name)} " +
+                            "(${pathKindOf(it).label}, ${"%+.0f".format(java.util.Locale.US, bonus(it))})" })
+                }
+            }
         }
         // Servers that failed a real request on this network moments ago are not raced again (ConnectivityBrain).
         val book = com.example.vpn.connectivity.ConnectivityBrain.book
@@ -1258,7 +1269,7 @@ class RayVpnService : VpnService() {
                 maxBatches = com.example.vpn.smart.ServerRace.FULL_BATCHES, onFailure = {
                 networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(it))
                 runCatching { networkMemory.profiles.recordConnectFailure(routeNetwork, it.effectiveFingerprint,
-                    com.example.vpn.netaware.PathFamily.of(it)) }
+                    com.example.vpn.netaware.PathFamily.of(it), kind = pathKindOf(it).code) }
             }, disguiseOnly = dead, shouldStop = { raceJob?.isActive == false },
                 contenders = if (compare) com.example.vpn.smart.ContenderPick.CONTENDERS else 1,
                 seed = raceSeed, preferred = proven, penaltyMs = penalty)
@@ -1811,7 +1822,7 @@ class RayVpnService : VpnService() {
             val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(network), pool)
             val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = exclude + frozen,
                 limit = com.example.vpn.smart.ServerRace.FULL_LIMIT).filterNot { recentlyFailed(it) }
-            val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, started)
+            val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, started, bonus = autopilotBonus(routeNetwork))
             wave.ranking.skipped.forEach { sk ->
                 sk.skip?.let { netSkipped += com.example.vpn.netaware.DecisionReason.Skipped(sk.candidate.label, it) }
             }
@@ -1851,7 +1862,7 @@ class RayVpnService : VpnService() {
                     is com.example.xray.RealDelayProbe.Outcome.Failed -> {
                         networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(pair.second))
                         networkMemory.profiles.recordConnectFailure(routeNetwork, pair.first.effectiveFingerprint,
-                            com.example.vpn.netaware.PathFamily.of(pair.first))
+                            com.example.vpn.netaware.PathFamily.of(pair.first), kind = pathKindOf(pair.first).code)
                         "$name failed"
                     }
                     is com.example.xray.RealDelayProbe.Outcome.NotRun -> "$name not run"
@@ -1878,7 +1889,8 @@ class RayVpnService : VpnService() {
             runCatching {
                 val book = networkMemory.profiles
                 val family = com.example.vpn.netaware.PathFamily.of(profile)
-                book.recordSuccess(routeNetwork, requestedProfile.effectiveFingerprint, family, timeToTrafficMs, latencyMs)
+                book.recordSuccess(routeNetwork, requestedProfile.effectiveFingerprint, family, timeToTrafficMs, latencyMs,
+                    kind = pathKindOf(requestedProfile).code)
                 val host = requestedProfile.address.trim().removePrefix("[").removeSuffix("]")
                 if (host.isNotBlank() && !isLiteralIp(host) && isLiteralIp(profile.address) &&
                     !com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)) {
@@ -1922,6 +1934,9 @@ class RayVpnService : VpnService() {
         private fun startAutopilot() {
             stopAutopilot()
             if (!smartBoxed || !settings.autoFailoverEnabled || exactSession) return
+            val autopilotV2 = settings.autopilotEnabled
+            if (autopilotV2) com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.PROTECTING)
+            runCatching { com.example.vpn.autopilot.AutopilotStatus.update { it.copy(kind = pathKindOf(requestedProfile).code) } }
             val network = routeNetwork
             val ticket = lifecycle.current()
             val running = com.example.vpn.autopilot.CoreSwap.Running(tunOpen = vpnInterface != null,
@@ -1944,7 +1959,7 @@ class RayVpnService : VpnService() {
                         failureStage = null) else it }
                     runCatching {
                         networkMemory.profiles.recordSuccess(network, owner.effectiveFingerprint,
-                            com.example.vpn.netaware.PathFamily.of(path), deadMs, null)
+                            com.example.vpn.netaware.PathFamily.of(path), deadMs, null, kind = pathKindOf(owner).code)
                         val host = owner.address.trim().removePrefix("[").removeSuffix("]")
                         if (host.isNotBlank() && !isLiteralIp(host) && isLiteralIp(path.address))
                             networkMemory.addresses.recordVerified(network, host, path.address.trim().removePrefix("[").removeSuffix("]"))
@@ -1966,6 +1981,11 @@ class RayVpnService : VpnService() {
                     com.example.vpn.netaware.NetworkDecisionLog.record("autopilot", "rotation off for this session: ${swappable.why}")
                     return@launch
                 }
+                if (!autopilotV2) {
+                    // Autopilot off in Settings: the failover watchdog still guards the session; no proactive rotation.
+                    com.example.vpn.netaware.NetworkDecisionLog.record("autopilot", "rotation off: Autopilot is turned off in Settings")
+                    return@launch
+                }
                 val loop = com.example.vpn.autopilot.AutopilotLoop<VlessProfile>(
                     network = network, hard = hard, clock = System::currentTimeMillis,
                     burned = com.example.vpn.autopilot.BurnedRoutes.shared, standby = warmStandby,
@@ -1974,7 +1994,9 @@ class RayVpnService : VpnService() {
                         val p = networkMemory.profiles.profile(network)
                         com.example.vpn.autopilot.RotationPolicy.plan(p.deathMs, p.deathBytes, hard, p.lastDeathAt,
                             System.currentTimeMillis(), random.nextDouble(), random.nextDouble())
-                    })
+                    },
+                    // Autopilot v2: the standby is kept proven on every network while the Autopilot is on.
+                    keepWarm = hard || autopilotV2)
                 runCatching {
                     loop.run(com.example.vpn.autopilot.AutopilotLoop.Hooks<VlessProfile>(
                         running = { swapHost?.owner?.invoke() },
@@ -1992,6 +2014,7 @@ class RayVpnService : VpnService() {
                                     bps < com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND) }.getOrDefault(pool)
                         },
                         mayLeave = { com.example.vpn.autopilot.ChurnGuard.shared.mayLeave() },
+                        onStandby = { ready -> com.example.vpn.autopilot.AutopilotStatus.update { it.copy(standbyReady = ready) } },
                         resolve = { p ->
                             if (p.profileType == ProfileType.XRAY_JSON || isLiteralIp(p.address)) p
                             else bounded(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS) { resolveEndpoint(p) }
@@ -2119,8 +2142,19 @@ class RayVpnService : VpnService() {
             // Smart Connect candidates. A saved-server pick is not delayed by it.
             if (smart || com.example.vpn.sidecar.Sidecars.isEngineProfile(requestedProfile)) {
                 val classifiedAt = System.currentTimeMillis()
+                // Autopilot v2: DoH per resolver, domestic vs international round trip and the link MTU, measured beside
+                // the classifier (bounded by LinkTimingProbe.BUDGET_MS, inside the classifier's own wait).
+                val autopilotProbe = smart && autopilotOn()
+                if (autopilotProbe) com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.CHECKING)
+                val timingJob = if (!autopilotProbe) null else serviceScope.async {
+                    runCatching { com.example.vpn.autopilot.LinkTimingProbe.measure(this@RayVpnService) }.getOrNull()
+                }
                 val measured = runCatching { com.example.vpn.smart.NetworkClassifier.beforeConnect(this@RayVpnService, routeNetwork) }.getOrNull()
                 val summary = com.example.vpn.smart.NetworkClassifier.summarize(measured)
+                if (timingJob != null) {
+                    val timing = runCatching { withTimeoutOrNull(com.example.vpn.autopilot.LinkTimingProbe.BUDGET_MS) { timingJob.await() } }.getOrNull()
+                    observeConditions(routeNetwork, measured, timing, System.currentTimeMillis() - classifiedAt)
+                }
                 XrayLogManager.i("SMART", "Network profile: " + (if (measured == null) "not measured in time" else summary.line()) +
                     " (${System.currentTimeMillis() - classifiedAt} ms).")
                 com.example.vpn.diagnostics.events.EventLog.event("network.profile", attributes = mapOf(
@@ -4846,7 +4880,7 @@ class RayVpnService : VpnService() {
         val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(com.example.vpn.smart.NetworkKey.current(this)), pool)
         val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = exclude + frozen, limit = com.example.vpn.smart.ServerRace.FULL_LIMIT)
         val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, now, exclude = exclude,
-            width = com.example.vpn.netaware.ConnectBudget.MAX_RACE_WIDTH)
+            width = com.example.vpn.netaware.ConnectBudget.MAX_RACE_WIDTH, bonus = autopilotBonus(routeKey))
         val udpFiltered = prof.udpFiltered(now)
         // MAXIMUS Autopilot: the warm standby (proven seconds ago) first; paths resting on this network after a death or a
         // rotation left out while others exist; diverse from the dead path (not the same host + SNI + protocol + carrier);
@@ -4894,6 +4928,64 @@ class RayVpnService : VpnService() {
         autopilotJob?.cancel()
         autopilotJob = null
         swapHost = null
+        com.example.vpn.autopilot.AutopilotStatus.update {
+            it.copy(phase = if (it.phase == com.example.vpn.autopilot.AutopilotStatus.Phase.OFF) it.phase
+                else com.example.vpn.autopilot.AutopilotStatus.Phase.IDLE, standbyReady = false)
+        }
+    }
+
+    // ---- Autopilot v2 -----------------------------------------------------------------------------------------------
+
+    /** What the connect-time check measured, and on which network ([com.example.vpn.autopilot.NetworkConditions]). */
+    @Volatile private var autopilotConditions: Pair<String, com.example.vpn.autopilot.NetworkConditions>? = null
+
+    /** The Autopilot setting (on unless the user turned it off). */
+    private fun autopilotOn(): Boolean = runCatching { settingsRepository.getSettings().autopilotEnabled }.getOrDefault(true)
+
+    /** The [com.example.vpn.autopilot.PathKind] of [p]; the engine and DNS-tunnel checks never throw. */
+    private fun pathKindOf(p: VlessProfile): com.example.vpn.autopilot.PathKind = com.example.vpn.autopilot.PathKind.of(p,
+        engineProfile = runCatching { com.example.vpn.sidecar.Sidecars.isEngineProfile(p) }.getOrDefault(false),
+        dnsTunnel = runCatching { com.example.vpn.ServerTester.isDnsTunnel(p) }.getOrDefault(false))
+
+    /**
+     * The Autopilot's score points for each config on [network] ([com.example.vpn.autopilot.AutopilotScore]): zero when the
+     * setting is off. Conditions count only when measured on this network in the last
+     * [com.example.vpn.autopilot.EchDoh.FRESH_MS].
+     */
+    private fun autopilotBonus(network: String): (VlessProfile) -> Double {
+        if (!autopilotOn()) return { 0.0 }
+        val now = System.currentTimeMillis()
+        val prof = runCatching { networkMemory.profiles.profile(network) }.getOrNull() ?: return { 0.0 }
+        val conditions = autopilotConditions?.takeIf { it.first == network && now - it.second.measuredAt in 0 until
+            com.example.vpn.autopilot.EchDoh.FRESH_MS }?.second
+        return { p -> com.example.vpn.autopilot.AutopilotScore.bonus(pathKindOf(p), prof.configs[p.effectiveFingerprint], prof, conditions, now) }
+    }
+
+    /** Autopilot v2: files the connect-time check of [network] for the ranking, the ECH resolver and the status line. */
+    private fun observeConditions(network: String, measured: com.example.vpn.smart.NetworkCapabilityProfile?,
+                                  timing: com.example.vpn.autopilot.NetworkConditions.LinkTiming?, tookMs: Long) {
+        runCatching {
+            val reading = measured?.let { m ->
+                val summary = com.example.vpn.smart.NetworkClassifier.summarize(m)
+                com.example.vpn.autopilot.NetworkConditions.Reading(
+                    transport = m.transport, udpBlocked = summary.udpBlocked,
+                    udpOpen = summary.udp == com.example.vpn.smart.NetworkClassifier.Udp.OPEN,
+                    cloudflareReachable = m.cloudflareReachable, sniFiltered = m.sniFiltered, dnsManipulated = m.dnsManipulated,
+                    internationalOk = m.internationalOk, internationalTried = m.internationalTried, domesticReachable = m.domesticReachable)
+            }
+            val conditions = com.example.vpn.autopilot.NetworkConditions.from(reading, timing, System.currentTimeMillis())
+            autopilotConditions = network to conditions
+            com.example.vpn.autopilot.EchDoh.record(network, conditions)
+            com.example.vpn.autopilot.AutopilotStatus.conditions(conditions)
+            com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.TESTING)
+            if (conditions.whitelist) {
+                // A whitelist is the heaviest filtering there is: the network profile learns it (UDP / DNS verdicts unchanged).
+                networkMemory.profiles.recordHeavy(network, true)
+            }
+            val line = "${com.example.vpn.netaware.NetworkAware.label(network)}: ${conditions.line()} (${tookMs} ms)"
+            XrayLogManager.i("AUTOPILOT", "Network check: $line")
+            com.example.vpn.netaware.NetworkDecisionLog.record("autopilot", "network check: $line")
+        }
     }
 
     /**
@@ -4955,7 +5047,7 @@ class RayVpnService : VpnService() {
         val pool = com.example.vpn.smart.SubscriptionGroup.limit(saved, smartGroup)
         val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(com.example.vpn.smart.NetworkKey.current(this)), pool)
         val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = frozen, limit = com.example.vpn.smart.ServerRace.FULL_LIMIT)
-        val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, now)
+        val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, now, bonus = autopilotBonus(network))
         return com.example.vpn.autopilot.PathSafety.forBackup(wave.ranking.eligible.map { it.candidate.item }).first
     }
 
@@ -4967,7 +5059,12 @@ class RayVpnService : VpnService() {
     private suspend fun autopilotSwitch(owner: VlessProfile, path: VlessProfile, latencyMs: Long, ticket: Long,
                                         why: String): com.example.vpn.autopilot.AutopilotLoop.SwitchResult {
         val leaving = swapHost?.owner?.invoke()?.id
-        when (hotSwapCore(owner, path, why)) {
+        com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.SWITCHING)
+        val swapped = try { hotSwapCore(owner, path, why) } finally {
+            com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.PROTECTING)
+        }
+        if (swapped == HotSwap.SWAPPED) runCatching { com.example.vpn.autopilot.AutopilotStatus.update { it.copy(kind = pathKindOf(owner).code) } }
+        when (swapped) {
             HotSwap.SWAPPED -> return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.SWAPPED
             HotSwap.FAILED -> {
                 if (leaving != null) runCatching { com.example.vpn.autopilot.ChurnGuard.shared.record(leaving, owner.id,
@@ -5099,7 +5196,8 @@ class RayVpnService : VpnService() {
             // MAXIMUS Autopilot: the time and volume this path carried before it died teach the rotation timer this
             // network's kill window; the route rests here for at least 10 minutes (longer after a death).
             val bytes = _vpnState.value.let { it.downloadBytes + it.uploadBytes }.takeIf { it > 0 }
-            networkMemory.profiles.recordMidSessionDeath(network, owner.effectiveFingerprint, family, sessionMs, bytes)
+            networkMemory.profiles.recordMidSessionDeath(network, owner.effectiveFingerprint, family, sessionMs, bytes,
+                kind = pathKindOf(owner).code)
             com.example.vpn.autopilot.BurnedRoutes.shared.burn(network, owner.effectiveFingerprint, com.example.vpn.autopilot.BurnedRoutes.Why.DIED)
             warmStandby.recheck(owner.effectiveFingerprint, null)
             com.example.vpn.netaware.NetworkDecisionLog.record("learn", "${com.example.core.SecretRedactor.redact(owner.name)} " +
@@ -6871,6 +6969,10 @@ class RayVpnService : VpnService() {
         // download at or above the floor makes this path the last good one (for every session kind; nothing is switched).
         val firstRate = com.example.vpn.smart.QualityMonitor.rate(evidence.download, stepMs.toLong())
         if (firstRate != null) linkRate = attemptId to firstRate
+        // Autopilot v2: whether the 64 KB upload went through is learned per config and network (AutopilotScore).
+        com.example.vpn.smart.QualityMonitor.uploadFailed(evidence.upload)?.let { failed ->
+            runCatching { networkMemory.profiles.recordUpload(com.example.vpn.netaware.NetworkAware.key(this), (_vpnState.value.activeProfile ?: running).effectiveFingerprint, ok = !failed) }
+        }
         if (firstRate != null && firstRate >= com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND &&
             com.example.vpn.smart.QualityMonitor.uploadFailed(evidence.upload) != true)
             runCatching { com.example.vpn.autopilot.ChurnGuard.shared.recordGood(running.id) }

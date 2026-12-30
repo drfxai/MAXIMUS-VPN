@@ -2533,4 +2533,16 @@
     <string name="nodes_sub_detected_in_text">لینک اشتراک در متن چسبانده‌شده پیدا شد: %1$s</string>
     <string name="nodes_sub_detected_mirrors">(+%1$d آینه)</string>
     <string name="nodes_sub_update_interval">ارائه‌دهنده هر %1$d ساعت آن را به‌روز می‌کند</string>
+    <string name="ui_autopilot">خلبان خودکار</string>
+    <string name="ui_autopilot_off">خاموش: اتصال هوشمند بدون بررسی شبکه، مسیر پشتیبان آماده و جابه‌جایی پیش‌دستانه</string>
+    <string name="ui_autopilot_idle">هنگام اتصال شبکه را بررسی می‌کند، بهترین مسیر را برمی‌گزیند و پیش از قطع شدن مسیر جابه‌جا می‌کند</string>
+    <string name="ui_autopilot_checking">در حال بررسی این شبکه…</string>
+    <string name="ui_autopilot_testing">در حال آزمودن هم‌زمان مسیرها…</string>
+    <string name="ui_autopilot_protecting">در حال محافظت از اتصال</string>
+    <string name="ui_autopilot_protecting_standby">در حال محافظت از اتصال · مسیر پشتیبان آماده است</string>
+    <string name="ui_autopilot_switching">در حال رفتن به مسیر تأییدشده…</string>
+    <string name="ui_autopilot_net_open">شبکه باز</string>
+    <string name="ui_autopilot_net_filtered">شبکه فیلترشده</string>
+    <string name="ui_autopilot_net_heavy">فیلترینگ شدید</string>
+    <string name="ui_autopilot_net_whitelist">لیست سفید (فقط مسیرهای داخلی)</string>
 </resources>
