@@ -123,7 +123,8 @@ class NetworkAwareSimulationTest {
     @Test fun blackholedPathIsDetectedRacedAndVerifiedInUnder15s() = runTest {
         book.recordSuccess(IRANCELL, reality.effectiveFingerprint, PathFamily.Family.TCP, 3_000, 600)
         book.recordSuccess(IRANCELL, xhttp.effectiveFingerprint, PathFamily.Family.TCP, 4_000, 900)
-        // Detection with a capped request on the native core: one failure while nothing came back switches.
+        // Detection with a capped request on the native core: a failure while nothing came back is re-checked at once and
+        // the second failure switches (issue #463: never on one failed check).
         val deathAt = 60_000L
         val detectedAt = simulateWatchdog(deathAt = deathAt, nativePassive = true)
         // The failed path is penalised and left out; the race picks among the rest.
@@ -217,7 +218,8 @@ class NetworkAwareSimulationTest {
         val strikes = StrikeWindow(clock = { t })
         val passive = if (nativePassive) PassiveHealth(rxBytes = { rx }, clock = { t }) else null
         while (t < deathAt + 120_000) {
-            t += WatchPolicy.nextCheckDelayMs(strikes.consecutive())
+            // Issue #463: after a failure with nothing received the deciding second check follows at once.
+            t += WatchPolicy.nextCheckDelayMs(strikes.consecutive(), strikes.nothingReceivedOnFailure())
             if (t < deathAt) rx += 4 * 1024                           // a few KB between looks while healthy and idle
             val nothing = passive?.receivedNothingSinceLastLook() == true
             val healthy = t < deathAt
