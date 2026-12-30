@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""MAXIMUS autopilot (Iran relay). Upgrade of maximus-pool-watch.
+
+Keeps the pool's balancer (one local SOCKS that edge-relay and others use) on the best live
+relay->abroad path, and moves it within seconds when that path dies.
+
+* Liveness: a tiny HTTP request through the current path every LIVE_INTERVAL s and through the
+  warm standbys every WARM_INTERVAL s. LIVE_FAILS misses in a row = dead -> immediate failover.
+* Health: real bulk tests (BULK_PAR concurrent ranged downloads of BULK_BYTES each, every stream
+  must reach MIN_BPS, a stream that stalls for STALL_TIME s is cut) on the current path every
+  BULK_CURRENT s and on one other path every BULK_ROTATE s, round robin. Never ping.
+* Score per path: EWMA of bulk throughput x reliability^2, slowed by TTFB. A path that fails is
+  quarantined with exponential backoff (anti-churn) and kept out of the warm set.
+* Warm set: the current path plus WARM_N-1 standbys, chosen from different families when possible
+  (xray-tcp, quic, frp-tcp, frp-quic, kcp-raw, reverse) so one blocked transport cannot take both.
+* Switching is make-before-break: the balancer override (xray api bo) only moves NEW connections;
+  open ones stay on their path. Opportunistic moves need HYSTERESIS x better score, MIN_HOLD s on
+  the current path and are capped per hour. Failover on death is always allowed.
+* A pin file (/run/maximus-autopilot/pin, one tag) prefers that path while it is alive.
+* When the reverse path (m-rv) keeps failing while other paths work, the Iran side resets only the
+  abroad server's sockets to the reverse port, so the abroad side re-dials a fresh flow.
+State: /run/maximus-autopilot/state.json. Events: journal and /var/lib/maximus-autopilot/events.log.
+"""
+import json, os, subprocess, threading, time, random, math
+
+ENV = '/etc/maximus/ap/autopilot.env'
+C = {
+    'POOL_CFG': '/etc/maximus/pool/config.json', 'XRAY': '/usr/local/lib/maximus/tunnel/xray',
+    'BALANCER': 'pool',
+    'LIVE_URL': 'http://www.gstatic.com/generate_204 http://cp.cloudflare.com/generate_204',
+    'LIVE_INTERVAL': '3', 'LIVE_TIMEOUT': '3', 'LIVE_FAILS': '2',
+    'WARM_N': '2', 'WARM_INTERVAL': '15',
+    'BULK_URLS': 'http://cachefly.cachefly.net/100mb.test https://ash-speed.hetzner.com/100MB.bin https://proof.ovh.net/files/10Mb.dat',
+    'BULK_BYTES': '524288', 'BULK_PAR': '2', 'MIN_BPS': '150000', 'STALL_TIME': '3', 'BULK_MAX_TIME': '10',
+    'BULK_CURRENT': '300', 'BULK_ROTATE': '180',
+    'HYSTERESIS': '1.5', 'MIN_HOLD': '600', 'MAX_OPPORTUNISTIC_PER_HOUR': '3',
+    'QUARANTINE_BASE': '60', 'QUARANTINE_MAX': '1800',
+    'FAMILIES': 'm-rv=reverse m-hytun=quic m-hyfast=quic m-bal=xray-tcp m-frtls=frp-tcp m-frquic=frp-quic m-paqet=kcp-raw',
+    'RV_TAG': 'm-rv', 'RV_PORT': '24595', 'ABROAD_IP': '', 'RV_RESET_AFTER': '3', 'RV_RESET_GAP': '300',
+}
+if os.path.exists(ENV):
+    for l in open(ENV):
+        l = l.strip()
+        if l and not l.startswith('#') and '=' in l:
+            k, v = l.split('=', 1); C[k.strip()] = v.strip().strip('"')
+I = lambda k: int(float(C[k]))
+F = lambda k: float(C[k])
+RUN = '/run/maximus-autopilot'; os.makedirs(RUN, exist_ok=True)
+VAR = '/var/lib/maximus-autopilot'; os.makedirs(VAR, exist_ok=True)
+SF, PIN, EVL = RUN + '/state.json', RUN + '/pin', VAR + '/events.log'
+SCORES = VAR + '/scores.json'  # learned throughput/reliability, kept across restarts
+FAM = dict(x.split('=', 1) for x in C['FAMILIES'].split())
+lock = threading.RLock()
+
+
+def log(msg):
+    line = time.strftime('%Y-%m-%dT%H:%M:%S') + ' ' + msg
+    print(msg, flush=True)
+    try:
+        if os.path.exists(EVL) and os.path.getsize(EVL) > 512 * 1024:
+            os.replace(EVL, EVL + '.1')
+        with open(EVL, 'a') as f:
+            f.write(line + '\n')
+    except OSError:
+        pass
+
+
+def members():
+    cfg = json.load(open(C['POOL_CFG']))
+    out = {}
+    for o in cfg['outbounds']:
+        if o['tag'].startswith('m-') and o['protocol'] == 'socks':
+            s = o['settings']['servers'][0]
+            a = f"{s['users'][0]['user']}:{s['users'][0]['pass']}@" if s.get('users') else ''
+            out[o['tag']] = {'proxy': f"socks5h://{a}{s['address']}:{s['port']}", 'ob': o}
+    return cfg, out
+
+
+def xray_api(*args, stdin=None, timeout=10):
+    cfg = json.load(open(C['POOL_CFG']))
+    return subprocess.run([C['XRAY'], 'api', args[0], f"--server={cfg['api']['listen']}"] + list(args[1:]),
+                          input=stdin, capture_output=True, text=True, timeout=timeout)
+
+
+def ensure_outbounds(ms):
+    """Add pool members that the running pool Xray does not have yet (live, no restart)."""
+    r = xray_api('lso')
+    if r.returncode != 0:
+        return
+    live = r.stdout
+    for tag, m in ms.items():
+        if f'"{tag}"' not in live:
+            path = RUN + f'/ado-{tag}.json'
+            with open(path, 'w') as f:
+                json.dump({'outbounds': [m['ob']]}, f)
+            os.chmod(path, 0o600)
+            rr = xray_api('ado', path)
+            os.unlink(path)
+            log(f"autopilot: added pool member {tag} live ({'ok' if rr.returncode == 0 else 'failed: ' + rr.stderr.strip()[:120]})")
+
+
+def curl(proxy, url, extra, timeout):
+    p = subprocess.run(['curl', '-s', '-o', '/dev/null', '-x', proxy, '--max-time', str(timeout),
+                        '-w', '%{http_code} %{size_download} %{speed_download} %{time_starttransfer}'] + extra + [url],
+                       capture_output=True, text=True, timeout=timeout + 5)
+    o = (p.stdout or '000 0 0 0').split()
+    return o[0], int(float(o[1])), float(o[2]), float(o[3])
+
+
+def live_probe(tag, proxy):
+    url = random.choice(C['LIVE_URL'].split())
+    try:
+        code, _, _, ttfb = curl(proxy, url, [], I('LIVE_TIMEOUT'))
+    except Exception:
+        return False, 0.0
+    return code in ('204', '200'), ttfb
+
+
+def bulk_probe(tag, proxy):
+    """BULK_PAR concurrent ranged downloads; ok=None when the test site refused (not the path)."""
+    n, nb = I('BULK_PAR'), I('BULK_BYTES')
+    url = random.choice(C['BULK_URLS'].split())
+    res = [None] * n
+    def one(i):
+        try:
+            res[i] = curl(proxy, url, ['-r', f'0-{nb - 1}', '--speed-limit', '20000', '--speed-time', C['STALL_TIME']],
+                          I('BULK_MAX_TIME'))
+        except Exception:
+            res[i] = ('000', 0, 0.0, 0.0)
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    codes = [r[0] for r in res]
+    if any(c not in ('200', '206', '000') for c in codes):
+        return {'ok': None, 'codes': codes, 'url': url}
+    done = [r[1] >= nb for r in res]
+    speeds = [r[2] for r in res]
+    ok = all(done) and min(speeds) >= F('MIN_BPS')
+    return {'ok': ok, 'bps': int(sum(speeds)), 'min_bps': int(min(speeds)), 'ttfb': round(max(r[3] for r in res), 2),
+            'done': sum(done), 'of': n, 'url': url.split('/')[2]}
+
+
+class Path:
+    def __init__(self, tag, proxy):
+        self.tag, self.proxy = tag, proxy
+        self.fam = FAM.get(tag, tag)
+        self.ewma = 0.0; self.ttfb = 1.0; self.hist = []
+        self.live_ok, self.live_ts, self.live_fails = None, 0, 0
+        self.quar_until, self.quar_k, self.up_since = 0, 0, 0
+        self.last_bulk, self.bulk_fails = 0, 0
+
+    def reliability(self):
+        h = self.hist[-10:]
+        return (sum(h) + 1) / (len(h) + 2)
+
+    def score(self, now):
+        if now < self.quar_until or self.live_ok is False:
+            return 0.0
+        return self.ewma * self.reliability() ** 2 / (1 + max(0.0, self.ttfb - 0.5))
+
+    def record_bulk(self, r, now):
+        self.last_bulk = now
+        if r['ok'] is None:
+            return
+        self.hist = (self.hist + [1 if r['ok'] else 0])[-20:]
+        b = r['bps'] if r['ok'] else r.get('bps', 0) * 0.3
+        self.ewma = b if self.ewma == 0 else 0.6 * self.ewma + 0.4 * b
+        self.ttfb = 0.6 * self.ttfb + 0.4 * r.get('ttfb', 1.0)
+        if r['ok']:
+            self.bulk_fails = 0
+        else:
+            self.bulk_fails += 1
+            if self.bulk_fails >= 2:
+                self.quarantine(now, 'bulk test failed twice')
+
+    def record_live(self, ok, now):
+        self.live_ts = now
+        if ok:
+            self.live_fails = 0
+            if self.live_ok is not True:
+                self.up_since = now
+                if self.live_ok is False:
+                    log(f'autopilot: {self.tag} answers again')
+            self.live_ok = True
+            if self.quar_k and now - self.up_since > 1800:
+                self.quar_k = 0  # stable for 30 min: forget earlier backoff
+        else:
+            self.live_fails += 1
+            if self.live_fails >= I('LIVE_FAILS'):
+                self.live_ok = False
+                self.quarantine(now, f'{self.live_fails} liveness misses')
+
+    def quarantine(self, now, why):
+        if now < self.quar_until:
+            return
+        self.quar_k = min(self.quar_k + 1, 10)
+        d = min(F('QUARANTINE_BASE') * 2 ** (self.quar_k - 1), F('QUARANTINE_MAX'))
+        self.quar_until = now + d
+        log(f'autopilot: {self.tag} quarantined {int(d)} s ({why})')
+
+
+class Pilot:
+    def __init__(self):
+        self.paths = {}
+        self.cur = None; self.cur_since = 0; self.switches = []; self.events = []
+        self.rot = 0; self.last_rv_reset = 0
+        self.reload()
+        try:
+            st = json.load(open(SF)); self.cur = st.get('current')
+        except Exception:
+            try:
+                self.cur = json.load(open('/run/maximus-pool/state.json')).get('current')
+            except Exception:
+                pass
+        if self.cur not in self.paths:
+            self.cur = next(iter(self.paths))
+        self.cur_since = time.time()
+
+    def reload(self):
+        _, ms = members()
+        ensure_outbounds(ms)
+        try:
+            saved = json.load(open(SCORES))
+        except Exception:
+            saved = {}
+        for t, m in ms.items():
+            if t not in self.paths:
+                p = self.paths[t] = Path(t, m['proxy'])
+                if t in saved:
+                    p.ewma, p.ttfb, p.hist = saved[t]['ewma'], saved[t]['ttfb'], saved[t]['hist']
+        for t in list(self.paths):
+            if t not in ms:
+                del self.paths[t]
+
+    def pinned(self):
+        try:
+            t = open(PIN).read().strip()
+            return t if t in self.paths else None
+        except OSError:
+            return None
+
+    def ranked(self, now, exclude=()):
+        c = [p for p in self.paths.values() if p.tag not in exclude and p.score(now) > 0]
+        return sorted(c, key=lambda p: p.score(now), reverse=True)
+
+    def warm(self, now):
+        w = [self.cur]
+        fams = {self.paths[self.cur].fam}
+        for p in self.ranked(now, exclude=(self.cur,)):
+            if len(w) >= I('WARM_N'):
+                break
+            if p.fam not in fams:
+                w.append(p.tag); fams.add(p.fam)
+        for p in self.ranked(now, exclude=tuple(w)):
+            if len(w) >= I('WARM_N'):
+                break
+            w.append(p.tag)
+        return w
+
+    def set_override(self, tag, why):
+        r = xray_api('bo', '-b', C['BALANCER'], tag)
+        ok = r.returncode == 0
+        old = self.cur
+        if tag != old:
+            self.switches.append(time.time())
+            log(f'autopilot: new connections {old} -> {tag} ({why}); ' + self.summary())
+        self.cur, self.cur_since = tag, time.time()
+        if not ok:
+            log('autopilot: balancer override failed: ' + (r.stderr or r.stdout).strip()[:200])
+        return ok
+
+    def summary(self):
+        now = time.time()
+        return ', '.join(f"{p.tag}={int(p.score(now) / 1000)}k{'' if p.live_ok is not False else '!'}"
+                         for p in sorted(self.paths.values(), key=lambda p: -p.score(now)))
+
+    def failover(self, why):
+        now = time.time()
+        warm = [t for t in self.warm(now) if t != self.cur]
+        cands = [t for t in warm if self.paths[t].live_ok] + \
+                [p.tag for p in self.ranked(now, exclude=(self.cur,)) if p.tag not in warm]
+        for t in cands:
+            ok, _ = live_probe(t, self.paths[t].proxy)  # make: the target must answer now
+            self.paths[t].record_live(ok, time.time())
+            if ok:
+                return self.set_override(t, why)
+        # nothing scored yet: try every path once, in any order
+        for t, p in self.paths.items():
+            if t == self.cur:
+                continue
+            ok, _ = live_probe(t, p.proxy)
+            p.record_live(ok, time.time())
+            if ok:
+                return self.set_override(t, why + ', first live path')
+        log(f'autopilot: no live path to fail over to ({why}); keeping {self.cur}')
+        return False
+
+    def maybe_improve(self, now):
+        cur = self.paths[self.cur]
+        pin = self.pinned()
+        if pin and pin != self.cur and self.paths[pin].live_ok and now >= self.paths[pin].quar_until:
+            return self.set_override(pin, 'pinned')
+        if pin == self.cur:
+            return
+        best = self.ranked(now)
+        if not best or best[0].tag == self.cur:
+            return
+        b = best[0]
+        recent = [s for s in self.switches if now - s < 3600]
+        if (now - self.cur_since >= F('MIN_HOLD') and b.score(now) > F('HYSTERESIS') * cur.score(now)
+                and sum(b.hist[-3:]) >= 2 and len(recent) < I('MAX_OPPORTUNISTIC_PER_HOUR')):
+            self.set_override(b.tag, f'{int(b.score(now) / 1000)}k vs {int(cur.score(now) / 1000)}k')
+
+    def rv_reset(self, now):
+        rv = self.paths.get(C['RV_TAG'])
+        if not rv or not C['ABROAD_IP'] or now - self.last_rv_reset < I('RV_RESET_GAP'):
+            return
+        others_up = any(p.live_ok for p in self.paths.values() if p.tag != rv.tag)
+        if others_up and (rv.bulk_fails + rv.live_fails) >= I('RV_RESET_AFTER'):
+            flt = ['dst', C['ABROAD_IP'], 'sport', '=', ':' + C['RV_PORT']]
+            n = subprocess.run(['ss', '-Htn', 'state', 'established'] + flt, capture_output=True, text=True).stdout.count('\n')
+            if n:
+                subprocess.run(['ss', '-K', '-tn', 'state', 'established'] + flt, capture_output=True)
+                log(f'autopilot: reset {n} stalled reverse socket(s) from the abroad server; it re-dials')
+            self.last_rv_reset = now
+
+    def save(self):
+        now = time.time()
+        st = {'current': self.cur, 'since': int(self.cur_since), 'warm': self.warm(now), 'pin': self.pinned(),
+              'switches_last_hour': len([s for s in self.switches if now - s < 3600]),
+              'paths': {t: {'family': p.fam, 'score': int(p.score(now)), 'ewma_bps': int(p.ewma), 'ttfb': round(p.ttfb, 2),
+                            'reliability': round(p.reliability(), 2), 'live': p.live_ok, 'live_fails': p.live_fails,
+                            'quarantined_s': max(0, int(p.quar_until - now)), 'last_bulk': int(p.last_bulk)}
+                        for t, p in self.paths.items()}, 'ts': int(now)}
+        with open(SF + '.tmp', 'w') as f:
+            json.dump(st, f, indent=1)
+        os.replace(SF + '.tmp', SF)
+        if now - getattr(self, '_scores_ts', 0) > 60:
+            self._scores_ts = now
+            with open(SCORES + '.tmp', 'w') as f:
+                json.dump({t: {'ewma': p.ewma, 'ttfb': p.ttfb, 'hist': p.hist} for t, p in self.paths.items()}, f)
+            os.replace(SCORES + '.tmp', SCORES)
+
+    def bulk(self, tag):
+        p = self.paths[tag]
+        r = bulk_probe(tag, p.proxy)
+        with lock:
+            p.record_bulk(r, time.time())
+        if r['ok'] is None:
+            log(f'autopilot: bulk test of {tag} inconclusive (test site answered {r["codes"]})')
+        elif not r['ok']:
+            log(f"autopilot: bulk test of {tag} FAILED: {r['bps']} B/s, slowest {r['min_bps']}, {r['done']}/{r['of']} done, ttfb {r['ttfb']} s")
+        return r
+
+    def run(self):
+        log(f'autopilot: start, {len(self.paths)} paths, current {self.cur}')
+        self.set_override(self.cur, 'start')
+        # first sweep: every path once (bulk), so scores exist
+        for t in list(self.paths):
+            self.paths[t].record_live(live_probe(t, self.paths[t].proxy)[0], time.time())
+            if self.paths[t].live_ok:
+                self.bulk(t)
+        now = time.time()
+        b = self.ranked(now)
+        if b and (self.paths[self.cur].score(now) == 0 or b[0].score(now) > F('HYSTERESIS') * self.paths[self.cur].score(now)):
+            self.set_override(b[0].tag, 'initial sweep')
+        last_cur_bulk, last_rot, last_warm, last_reload = now, now, 0, now
+        bulk_thread = None
+        while True:
+            now = time.time()
+            cur = self.paths[self.cur]
+            ok, _ = live_probe(cur.tag, cur.proxy)
+            with lock:
+                cur.record_live(ok, time.time())
+                if cur.live_ok is False or now < cur.quar_until:
+                    self.failover(f'{cur.tag} dead: {cur.live_fails} liveness misses' if cur.live_ok is False else f'{cur.tag} quarantined')
+            if now - last_warm >= F('WARM_INTERVAL'):
+                last_warm = now
+                for t in self.warm(now)[1:]:
+                    p = self.paths[t]; p.record_live(live_probe(t, p.proxy)[0], time.time())
+                # quarantined paths get a tiny probe when their time is up, so they can come back
+                for p in self.paths.values():
+                    if p.tag != self.cur and p.live_ok is False and now >= p.quar_until:
+                        p.record_live(live_probe(p.tag, p.proxy)[0], time.time())
+            if bulk_thread is None or not bulk_thread.is_alive():
+                job = None
+                if now - last_cur_bulk >= F('BULK_CURRENT'):
+                    job, last_cur_bulk = self.cur, now
+                elif now - last_rot >= F('BULK_ROTATE'):
+                    others = [t for t in sorted(self.paths) if t != self.cur and now >= self.paths[t].quar_until]
+                    if others:
+                        self.rot = (self.rot + 1) % len(others); job = others[self.rot]
+                    last_rot = now
+                if job:
+                    bulk_thread = threading.Thread(target=self.bulk, args=(job,), daemon=True); bulk_thread.start()
+            with lock:
+                if self.paths[self.cur].bulk_fails >= 2:
+                    self.failover(f'{self.cur} failed 2 bulk tests')
+                self.maybe_improve(now)
+                self.rv_reset(now)
+            if now - last_reload >= 300:
+                last_reload = now
+                try:
+                    self.reload()
+                except Exception as e:
+                    log(f'autopilot: reload failed: {e}')
+            self.save()
+            time.sleep(max(0.5, F('LIVE_INTERVAL') - (time.time() - now)))
+
+
+if __name__ == '__main__':
+    Pilot().run()

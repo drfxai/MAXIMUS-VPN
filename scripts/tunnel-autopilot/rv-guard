@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""MAXIMUS reverse-link guard (abroad server). Added next to the app's tunnel-watch, which only
+checks that a TCP connection to the Iran relay exists and so misses a reverse socket that is open
+but no longer delivers data.
+
+Every INTERVAL s it reads the kernel's view (ss -tin) of each established socket from this host to
+the Iran relay's reverse ports. A socket is STALLED when it has unacknowledged data and nothing was
+acknowledged for STALL_MS, when it is in retransmission backoff (backoff >= BACKOFF), or when it
+holds SLOW_QUEUE bytes queued that the peer acknowledges at under SLOW_BPS (a throttled flow). A stalled
+socket is closed alone (ss -K with an exact 4-tuple filter); Xray re-dials the reverse link on a
+fresh flow, while the other reverse sockets and every other service keep running. Resets are
+capped (MAX_RESETS per hour). Events: journal and /var/lib/maximus-rv-guard/events.log.
+"""
+import os, re, subprocess, time
+ENV = '/etc/maximus/ap/rv-guard.env'
+C = {'IRAN_IP': '', 'PORTS': '24595 24597', 'INTERVAL': '10', 'STALL_MS': '15000', 'BACKOFF': '4',
+     'CONFIRM': '2', 'MAX_RESETS': '12',
+     'SLOW_QUEUE': '65536', 'SLOW_BPS': '2048'}
+if os.path.exists(ENV):
+    for l in open(ENV):
+        l = l.strip()
+        if l and not l.startswith('#') and '=' in l:
+            k, v = l.split('=', 1); C[k.strip()] = v.strip().strip('"')
+if not C['IRAN_IP']:
+    ap = '/etc/maximus/ap/ap.env'
+    for l in open(ap) if os.path.exists(ap) else []:
+        if l.startswith('IRAN_IP='):
+            C['IRAN_IP'] = l.split('=', 1)[1].split('#', 1)[0].strip()
+assert re.fullmatch(r'\d+\.\d+\.\d+\.\d+', C['IRAN_IP']), 'IRAN_IP must be set'
+VAR = '/var/lib/maximus-rv-guard'; os.makedirs(VAR, exist_ok=True)
+EVL = VAR + '/events.log'
+
+
+def log(msg):
+    print(msg, flush=True)
+    try:
+        if os.path.exists(EVL) and os.path.getsize(EVL) > 256 * 1024:
+            os.replace(EVL, EVL + '.1')
+        with open(EVL, 'a') as f:
+            f.write(time.strftime('%Y-%m-%dT%H:%M:%S ') + msg + '\n')
+    except OSError:
+        pass
+
+
+def sockets():
+    ports = C['PORTS'].split()
+    flt = ['dst', C['IRAN_IP'], '(', ] + sum([['dport', '=', ':' + p, 'or'] for p in ports], [])[:-1] + [')']
+    out = subprocess.run(['ss', '-Htin', 'state', 'established'] + flt, capture_output=True, text=True).stdout
+    lines = out.splitlines()
+    socks = []
+    for i in range(0, len(lines) - 1, 2):
+        head, info = lines[i].split(), lines[i + 1]
+        if len(head) < 4:
+            continue
+        sendq, local, peer = int(head[1]), head[2], head[3]
+        g = lambda k: (re.search(rf'\b{k}:(\d+)', info) or [None, None])[1]
+        socks.append({'local': local, 'peer': peer, 'sendq': sendq,
+                      'unacked': int(g('unacked') or 0), 'lastack': int(g('lastack') or 0),
+                      'lastrcv': int(g('lastrcv') or 0), 'backoff': int(g('backoff') or 0),
+                      'acked': int(g('bytes_acked') or 0)})
+    return socks
+
+
+strikes, resets, acked = {}, [], {}
+log(f"rv-guard: start, watching reverse sockets to {C['IRAN_IP']} ports {C['PORTS']}")
+while True:
+    now = time.time()
+    seen = set()
+    for s in sockets():
+        key = (s['local'], s['peer']); seen.add(key)
+        # crawling: a full send queue that the peer acknowledges at under SLOW_BPS (throttled flow)
+        prev = acked.get(key); acked[key] = s['acked']
+        crawl = prev is not None and s['sendq'] >= int(C['SLOW_QUEUE']) and \
+            (s['acked'] - prev) < int(C['SLOW_BPS']) * int(C['INTERVAL'])
+        stalled = (s['unacked'] > 0 or s['sendq'] > 0) and s['lastack'] >= int(C['STALL_MS']) \
+                  or s['backoff'] >= int(C['BACKOFF']) or crawl
+        strikes[key] = strikes.get(key, 0) + 1 if stalled else 0
+        if strikes[key] >= int(C['CONFIRM']):
+            resets[:] = [t for t in resets if now - t < 3600]
+            if len(resets) >= int(C['MAX_RESETS']):
+                continue
+            lp = s['local'].rsplit(':', 1)[1]; rp = s['peer'].rsplit(':', 1)[1]
+            subprocess.run(['ss', '-K', '-tn', 'state', 'established', 'dst', C['IRAN_IP'], 'dport', '=', ':' + rp,
+                            'sport', '=', ':' + lp], capture_output=True)
+            resets.append(now); strikes[key] = 0
+            acked.pop(key, None)
+            log(f"rv-guard: reset stalled reverse socket {s['local']} -> {s['peer']} (sendq {s['sendq']}, unacked {s['unacked']}, "
+                f"lastack {s['lastack']} ms, backoff {s['backoff']})")
+    for k in list(strikes):
+        if k not in seen:
+            del strikes[k]; acked.pop(k, None)
+    time.sleep(int(C['INTERVAL']))
