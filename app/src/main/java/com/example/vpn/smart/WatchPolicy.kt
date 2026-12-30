@@ -27,6 +27,17 @@ object WatchPolicy {
     fun nextCheckDelayMs(consecutiveFailures: Int): Long =
         if (consecutiveFailures > 0) RECHECK_INTERVAL_MS else HEALTHY_INTERVAL_MS
 
+    /** The re-check after a failure with nothing received ([StrikeWindow.nothingReceivedOnFailure]) follows at once. */
+    const val IMMEDIATE_RECHECK_MS = 250L
+
+    /**
+     * [nextCheckDelayMs], with the re-check after a failed check that came with nothing received at all shortened to
+     * [IMMEDIATE_RECHECK_MS]: that one failure no longer switches on its own (build 222), so the deciding second check
+     * comes at once. Pure.
+     */
+    fun nextCheckDelayMs(consecutiveFailures: Int, nothingReceived: Boolean): Long =
+        if (consecutiveFailures > 0 && nothingReceived) IMMEDIATE_RECHECK_MS else nextCheckDelayMs(consecutiveFailures)
+
     /** The cap of one watchdog request when the route's step limit is [stepMs]: [PROBE_CAP_MS], or longer for slow routes. */
     fun probeCapMs(stepMs: Int): Long = maxOf(PROBE_CAP_MS, stepMs.toLong())
 
@@ -47,8 +58,11 @@ object WatchPolicy {
      * after a failure with nothing received ([nothingReceived]) uses the base cap: a dead path is not given more time.
      * Pure.
      */
-    fun adaptiveProbeCapMs(stepMs: Int, rttMs: Long?, bytesPerSecond: Long?, nothingReceived: Boolean = false): Long {
-        val base = probeCapMs(stepMs)
+    fun adaptiveProbeCapMs(stepMs: Int, rttMs: Long?, bytesPerSecond: Long?, nothingReceived: Boolean = false): Long =
+        adaptiveCapFromBase(probeCapMs(stepMs), rttMs, bytesPerSecond, nothingReceived)
+
+    /** [adaptiveProbeCapMs] from a route's base cap [base] (already [probeCapMs] of its step). Pure. */
+    fun adaptiveCapFromBase(base: Long, rttMs: Long?, bytesPerSecond: Long?, nothingReceived: Boolean = false): Long {
         if (nothingReceived) return base
         var cap = base
         if (rttMs != null && rttMs > 0) cap = maxOf(cap, rttMs * 3 + 1_000L)

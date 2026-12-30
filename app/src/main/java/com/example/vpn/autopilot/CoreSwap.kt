@@ -54,4 +54,21 @@ object CoreSwap {
 
     /** The whole hot swap (core stop, core start on the kept TUN, real-traffic check) must finish within this. */
     const val HOT_SWAP_BUDGET_MS = 6_000L
+
+    /** Issue #463: the bulk download each hot swap must carry after its small request (the bulk gate's budget, two references). */
+    const val BULK_VERIFY_BUDGET_MS = 7_000L
+
+    /** Issue #463: verified replacements tried behind the same TUN after a failover, and the window they share. */
+    const val HOT_SWAP_TRIES = 3
+    const val HOT_SWAP_WINDOW_MS = 15_000L
+
+    /**
+     * Whether a hot swap's bulk download lets the new path stay: a pass, or no reference measurable at all (inconclusive:
+     * the small request through the TUN stands, and the quality monitor measures again). 0 B ([BulkGate.Verdict.FAILED]), a
+     * ~16 KB freeze or no bulk read at all fail it. Pure.
+     */
+    fun bulkAccepts(verdict: com.example.vpn.smart.BulkGate.Verdict?): Boolean = when (verdict) {
+        com.example.vpn.smart.BulkGate.Verdict.PASS, com.example.vpn.smart.BulkGate.Verdict.INCONCLUSIVE -> true
+        else -> false
+    }
 }

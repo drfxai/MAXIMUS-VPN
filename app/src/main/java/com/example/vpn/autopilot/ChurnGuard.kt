@@ -28,6 +28,8 @@ class ChurnGuard(private val clock: () -> Long = System::currentTimeMillis) {
     private var lastGoodId: String? = null
     private var backoffUntil = 0L
     private var backoffs = 0
+    /** The switch under way: from the path left to the target, until the target holds or dies. */
+    private var pending: Pair<String, String>? = null
 
     /** A switch from [fromId] to [toId] ended with [outcome]; [fromFailed]: the path left had failed (not a rotation). */
     @Synchronized
@@ -46,6 +48,8 @@ class ChurnGuard(private val clock: () -> Long = System::currentTimeMillis) {
     /** [id] carried verified bulk traffic above the floor: the last good path; the loop's back-off is over. */
     @Synchronized
     fun recordGood(id: String) {
+        pending?.let { (from, to) -> if (to == id) swaps.addLast(Swap(clock(), from, to, Outcome.HELD)) }
+        pending = null
         lastGoodId = id
         failedAt.remove(id)
         backoffs = 0
@@ -56,6 +60,43 @@ class ChurnGuard(private val clock: () -> Long = System::currentTimeMillis) {
     /** [id] failed (a dead check, a failed switch, a quality-floor miss) without a swap of its own. */
     @Synchronized
     fun recordFailure(id: String) { failedAt[id] = clock() }
+
+    /**
+     * A switch away from [fromId] (which failed) to [toId] starts; its outcome is learnt later: [recordGood] for [toId]
+     * (held) or [pathDied] for [toId] (failed). A switch still pending when the next one starts counts as failed.
+     */
+    @Synchronized
+    fun beginSwap(fromId: String, toId: String) {
+        pending?.let { (from, to) -> if (to == fromId) { pending = null; record(from, to, Outcome.FAILED) } }
+        pending = fromId to toId
+        failedAt[fromId] = clock()
+    }
+
+    /**
+     * [id] was declared dead (the watchdog, a failed bulk check). When it was the target of the switch under way, that
+     * switch failed (counted towards the loop stop); otherwise it only rests as just failed.
+     */
+    @Synchronized
+    fun pathDied(id: String) {
+        val p = pending
+        if (p != null && p.second == id) {
+            pending = null
+            record(p.first, id, Outcome.FAILED)
+        } else recordFailure(id)
+    }
+
+    /** The switch under way (from, to), or null. */
+    @Synchronized
+    fun pendingSwap(): Pair<String, String>? = pending
+
+    /** A new Connect by the user: the loop state of the previous session is gone (the just-failed marks stay). */
+    @Synchronized
+    fun onUserConnect() {
+        pending = null
+        swaps.clear()
+        backoffs = 0
+        backoffUntil = 0L
+    }
 
     /** Failed swaps inside the window now. */
     @Synchronized

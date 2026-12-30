@@ -208,7 +208,13 @@ object ConnectionVerification {
         latencyMs: Long?,
         now: Long,
         stage: FailureStage? = null,
-        path: com.example.vpn.verify.ProbePath? = null
+        path: com.example.vpn.verify.ProbePath? = null,
+        /**
+         * Issue #463 (build 222): the failover watchdog's own real checks are failing right now. One passing probe from
+         * another check must not bring a DEGRADED (or unverified) session back to CONNECTED meanwhile; the watchdog's next
+         * real pass does. An already CONNECTED session only gets its ping updated.
+         */
+        watchdogFailing: Boolean = false
     ): ConnectionState {
         if (attemptId == null || attemptId != state.attemptId) return state
         val live = state.status == ConnectionStatus.VERIFYING || state.status == ConnectionStatus.CONNECTED ||
@@ -219,6 +225,9 @@ object ConnectionVerification {
             !state.deviceTrafficSeen) {
             // The engine's local port still answers, but other apps' traffic through the Android VPN carries nothing:
             // an engine-port pass does not bring the session back to CONNECTED.
+            return state.copy(pingMs = latencyMs ?: state.pingMs, pingCheckedAt = now)
+        }
+        if (success && watchdogFailing && state.status != ConnectionStatus.VERIFYING) {
             return state.copy(pingMs = latencyMs ?: state.pingMs, pingCheckedAt = now)
         }
         if (success) {

@@ -1099,6 +1099,8 @@ class RayVpnService : VpnService() {
     @Volatile private var stallSwitches = 0
     /** Quality monitor actions taken since the user's last Connect ([com.example.vpn.smart.QualityMonitor.MAX_ACTIONS]). */
     @Volatile private var qualityActions = 0
+    /** Issue #463: the last measured download rate (bytes per second) and the attempt it was measured in. */
+    @Volatile private var linkRate: Pair<String, Long>? = null
     /** When the last quality move of this Connect was made (0: none), for QualityMonitor's hysteresis. */
     @Volatile private var qualityLastActionAt = 0L
     /** Lantern was already restarted for speed since the user's last Connect. */
@@ -1951,16 +1953,23 @@ class RayVpnService : VpnService() {
                         rxBytes = { _vpnState.value.downloadBytes },
                         totalBytes = { _vpnState.value.let { it.downloadBytes + it.uploadBytes } },
                         rttMs = { _vpnState.value.pingMs },
-                        failedProbes = { failoverManager?.strikeCount() ?: 0 },
-                        candidates = { autopilotPool(network) },
+                        // Issue #463: the early trigger reads the watchdog's real checks failed in a row (never the window
+                        // count, which tunnel-error reports inflate).
+                        failedProbes = { failoverManager?.consecutiveFailures() ?: 0 },
+                        candidates = {
+                            val pool = autopilotPool(network)
+                            val bps = linkRate?.takeIf { it.first == _vpnState.value.attemptId }?.second
+                            runCatching { com.example.vpn.autopilot.ChurnGuard.shared.order(pool, { it.id }, { it.address },
+                                swapHost?.running?.invoke()?.address, runningSlow = bps != null &&
+                                    bps < com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND) }.getOrDefault(pool)
+                        },
+                        mayLeave = { com.example.vpn.autopilot.ChurnGuard.shared.mayLeave() },
                         resolve = { p ->
                             if (p.profileType == ProfileType.XRAY_JSON || isLiteralIp(p.address)) p
                             else bounded(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS) { resolveEndpoint(p) }
                         },
                         verify = { paths ->
-                            com.example.vpn.Abandonable.run {
-                                com.example.xray.RealDelayProbe.measure(paths, com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC)
-                            }.map { (it as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+                            replacementLatencies(paths)
                         },
                         switchTo = { owner, path, latencyMs, reason -> autopilotSwitch(owner, path, latencyMs, ticket, reason.label) },
                         onThroughput = { p, kbps ->
@@ -3802,6 +3811,10 @@ class RayVpnService : VpnService() {
                 probeCapMs = { com.example.vpn.smart.WatchPolicy.probeCapMs(probeStepMs()) },
                 udpFiltered = { com.example.vpn.netaware.NetworkAware.udpFiltered(com.example.vpn.netaware.NetworkAware.key(this@RayVpnService)) },
                 onDeclaredDead = { dead -> recordMidSessionDeath(dead) },
+                // Issue #463: strikes per attempt, the grace after the verified connect, and the adaptive cap's link rate.
+                attemptId = { _vpnState.value.attemptId },
+                verifiedAt = { _vpnState.value.verifiedAt },
+                linkBytesPerSecond = { linkRate?.takeIf { it.first == _vpnState.value.attemptId }?.second },
                 onTriggerSwitch = onTriggerSwitch@{ newProfile, reason, excluded ->
                     if (exactSession) {
                         // Failover checks staysOnSelected first; this only catches a switch already under way.
@@ -4634,29 +4647,50 @@ class RayVpnService : VpnService() {
                 else bounded(com.example.vpn.netaware.ConnectBudget.RESOLVE_MS) { resolveEndpoint(p) }
             },
             verify = { paths ->
-                com.example.vpn.Abandonable.run {
-                    com.example.xray.RealDelayProbe.measure(paths, com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC)
-                }.map { (it as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+                replacementLatencies(paths)
             },
             stop = stop
-        ) { prepared ->
+        ) switched@{ prepared ->
             com.example.vpn.netaware.NetworkDecisionLog.record("failover", prepared.describe(label))
             val win = prepared.winner
             prepared.runnersUp.firstOrNull()?.let {
                 warmStandby.offer(it.owner, it.path, com.example.vpn.netaware.NetworkAware.key(this), it.owner.effectiveFingerprint, it.latencyMs)
             }
             if (win != null) {
-                XrayLogManager.i("FAILOVER", "Replacement ${label(win.owner)} carried a real request in ${win.latencyMs} ms while the old " +
-                    "tunnel was still up; switching to it now.")
-                showForegroundNotification("Switching to ${label(win.owner)} (verified)...")
-                // MAXIMUS Autopilot (P0 item 2): behind the same TUN when only the core has to change; otherwise the TUN is
-                // rebuilt on the verified path (no search).
-                when (if (lifecycle.isCurrent(ticket)) hotSwapCore(win.owner, win.path, "failover") else HotSwap.FAILED) {
-                    HotSwap.SWAPPED -> Unit
-                    HotSwap.NOT_ELIGIBLE -> connect(win.owner, smart = true, exclude = exclude, ticket = ticket,
-                        preverified = com.example.vpn.smart.ServerRace.Winner(win.path, win.owner, win.latencyMs))
-                    HotSwap.FAILED -> connect(first, smart = true, exclude = exclude + win.owner.id, ticket = ticket, skipFirstWave = true)
+                // Issue #463: up to CoreSwap.HOT_SWAP_TRIES verified, diverse replacements are tried behind the same TUN
+                // within CoreSwap.HOT_SWAP_WINDOW_MS; each must carry a bulk download (hotSwapCore), and a failed one puts the old path back.
+                val began = System.currentTimeMillis()
+                val tries = (listOf(win) + prepared.runnersUp).distinctBy { it.owner.id }.take(com.example.vpn.autopilot.CoreSwap.HOT_SWAP_TRIES)
+                var failedIds = emptySet<String>()
+                for ((i, next) in tries.withIndex()) {
+                    if (i > 0 && System.currentTimeMillis() - began >= com.example.vpn.autopilot.CoreSwap.HOT_SWAP_WINDOW_MS) break
+                    if (!lifecycle.isCurrent(ticket)) return@switched
+                    XrayLogManager.i("FAILOVER", "Replacement ${label(next.owner)} carried a real request in ${next.latencyMs} ms while the " +
+                        "old tunnel was still up; switching to it now (${i + 1} of ${tries.size}).")
+                    showForegroundNotification("Switching to ${label(next.owner)} (verified)...")
+                    // MAXIMUS Autopilot (P0 item 2): behind the same TUN when only the core has to change; otherwise the TUN
+                    // is rebuilt on the verified path (no search).
+                    when (hotSwapCore(next.owner, next.path, "failover")) {
+                        HotSwap.SWAPPED -> return@switched
+                        HotSwap.NOT_ELIGIBLE -> {
+                            connect(next.owner, smart = true, exclude = exclude + failedIds, ticket = ticket,
+                                preverified = com.example.vpn.smart.ServerRace.Winner(next.path, next.owner, next.latencyMs))
+                            return@switched
+                        }
+                        HotSwap.FAILED -> {
+                            failedIds = failedIds + next.owner.id
+                            runCatching { com.example.vpn.autopilot.ChurnGuard.shared.recordFailure(next.owner.id) }
+                        }
+                    }
                 }
+                XrayLogManager.w("FAILOVER", "${failedIds.size} verified replacement(s) did not carry a bulk download behind the " +
+                    "kept TUN in ${System.currentTimeMillis() - began} ms; racing the saved servers.")
+                connect(first, smart = true, exclude = exclude + failedIds, ticket = ticket, skipFirstWave = true)
+            } else if (prepared.notRun != null) {
+                // Never logged as a check: nothing was tried.
+                XrayLogManager.w("FAILOVER", "The replacement check did not run before the switch (${prepared.notRun}); " +
+                    "racing the saved servers after the teardown.")
+                connect(first, smart = true, exclude = exclude, ticket = ticket, skipFirstWave = false)
             } else {
                 XrayLogManager.w("FAILOVER", "No replacement carried traffic before the switch (${prepared.tried} checked in " +
                     "${prepared.elapsedMs} ms); racing the saved servers after the teardown.")
@@ -4803,9 +4837,14 @@ class RayVpnService : VpnService() {
      */
     private suspend fun autopilotSwitch(owner: VlessProfile, path: VlessProfile, latencyMs: Long, ticket: Long,
                                         why: String): com.example.vpn.autopilot.AutopilotLoop.SwitchResult {
+        val leaving = swapHost?.owner?.invoke()?.id
         when (hotSwapCore(owner, path, why)) {
             HotSwap.SWAPPED -> return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.SWAPPED
-            HotSwap.FAILED -> return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.FAILED
+            HotSwap.FAILED -> {
+                if (leaving != null) runCatching { com.example.vpn.autopilot.ChurnGuard.shared.record(leaving, owner.id,
+                    com.example.vpn.autopilot.ChurnGuard.Outcome.FAILED, fromFailed = false) }
+                return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.FAILED
+            }
             HotSwap.NOT_ELIGIBLE -> Unit
         }
         if (!lifecycle.isCurrent(ticket) || !lifecycle.tryBeginSwitch()) return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.FAILED
@@ -4821,6 +4860,23 @@ class RayVpnService : VpnService() {
     }
 
     private enum class HotSwap { SWAPPED, FAILED, NOT_ELIGIBLE }
+
+    /**
+     * One real request through each of [paths] on a separate test core, for make-before-break and the warm standby.
+     * Issue #463 (build 222): libXray refuses that probe while the VPN's own core runs and answered at once, which the
+     * preparation then logged as "1 checked in 5-8 ms". When nothing could run, [com.example.vpn.netaware.MakeBeforeBreak.NotRun]
+     * is thrown so the non-run is reported as one. Allowing the probe beside the running core is left for a separate change
+     * (the core's single-instance guard is not proven safe to lift).
+     */
+    private suspend fun replacementLatencies(paths: List<VlessProfile>): List<Long?> {
+        val outcomes = com.example.vpn.Abandonable.run {
+            com.example.xray.RealDelayProbe.measure(paths, com.example.vpn.netaware.ConnectBudget.PER_RACER_SEC)
+        }
+        com.example.vpn.netaware.ReplacementCheck.notRunReason(outcomes.map {
+            (it as? com.example.xray.RealDelayProbe.Outcome.NotRun)?.reason
+        })?.let { throw com.example.vpn.netaware.MakeBeforeBreak.NotRun(it) }
+        return outcomes.map { (it as? com.example.xray.RealDelayProbe.Outcome.Delay)?.latencyMs }
+    }
 
     /**
      * MAXIMUS Autopilot (P0 item 2): the core swap behind the same TUN. The native Xray core reads the TUN through a
@@ -4868,11 +4924,25 @@ class RayVpnService : VpnService() {
                 XrayLogManager.w("AUTOPILOT", "The TUN descriptor did not survive the core stop; rebuilding the tunnel on $label.")
                 return HotSwap.NOT_ELIGIBLE
             }
-            val carried = started is com.example.core.AppResult.Success &&
+            val small = started is com.example.core.AppResult.Success &&
                 withTimeoutOrNull(com.example.vpn.autopilot.CoreSwap.HOT_SWAP_BUDGET_MS) { runCatching { routeLatency() }.getOrNull() } != null
+            // Issue #463 (build 222): one small request proves too little on a throttled line. Each swap must also carry a
+            // bulk download through the kept TUN (the bulk gate's references, the next one when one is unreachable);
+            // 0 B or a ~16 KB freeze fails the swap and the previous path comes back.
+            val bulk = if (!small) null else withTimeoutOrNull(com.example.vpn.autopilot.CoreSwap.BULK_VERIFY_BUDGET_MS) {
+                kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    com.example.vpn.smart.BulkGate.decisive(com.example.vpn.verify.TrafficCheck(
+                        com.example.vpn.verify.RouteDialers.vpn(this@RayVpnService),
+                        stepTimeoutMs = com.example.vpn.smart.BulkGate.STEP_MS).gateDownloads())
+                }
+            } ?: if (small) com.example.vpn.smart.BulkGate.Read.Cut(0, com.example.vpn.autopilot.CoreSwap.BULK_VERIFY_BUDGET_MS, true,
+                com.example.vpn.autopilot.CoreSwap.BULK_VERIFY_BUDGET_MS) else null
+            val carried = small && com.example.vpn.autopilot.CoreSwap.bulkAccepts(bulk?.let { com.example.vpn.smart.BulkGate.verdict(it) })
             val deadMs = System.currentTimeMillis() - began
+            bulk?.let { XrayLogManager.i("AUTOPILOT", "Swap to $label, bulk check: ${com.example.vpn.smart.BulkGate.describe(it)}.") }
             if (!carried) {
-                XrayLogManager.w("AUTOPILOT", "$label did not carry traffic behind the kept TUN ($deadMs ms); restarting the previous path.")
+                XrayLogManager.w("AUTOPILOT", "$label did not carry ${if (small) "a bulk download" else "traffic"} behind the kept TUN " +
+                    "($deadMs ms); restarting the previous path.")
                 withContext(Dispatchers.IO) {
                     activeEngine.stop()
                     engine.startWithTun(old, settings, tun.fd) { fd -> safeProtectFd(fd) }
@@ -5920,7 +5990,7 @@ class RayVpnService : VpnService() {
                         com.example.vpn.verify.TunForwarded.State.VERIFIED && com.example.vpn.verify.TunForwarded.verifiedSettled(window)) {
                         mutateState {
                             com.example.data.model.ConnectionVerification.afterCheck(it, attemptId, true, null, System.currentTimeMillis(),
-                                path = com.example.vpn.verify.ProbePath.TUN)
+                                path = com.example.vpn.verify.ProbePath.TUN, watchdogFailing = failoverManager?.watchdogFailing() == true)
                                 .let { st -> if (st.attemptId == attemptId) st.copy(deviceTrafficSeen = true) else st }
                         }
                         if (_vpnState.value.isConnected && _vpnState.value.attemptId == attemptId) {
@@ -5966,12 +6036,15 @@ class RayVpnService : VpnService() {
                     okStreak++
                     mutateState {
                         com.example.data.model.ConnectionVerification.afterCheck(it, attemptId, true, sample.latencyMs, System.currentTimeMillis(), path =
-                            if (engineEndpoint == null) com.example.vpn.verify.ProbePath.TUN else com.example.vpn.verify.ProbePath.ENGINE_PROXY)
+                            if (engineEndpoint == null) com.example.vpn.verify.ProbePath.TUN else com.example.vpn.verify.ProbePath.ENGINE_PROXY,
+                            // Issue #463: one passing probe never lifts DEGRADED while the watchdog's own checks fail.
+                            watchdogFailing = failoverManager?.watchdogFailing() == true)
                             .let { s -> if (s.attemptId == attemptId) s.copy(exitCountryCode = sample.country,
                                 exitIp = if (engineEndpoint != null) sample.ip else sample.ip ?: s.exitIp,
                                 exitCountriesSeen = com.example.vpn.diagnostics.ExitTrace.seen(s.exitCountriesSeen, sample.country)) else s }
                     }
                     if (!wasConnected && _vpnState.value.isConnected && _vpnState.value.attemptId == attemptId) {
+                        failoverManager?.onVerifiedConnection(attemptId)
                         XrayLogManager.i("VPN", "Traffic now goes through the tunnel (${sample.latencyMs} ms): CONNECTED.")
                         showConnectedNotification()
                         _vpnState.value.activeProfile?.let { onTrafficVerified(it, sample.latencyMs) }
@@ -6664,6 +6737,13 @@ class RayVpnService : VpnService() {
     private fun checkQuality(attemptId: String, network: String, running: VlessProfile,
                              evidence: com.example.vpn.verify.TrafficEvidence, dialer: com.example.vpn.verify.Dialer,
                              stepMs: Int, workerExit: Boolean) {
+        // Issue #463: the measured rate feeds the watchdog's adaptive cap and the churn guard's backend choice; a
+        // download at or above the floor makes this path the last good one (for every session kind; nothing is switched).
+        val firstRate = com.example.vpn.smart.QualityMonitor.rate(evidence.download, stepMs.toLong())
+        if (firstRate != null) linkRate = attemptId to firstRate
+        if (firstRate != null && firstRate >= com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND &&
+            com.example.vpn.smart.QualityMonitor.uploadFailed(evidence.upload) != true)
+            runCatching { com.example.vpn.autopilot.ChurnGuard.shared.recordGood(running.id) }
         if (!smartStarted || exactSession) return
         val download = evidence.download
         if (evidence.fixedSizeFreeze || (download as? com.example.vpn.verify.LegResult.Failed)?.stalled == true) return
@@ -6701,6 +6781,7 @@ class RayVpnService : VpnService() {
                                     .firstOrNull { monitor.measured(it) }
                             result?.takeIf { monitor.measured(it) }?.let { monitor.rate(it, recheckStep.toLong()) }
                         }.getOrNull()
+                        readings.last()?.let { linkRate = attemptId to it }
                     }
                     com.example.vpn.smart.QualityMonitor.Action.ROTATE_LANTERN_EXIT -> {
                         if (launchSwitch("quality") { ticket ->

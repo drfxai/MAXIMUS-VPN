@@ -45,7 +45,12 @@ class MakeBeforeBreak<P : Any>(
         val elapsedMs: Long,
         val stopped: Boolean,
         /** Redacted labels with what came of each, for the decision log. */
-        val laps: List<String>
+        val laps: List<String>,
+        /**
+         * Issue #463 (build 222): the real-request check could not run at all ([NotRun], e.g. libXray refuses a probe
+         * while the VPN's own core runs). Nothing was checked: [tried] is 0 and the log never calls it a check.
+         */
+        val notRun: String? = null
     ) {
         val switch: Switch get() = when {
             stopped -> Switch.STOPPED
@@ -56,7 +61,8 @@ class MakeBeforeBreak<P : Any>(
         fun describe(label: (P) -> String): String = when (switch) {
             Switch.VERIFIED_SWAP -> "replacement ${label(winner!!.owner)} verified in ${winner.latencyMs} ms through a separate test " +
                 "core while the old tunnel was still up ($tried checked, $elapsedMs ms); switching to it"
-            Switch.SEARCH_AFTER_TEARDOWN -> "no replacement verified before the switch ($tried checked, $elapsedMs ms); the failover search runs"
+            Switch.SEARCH_AFTER_TEARDOWN -> if (notRun != null) "replacement check not run ($notRun): nothing was verified before " +
+                "the switch; the failover search runs" else "no replacement verified before the switch ($tried checked, $elapsedMs ms); the failover search runs"
             Switch.STOPPED -> "preparation stopped after $elapsedMs ms (Stop or a newer Connect); nothing switched"
         } + laps.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = " [", postfix = "]").orEmpty()
     }
@@ -85,8 +91,14 @@ class MakeBeforeBreak<P : Any>(
         if (pairs.isEmpty()) return Prepared(null, emptyList(), 0, elapsed(), stopped = false, laps = unresolved)
         val left = (totalMs - elapsed()).coerceAtLeast(MIN_VERIFY_MS)
         val batch = BudgetedRace<Latencies>(perRacerMs = left, totalMs = left, clock = clock)
-            .run(listOf(BudgetedRace.Racer<Latencies>("real-request batch") { Latencies(verify(pairs.map { it.second })) }), stop)
+            .run(listOf(BudgetedRace.Racer<Latencies>("real-request batch") {
+                try { Latencies(verify(pairs.map { it.second })) } catch (e: NotRun) { Latencies(emptyList(), e.reason) }
+            }), stop)
         if (batch.stopped || stop()) return Prepared(null, emptyList(), pairs.size, elapsed(), stopped = true, laps = unresolved)
+        batch.winner?.notRun?.let { why ->
+            // Never logged as a check: nothing went through any candidate.
+            return Prepared(null, emptyList(), 0, elapsed(), stopped = false, laps = unresolved, notRun = why)
+        }
         val latencies = batch.winner?.values?.takeIf { it.size == pairs.size } ?: List(pairs.size) { null }
         val verified = pairs.zip(latencies).mapNotNull { (pair, ms) -> ms?.let { Verified(pair.first, pair.second, it) } }
             .sortedBy { it.latencyMs }
@@ -113,7 +125,13 @@ class MakeBeforeBreak<P : Any>(
         return prepared
     }
 
-    private class Latencies(val values: List<Long?>)
+    private class Latencies(val values: List<Long?>, val notRun: String? = null)
+
+    /**
+     * Thrown by a `verify` hook when the real-request check could not run at all (not a failed check): the preparation
+     * reports [Prepared.notRun] instead of "N checked".
+     */
+    class NotRun(val reason: String) : Exception(reason)
 
     companion object {
         /** The whole preparation (names plus the real-request batch); the watchdog's detection is before it. */

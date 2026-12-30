@@ -85,6 +85,17 @@ class FailoverManager(
      * monitoring run, before any switch or restart: the network profile penalises it. Null: not recorded.
      */
     private val onDeclaredDead: ((VlessProfile) -> Unit)? = null,
+    /**
+     * Issue #463: the connection attempt the strikes belong to ([StrikeWindow.beginAttempt]); a new attempt starts from
+     * zero (build 222: "8 -> 1 -> 8" across attempts). Null: not known.
+     */
+    private val attemptId: () -> String? = { null },
+    /** When the running connection was verified (0 or null: unknown), for the grace after connect ([WatchPolicy.firstCheckDelayMs]). */
+    private val verifiedAt: () -> Long? = { null },
+    /** The running link's last measured download rate in bytes per second (null: not measured), for the adaptive cap. */
+    private val linkBytesPerSecond: () -> Long? = { null },
+    /** Switch-loop control shared across service attempts (issue #463, items D and E). */
+    private val churn: com.example.vpn.autopilot.ChurnGuard = com.example.vpn.autopilot.ChurnGuard.shared,
     private val onTriggerSwitch: (VlessProfile, String, Set<String>) -> Unit
 ) {
     enum class CascadeTier(val stageNumber: Int, val title: String, val badge: String) {
@@ -125,6 +136,18 @@ class FailoverManager(
     /** Strikes inside the window now (failed real checks and tunnel errors); 0 while healthy. */
     fun strikeCount(): Int = strikes.count()
 
+    /** The watchdog's own real checks that failed in a row (tunnel errors and early-degrade reports never count). */
+    fun consecutiveFailures(): Int = strikes.consecutive()
+
+    /** At least one real watchdog check failed and no real check passed since: never promoted to CONNECTED meanwhile. */
+    fun watchdogFailing(): Boolean = monitorJob?.isActive == true && strikes.consecutive() > 0
+
+    /** The running connection carried verified traffic in [attempt]: strikes counted against earlier paths are gone. */
+    fun onVerifiedConnection(attempt: String?) = strikes.onVerifiedConnection(attempt)
+
+    /** Round trip of the last real check that passed, for the adaptive cap; null before one. */
+    @Volatile private var lastPassRttMs: Long? = null
+
     /** Why the last real traffic check failed (exception type and redacted message), for the report; null before one. */
     @Volatile var lastCheckFailure: String? = null
         private set
@@ -142,7 +165,10 @@ class FailoverManager(
         currentActiveProfile = currentProfile
         currentActiveSettings = settings
         _currentTier.value = determineInitialTier(currentProfile)
+        // Issue #463: strikes belong to one attempt; a new attempt (a switch, a reconnect) starts from zero.
+        strikes.beginAttempt(runCatching { attemptId() }.getOrNull())
         strikes.reset()
+        lastPassRttMs = null
         realPasses.set(0)
         firstRealPassAt = 0L
 
@@ -185,9 +211,15 @@ class FailoverManager(
             }.onFailure { if (it is CancellationException) throw it }
 
             var declaredDead = false
+            var firstLook = true
+            var cooldownNoted = false
             while (isActive) {
-                // Every 5 s while healthy, every 1.5 s after a failed check (see WatchPolicy).
-                delay(WatchPolicy.nextCheckDelayMs(strikes.consecutive()))
+                // Issue #463 (build 222): the first strike came ~9 s after connect while the post-connect transfer check
+                // still filled the link; the first look waits out the grace after the verified connect. Then every 4 s
+                // while healthy, 1 s after a failed check, at once after a failure with nothing received (WatchPolicy).
+                delay(if (firstLook) WatchPolicy.firstCheckDelayMs(runCatching { verifiedAt() }.getOrNull(), System.currentTimeMillis())
+                    else WatchPolicy.nextCheckDelayMs(strikes.consecutive(), strikes.nothingReceivedOnFailure()))
+                firstLook = false
                 // Whether anything came back through the tunnel since the last look (native core only; null elsewhere).
                 val receivedNothing = passive?.receivedNothingSinceLastLook() == true
 
@@ -214,21 +246,29 @@ class FailoverManager(
                                 "reason" to (lastCheckFailure ?: "unknown")), result = "FAIL")
                     }
 
-                    // Two failures in a row, one with nothing received, or three inside a minute (StrikeWindow).
+                    // Two real failures in a row, or three inside a minute with two real ones (StrikeWindow); never one.
                     if (strikes.shouldSwitch()) {
                         if (!declaredDead) {
                             declaredDead = true
                             com.example.vpn.netaware.NetworkDecisionLog.record("watchdog", "$safeName stopped carrying traffic " +
                                 "(${strikes.describe(n)}${if (receivedNothing) ", nothing received" else ""}); switching.")
                             runCatching { onDeclaredDead?.invoke(currentProfile) }
+                            runCatching { churn.pathDied(currentProfile.id) }
                         }
-                        // The cooldown must survive a service switch, which creates a new manager.
+                        // The cooldown must survive a service switch, which creates a new manager. Issue #463: a refused
+                        // cooldown no longer swallows the switch silently; the strikes stay and the next check tries again.
                         if (acquireFailoverCooldown(maxOf(25000L, policy.cooldownMs()))) {
+                            cooldownNoted = false
                             attemptFailover(currentProfile, settings)
+                        } else if (!cooldownNoted) {
+                            cooldownNoted = true
+                            XrayLogManager.w("FAILOVER", "$safeName is dead but the last switch was moments ago; the switch is " +
+                                "retried in about ${(cooldownRemainingMs(maxOf(25000L, policy.cooldownMs())) + 999) / 1000} s.")
                         }
                     }
                 } else {
                     strikes.pass()
+                    cooldownNoted = false
                     pinnedRecovery.onPass()
                     checkWarn.reset()
                     pinnedWarn.reset()
@@ -267,7 +307,8 @@ class FailoverManager(
             if (lastTunnelReportTime.compareAndSet(previous, now)) break
         }
 
-        val n = strikes.fail()
+        // Issue #463: a reported error is a window strike, never a failed real check ("in a row" counts real checks only).
+        val n = strikes.fail(realCheck = false)
         val safeName = SecretRedactor.redact(profile.name)
         XrayLogManager.w("FAILOVER", "Active tunnel error reported on '$safeName' (${strikes.describe(n)}): ${SecretRedactor.redact(reason)}")
 
@@ -289,7 +330,8 @@ class FailoverManager(
         val profile = currentActiveProfile ?: return 0
         val settings = currentActiveSettings ?: return 0
         if (monitorJob?.isActive != true) return 0
-        val n = strikes.fail()
+        // Issue #463 (build 222): the early degrade reports the same timeouts the watchdog checks; not a real-check strike.
+        val n = strikes.fail(realCheck = false)
         XrayLogManager.w("FAILOVER", "${SecretRedactor.redact(profile.name)} degraded within a minute of connecting ($detail): " +
             "counted as a strike (${strikes.describe(n)}).")
         if (strikes.shouldSwitch() && acquireFailoverCooldown(maxOf(20000L, policy.cooldownMs()))) {
@@ -330,7 +372,11 @@ class FailoverManager(
         val probe = tunnelProbe ?: return com.example.vpn.health.LatencyExempt.exempt(profile) || checkHealth(profile, latencyThreshold)
         return try {
             com.example.vpn.diagnostics.ConnectionMetrics.activeTunnelChecks.incrementAndGet()
-            val cap = runCatching { probeCapMs() }.getOrDefault(WatchPolicy.PROBE_CAP_MS)
+            // Issue #463: the cap follows the measured link (4-10 s on a single hop); after a failure with nothing received
+            // a dead path gets only the base cap (WatchPolicy.adaptiveCapFromBase).
+            val base = runCatching { probeCapMs() }.getOrDefault(WatchPolicy.PROBE_CAP_MS)
+            val cap = WatchPolicy.adaptiveCapFromBase(base, lastPassRttMs,
+                runCatching { linkBytesPerSecond() }.getOrNull(), strikes.nothingReceivedOnFailure())
             // The request runs beside the watchdog: a blocking request that outlives the cap is left to finish on its own.
             val pending = scope.async { probe() }
             val latency = kotlinx.coroutines.withTimeoutOrNull(cap) { pending.await() } ?: run {
@@ -338,6 +384,7 @@ class FailoverManager(
                 throw java.util.concurrent.TimeoutException("watchdog request took longer than $cap ms")
             }
             passive?.recordActiveSuccess()
+            lastPassRttMs = latency.takeIf { it > 0 }
             if (latency >= maxOf(latencyThreshold, REAL_REQUEST_LATENCY_FLOOR_MS)) {
                 XrayLogManager.d("FAILOVER", "Tunnel carried traffic in ${latency} ms; keeping the working connection.")
             }
@@ -462,6 +509,7 @@ class FailoverManager(
                 _failoverEvents.value = reason
                 XrayLogManager.i("FAILOVER", reason)
                 policy.recordSwitch(owner)
+                runCatching { churn.beginSwap(degradedProfile.id, next.id) }
                 onTriggerSwitch(next, reason, excluded)
                 return
             }
@@ -499,8 +547,27 @@ class FailoverManager(
         val scoredCandidates = otherDomains.filter { it.overallScore > 0 }
         // Fresh evidence of this network decides first: verified here just now, then passed once here, then
         // untested, then verified earlier. A config that failed a real request here moments ago is never chosen.
-        val candidateProfiles = freshestTier(byFreshEvidence(if (scoredCandidates.isNotEmpty()) scoredCandidates else otherDomains)
+        val ranked = freshestTier(byFreshEvidence(if (scoredCandidates.isNotEmpty()) scoredCandidates else otherDomains)
             .ifEmpty { byFreshEvidence(otherDomains) })
+        // Issue #463 (build 222): a path that failed in the last minutes is not the next target while others exist, the
+        // last good path comes first, and on a slow backend other backends go ahead of the same one (ChurnGuard).
+        val runningBps = runCatching { linkBytesPerSecond() }.getOrNull()
+        val candidateProfiles = runCatching {
+            churn.order(ranked, { it.id }, { it.address }, degradedProfile.address,
+                runningSlow = runningBps != null && runningBps < com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND)
+        }.getOrDefault(ranked)
+        // Three failed swaps inside five minutes: switching does not help on this network now. The current path is kept
+        // (the best measured one) and the next swap waits the back-off; never a silent stop.
+        if (!churn.mayLeave()) {
+            strikes.reset()
+            val wait = (churn.backoffRemainingMs() + 999) / 1000
+            val note = "$safeDegraded failed, but ${churn.failedSwaps()} switches in a row did not hold on this network; " +
+                "staying on it and searching again in about $wait s."
+            XrayLogManager.w("FAILOVER", note)
+            com.example.vpn.netaware.NetworkDecisionLog.record("churn", note)
+            _failoverEvents.value = note
+            return
+        }
         if (candidateProfiles.isEmpty() && otherDomains.isNotEmpty()) {
             XrayLogManager.w("FAILOVER", "Every other saved server failed a real request on this network moments ago; none is started blindly.")
         }
@@ -519,6 +586,7 @@ class FailoverManager(
                 _failoverEvents.value = reason
                 XrayLogManager.i("GOD_MODE", reason)
                 policy.recordSwitch(owner)
+                runCatching { churn.beginSwap(degradedProfile.id, bestFallback.profile.id) }
                 onTriggerSwitch(bestFallback.profile, reason, excluded)
                 return
             }
@@ -549,6 +617,7 @@ class FailoverManager(
             _failoverEvents.value = reason
             XrayLogManager.i("FAILOVER", reason)
             policy.recordSwitch(owner)
+            runCatching { churn.beginSwap(degradedProfile.id, fallback.profile.id) }
             onTriggerSwitch(fallback.profile, reason, excluded)
         } else {
             strikes.reset()
@@ -585,6 +654,13 @@ class FailoverManager(
             pinnedRecovery.reset()
             checkWarn.reset()
             pinnedWarn.reset()
+        }
+
+        /** How long the shared failover cooldown of [intervalMs] still lasts (0: free now). */
+        private fun cooldownRemainingMs(intervalMs: Long): Long {
+            val previous = lastFailoverAt.get()
+            if (previous == 0L) return 0L
+            return (intervalMs - (System.nanoTime() / 1_000_000 - previous)).coerceAtLeast(0L)
         }
 
         private fun acquireFailoverCooldown(intervalMs: Long): Boolean {
