@@ -107,4 +107,17 @@ object RescueLadder {
         if (attempted.isNotEmpty()) "Rescue ladder: " + attempted.joinToString(" · ") { "${it.first} ${it.second}" } + " → $outcome"
         else "Rescue ladder: no engine ran (" + (unavailable.entries.joinToString("; ") { "${it.key.title}: ${it.value}" }
             .ifBlank { "nothing available on this network" }) + ") → $outcome"
+    /** Carried in the connect's exclude set once a DNS tunnel failed in this Connect, so the ladder never loops on it. */
+    const val DNSTT_FAILED_MARKER = "__dnstt-failed__"
+
+    /**
+     * Issue #463 (build 222): a DNS tunnel that failed ("recvLoop doh ... operation on closed connection", an unanswered
+     * handshake) ended the whole Connect as "Fatal error establishing VPN connection". A DNS tunnel is one rescue rung
+     * among others: its failure moves the ladder on ([Rung.PSIPHON], [Rung.TOR], [Rung.CHAIN] and the rest), never ends
+     * it. Not for the user's own exact pick ([exact]: that behaviour is unchanged), not when failover is off
+     * ([autoFailover]), and once per Connect ([alreadyContinued]). [engineIds]: the failed connection's engine programs.
+     * Pure.
+     */
+    fun continuesAfterFailure(engineIds: Collection<String>, exact: Boolean, autoFailover: Boolean, alreadyContinued: Boolean): Boolean =
+        rungOf(engineIds) == Rung.DNSTT && !exact && autoFailover && !alreadyContinued
 }

@@ -52,7 +52,9 @@ class AutopilotLoop<P : Any>(
         val switchTo: suspend (owner: P, path: P, latencyMs: Long, reason: RotationPolicy.Reason) -> SwitchResult,
         val onThroughput: (P, Long) -> Unit = { _, _ -> },
         val log: (String) -> Unit = {},
-        val stop: () -> Boolean
+        val stop: () -> Boolean,
+        /** Issue #463: false while the switch-loop back-off holds ([ChurnGuard.mayLeave]); no rotation starts then. */
+        val mayLeave: () -> Boolean = { true }
     )
 
     data class Rotation(val atMs: Long, val sessionMs: Long, val from: String, val to: String?, val reason: RotationPolicy.Reason,
@@ -106,6 +108,13 @@ class AutopilotLoop<P : Any>(
                 if (suspect || standby.refreshDue(network, hard)) refreshStandby(h, current)
                 continue
             }
+            if (!h.mayLeave()) {
+                h.log("autopilot: ${reason.label}, but recent switches did not hold on this network; staying on ${label(current)} " +
+                    "for now (switch-loop back-off)")
+                rotations += Rotation(clock(), inputs.sessionMs, label(current), null, reason, 0, null)
+                holdUntil = clock() + RotationPolicy.RETRY_AFTER_FAILED_PREPARE_MS
+                continue
+            }
             val began = clock()
             val pool = nextCandidates(h, current, previousSig)
             if (pool.isEmpty()) {
@@ -117,6 +126,14 @@ class AutopilotLoop<P : Any>(
             val prepared = MakeBeforeBreak<P>(clock = clock).prepare(pool, label, h.resolve, h.verify, h.stop)
             if (prepared.stopped || h.stop()) return
             val win = prepared.winner
+            if (win == null && prepared.notRun != null) {
+                // Build 222 logged "1 checked in 5-8 ms" when the check never ran: a non-run is never reported as a check.
+                h.log("autopilot: ${reason.label}; the replacement check did not run (${prepared.notRun}); nothing was " +
+                    "verified, keeping ${label(current)}")
+                rotations += Rotation(began, inputs.sessionMs, label(current), null, reason, prepared.elapsedMs, null)
+                holdUntil = clock() + RotationPolicy.RETRY_AFTER_FAILED_PREPARE_MS
+                continue
+            }
             if (win == null) {
                 h.log("autopilot: ${reason.label}; no next path verified in ${prepared.elapsedMs} ms (${prepared.tried} checked); " +
                     "keeping ${label(current)}")
@@ -165,7 +182,10 @@ class AutopilotLoop<P : Any>(
     private suspend fun refreshStandby(h: Hooks<P>, current: P) {
         val next = nextCandidates(h, current, null).firstOrNull() ?: return
         val path = runCatching { h.resolve(next) }.getOrNull() ?: return
-        val latency = runCatching { h.verify(listOf(path)).firstOrNull() }.getOrNull()
+        val latency = try { h.verify(listOf(path)).firstOrNull() } catch (e: MakeBeforeBreak.NotRun) {
+            // The check could not run: no evidence either way, the standby is neither offered nor marked failed.
+            return
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
         if (latency != null) standby.offer(next, path, network, routeId(next), latency)
         else standby.recheck(routeId(next), null)
     }

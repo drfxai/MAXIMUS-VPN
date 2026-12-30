@@ -90,9 +90,12 @@ class Build151SmartFrozenTest {
         assertTrue(StrikeWindow.earlyDegradeStrike(FailureStage.TIMEOUT, connectedAt, degradedAt))
         var t = degradedAt
         val w = StrikeWindow(clock = { t })
-        w.fail()                                       // the early degrade
+        w.fail(realCheck = false)                      // the early degrade: a window strike, not a failed real check
         assertFalse(w.shouldSwitch())
-        t += 1_500; w.fail()                           // the watchdog's own failed check (issue #463: two in a row switch)
+        t += 1_500; w.fail()                           // the watchdog's own failed check
+        // Build 222: an early degrade is a report about the same timeout; it never makes one failed check "two in a row".
+        assertFalse(w.shouldSwitch())
+        t += 1_500; w.fail()                           // a second real failure in a row switches
         assertTrue(w.shouldSwitch())
     }
 }

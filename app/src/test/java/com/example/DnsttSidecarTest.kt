@@ -42,7 +42,8 @@ class DnsttSidecarTest {
         val context = SidecarContext(dir, File(dir, "libdnstt.so"), 41000, "u", "p", OperationalMode.DAILY)
         val launch = engine.prepare(profile, AppSettings(), context)
         assertEquals(
-            listOf(File(dir, "libdnstt.so").absolutePath, "-doh", "https://1.1.1.1/dns-query", "-pubkey", key, "-qps", "4", "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:41000"),
+            listOf(File(dir, "libdnstt.so").absolutePath, "-doh", "https://1.1.1.1/dns-query", "-udp", "8.8.8.8:53",
+                "-dot", "1.1.1.1:853", "-doh", "https://9.9.9.9/dns-query", "-pubkey", key, "-qps", "4", "-handshake-timeout", "15s", "t.example.com", "127.0.0.1:41000"),
             launch.command
         )
         assertFalse(launch.socksAuth)
@@ -59,7 +60,7 @@ class DnsttSidecarTest {
         assertEquals("8.8.8.8:5353", udp.resolver)
         assertEquals("none", udp.utls)
         assertEquals(
-            listOf("x", "-udp", "8.8.8.8:5353", "-pubkey", key, "-utls", "none", "-qps", "4", "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
+            listOf("x", "-udp", "8.8.8.8:5353", "-pubkey", key, "-utls", "none", "-qps", "4", "-handshake-timeout", "15s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(udp, "x", 1)
         )
         val v6 = DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?dot=[2606:4700:4700::1111]"))
@@ -118,7 +119,7 @@ class DnsttSidecarTest {
         val custom = DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8&alphabet=${alphabet.uppercase()}#A")
         val s = DnsttSidecar.settings(custom)
         assertEquals(alphabet, s.alphabet)
-        assertEquals(listOf("x", "-udp", "8.8.8.8:53", "-pubkey", key, "-qps", "4", "-alphabet", alphabet, "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
+        assertEquals(listOf("x", "-udp", "8.8.8.8:53", "-pubkey", key, "-qps", "4", "-alphabet", alphabet, "-handshake-timeout", "15s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(s, "x", 1))
         assertEquals(s, DnsttSidecar.settings(DnsttSidecar.parse(DnsttSidecar.toLink(custom))))
         assertEquals(DnsttSidecar.ALPHABET_DEFAULT,
@@ -163,7 +164,7 @@ class DnsttSidecarTest {
         assertEquals(3, s.totalQps)
         assertEquals(
             listOf("x", "-doh", "https://1.1.1.1/dns-query", "-udp", "8.8.8.8:53", "-dot", "9.9.9.9:853", "-pubkey", key, "-qps", "3",
-                "-handshake-timeout", "45s", "t.example.com", "127.0.0.1:1"),
+                "-handshake-timeout", "15s", "t.example.com", "127.0.0.1:1"),
             DnsttSidecar.command(s, "x", 1)
         )
         // Older builds read the first resolver from the single-resolver keys.
