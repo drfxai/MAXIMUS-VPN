@@ -3500,10 +3500,13 @@ class RayVpnService : VpnService() {
                 if (com.example.vpn.smart.BulkGate.applies(smartPick = true, tunPath = !appOutsideVpn, metered = meteredHere,
                         freezeHistory = freezes.frozen(network).isNotEmpty(), recentlyGood = recentlyGood, gatedSoFar = gated)) {
                     showForegroundNotification("Checking a bulk download through ${profile.name}...")
-                    val read = withTimeoutOrNull(com.example.vpn.smart.BulkGate.BUDGET_MS + 500L) {
+                    // Issue #463: an unreachable reference moves the gate to the next one (httpbin.org, then Cloudflare)
+                    // instead of leaving the server ungated; 0 B through a reached reference fails the gate.
+                    val read = withTimeoutOrNull(com.example.vpn.smart.BulkGate.BUDGET_MS * 2 + 500L) {
                         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                            com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.vpn(this@RayVpnService),
-                                stepTimeoutMs = com.example.vpn.smart.BulkGate.STEP_MS).gateDownload()
+                            com.example.vpn.smart.BulkGate.decisive(
+                                com.example.vpn.verify.TrafficCheck(com.example.vpn.verify.RouteDialers.vpn(this@RayVpnService),
+                                    stepTimeoutMs = com.example.vpn.smart.BulkGate.STEP_MS).gateDownloads())
                         }
                     } ?: com.example.vpn.smart.BulkGate.Read.NotTested("gate time limit")
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -3523,6 +3526,17 @@ class RayVpnService : VpnService() {
                         showForegroundNotification("Server froze at 16 KB; trying another...")
                         disconnectResources()
                         connectLocked(userProfile, smart = smart, exclude = exclude + com.example.vpn.smart.BulkGate.marker(gated + 1))
+                        return true
+                    }
+                    if (verdict == com.example.vpn.smart.BulkGate.Verdict.FAILED) {
+                        networkMemory.recordFailure(network, com.example.vpn.stealth.ConnectionKind.of(profile))
+                        com.example.vpn.autopilot.ChurnGuard.shared.recordFailure(requestedProfile.id)
+                        XrayLogManager.w("SMART", "$safe passed one small request but moved 0 B of a bulk download: not verified; " +
+                            "searching again without it.")
+                        showForegroundNotification("Server carried no download; trying another...")
+                        disconnectResources()
+                        connectLocked(userProfile, smart = smart, exclude = exclude + requestedProfile.id +
+                            com.example.vpn.smart.BulkGate.marker(gated + 1))
                         return true
                     }
                 }
@@ -6655,6 +6669,8 @@ class RayVpnService : VpnService() {
         if (evidence.fixedSizeFreeze || (download as? com.example.vpn.verify.LegResult.Failed)?.stalled == true) return
         val monitor = com.example.vpn.smart.QualityMonitor
         val readings = mutableListOf(monitor.rate(download, stepMs.toLong()))
+        // Issue #463: a failed 64 KB upload in the same transfer check counts against the session (QualityFloor).
+        val uploadFailed = monitor.uploadFailed(evidence.upload)
         qualityJob?.cancel()
         qualityJob = serviceScope.launch(Dispatchers.IO) {
             while (isActive && _vpnState.value.attemptId == attemptId) {
@@ -6662,9 +6678,10 @@ class RayVpnService : VpnService() {
                     smart = smartStarted && !exactSession, exitLocked = exitPinned(),
                     lantern = com.example.vpn.sidecar.RadianceSidecar.handles(running), readings = readings.toList(),
                     lanternRotated = qualityLanternRotated, actionsSoFar = qualityActions,
-                    msSinceLastAction = qualityLastActionAt.takeIf { it > 0L }?.let { System.currentTimeMillis() - it }))
+                    msSinceLastAction = qualityLastActionAt.takeIf { it > 0L }?.let { System.currentTimeMillis() - it },
+                    uploadFailed = uploadFailed))
                 if (action != com.example.vpn.smart.QualityMonitor.Action.STAY || readings.size > 1)
-                    XrayLogManager.i("SMART", monitor.describe(action, readings))
+                    XrayLogManager.i("SMART", monitor.describe(action, readings, uploadFailed))
                 when (action) {
                     com.example.vpn.smart.QualityMonitor.Action.STAY -> return@launch
                     com.example.vpn.smart.QualityMonitor.Action.RECHECK -> {

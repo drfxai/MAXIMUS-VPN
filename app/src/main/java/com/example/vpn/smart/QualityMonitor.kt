@@ -20,14 +20,22 @@ import com.example.vpn.verify.LegResult
  */
 object QualityMonitor {
     const val MIN_BYTES_PER_SECOND = 50L * 1024
-    const val RECHECK_DELAY_MS = 60_000L
+    /**
+     * Issue #463 (build 222): the re-check waited 60 s, so a 6-7 KB/s session stayed "healthy" for minutes. The quality
+     * floor's rule is a replacement search under way within 15 s of the first confirmed degradation
+     * ([com.example.vpn.autopilot.QualityFloor.REPLACE_START_MS]): a 3 s pause and a 10 s step fit inside it.
+     */
+    const val RECHECK_DELAY_MS = 3_000L
     const val MAX_ACTIONS = 2
     /** After a quality move, the next one waits at least this long (hysteresis). */
     const val MIN_MS_BETWEEN_ACTIONS = 2 * 60_000L
     /** After a quality move, the next one needs both readings under this share of the floor (hysteresis). */
     const val SECOND_MOVE_FACTOR = 0.75
-    /** Each re-check download may take at least this long (a 1 MiB reference at the floor needs ~20 s). */
-    const val RECHECK_STEP_MS = 25_000
+    /**
+     * Each re-check download may take at least this long. Issue #463: the re-check decides on what arrived within the
+     * step (a cut-off download counts as a lower-bound rate, [rate]), so it never has to wait for a 1 MiB body at 6 KB/s.
+     */
+    const val RECHECK_STEP_MS = 10_000
 
     /** The re-check's references: the speed pick's 1 MiB downloads off Cloudflare (reachable on cf-filtered networks). */
     fun recheckTargets(): List<com.example.vpn.verify.TrafficCheck.Target> =
@@ -53,13 +61,25 @@ object QualityMonitor {
         /** Quality actions taken so far in this Connect. */
         val actionsSoFar: Int,
         /** Time since the last quality action of this Connect moved the session; null before the first one. */
-        val msSinceLastAction: Long? = null
+        val msSinceLastAction: Long? = null,
+        /**
+         * Issue #463: the 64 KB upload of the transfer check failed (true), went through (false) or was not tried
+         * (null). A slow download together with a failed 64 KB upload is two independent signals: no re-check is needed.
+         */
+        val uploadFailed: Boolean? = null
     )
 
     fun decide(input: Input): Action {
         if (!input.smart || input.exitLocked) return Action.STAY
         val last = input.readings.lastOrNull() ?: return Action.STAY
         if (last >= MIN_BYTES_PER_SECOND) return Action.STAY
+        // Issue #463 (build 222): VIP XHTTP Fast moved 7 KB/s and its 64 KB upload failed, and the session stayed for
+        // minutes. Both legs failing on the first reading is conclusive: act at once (the action limits still apply).
+        val conclusiveFirst = input.readings.size == 1 && input.uploadFailed == true && input.msSinceLastAction == null
+        if (conclusiveFirst) {
+            if (input.actionsSoFar >= MAX_ACTIONS) return Action.STAY
+            return if (input.lantern && !input.lanternRotated) Action.ROTATE_LANTERN_EXIT else Action.NEXT_CANDIDATE
+        }
         val slow = input.readings.takeLast(2)
         if (slow.size < 2 || slow.any { it == null || it >= MIN_BYTES_PER_SECOND }) {
             // One slow reading: measure again before acting (never more than the one re-check per attempt).
@@ -89,8 +109,18 @@ object QualityMonitor {
         else -> null
     }
 
-    fun describe(action: Action, readings: List<Long?>): String =
+    fun describe(action: Action, readings: List<Long?>, uploadFailed: Boolean? = null): String =
         "quality · ${action.name.lowercase()} · readings " +
             readings.joinToString(", ") { r -> r?.let { "${it / 1024} KB/s" } ?: "not measured" } +
-            " (floor ${MIN_BYTES_PER_SECOND / 1024} KB/s)"
+            " (floor ${MIN_BYTES_PER_SECOND / 1024} KB/s)" + if (uploadFailed == true) " · 64 KB upload failed" else ""
+
+    /**
+     * Whether the transfer check's upload leg says the 64 KB upload failed: true for a failed upload, false for one that
+     * went through, null when it was not tried or could not be tested. Pure.
+     */
+    fun uploadFailed(upload: LegResult?): Boolean? = when (upload) {
+        is LegResult.Passed -> false
+        is LegResult.Failed -> true
+        else -> null
+    }
 }

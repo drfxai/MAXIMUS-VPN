@@ -61,16 +61,36 @@ object BulkGate {
         data class NotTested(val reason: String) : Read()
     }
 
-    enum class Verdict { PASS, FROZEN, INCONCLUSIVE }
+    /**
+     * [FAILED] (issue #463, build 222): the reference was reached but the download moved 0 B within the gate's deadline.
+     * A path that answers a small request and then moves nothing of a bulk download is not verified; it used to pass
+     * as "inconclusive".
+     */
+    enum class Verdict { PASS, FROZEN, FAILED, INCONCLUSIVE }
 
     fun verdict(read: Read): Verdict = when (read) {
-        is Read.Done -> if (read.bytes >= MIN_BYTES) Verdict.PASS else Verdict.INCONCLUSIVE
+        is Read.Done -> when { read.bytes >= MIN_BYTES -> Verdict.PASS; read.bytes == 0 -> Verdict.FAILED; else -> Verdict.INCONCLUSIVE }
         is Read.Cut -> when {
             read.bytes >= MIN_BYTES -> Verdict.PASS
             read.timedOut && read.bytes in FREEZE_MIN_BYTES..FREEZE_MAX_BYTES && read.idleMs >= MIN_IDLE_MS -> Verdict.FROZEN
+            read.timedOut && read.bytes == 0 -> Verdict.FAILED
             else -> Verdict.INCONCLUSIVE
         }
         is Read.NotTested -> Verdict.INCONCLUSIVE
+    }
+
+    /**
+     * Issue #463: the gate tried one reference (httpbingo.org) and an unreachable reference left the server ungated. The
+     * caller reads [reads] in reference order and stops at the first that measured something ([measured]); this picks the
+     * read the verdict is taken from: the first measured one, else the last one (all [Read.NotTested]). Pure.
+     */
+    fun decisive(reads: List<Read>): Read? = reads.firstOrNull { measured(it) } ?: reads.lastOrNull()
+
+    /** The read says something about the path (bytes arrived, or the exchange was cut by its deadline). Pure. */
+    fun measured(read: Read): Boolean = when (read) {
+        is Read.Done -> true
+        is Read.Cut -> read.bytes > 0 || read.timedOut
+        is Read.NotTested -> false
     }
 
     fun describe(read: Read): String = when (read) {

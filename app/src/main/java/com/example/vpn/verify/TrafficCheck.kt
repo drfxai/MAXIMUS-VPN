@@ -166,6 +166,21 @@ class TrafficCheck(
         }
     }
 
+    /**
+     * Issue #463: the bulk gate over several references ([GATE_DOWNLOADS], Cloudflare left out behind a Worker exit):
+     * the next is tried while one could not be measured ([com.example.vpn.smart.BulkGate.measured]); returns every read
+     * in order, the last one decisive ([com.example.vpn.smart.BulkGate.decisive]).
+     */
+    fun gateDownloads(targets: List<Target> = GATE_DOWNLOADS, cloudflareWorkerExit: Boolean = false): List<com.example.vpn.smart.BulkGate.Read> {
+        val reads = mutableListOf<com.example.vpn.smart.BulkGate.Read>()
+        for (t in targets.filterNot { cloudflareWorkerExit && it.cloudflare }) {
+            val read = gateDownload(t)
+            reads += read
+            if (com.example.vpn.smart.BulkGate.measured(read)) break
+        }
+        return reads
+    }
+
     internal fun downloadFrom(t: Target): LegResult {
         val started = clock()
         return try {
@@ -443,6 +458,13 @@ class TrafficCheck(
         /** The bulk gate's download (Fly.io, not Cloudflare, so it works through a Worker exit and on cf=0). */
         val GATE_DOWNLOAD = Target("httpbingo.org", 443, "/bytes/${com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES}",
             com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES)
+        /** The gate's references in order (issue #463): Fly.io first, then httpbin.org, Cloudflare last. */
+        val GATE_DOWNLOADS = listOf(
+            GATE_DOWNLOAD,
+            Target("httpbin.org", 443, "/bytes/${com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES}", com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES),
+            Target("speed.cloudflare.com", 443, "/__down?bytes=${com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES}",
+                com.example.vpn.smart.BulkGate.DOWNLOAD_BYTES, cloudflare = true)
+        )
         val UPLOADS = listOf(
             Target("speed.cloudflare.com", 443, "/__up", echoes = false, cloudflare = true),
             Target("httpbingo.org", 443, "/post"),
