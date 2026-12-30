@@ -583,7 +583,9 @@ object XrayConfigBuilder {
                         put("verifyPeerCertByName", profile.verifyPeerCertByName.trim())
                     }
                     if (profile.echConfigList.isNotBlank()) {
-                        put("echConfigList", profile.echConfigList.trim())
+                        // Autopilot v2: a DoH resolver that did not answer on this network is swapped for one that did
+                        // (EchDoh; a base64 list, a resolver given by name or one that answered is written as saved).
+                        put("echConfigList", com.example.vpn.autopilot.EchDoh.effective(profile.echConfigList.trim()))
                     }
                     if (profile.echSockopt.isNotBlank()) {
                         put("echSockopt", runCatching { JSONObject(profile.echSockopt) }.getOrElse {

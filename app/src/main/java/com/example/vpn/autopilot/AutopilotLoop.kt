@@ -28,7 +28,12 @@ class AutopilotLoop<P : Any>(
     private val label: (P) -> String,
     /** The rotation plan for a fresh path (a new jitter every time). */
     private val planFor: () -> RotationPolicy.Plan,
-    private val tickMs: Long = TICK_MS
+    private val tickMs: Long = TICK_MS,
+    /**
+     * Autopilot v2: keep the standby proven on this network even when it is not hard (the Autopilot setting is on). The
+     * rotation plan still follows [hard]; only the standby's upkeep (one small request a minute) widens.
+     */
+    private val keepWarm: Boolean = hard
 ) {
     enum class SwitchResult {
         /** The new path carries traffic behind the same TUN; the loop goes on with it. */
@@ -54,7 +59,9 @@ class AutopilotLoop<P : Any>(
         val log: (String) -> Unit = {},
         val stop: () -> Boolean,
         /** Issue #463: false while the switch-loop back-off holds ([ChurnGuard.mayLeave]); no rotation starts then. */
-        val mayLeave: () -> Boolean = { true }
+        val mayLeave: () -> Boolean = { true },
+        /** Autopilot v2: the warm standby became ready (true) or was lost (false), for the status line. */
+        val onStandby: (Boolean) -> Unit = {}
     )
 
     data class Rotation(val atMs: Long, val sessionMs: Long, val from: String, val to: String?, val reason: RotationPolicy.Reason,
@@ -105,7 +112,7 @@ class AutopilotLoop<P : Any>(
                 // One failed real check: the watchdog may declare the path dead within seconds, so the standby is proven
                 // now and the failover can switch to it at once (WarmStandby.direct) instead of preparing from cold.
                 val suspect = inputs.failedProbes > 0 && standby.direct(network, routeId(current)) == null
-                if (suspect || standby.refreshDue(network, hard)) refreshStandby(h, current)
+                if (suspect || standby.refreshDue(network, keepWarm)) refreshStandby(h, current)
                 continue
             }
             if (!h.mayLeave()) {
@@ -188,6 +195,7 @@ class AutopilotLoop<P : Any>(
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
         if (latency != null) standby.offer(next, path, network, routeId(next), latency)
         else standby.recheck(routeId(next), null)
+        runCatching { h.onStandby(standby.usable(network, routeId(current)) != null) }
     }
 
     companion object {

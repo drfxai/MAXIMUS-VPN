@@ -2551,4 +2551,16 @@
     <string name="nodes_sub_detected_in_text">В вставленном тексте найдена ссылка подписки: %1$s</string>
     <string name="nodes_sub_detected_mirrors">(+%1$d зеркал)</string>
     <string name="nodes_sub_update_interval">Провайдер обновляет её каждые %1$d ч</string>
+    <string name="ui_autopilot">Автопилот</string>
+    <string name="ui_autopilot_off">Выкл.: умное подключение без проверки сети, резервного пути и упреждающего переключения</string>
+    <string name="ui_autopilot_idle">Проверяет сеть при подключении, выбирает лучший путь и переключается до того, как путь оборвётся</string>
+    <string name="ui_autopilot_checking">Проверка этой сети…</string>
+    <string name="ui_autopilot_testing">Параллельная проверка путей…</string>
+    <string name="ui_autopilot_protecting">Соединение под защитой</string>
+    <string name="ui_autopilot_protecting_standby">Соединение под защитой · резервный путь готов</string>
+    <string name="ui_autopilot_switching">Переход на проверенный путь…</string>
+    <string name="ui_autopilot_net_open">сеть открыта</string>
+    <string name="ui_autopilot_net_filtered">сеть фильтруется</string>
+    <string name="ui_autopilot_net_heavy">сильная фильтрация</string>
+    <string name="ui_autopilot_net_whitelist">белый список (только внутренние пути)</string>
 </resources>

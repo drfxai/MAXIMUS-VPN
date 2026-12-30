@@ -98,11 +98,14 @@ object PathScorer {
      * [candidates] ranked for an automatic pick on [profile]: eligible ones (last good first, then score, then the
      * given order) and skipped ones with their reason. Pure.
      */
-    fun <T> rank(candidates: List<Candidate<T>>, profile: NetworkProfileBook.Profile, now: Long): Ranking<T> {
+    fun <T> rank(candidates: List<Candidate<T>>, profile: NetworkProfileBook.Profile, now: Long,
+                 /** Autopilot v2: points added to each candidate's score ([com.example.vpn.autopilot.AutopilotScore]); 0 = off. */
+                 bonus: (Candidate<T>) -> Double = { 0.0 }): Ranking<T> {
         val scored = candidates.mapIndexed { index, c ->
             val stats = profile.configs[c.fingerprint]
             val lastGood = profile.lastGood != null && profile.lastGood == c.fingerprint
-            index to Scored(c, score(c.family, stats, profile, now, lastGood), lastGood, automaticSkip(c.family, stats, profile, now))
+            val extra = runCatching { bonus(c) }.getOrDefault(0.0).takeIf { it.isFinite() } ?: 0.0
+            index to Scored(c, score(c.family, stats, profile, now, lastGood) + extra, lastGood, automaticSkip(c.family, stats, profile, now))
         }
         val eligible = scored.filter { it.second.skip == null }
             .sortedWith(compareBy<Pair<Int, Scored<T>>> { udpLast(it.second.candidate.family, profile) }

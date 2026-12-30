@@ -86,6 +86,7 @@ class SettingsRepository(context: Context) {
             customBypassRules = prefs.getString("bypass_rules", "localhost,127.0.0.1,*.local,*.lan") ?: "",
             scoringProfile = scoringProfile,
             autoFailoverEnabled = prefs.getBoolean("auto_failover", true),
+            autopilotEnabled = prefs.getBoolean("autopilot_v2", true),
             powerButtonFallback = prefs.getBoolean("power_button_fallback", true),
             speedPickOnMetered = prefs.getBoolean("speed_pick_on_metered", false),
             throughputCheck = prefs.getBoolean("throughput_check", true),
@@ -125,6 +126,7 @@ class SettingsRepository(context: Context) {
             .putString("bypass_rules", settings.customBypassRules)
             .putString("scoring_profile", settings.scoringProfile.name)
             .putBoolean("auto_failover", settings.autoFailoverEnabled)
+            .putBoolean("autopilot_v2", settings.autopilotEnabled)
             .putBoolean("power_button_fallback", settings.powerButtonFallback)
             .putBoolean("speed_pick_on_metered", settings.speedPickOnMetered)
             .putBoolean("throughput_check", settings.throughputCheck)

@@ -29,6 +29,7 @@ interface SettingsActions {
     fun setDarkTheme(dark: Boolean) {}
     fun setScoringProfile(profile: ScoringProfile) {}
     fun setAutoFailover(enabled: Boolean) {}
+    fun setAutopilot(enabled: Boolean) {}
     fun setPowerButtonFallback(enabled: Boolean) {}
     fun setSpeedPickOnMetered(enabled: Boolean) {}
     fun setThroughputCheck(enabled: Boolean) {}

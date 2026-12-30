@@ -44,9 +44,26 @@ class NetworkProfileBook(
         val throughputKbps: Long? = null,
         /** How long the last session that died mid-way had carried traffic before it died. */
         val sessionMsBeforeDeath: Long? = null,
-        val family: PathFamily.Family = PathFamily.Family.TCP
+        val family: PathFamily.Family = PathFamily.Family.TCP,
+        /** Autopilot v2: the transfer check's 64 KB upload through this config here went through / failed. */
+        val uploadOk: Int = 0,
+        val uploadFailed: Int = 0,
+        val lastUploadAt: Long = 0L
     ) {
         val lastSeenAt: Long get() = maxOf(lastSuccessAt, lastFailureAt, lastDeathAt)
+    }
+
+    /**
+     * Autopilot v2: what every config of one [com.example.vpn.autopilot.PathKind] did on one network together. A config
+     * never tried here inherits it, so a new subscription entry of a kind that keeps dying here is not raced first.
+     */
+    data class KindStats(
+        val successes: Int = 0,
+        val failures: Int = 0,
+        val deaths: Int = 0,
+        val lastAt: Long = 0L
+    ) {
+        val attempts: Int get() = successes + failures + deaths
     }
 
     /** One mid-session death on a network: when, after how long, after how many bytes (null: unknown). */
@@ -71,7 +88,9 @@ class NetworkProfileBook(
          * MAXIMUS Autopilot: what each path carried before it died mid-session here (time in ms, bytes), newest last,
          * at most [MAX_DEATH_SAMPLES]. The rotation timer learns the network's kill window from it.
          */
-        val deaths: List<DeathSample> = emptyList()
+        val deaths: List<DeathSample> = emptyList(),
+        /** Autopilot v2: per path kind ([com.example.vpn.autopilot.PathKind.code]), bounded by [MAX_KINDS]. */
+        val kinds: Map<String, KindStats> = emptyMap()
     ) {
         /** Time-to-death samples (ms) of this network. */
         val deathMs: List<Long> get() = deaths.map { it.sessionMs }.filter { it > 0 }
@@ -132,8 +151,10 @@ class NetworkProfileBook(
 
     /** [fingerprint] carried verified traffic after [timeToTrafficMs] with [latencyMs]: it becomes the last good path. */
     @Synchronized
-    fun recordSuccess(network: String, fingerprint: String, family: PathFamily.Family, timeToTrafficMs: Long?, latencyMs: Long?) =
-        update(network) { p ->
+    fun recordSuccess(network: String, fingerprint: String, family: PathFamily.Family, timeToTrafficMs: Long?, latencyMs: Long?,
+                      kind: String? = null) =
+        update(network) { p0 ->
+            val p = withKind(p0, kind) { it.copy(successes = it.successes + 1) }
             val now = clock()
             val s = p.configs[fingerprint] ?: ConfigStats(family = family)
             val next = s.copy(
@@ -153,7 +174,8 @@ class NetworkProfileBook(
 
     /** [fingerprint] did not carry traffic at connect time (a fast failure). */
     @Synchronized
-    fun recordConnectFailure(network: String, fingerprint: String, family: PathFamily.Family) = update(network) { p ->
+    fun recordConnectFailure(network: String, fingerprint: String, family: PathFamily.Family, kind: String? = null) = update(network) { p0 ->
+        val p = withKind(p0, kind) { it.copy(failures = it.failures + 1) }
         val now = clock()
         val s = p.configs[fingerprint] ?: ConfigStats(family = family)
         val next = s.copy(connectFailures = s.connectFailures + 1, lastFailureAt = now, family = family)
@@ -170,7 +192,8 @@ class NetworkProfileBook(
      */
     @Synchronized
     fun recordMidSessionDeath(network: String, fingerprint: String, family: PathFamily.Family, sessionMs: Long?,
-                              bytes: Long? = null) = update(network) { p ->
+                              bytes: Long? = null, kind: String? = null) = update(network) { p0 ->
+        val p = withKind(p0, kind) { it.copy(deaths = it.deaths + 1) }
         val now = clock()
         val s = p.configs[fingerprint] ?: ConfigStats(family = family)
         val next = s.copy(midSessionDeaths = s.midSessionDeaths + 1, lastDeathAt = now, family = family,
@@ -187,6 +210,27 @@ class NetworkProfileBook(
     fun recordThroughput(network: String, fingerprint: String, kbps: Long) = update(network) { p ->
         val s = p.configs[fingerprint] ?: return@update p
         p.copy(configs = p.configs + (fingerprint to s.copy(throughputKbps = ewma(s.throughputKbps, kbps.coerceAtLeast(0)))))
+    }
+
+    /**
+     * Autopilot v2: the transfer check's 64 KB upload through [fingerprint] here went through ([ok]) or failed. A path
+     * whose downloads pass while its uploads fail is the build 222 Wi-Fi failure; the score weighs it ([com.example.vpn.autopilot.AutopilotScore]).
+     */
+    @Synchronized
+    fun recordUpload(network: String, fingerprint: String, ok: Boolean) = update(network) { p ->
+        val s = p.configs[fingerprint] ?: return@update p
+        val next = if (ok) s.copy(uploadOk = s.uploadOk + 1, lastUploadAt = clock())
+            else s.copy(uploadFailed = s.uploadFailed + 1, lastUploadAt = clock())
+        p.copy(configs = p.configs + (fingerprint to next))
+    }
+
+    private fun withKind(p: Profile, kind: String?, change: (KindStats) -> KindStats): Profile {
+        if (kind.isNullOrBlank()) return p
+        val next = change(p.kinds[kind] ?: KindStats()).copy(lastAt = clock())
+        val all = p.kinds + (kind to next)
+        val bounded = if (all.size <= MAX_KINDS) all
+            else all.entries.sortedByDescending { it.value.lastAt }.take(MAX_KINDS).associate { it.key to it.value }
+        return p.copy(kinds = bounded)
     }
 
     /** Forgets every network (Settings → clear what was learned). */
@@ -231,6 +275,7 @@ class NetworkProfileBook(
         const val MAX_CONFIGS = 64
         const val MAX_FAILURES = 20
         const val MAX_DEATH_SAMPLES = 24
+        const val MAX_KINDS = 16
         /** A UDP-filtered verdict is re-tested after three days (or at once when a UDP config works here). */
         const val UDP_VERDICT_TTL_MS = 3L * 24 * 60 * 60 * 1000
         const val HEAVY_TTL_MS = 3L * 24 * 60 * 60 * 1000
@@ -263,8 +308,12 @@ class NetworkProfileBook(
                         .put("ls", s.lastSuccessAt).put("lf", s.lastFailureAt).put("ld", s.lastDeathAt)
                         .put("ttt", s.timeToTrafficMs ?: -1L).put("lat", s.latencyMs ?: -1L)
                         .put("kb", s.throughputKbps ?: -1L).put("sd", s.sessionMsBeforeDeath ?: -1L)
-                        .put("fa", s.family.name))
+                        .put("fa", s.family.name)
+                        .put("uo", s.uploadOk).put("uf", s.uploadFailed).put("ua", s.lastUploadAt))
                 }
+            })
+            .put("k", JSONObject().apply {
+                p.kinds.forEach { (k, s) -> put(k, JSONArray().put(s.successes).put(s.failures).put(s.deaths).put(s.lastAt)) }
             })
 
         private fun optLong(o: JSONObject, k: String): Long? = o.optLong(k, -1L).takeIf { it >= 0 }
@@ -288,7 +337,8 @@ class NetworkProfileBook(
                             lastSuccessAt = s.optLong("ls"), lastFailureAt = s.optLong("lf"), lastDeathAt = s.optLong("ld"),
                             timeToTrafficMs = optLong(s, "ttt"), latencyMs = optLong(s, "lat"),
                             throughputKbps = optLong(s, "kb"), sessionMsBeforeDeath = optLong(s, "sd"),
-                            family = enumOr(s.optString("fa"), PathFamily.Family.TCP))
+                            family = enumOr(s.optString("fa"), PathFamily.Family.TCP),
+                            uploadOk = s.optInt("uo"), uploadFailed = s.optInt("uf"), lastUploadAt = s.optLong("ua"))
                     }
                 }
                 val failures = o.optJSONArray("f")?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty()
@@ -302,7 +352,12 @@ class NetworkProfileBook(
                     heavy = o.optBoolean("h"), heavyAt = o.optLong("ha"),
                     lastGood = o.optString("g").ifBlank { null }, lastGoodAt = o.optLong("ga"),
                     typicalLatencyMs = optLong(o, "l"), failures = failures, configs = configs, updatedAt = o.optLong("t"),
-                    deaths = deaths)
+                    deaths = deaths,
+                    kinds = o.optJSONObject("k")?.let { k ->
+                        k.keys().asSequence().mapNotNull { name ->
+                            k.optJSONArray(name)?.let { a -> name to KindStats(a.optInt(0), a.optInt(1), a.optInt(2), a.optLong(3)) }
+                        }.toMap()
+                    }.orEmpty())
             }
             return out
         }

@@ -64,6 +64,13 @@ class SettingsViewModel(
         settingsRepository.updateSettings(current.copy(autoFailoverEnabled = enabled))
     }
 
+    fun setAutopilot(enabled: Boolean) {
+        val current = settingsRepository.getSettings()
+        XrayLogManager.i("SETTINGS", "Autopilot updated: $enabled")
+        settingsRepository.updateSettings(current.copy(autopilotEnabled = enabled))
+        com.example.vpn.autopilot.AutopilotStatus.reset(enabled)
+    }
+
     fun setPowerButtonFallback(enabled: Boolean) {
         val current = settingsRepository.getSettings()
         XrayLogManager.i("SETTINGS", "Power button fallback updated: $enabled")

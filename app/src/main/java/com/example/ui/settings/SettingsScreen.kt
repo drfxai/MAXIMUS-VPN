@@ -730,6 +730,7 @@ private class ViewModelSettingsActions(private val vm: SettingsViewModel) : Sett
     override fun setDarkTheme(dark: Boolean) = vm.setDarkTheme(dark)
     override fun setScoringProfile(profile: ScoringProfile) = vm.setScoringProfile(profile)
     override fun setAutoFailover(enabled: Boolean) = vm.setAutoFailover(enabled)
+    override fun setAutopilot(enabled: Boolean) = vm.setAutopilot(enabled)
     override fun setPowerButtonFallback(enabled: Boolean) = vm.setPowerButtonFallback(enabled)
     override fun setSpeedPickOnMetered(enabled: Boolean) = vm.setSpeedPickOnMetered(enabled)
     override fun setThroughputCheck(enabled: Boolean) = vm.setThroughputCheck(enabled)

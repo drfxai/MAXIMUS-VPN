@@ -168,6 +168,15 @@ fun ConnectionSettingsPage(
                     onCheckedChange = actions::setThroughputCheck
                 )
                 SettingsDivider()
+                val autopilot by com.example.vpn.autopilot.AutopilotStatus.state.collectAsState()
+                SettingsSwitchRow(
+                    title = stringResource(R.string.ui_autopilot),
+                    subtitle = autopilotSubtitle(settings.autopilotEnabled, autopilot),
+                    icon = Icons.Default.TravelExplore,
+                    checked = settings.autopilotEnabled,
+                    onCheckedChange = actions::setAutopilot
+                )
+                SettingsDivider()
                 SettingsNavRow(
                     title = stringResource(R.string.ui_learned_network_data),
                     subtitle = learnedSummary,
@@ -1241,4 +1250,26 @@ private fun LogoTile(logo: @Composable () -> Unit) {
             .background(AppTheme.colors.surfaceElevated),
         contentAlignment = Alignment.Center
     ) { logo() }
+}
+
+/** Autopilot v2: the Settings row's second line, in the user's language, from [com.example.vpn.autopilot.AutopilotStatus]. */
+@Composable
+private fun autopilotSubtitle(enabled: Boolean, state: com.example.vpn.autopilot.AutopilotStatus.State): String {
+    if (!enabled) return stringResource(R.string.ui_autopilot_off)
+    val phase = when (state.phase) {
+        com.example.vpn.autopilot.AutopilotStatus.Phase.CHECKING -> stringResource(R.string.ui_autopilot_checking)
+        com.example.vpn.autopilot.AutopilotStatus.Phase.TESTING -> stringResource(R.string.ui_autopilot_testing)
+        com.example.vpn.autopilot.AutopilotStatus.Phase.PROTECTING -> if (state.standbyReady)
+            stringResource(R.string.ui_autopilot_protecting_standby) else stringResource(R.string.ui_autopilot_protecting)
+        com.example.vpn.autopilot.AutopilotStatus.Phase.SWITCHING -> stringResource(R.string.ui_autopilot_switching)
+        else -> stringResource(R.string.ui_autopilot_idle)
+    }
+    val network = when (state.severity) {
+        com.example.vpn.autopilot.NetworkConditions.Severity.OPEN -> stringResource(R.string.ui_autopilot_net_open)
+        com.example.vpn.autopilot.NetworkConditions.Severity.FILTERED -> stringResource(R.string.ui_autopilot_net_filtered)
+        com.example.vpn.autopilot.NetworkConditions.Severity.HEAVY -> stringResource(R.string.ui_autopilot_net_heavy)
+        com.example.vpn.autopilot.NetworkConditions.Severity.WHITELIST -> stringResource(R.string.ui_autopilot_net_whitelist)
+        com.example.vpn.autopilot.NetworkConditions.Severity.UNKNOWN -> null
+    }
+    return if (network == null) phase else "$phase · $network"
 }
