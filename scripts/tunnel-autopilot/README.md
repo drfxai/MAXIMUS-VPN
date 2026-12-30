@@ -26,7 +26,7 @@ frp over QUIC is supported (`FRP_QUIC_SOCKS`) but off by default: the relay we t
 - Before a switch the target must answer a live probe; `xray api bo` then moves only new connections.
 - `/run/maximus-autopilot/pin` (one tag) prefers that path while it is alive.
 - When the reverse path keeps failing while others work, the relay resets only the abroad server's sockets to the reverse port, so the abroad side re-dials a fresh flow.
-- Test traffic: ~0.9 GB/day (the earlier 60 s pool-watch: ~3 GB/day).
+- Test traffic: ~0.9 GB/day, estimated from probe sizes and cadence, not metered (the earlier 60 s pool-watch: ~3 GB/day).
 
 ## Install / undo
 ```
