@@ -33,7 +33,9 @@ class AutopilotLoop<P : Any>(
      * Autopilot v2: keep the standby proven on this network even when it is not hard (the Autopilot setting is on). The
      * rotation plan still follows [hard]; only the standby's upkeep (one small request a minute) widens.
      */
-    private val keepWarm: Boolean = hard
+    private val keepWarm: Boolean = hard,
+    /** How often the standby is re-proved (the on-device agent tunes it per network, within 30–120 s). */
+    private val standbyRefreshMs: () -> Long = { WarmStandby.REFRESH_MS }
 ) {
     enum class SwitchResult {
         /** The new path carries traffic behind the same TUN; the loop goes on with it. */
@@ -112,7 +114,7 @@ class AutopilotLoop<P : Any>(
                 // One failed real check: the watchdog may declare the path dead within seconds, so the standby is proven
                 // now and the failover can switch to it at once (WarmStandby.direct) instead of preparing from cold.
                 val suspect = inputs.failedProbes > 0 && standby.direct(network, routeId(current)) == null
-                if (suspect || standby.refreshDue(network, keepWarm)) refreshStandby(h, current)
+                if (suspect || standby.refreshDue(network, keepWarm, standbyRefreshMs().coerceIn(30_000L, 120_000L))) refreshStandby(h, current)
                 continue
             }
             if (!h.mayLeave()) {

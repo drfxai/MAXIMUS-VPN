@@ -2556,4 +2556,18 @@
     <string name="ui_autopilot_net_filtered">network filtered</string>
     <string name="ui_autopilot_net_heavy">heavy filtering</string>
     <string name="ui_autopilot_net_whitelist">whitelist (only domestic paths)</string>
+    <string name="ui_device_agent">On-device AI agent</string>
+    <string name="ui_device_agent_nothing">Learns on this phone, no cloud: nothing learned yet</string>
+    <string name="ui_device_agent_summary">%1$d network(s) learned · %2$d events remembered</string>
+    <string name="ui_device_agent_sheet_subtitle">Runs fully on this phone, so it works while the VPN is down. It remembers every connection and never deletes it, learns the best path for each network, repairs broken states and tunes itself.</string>
+    <string name="ui_device_agent_best_paths">Best path per network</string>
+    <string name="ui_device_agent_best_line">%1$s · %2$d%% success · %3$d tries</string>
+    <string name="ui_device_agent_heals">Last self-heal actions</string>
+    <string name="ui_device_agent_no_heals">No repairs needed so far</string>
+    <string name="ui_device_agent_memory">Memory: %1$s on the phone, %2$s archived (%3$d segments) · policy v%4$d · %5$d paths paused</string>
+    <string name="ui_device_agent_export">Export memory</string>
+    <string name="ui_device_agent_import">Import memory</string>
+    <string name="ui_device_agent_exported">Saved: %1$s</string>
+    <string name="ui_device_agent_imported">Merged %1$d new events</string>
+    <string name="ui_device_agent_failed">Could not read or write the file</string>
 </resources>

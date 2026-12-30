@@ -29,6 +29,19 @@ class NetworkProfileBook(
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     enum class UdpStatus { OPEN, FILTERED, UNKNOWN }
+
+    /**
+     * One outcome as it was recorded, for observers (the on-device agent's journal, [com.example.vpn.agent.AiAgent]):
+     * [type] is success / failure / death / throughput / upload. Never holds an address or credential.
+     */
+    data class Observation(val type: String, val network: String, val fingerprint: String, val kind: String? = null,
+                           val timeToTrafficMs: Long? = null, val latencyMs: Long? = null, val sessionMs: Long? = null,
+                           val bytes: Long? = null, val kbps: Long? = null, val ok: Boolean? = null)
+
+    /** Called after every recorded outcome; must not throw or block (the agent posts to its own thread). */
+    @Volatile var observer: ((Observation) -> Unit)? = null
+
+    private fun observe(o: Observation) { if (o.network.isNotBlank()) runCatching { observer?.invoke(o) } }
     enum class DnsStatus { HEALTHY, POISONED, FAILING, UNKNOWN }
 
     /** What one config did on one network. Latency and time-to-traffic are running averages. */
@@ -152,7 +165,7 @@ class NetworkProfileBook(
     /** [fingerprint] carried verified traffic after [timeToTrafficMs] with [latencyMs]: it becomes the last good path. */
     @Synchronized
     fun recordSuccess(network: String, fingerprint: String, family: PathFamily.Family, timeToTrafficMs: Long?, latencyMs: Long?,
-                      kind: String? = null) =
+                      kind: String? = null) {
         update(network) { p0 ->
             val p = withKind(p0, kind) { it.copy(successes = it.successes + 1) }
             val now = clock()
@@ -171,18 +184,23 @@ class NetworkProfileBook(
                 typicalLatencyMs = ewma(p.typicalLatencyMs, latencyMs?.coerceAtLeast(0)),
                 udp = udp.first, udpVerdictAt = udp.second)
         }
+        observe(Observation("success", network, fingerprint, kind, timeToTrafficMs, latencyMs, ok = true))
+    }
 
     /** [fingerprint] did not carry traffic at connect time (a fast failure). */
     @Synchronized
-    fun recordConnectFailure(network: String, fingerprint: String, family: PathFamily.Family, kind: String? = null) = update(network) { p0 ->
-        val p = withKind(p0, kind) { it.copy(failures = it.failures + 1) }
-        val now = clock()
-        val s = p.configs[fingerprint] ?: ConfigStats(family = family)
-        val next = s.copy(connectFailures = s.connectFailures + 1, lastFailureAt = now, family = family)
-        var updated = p.copy(configs = p.configs + (fingerprint to next), failures = (p.failures + now).takeLast(MAX_FAILURES))
-        // UDP configs failing here with none working: UDP counts as filtered.
-        if (family == PathFamily.Family.UDP && udpFailingHere(updated)) updated = updated.copy(udp = UdpStatus.FILTERED, udpVerdictAt = now)
-        updated
+    fun recordConnectFailure(network: String, fingerprint: String, family: PathFamily.Family, kind: String? = null) {
+        update(network) { p0 ->
+            val p = withKind(p0, kind) { it.copy(failures = it.failures + 1) }
+            val now = clock()
+            val s = p.configs[fingerprint] ?: ConfigStats(family = family)
+            val next = s.copy(connectFailures = s.connectFailures + 1, lastFailureAt = now, family = family)
+            var updated = p.copy(configs = p.configs + (fingerprint to next), failures = (p.failures + now).takeLast(MAX_FAILURES))
+            // UDP configs failing here with none working: UDP counts as filtered.
+            if (family == PathFamily.Family.UDP && udpFailingHere(updated)) updated = updated.copy(udp = UdpStatus.FILTERED, udpVerdictAt = now)
+            updated
+        }
+        observe(Observation("failure", network, fingerprint, kind, ok = false))
     }
 
     /**
@@ -192,24 +210,30 @@ class NetworkProfileBook(
      */
     @Synchronized
     fun recordMidSessionDeath(network: String, fingerprint: String, family: PathFamily.Family, sessionMs: Long?,
-                              bytes: Long? = null, kind: String? = null) = update(network) { p0 ->
-        val p = withKind(p0, kind) { it.copy(deaths = it.deaths + 1) }
-        val now = clock()
-        val s = p.configs[fingerprint] ?: ConfigStats(family = family)
-        val next = s.copy(midSessionDeaths = s.midSessionDeaths + 1, lastDeathAt = now, family = family,
-            sessionMsBeforeDeath = sessionMs?.coerceAtLeast(0))
-        var updated = p.copy(configs = p.configs + (fingerprint to next), failures = (p.failures + now).takeLast(MAX_FAILURES),
-            lastGood = p.lastGood.takeUnless { it == fingerprint }, lastGoodAt = if (p.lastGood == fingerprint) 0L else p.lastGoodAt,
-            deaths = if (sessionMs != null && sessionMs > 0) (p.deaths + DeathSample(now, sessionMs, bytes?.takeIf { it > 0 }))
-                .takeLast(MAX_DEATH_SAMPLES) else p.deaths)
-        if (family == PathFamily.Family.UDP) updated = updated.copy(udp = UdpStatus.FILTERED, udpVerdictAt = now)
-        updated
+                              bytes: Long? = null, kind: String? = null) {
+        update(network) { p0 ->
+            val p = withKind(p0, kind) { it.copy(deaths = it.deaths + 1) }
+            val now = clock()
+            val s = p.configs[fingerprint] ?: ConfigStats(family = family)
+            val next = s.copy(midSessionDeaths = s.midSessionDeaths + 1, lastDeathAt = now, family = family,
+                sessionMsBeforeDeath = sessionMs?.coerceAtLeast(0))
+            var updated = p.copy(configs = p.configs + (fingerprint to next), failures = (p.failures + now).takeLast(MAX_FAILURES),
+                lastGood = p.lastGood.takeUnless { it == fingerprint }, lastGoodAt = if (p.lastGood == fingerprint) 0L else p.lastGoodAt,
+                deaths = if (sessionMs != null && sessionMs > 0) (p.deaths + DeathSample(now, sessionMs, bytes?.takeIf { it > 0 }))
+                    .takeLast(MAX_DEATH_SAMPLES) else p.deaths)
+            if (family == PathFamily.Family.UDP) updated = updated.copy(udp = UdpStatus.FILTERED, udpVerdictAt = now)
+            updated
+        }
+        observe(Observation("death", network, fingerprint, kind, sessionMs = sessionMs, bytes = bytes, ok = false))
     }
 
     @Synchronized
-    fun recordThroughput(network: String, fingerprint: String, kbps: Long) = update(network) { p ->
-        val s = p.configs[fingerprint] ?: return@update p
-        p.copy(configs = p.configs + (fingerprint to s.copy(throughputKbps = ewma(s.throughputKbps, kbps.coerceAtLeast(0)))))
+    fun recordThroughput(network: String, fingerprint: String, kbps: Long) {
+        update(network) { p ->
+            val s = p.configs[fingerprint] ?: return@update p
+            p.copy(configs = p.configs + (fingerprint to s.copy(throughputKbps = ewma(s.throughputKbps, kbps.coerceAtLeast(0)))))
+        }
+        observe(Observation("throughput", network, fingerprint, kbps = kbps))
     }
 
     /**
@@ -217,11 +241,14 @@ class NetworkProfileBook(
      * whose downloads pass while its uploads fail is the build 222 Wi-Fi failure; the score weighs it ([com.example.vpn.autopilot.AutopilotScore]).
      */
     @Synchronized
-    fun recordUpload(network: String, fingerprint: String, ok: Boolean) = update(network) { p ->
-        val s = p.configs[fingerprint] ?: return@update p
-        val next = if (ok) s.copy(uploadOk = s.uploadOk + 1, lastUploadAt = clock())
-            else s.copy(uploadFailed = s.uploadFailed + 1, lastUploadAt = clock())
-        p.copy(configs = p.configs + (fingerprint to next))
+    fun recordUpload(network: String, fingerprint: String, ok: Boolean) {
+        update(network) { p ->
+            val s = p.configs[fingerprint] ?: return@update p
+            val next = if (ok) s.copy(uploadOk = s.uploadOk + 1, lastUploadAt = clock())
+                else s.copy(uploadFailed = s.uploadFailed + 1, lastUploadAt = clock())
+            p.copy(configs = p.configs + (fingerprint to next))
+        }
+        observe(Observation("upload", network, fingerprint, ok = ok))
     }
 
     private fun withKind(p: Profile, kind: String?, change: (KindStats) -> KindStats): Profile {

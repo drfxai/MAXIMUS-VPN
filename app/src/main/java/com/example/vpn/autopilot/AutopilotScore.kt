@@ -37,9 +37,11 @@ object AutopilotScore {
     const val MIN_BONUS = -60.0
     const val MAX_BONUS = 40.0
 
-    data class Parts(val conditions: Double, val kind: Double, val upload: Double, val explore: Double) {
-        val total: Double get() = (conditions + kind + upload + explore).coerceIn(MIN_BONUS, MAX_BONUS)
-        fun describe(): String = "conditions ${f(conditions)}, kind ${f(kind)}, upload ${f(upload)}, explore ${f(explore)}"
+    data class Parts(val conditions: Double, val kind: Double, val upload: Double, val explore: Double,
+                     /** The on-device agent's learned advice ([com.example.vpn.agent.AgentBrain.advice]); 0 when it has none. */
+                     val agent: Double = 0.0) {
+        val total: Double get() = (conditions + kind + upload + explore + agent).coerceIn(MIN_BONUS, MAX_BONUS)
+        fun describe(): String = "conditions ${f(conditions)}, kind ${f(kind)}, upload ${f(upload)}, explore ${f(explore)}, agent ${f(agent)}"
         private fun f(v: Double) = "%+.1f".format(java.util.Locale.US, v)
     }
 

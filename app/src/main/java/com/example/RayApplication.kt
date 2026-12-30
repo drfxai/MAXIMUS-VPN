@@ -572,6 +572,17 @@ class RayApplication : Application() {
             XrayLogManager.e("APP", "Fatal error initializing application database/repositories: ${e.localizedMessage}", e)
         }
 
+        // On-device AI agent: experience journal (never deleted), learned path advice, self-healing, self-tuning.
+        // Off the main thread; a failure leaves the app exactly as it was without it.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val host = if (::settingsRepository.isInitialized && ::subscriptionRepository.isInitialized && ::serverRepository.isInitialized)
+                    com.example.vpn.agent.AppAgentHost(this@RayApplication, settingsRepository, subscriptionRepository,
+                        { if (::subscriptionManager.isInitialized) subscriptionManager else null }, serverRepository) else null
+                com.example.vpn.agent.AiAgent.start(this@RayApplication, networkMemory.profiles, host)
+            }.onFailure { XrayLogManager.w("AGENT", "AI agent not started: ${it.javaClass.simpleName}") }
+        }
+
         // Database initialization ready for user configuration imports
         XrayLogManager.i("APP", "Application environment initialized successfully.")
 

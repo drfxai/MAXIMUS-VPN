@@ -2545,4 +2545,18 @@
     <string name="ui_autopilot_net_filtered">شبکه فیلترشده</string>
     <string name="ui_autopilot_net_heavy">فیلترینگ شدید</string>
     <string name="ui_autopilot_net_whitelist">لیست سفید (فقط مسیرهای داخلی)</string>
+    <string name="ui_device_agent">دستیار هوشمند</string>
+    <string name="ui_device_agent_nothing">روی همین گوشی یاد می‌گیرد، بدون سرور ابری: هنوز چیزی یاد نگرفته</string>
+    <string name="ui_device_agent_summary">%1$d شبکه آموخته · %2$d رویداد در حافظه</string>
+    <string name="ui_device_agent_sheet_subtitle">کاملاً روی همین گوشی کار می‌کند، پس وقتی VPN قطع است هم کار می‌کند. هر اتصال را به خاطر می‌سپارد و هرگز پاک نمی‌کند، بهترین مسیر هر شبکه را یاد می‌گیرد، خرابی‌ها را خودش ترمیم می‌کند و خودش را تنظیم می‌کند.</string>
+    <string name="ui_device_agent_best_paths">بهترین مسیر هر شبکه</string>
+    <string name="ui_device_agent_best_line">%1$s · %2$d%% موفق · %3$d تلاش</string>
+    <string name="ui_device_agent_heals">آخرین ترمیم‌های خودکار</string>
+    <string name="ui_device_agent_no_heals">تا اینجا نیازی به ترمیم نبود</string>
+    <string name="ui_device_agent_memory">حافظه: %1$s روی گوشی، %2$s بایگانی (%3$d بخش) · سیاست نسخه %4$d · %5$d مسیر موقتاً کنار گذاشته شده</string>
+    <string name="ui_device_agent_export">پشتیبان‌گیری از حافظه</string>
+    <string name="ui_device_agent_import">بازیابی حافظه</string>
+    <string name="ui_device_agent_exported">ذخیره شد: %1$s</string>
+    <string name="ui_device_agent_imported">%1$d رویداد تازه اضافه شد</string>
+    <string name="ui_device_agent_failed">خواندن یا نوشتن فایل ممکن نشد</string>
 </resources>
