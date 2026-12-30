@@ -1,0 +1,15 @@
+#!/bin/sh
+# MAXIMUS autopilot: iptables rules paqet needs on its port (raw-socket carrier).
+# The kernel must neither track these packets nor answer them with RST. Idempotent; every rule
+# carries the comment maximus-ap so it is easy to find and remove.  usage: ap-paqet-fw add|del PORT
+set -u
+op=$1; p=$2
+r() { # table chain rule...
+  t=$1; c=$2; shift 2
+  if [ "$op" = add ]; then iptables -t "$t" -C "$c" "$@" -m comment --comment maximus-ap 2>/dev/null || iptables -t "$t" -I "$c" 1 "$@" -m comment --comment maximus-ap
+  else while iptables -t "$t" -D "$c" "$@" -m comment --comment maximus-ap 2>/dev/null; do :; done; fi
+}
+r raw PREROUTING -p tcp --dport "$p" -j NOTRACK
+r raw OUTPUT -p tcp --sport "$p" -j NOTRACK
+r mangle OUTPUT -p tcp --sport "$p" --tcp-flags RST RST -j DROP
+exit 0

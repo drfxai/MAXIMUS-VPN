@@ -1,0 +1,21 @@
+[Unit]
+Description=Maximus pool: one local SOCKS over all relay->abroad paths, bulk-verified (added 2026-12-30)
+After=network-online.target maximus-tunnel.service maximus-tunnel-hy.service fast-yt-hy2client.service
+Wants=network-online.target
+
+[Service]
+ExecStartPre=+/usr/local/lib/maximus/pool-gen
+ExecStartPre=/usr/local/lib/maximus/tunnel/xray run -test -c /etc/maximus/pool/config.json
+ExecStart=/usr/local/lib/maximus/tunnel/xray run -c /etc/maximus/pool/config.json
+User=maximus
+Group=maximus
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
