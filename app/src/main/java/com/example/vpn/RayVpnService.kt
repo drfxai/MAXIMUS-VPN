@@ -516,7 +516,7 @@ class RayVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_KEEP_RESCUING || intent?.action == ACTION_BLOCK_TRAFFIC) {
-            onUnprotectedChoice(if (intent.action == ACTION_KEEP_RESCUING) com.example.vpn.safety.UnprotectedWarning.Choice.KEEP_RESCUING
+            onUnprotectedChoice(if (intent?.action == ACTION_KEEP_RESCUING) com.example.vpn.safety.UnprotectedWarning.Choice.KEEP_RESCUING
                 else com.example.vpn.safety.UnprotectedWarning.Choice.BLOCK_TRAFFIC)
             return START_STICKY
         }
