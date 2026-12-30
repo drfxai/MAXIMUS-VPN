@@ -22,8 +22,14 @@ class StrikeWindowTest {
         assertTrue(w.shouldSwitch())
     }
 
-    @Test fun oneFailureWithNothingReceivedSwitches() {
+    @Test fun oneFailureWithNothingReceivedNoLongerSwitchesAlone() {
+        // Build 222: an idle phone receives nothing, so "one failure with nothing received" tore healthy paths down on a
+        // single 4 s timeout. It now only asks for the next check at once; the second real failure decides.
         val w = window()
+        w.fail(zeroThroughput = true)
+        assertFalse(w.shouldSwitch())
+        assertTrue(w.nothingReceivedOnFailure())
+        now += WatchPolicy.RECHECK_INTERVAL_MS
         w.fail(zeroThroughput = true)
         assertTrue(w.shouldSwitch())
     }

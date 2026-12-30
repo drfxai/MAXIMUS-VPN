@@ -29,4 +29,36 @@ object WatchPolicy {
 
     /** The cap of one watchdog request when the route's step limit is [stepMs]: [PROBE_CAP_MS], or longer for slow routes. */
     fun probeCapMs(stepMs: Int): Long = maxOf(PROBE_CAP_MS, stepMs.toLong())
+
+    /** Longest a single-hop watchdog request may take on a slow link ([adaptiveProbeCapMs]). */
+    const val MAX_ADAPTIVE_CAP_MS = 10_000L
+
+    /**
+     * No watchdog check before this long after a verified connect (build 222: the first strike came ~9 s after connect,
+     * while the post-connect transfer check still filled the link).
+     */
+    const val GRACE_AFTER_CONNECT_MS = 12_000L
+
+    /**
+     * Issue #463 (build 222): a fixed 4 s cap on a link whose own round trip is 2-4 s turns every check into a timeout.
+     * The cap follows the measured link: at least [probeCapMs] for the route ([stepMs]); with a measured round trip
+     * [rttMs], 3x it plus one second; on a link measured below the quality floor ([bytesPerSecond]) two seconds more;
+     * never more than [MAX_ADAPTIVE_CAP_MS] on a single-hop route (multi-hop routes keep their longer step). A check
+     * after a failure with nothing received ([nothingReceived]) uses the base cap: a dead path is not given more time.
+     * Pure.
+     */
+    fun adaptiveProbeCapMs(stepMs: Int, rttMs: Long?, bytesPerSecond: Long?, nothingReceived: Boolean = false): Long {
+        val base = probeCapMs(stepMs)
+        if (nothingReceived) return base
+        var cap = base
+        if (rttMs != null && rttMs > 0) cap = maxOf(cap, rttMs * 3 + 1_000L)
+        if (bytesPerSecond != null && bytesPerSecond in 1 until com.example.vpn.autopilot.QualityFloor.FLOOR_BYTES_PER_SECOND) cap += 2_000L
+        return cap.coerceAtMost(maxOf(MAX_ADAPTIVE_CAP_MS, base))
+    }
+
+    /** The first check after monitoring starts waits out [GRACE_AFTER_CONNECT_MS] since [verifiedAt]. Pure. */
+    fun firstCheckDelayMs(verifiedAt: Long?, now: Long): Long {
+        val since = if (verifiedAt == null || verifiedAt <= 0) 0L else (now - verifiedAt).coerceAtLeast(0L)
+        return maxOf(HEALTHY_INTERVAL_MS, GRACE_AFTER_CONNECT_MS - since)
+    }
 }

@@ -70,7 +70,9 @@ class DnsttSidecar : SidecarEngine {
         require(context.upstreamSocks == null) { "Dnstt cannot skip a requested carrier hop" }
         val s = settings(profile)
         return SidecarLaunch(
-            command = command(s, context.executable.absolutePath, context.socksPort),
+            // Build 222: a lone DoH resolver whose connection the network closes ("recvLoop doh https://8.8.8.8/dns-query:
+            // read dummy dummy: operation on closed connection") ended the engine; backups of other kinds go after it.
+            command = command(withFallbackResolvers(s), context.executable.absolutePath, context.socksPort),
             // The port opens before the handshake, so ready waits for the client's "session ready" line too: the
             // connection is never reported up before the server has answered. The client gives up (and exits) after
             // HANDSHAKE_TIMEOUT_S; it also exits when its session dies later, which the engine watcher turns into a
@@ -147,8 +149,34 @@ class DnsttSidecar : SidecarEngine {
         /** Queries per second when a profile names none: under the ~5 a second that gets blocked. */
         const val DEFAULT_QPS = 4
         const val MAX_QPS = 4
-        /** How long dnstt-client waits for the server's handshake answer before it exits. */
-        const val HANDSHAKE_TIMEOUT_S = 45
+        /**
+         * How long dnstt-client waits for the server's handshake answer before it exits. Issue #463 (build 222): an
+         * unanswered handshake held the rescue for 45 s and then ended the session; a DNS tunnel is one rescue candidate
+         * among others, so its wait is capped and a timeout is one failed candidate, never fatal.
+         */
+        const val HANDSHAKE_TIMEOUT_S = 15
+
+        /**
+         * Backups appended after a profile's only resolver when it is DoH (other kinds first, so one closed DoH connection
+         * or one blocked transport does not take the whole tunnel down). IP-address hosts only (no lookup of their own).
+         */
+        val FALLBACK_RESOLVERS: List<Pair<ResolverKind, String>> = listOf(
+            ResolverKind.UDP to "8.8.8.8:53",
+            ResolverKind.DOT to "1.1.1.1:853",
+            ResolverKind.DOH to "https://1.1.1.1/dns-query",
+            ResolverKind.DOH to "https://9.9.9.9/dns-query"
+        )
+
+        /**
+         * [s] with [FALLBACK_RESOLVERS] after its resolver when it has exactly one and that one is DoH; unchanged otherwise
+         * (a profile that lists several resolvers chose them). Never above [MAX_RESOLVERS]; the rate limit stays the
+         * profile's (over all resolvers unless it asked for per-resolver limits). Pure.
+         */
+        fun withFallbackResolvers(s: Settings): Settings {
+            if (s.resolvers.size != 1 || s.kind != ResolverKind.DOH) return s
+            val extra = FALLBACK_RESOLVERS.map { Resolver(it.first, it.second) }.filter { r -> s.resolvers.none { it.address == r.address } }
+            return s.copy(resolvers = (s.resolvers + extra).take(MAX_RESOLVERS))
+        }
         /** Program start plus the handshake through DNS. */
         const val READY_TIMEOUT_MS = (HANDSHAKE_TIMEOUT_S + 5) * 1_000L
         /** dnstt-client's line once the Noise handshake is done and the session is up. */
