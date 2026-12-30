@@ -107,6 +107,7 @@ fun ConnectionSettingsPage(
     onBack: () -> Unit
 ) {
     var showScoring by rememberSaveable { mutableStateOf(false) }
+    var showAgent by rememberSaveable { mutableStateOf(false) }
     var showEngines by rememberSaveable { mutableStateOf(false) }
     Column {
         SettingsTopBar(stringResource(R.string.ui_connection), onBack = onBack)
@@ -183,6 +184,8 @@ fun ConnectionSettingsPage(
                     icon = Icons.Default.Psychology,
                     onClick = onOpenLearnedNetworks
                 )
+                SettingsDivider()
+                AiAgentRow(onClick = { showAgent = true })
             }
 
             SettingsSectionLabel(stringResource(R.string.ui_proxy_core))
@@ -239,6 +242,8 @@ fun ConnectionSettingsPage(
             }
         }
     }
+
+    if (showAgent) AiAgentSheet(onDismiss = { showAgent = false })
 
     if (showScoring) {
         ModalBottomSheet(

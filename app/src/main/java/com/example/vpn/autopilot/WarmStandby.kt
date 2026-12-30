@@ -38,12 +38,15 @@ class WarmStandby<P : Any>(private val clock: () -> Long = System::currentTimeMi
     fun direct(network: String, runningId: String?): Entry<P>? =
         usable(network, runningId)?.takeIf { clock() - it.verifiedAt in 0 until DIRECT_SWITCH_MS }
 
-    /** True when the standby on [network] should be re-proved now ([hard] network, older than [REFRESH_MS]). */
+    /**
+     * True when the standby on [network] should be re-proved now ([hard] network, older than [refreshMs]: [REFRESH_MS] unless
+     * the on-device agent tuned it for this network, within 30–120 s).
+     */
     @Synchronized
-    fun refreshDue(network: String, hard: Boolean): Boolean {
+    fun refreshDue(network: String, hard: Boolean, refreshMs: Long = REFRESH_MS): Boolean {
         if (!hard) return false
         val e = entry ?: return true
-        return e.network != network || clock() - e.verifiedAt >= REFRESH_MS
+        return e.network != network || clock() - e.verifiedAt >= refreshMs
     }
 
     /** A re-check of the standby passed ([latencyMs]) or failed (null: it is dropped). */

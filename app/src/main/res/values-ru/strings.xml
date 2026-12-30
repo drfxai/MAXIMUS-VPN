@@ -2563,4 +2563,18 @@
     <string name="ui_autopilot_net_filtered">сеть фильтруется</string>
     <string name="ui_autopilot_net_heavy">сильная фильтрация</string>
     <string name="ui_autopilot_net_whitelist">белый список (только внутренние пути)</string>
+    <string name="ui_device_agent">ИИ-агент на устройстве</string>
+    <string name="ui_device_agent_nothing">Учится на телефоне, без облака: пока ничего не изучено</string>
+    <string name="ui_device_agent_summary">Изучено сетей: %1$d · событий в памяти: %2$d</string>
+    <string name="ui_device_agent_sheet_subtitle">Работает полностью на телефоне, поэтому действует и при отключённом VPN. Запоминает каждое подключение и никогда не удаляет его, находит лучший путь для каждой сети, сам исправляет сбои и подстраивает свои параметры.</string>
+    <string name="ui_device_agent_best_paths">Лучший путь для каждой сети</string>
+    <string name="ui_device_agent_best_line">%1$s · успех %2$d%% · попыток %3$d</string>
+    <string name="ui_device_agent_heals">Последние самовосстановления</string>
+    <string name="ui_device_agent_no_heals">Пока исправлять ничего не пришлось</string>
+    <string name="ui_device_agent_memory">Память: %1$s на телефоне, %2$s в архиве (сегментов: %3$d) · политика v%4$d · приостановлено путей: %5$d</string>
+    <string name="ui_device_agent_export">Экспорт памяти</string>
+    <string name="ui_device_agent_import">Импорт памяти</string>
+    <string name="ui_device_agent_exported">Сохранено: %1$s</string>
+    <string name="ui_device_agent_imported">Добавлено новых событий: %1$d</string>
+    <string name="ui_device_agent_failed">Не удалось прочитать или записать файл</string>
 </resources>

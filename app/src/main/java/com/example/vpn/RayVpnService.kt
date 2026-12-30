@@ -1822,7 +1822,9 @@ class RayVpnService : VpnService() {
             val frozen = com.example.vpn.smart.FrozenGuard.widen(networkMemory.freezes.frozen(network), pool)
             val eligible = com.example.vpn.smart.ServerRace.rank(pool, exclude = exclude + frozen,
                 limit = com.example.vpn.smart.ServerRace.FULL_LIMIT).filterNot { recentlyFailed(it) }
-            val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, started, bonus = autopilotBonus(routeNetwork))
+            val wave = com.example.vpn.netaware.NetworkAware.firstWave(eligible, prof, started, bonus = autopilotBonus(routeNetwork),
+                // On-device agent: race width tuned per network from its failure rate (within the connect budget's 3..5).
+                width = if (autopilotOn()) com.example.vpn.agent.AiAgent.raceWidth(routeNetwork) else com.example.vpn.netaware.ConnectBudget.RACE_WIDTH)
             wave.ranking.skipped.forEach { sk ->
                 sk.skip?.let { netSkipped += com.example.vpn.netaware.DecisionReason.Skipped(sk.candidate.label, it) }
             }
@@ -1996,7 +1998,9 @@ class RayVpnService : VpnService() {
                             System.currentTimeMillis(), random.nextDouble(), random.nextDouble())
                     },
                     // Autopilot v2: the standby is kept proven on every network while the Autopilot is on.
-                    keepWarm = hard || autopilotV2)
+                    keepWarm = hard || autopilotV2,
+                    // On-device agent: the re-proof interval it tuned for this network (30–120 s; 60 s by default).
+                    standbyRefreshMs = { if (autopilotV2) com.example.vpn.agent.AiAgent.standbyRefreshMs(network) else com.example.vpn.autopilot.WarmStandby.REFRESH_MS })
                 runCatching {
                     loop.run(com.example.vpn.autopilot.AutopilotLoop.Hooks<VlessProfile>(
                         running = { swapHost?.owner?.invoke() },
@@ -4958,7 +4962,12 @@ class RayVpnService : VpnService() {
         val prof = runCatching { networkMemory.profiles.profile(network) }.getOrNull() ?: return { 0.0 }
         val conditions = autopilotConditions?.takeIf { it.first == network && now - it.second.measuredAt in 0 until
             com.example.vpn.autopilot.EchDoh.FRESH_MS }?.second
-        return { p -> com.example.vpn.autopilot.AutopilotScore.bonus(pathKindOf(p), prof.configs[p.effectiveFingerprint], prof, conditions, now) }
+        return { p ->
+            val kind = pathKindOf(p)
+            val parts = com.example.vpn.autopilot.AutopilotScore.parts(kind, prof.configs[p.effectiveFingerprint], prof, conditions, now)
+            // On-device agent: what it learned for this path's arm in this network's context (±15 points, inside the clamp).
+            parts.copy(agent = com.example.vpn.agent.AiAgent.advice(network, p, kind, parts.conditions)).total
+        }
     }
 
     /** Autopilot v2: files the connect-time check of [network] for the ranking, the ECH resolver and the status line. */
@@ -4975,6 +4984,7 @@ class RayVpnService : VpnService() {
             }
             val conditions = com.example.vpn.autopilot.NetworkConditions.from(reading, timing, System.currentTimeMillis())
             autopilotConditions = network to conditions
+            com.example.vpn.agent.AiAgent.onConditions(network, conditions)
             com.example.vpn.autopilot.EchDoh.record(network, conditions)
             com.example.vpn.autopilot.AutopilotStatus.conditions(conditions)
             com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.TESTING)
@@ -5064,6 +5074,8 @@ class RayVpnService : VpnService() {
             com.example.vpn.autopilot.AutopilotStatus.phase(com.example.vpn.autopilot.AutopilotStatus.Phase.PROTECTING)
         }
         if (swapped == HotSwap.SWAPPED) runCatching { com.example.vpn.autopilot.AutopilotStatus.update { it.copy(kind = pathKindOf(owner).code) } }
+        runCatching { com.example.vpn.agent.AiAgent.onSwitch(com.example.vpn.netaware.NetworkAware.key(this), leaving,
+            owner.effectiveFingerprint, swapped.name.lowercase(), why) }
         when (swapped) {
             HotSwap.SWAPPED -> return com.example.vpn.autopilot.AutopilotLoop.SwitchResult.SWAPPED
             HotSwap.FAILED -> {
