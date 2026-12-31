@@ -48,7 +48,8 @@ object MmCommands {
      * The optional probes (ports, services, firewall, sshd, pending upgrades) are each bounded with
      * `timeout` where the server has it, so one slow tool (apt-check reading a large package cache on a
      * busy machine, a stuck systemd, sshd -T) leaves its section empty instead of making the whole pass
-     * miss its deadline. Nothing reads the script's stdin: every probe takes `</dev/null`.
+     * miss its deadline. Nothing reads the script's stdin: every probe takes `</dev/null`. apt-check
+     * prints `N;M` with no newline, so a newline follows it and `@@END` stays on its own line.
      */
     fun facts(): String = """
         sec() { echo "@@$1"; }
@@ -76,7 +77,7 @@ object MmCommands {
         sec SUDO; if [ "$(id -u)" -eq 0 ]; then echo root; elif lim 10 sudo -n true </dev/null 2>/dev/null; then echo sudo; elif [ -n "${'$'}SUDO" ] && lim 10 ${'$'}SUDO true </dev/null 2>/dev/null; then echo sudo-password; else echo none; fi
         sec SSHD; lim 10 ${'$'}SUDO sshd -T </dev/null 2>/dev/null | grep -Ei '^(port|passwordauthentication|permitrootlogin) '
         sec REBOOT; [ -f /var/run/reboot-required ] && echo yes || echo no
-        sec UPGRADES; [ -x /usr/lib/update-notifier/apt-check ] && lim 20 /usr/lib/update-notifier/apt-check </dev/null 2>&1 || echo ''
+        sec UPGRADES; if [ -x /usr/lib/update-notifier/apt-check ]; then lim 20 /usr/lib/update-notifier/apt-check </dev/null 2>&1; echo; else echo; fi
         sec END
     """.trimIndent()
 
