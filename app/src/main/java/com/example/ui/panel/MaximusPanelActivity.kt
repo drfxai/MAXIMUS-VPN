@@ -168,6 +168,7 @@ class MaximusPanelActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION") // allowFileAccessFromFileURLs / allowUniversalAccessFromFileURLs: still honoured, set off explicitly
     private fun buildWebView(ctx: Context, panel: MaximusPanelUrl.Result.Ok, lang: String, onLoading: (Boolean) -> Unit): WebView {
         val w = WebView(ctx)
         w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -176,8 +177,8 @@ class MaximusPanelActivity : ComponentActivity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            @Suppress("DEPRECATION") allowFileAccessFromFileURLs = false
-            @Suppress("DEPRECATION") allowUniversalAccessFromFileURLs = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
