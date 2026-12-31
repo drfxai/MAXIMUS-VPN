@@ -2577,4 +2577,13 @@
     <string name="ui_device_agent_exported">Сохранено: %1$s</string>
     <string name="ui_device_agent_imported">Добавлено новых событий: %1$d</string>
     <string name="ui_device_agent_failed">Не удалось прочитать или записать файл</string>
+    <string name="maximus_panel_title">Панель MAXIMUS</string>
+    <string name="maximus_panel_subtitle">Веб-панель владельца: серверы, пути, логи, бэкап</string>
+    <string name="maximus_panel_url_label">Адрес панели</string>
+    <string name="maximus_panel_url_hint">Адрес вашей панели MAXIMUS (только https). Открывается внутри приложения; остальные ссылки открываются в браузере.</string>
+    <string name="maximus_panel_url_invalid">Введите адрес https, например https://edge.drfxai.top:2053</string>
+    <string name="maximus_panel_open">Открыть</string>
+    <string name="maximus_panel_default">По умолчанию</string>
+    <string name="maximus_panel_downloading">Загрузка %1$s</string>
+    <string name="maximus_panel_download_failed">Не удалось загрузить</string>
 </resources>

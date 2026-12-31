@@ -1,6 +1,8 @@
 package com.example.ui.settings
 
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import com.example.ui.panel.MaximusPanelActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Public
@@ -153,6 +156,15 @@ fun SettingsHub(
                 icon = Icons.Default.AutoAwesome,
                 modifier = Modifier.testTag("settings_ai_agent"),
                 onClick = onOpenAiAgent
+            )
+            SettingsDivider()
+            val panelContext = LocalContext.current
+            SettingsNavRow(
+                title = stringResource(R.string.maximus_panel_title),
+                subtitle = stringResource(R.string.maximus_panel_subtitle),
+                icon = Icons.Default.Dashboard,
+                modifier = Modifier.testTag("settings_maximus_panel"),
+                onClick = { panelContext.startActivity(MaximusPanelActivity.intent(panelContext)) }
             )
             SettingsDivider()
             HubRow(aboutEntry, hub(settings, aboutEntry.page, update, versionName), onOpen)

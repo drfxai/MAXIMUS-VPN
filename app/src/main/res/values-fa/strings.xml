@@ -2559,4 +2559,13 @@
     <string name="ui_device_agent_exported">ذخیره شد: %1$s</string>
     <string name="ui_device_agent_imported">%1$d رویداد تازه اضافه شد</string>
     <string name="ui_device_agent_failed">خواندن یا نوشتن فایل ممکن نشد</string>
+    <string name="maximus_panel_title">پنل ماکسیموس</string>
+    <string name="maximus_panel_subtitle">پنل وب مالک: سرورها، مسیرها، لاگ‌ها، پشتیبان</string>
+    <string name="maximus_panel_url_label">آدرس پنل</string>
+    <string name="maximus_panel_url_hint">آدرس پنل ماکسیموس شما (فقط https). داخل برنامه باز می‌شود و لینک‌های دیگر در مرورگر باز می‌شوند.</string>
+    <string name="maximus_panel_url_invalid">یک آدرس https وارد کنید، مثلاً https://edge.drfxai.top:2053</string>
+    <string name="maximus_panel_open">باز کردن</string>
+    <string name="maximus_panel_default">آدرس پیش‌فرض</string>
+    <string name="maximus_panel_downloading">در حال دانلود %1$s</string>
+    <string name="maximus_panel_download_failed">دانلود ناموفق بود</string>
 </resources>

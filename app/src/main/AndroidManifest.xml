@@ -94,6 +94,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Settings -> Tools -> MAXIMUS Panel: the owner's web panel in a WebView pinned to one https origin. -->
+        <activity
+            android:name=".ui.panel.MaximusPanelActivity"
+            android:exported="false"
+            android:label="@string/maximus_panel_title"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".vpn.RayVpnService"
             android:exported="false"
