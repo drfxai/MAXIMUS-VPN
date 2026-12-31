@@ -277,6 +277,8 @@ dependencies {
 
 // Native integration fixtures are real test outputs, including when Gradle restores test results.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  // TEMP DEBUG (revert before merge)
+  testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
   System.getenv("MAXIMUS_SERVERLESS_FIXTURES")?.takeIf { it.isNotBlank() }?.let {
     outputs.dir(it)
     outputs.dir(File(it).parentFile.resolve("host-fixtures"))
