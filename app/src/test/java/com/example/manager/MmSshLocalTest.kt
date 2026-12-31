@@ -132,11 +132,31 @@ class MmSshLocalTest {
     @Test
     fun factsScriptRunsAndParsesOnThisMachine() {
         MmSsh.connect(base()).use { s ->
-            val f = MmParsers.facts(s.run(MmCommands.facts(), 60_000).output)
+            // A busy CI machine (the release job runs tests beside lint and R8) can make the optional
+            // probes slow; give the pass room, and on a miss say which section it was stuck in.
+            val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val output = try {
+                s.run(MmCommands.facts(), 120_000, onLine = { lines += it }).output
+            } catch (e: MmSshError) {
+                val sections = synchronized(lines) { lines.filter { it.startsWith("@@") } }
+                throw AssertionError("facts script did not finish: ${e.message}; last section ${sections.lastOrNull() ?: "none"}; sections $sections", e)
+            }
+            val f = MmParsers.facts(output)
+            assertTrue("facts script must reach @@END", output.lineSequence().any { it == "@@END" })
             assertTrue(f.cpus >= 1)
             assertTrue(f.mem.totalKb > 0)
             assertTrue(f.kernel.isNotBlank())
             assertTrue(f.uptimeSec > 0)
+        }
+    }
+
+    @Test
+    fun factsBoundsEveryOptionalProbe() {
+        val script = MmCommands.facts().lines()
+        for (probe in listOf("ss -Htul", "systemctl list-units", "ufw status", "sshd -T", "apt-check ", "sudo -n true")) {
+            val uses = script.filter { it.contains(probe) }
+            assertTrue("$probe is missing", uses.isNotEmpty())
+            assertTrue("$probe must run under lim: $uses", uses.all { line -> Regex("lim \\d+ [^;|&]*" + Regex.escape(probe)).containsMatchIn(line) })
         }
     }
 

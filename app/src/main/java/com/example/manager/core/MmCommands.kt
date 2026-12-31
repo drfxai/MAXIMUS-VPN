@@ -42,9 +42,17 @@ object MmCommands {
         }
     }
 
-    /** One read-only pass over the server's state, in `@@SECTION` blocks that [MmParsers.facts] reads. */
+    /**
+     * One read-only pass over the server's state, in `@@SECTION` blocks that [MmParsers.facts] reads.
+     *
+     * The optional probes (ports, services, firewall, sshd, pending upgrades) are each bounded with
+     * `timeout` where the server has it, so one slow tool (apt-check reading a large package cache on a
+     * busy machine, a stuck systemd, sshd -T) leaves its section empty instead of making the whole pass
+     * miss its deadline. Nothing reads the script's stdin: every probe takes `</dev/null`.
+     */
     fun facts(): String = """
         sec() { echo "@@$1"; }
+        lim() { mm_t=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout -k 2 "${'$'}mm_t" "$@"; else "$@"; fi; }
         sec OS; cat /etc/os-release 2>/dev/null
         sec UNAME; uname -srm
         sec HOSTNAME; hostname 2>/dev/null
@@ -58,17 +66,17 @@ object MmCommands {
         sleep 1
         sec CPU2; head -n 1 /proc/stat
         sec NET2; cat /proc/net/dev
-        sec PORTS; ${'$'}SUDO ss -Htulnp 2>/dev/null || ss -Htuln 2>/dev/null
-        sec SERVICES; systemctl list-units --type=service --state=running --no-legend --plain --no-pager 2>/dev/null
-        sec FAILED; systemctl list-units --type=service --state=failed --no-legend --plain --no-pager 2>/dev/null
-        sec UFW; if command -v ufw >/dev/null 2>&1; then ${'$'}SUDO ufw status verbose 2>&1; else echo 'ufw: not installed'; fi
+        sec PORTS; lim 10 ${'$'}SUDO ss -Htulnp </dev/null 2>/dev/null || lim 10 ss -Htuln </dev/null 2>/dev/null
+        sec SERVICES; lim 10 systemctl list-units --type=service --state=running --no-legend --plain --no-pager </dev/null 2>/dev/null
+        sec FAILED; lim 10 systemctl list-units --type=service --state=failed --no-legend --plain --no-pager </dev/null 2>/dev/null
+        sec UFW; if command -v ufw >/dev/null 2>&1; then lim 10 ${'$'}SUDO ufw status verbose </dev/null 2>&1; else echo 'ufw: not installed'; fi
         sec CC; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null
         sec QDISC; sysctl -n net.core.default_qdisc 2>/dev/null
         sec SWAP; cat /proc/swaps
-        sec SUDO; if [ "$(id -u)" -eq 0 ]; then echo root; elif sudo -n true 2>/dev/null; then echo sudo; elif [ -n "${'$'}SUDO" ] && ${'$'}SUDO true 2>/dev/null; then echo sudo-password; else echo none; fi
-        sec SSHD; ${'$'}SUDO sshd -T 2>/dev/null | grep -Ei '^(port|passwordauthentication|permitrootlogin) '
+        sec SUDO; if [ "$(id -u)" -eq 0 ]; then echo root; elif lim 10 sudo -n true </dev/null 2>/dev/null; then echo sudo; elif [ -n "${'$'}SUDO" ] && lim 10 ${'$'}SUDO true </dev/null 2>/dev/null; then echo sudo-password; else echo none; fi
+        sec SSHD; lim 10 ${'$'}SUDO sshd -T </dev/null 2>/dev/null | grep -Ei '^(port|passwordauthentication|permitrootlogin) '
         sec REBOOT; [ -f /var/run/reboot-required ] && echo yes || echo no
-        sec UPGRADES; [ -x /usr/lib/update-notifier/apt-check ] && /usr/lib/update-notifier/apt-check 2>&1 || echo ''
+        sec UPGRADES; [ -x /usr/lib/update-notifier/apt-check ] && lim 20 /usr/lib/update-notifier/apt-check </dev/null 2>&1 || echo ''
         sec END
     """.trimIndent()
 
