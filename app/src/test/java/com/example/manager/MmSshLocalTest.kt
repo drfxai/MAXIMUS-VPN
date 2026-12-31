@@ -142,7 +142,8 @@ class MmSshLocalTest {
                 throw AssertionError("facts script did not finish: ${e.message}; last section ${sections.lastOrNull() ?: "none"}; sections $sections", e)
             }
             val f = MmParsers.facts(output)
-            assertTrue("facts script must reach @@END", output.lineSequence().any { it == "@@END" })
+            val seen = output.lineSequence().filter { it.startsWith("@@") }.toList()
+            assertTrue("facts script must reach @@END; sections $seen; bytes ${output.length}; tail <<${output.takeLast(1500)}>>", output.lineSequence().any { it == "@@END" })
             assertTrue(f.cpus >= 1)
             assertTrue(f.mem.totalKb > 0)
             assertTrue(f.kernel.isNotBlank())
