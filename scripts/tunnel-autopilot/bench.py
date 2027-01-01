@@ -16,8 +16,10 @@ if not members:
     cfg = json.load(open('/etc/maximus/pool/config.json'))
     for o in cfg['outbounds']:
         if o['tag'].startswith('m-'):
-            s = o['settings']['servers'][0]
-            a = f"{s['users'][0]['user']}:{s['users'][0]['pass']}@" if s.get('users') else ''
+            st = o['settings']
+            s = st['servers'][0] if 'servers' in st else st  # nested (Xray 26.11) or flat (26.12+, pool-gen) form
+            u = s['users'][0] if s.get('users') else s
+            a = f"{u['user']}:{u['pass']}@" if u.get('user') else ''
             members[o['tag']] = f"socks5h://{a}{s['address']}:{s['port']}"
 members['POOL'] = 'socks5h://127.0.0.1:18090'
 tags = want or list(members)

@@ -7,6 +7,8 @@ T = '/etc/maximus/tunnel/conf.d/00-base.json'
 OUT = '/etc/maximus/pool/config.json'
 POOL_PORT, API_PORT = 18090, 18091
 
+# Outbound settings are written flat (address, port, user, pass directly in "settings"): Xray 26.12.x (server-tools-v7)
+# refuses the nested settings.servers form (Xray-core #7505); Xray 26.11.x reads both.
 def socks(tag, port, inbound_tag=None):
     srv = {"address": "127.0.0.1", "port": port}
     if inbound_tag:
@@ -16,10 +18,10 @@ def socks(tag, port, inbound_tag=None):
                 if i.get('tag') == inbound_tag:
                     acc = (i.get('settings') or {}).get('accounts') or []
                     if acc:
-                        srv["users"] = [{"user": acc[0]['user'], "pass": acc[0]['pass']}]
+                        srv["user"], srv["pass"] = acc[0]['user'], acc[0]['pass']
         except Exception:
             pass
-    return {"tag": tag, "protocol": "socks", "settings": {"servers": [srv]}}
+    return {"tag": tag, "protocol": "socks", "settings": srv}
 
 members = [
     socks("m-rv", 14203, "probe-rv"),     # reverse link opened from abroad (maximus-tunnel t-rv)
@@ -35,11 +37,14 @@ if os.path.exists(AP):
         l = l.strip()
         if l and not l.startswith('#') and '=' in l:
             k, v = l.split('=', 1); env[k.strip()] = v.split(' #', 1)[0].strip().strip('"')
-    auth = [{"user": env.get('AP_SOCKS_USER', 'ap'), "pass": env.get('AP_SOCKS_PASS', '')}]
-    for tag, key in (("m-frtls", 'FRP_TLS_SOCKS'), ("m-frquic", 'FRP_QUIC_SOCKS'), ("m-paqet", 'PAQET_SOCKS')):
+    auth = {"user": env.get('AP_SOCKS_USER', 'ap'), "pass": env.get('AP_SOCKS_PASS', '')}
+    # Hardening carriers (install-hardening.sh, 2027-01-02): multiplexed frp over TLS and over WebSocket, and the
+    # DNS-tunnel last resort (the autopilot keeps m-dns as a standby unless the tier detector reports nin).
+    for tag, key in (("m-frtls", 'FRP_TLS_SOCKS'), ("m-frquic", 'FRP_QUIC_SOCKS'), ("m-paqet", 'PAQET_SOCKS'),
+                     ("m-frmux", 'FRP_MUX_SOCKS'), ("m-frws", 'FRP_WS_SOCKS'), ("m-dns", 'DNS_SOCKS')):
         if env.get(key):
             members.append({"tag": tag, "protocol": "socks",
-                            "settings": {"servers": [{"address": "127.0.0.1", "port": int(env[key]), "users": auth}]}})
+                            "settings": dict({"address": "127.0.0.1", "port": int(env[key])}, **auth)})
 cfg = {
     "log": {"loglevel": "warning"},
     "api": {"tag": "api", "listen": f"127.0.0.1:{API_PORT}", "services": ["RoutingService", "HandlerService", "StatsService"]},
