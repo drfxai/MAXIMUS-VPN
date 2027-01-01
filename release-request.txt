@@ -1,3 +1,6 @@
+V1.0.8 signed Android rebuild after #476 (Android only; Windows unchanged); version stays V1.0.8, only the internal build number moves on (build 225) so installed V1.0.8 apps are offered the update.
+V1.0.8 build 225 (#476): engines Xray v26.12.31, sing-box 1.14.13, Mihomo 1.19.36, Psiphon 515c9365, patterniha v26.12.30, AmneziaWG 20261221, SOAR 0.2.7; DoH default chain dns.google@8.8.4.4 → Cloudflare@1.1.1.1 → system; UDP-disrupted Smart tier with Psiphon TCP-only on UDP-disrupted networks; 45 s stall guard and 60 s ready cap for config-free engines; CHECKING chip fix; resolver lists 7,629 → 3,327 tested, ranked TCP-first with transport tags, plus curated Iranian resolvers.
+FILESHA=613e0f0adddd03efda3ce40fffb78a11c7d67b73
 V1.0.8 build 224: autopilot AI agent (#468-#471), MmSsh facts timeouts fix (#474)
 MAXIMUS Panel in Settings → Tools (#473)
 FILESHA=3b30ab85573a0fb9a77ff1b54cad679ac207bdb7
