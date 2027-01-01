@@ -72,7 +72,9 @@ class ResolverScannerTest {
     @Test fun candidatesPutConfiguredFirstDedupeAndSkipBogons() {
         val c = ResolverScanner.candidates(listOf("8.8.8.8", "10.10.34.34", "5.6.7.8"), listOf("5.6.7.8", "2.2.2.2", "not-an-ip"))
         assertEquals("8.8.8.8", c[0].ip)
-        assertTrue(c[0].dot)
+        // 2027-01-01 scan: Google's DoT on 853 did not finish from Iran; DoT is probed only for DNS.SB, DNS4EU, Shecan.
+        assertFalse(c[0].dot)
+        assertTrue(ResolverScanner.candidates(listOf("45.11.45.11"), emptyList())[0].dot)
         assertEquals("5.6.7.8", c[1].ip)
         assertTrue(c.none { it.ip == "10.10.34.34" || it.ip == "not-an-ip" })
         assertEquals(c.size, c.map { it.ip }.distinct().size)

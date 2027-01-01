@@ -38,6 +38,34 @@ object BundledResolvers {
         return !EndpointResolver.isBlockedAnswer(address)
     }
 
+    @Volatile private var tags: Map<String, String>? = null
+
+    /**
+     * The transport each bundled resolver answered on in the 2027-01-01 Iran relay scan (`resolvers/transport.txt`:
+     * `IP both|tcp|udp`), or null for an address the scan did not tag (a newer resolver pack, a user's own). The parts
+     * are ranked TCP-first in the same order: both, then TCP-only, then UDP-only.
+     */
+    fun transport(ip: String): String? = transportTags()[ip]
+
+    /** Orders [ips] TCP-capable first (both, tcp, untagged, udp), keeping the given order inside each group. Pure. */
+    fun tcpFirst(ips: List<String>, tag: (String) -> String? = ::transport): List<String> =
+        ips.sortedBy { when (tag(it)) { "both" -> 0; "tcp" -> 1; null -> 2; else -> 3 } }
+
+    internal fun parseTags(lines: Sequence<String>): Map<String, String> = lines
+        .map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }
+        .mapNotNull { line ->
+            val f = line.split(Regex("\\s+"))
+            if (f.size == 2 && f[1] in setOf("both", "tcp", "udp") && publicIpv4(f[0])) f[0] to f[1] else null
+        }.toMap()
+
+    private fun transportTags(): Map<String, String> = synchronized(this) {
+        tags ?: try {
+            Sidecars.openAsset?.invoke("resolvers/transport.txt")?.bufferedReader()?.useLines(::parseTags).orEmpty()
+        } catch (_: java.io.IOException) {
+            emptyMap()
+        }.also { tags = it }
+    }
+
     /** Return matching provider addresses without changing the provider's preference order. */
     fun known(vararg addresses: String): List<String> {
         val selected = addresses.filter { ip -> parts.any { ip in it } }
