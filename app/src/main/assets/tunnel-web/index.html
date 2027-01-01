@@ -33,8 +33,8 @@
       <div class="card"><div class="label" data-t="server">Iran server</div><div id="sys"></div></div>
       <div class="card"><div class="label" data-t="watchdog">Watchdog</div><div id="watch"></div></div>
     </div>
-    <div class="card"><div class="label" data-t="paths">Paths</div><table id="paths"></table></div>
-    <div class="card"><div class="label" data-t="services">Services</div><div id="svc" class="chips"></div></div>
+    <div class="card"><div class="label" data-t="paths">Paths</div><table id="paths"></table><div id="apPaths"></div></div>
+    <div class="card"><div class="label" data-t="services">Services</div><div id="svc" class="chips"></div><div id="svcErr"></div></div>
     <div class="card">
       <div class="label" data-t="actions">Actions</div>
       <div class="row">
@@ -47,8 +47,15 @@
     </div>
     <div class="card">
       <div class="label" data-t="logs">Logs</div>
-      <div class="row"><select id="logUnit"><option value="tunnel">tunnel</option><option value="watch">watchdog</option><option value="backpack">BackPack</option></select><button id="logBtn" class="ghost" data-t="load">Load</button></div>
-      <pre id="logs"></pre>
+      <div class="row"><select id="logUnit"><option value="tunnel">tunnel</option><option value="watch">watchdog</option><option value="backpack">BackPack</option><option value="autopilot">autopilot</option></select><button id="logBtn" class="ghost" data-t="load">Load</button><button id="logCopyAll" class="ghost" data-t="copyAll">Copy all</button></div>
+      <div class="chips" id="logFilter" role="group">
+        <button class="chip on" data-f="all" data-t="fAll">All</button>
+        <button class="chip" data-f="err" data-t="fErr">Errors</button>
+        <button class="chip" data-f="warn" data-t="fWarn">Warnings</button>
+        <button class="chip" data-f="ap" data-t="fAp">Quarantine</button>
+      </div>
+      <p class="muted small" data-t="logHint">Tap a line to see all of it.</p>
+      <div id="logs" class="logs"></div>
     </div>
   </section>
 </main>

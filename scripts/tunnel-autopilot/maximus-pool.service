@@ -2,6 +2,9 @@
 Description=Maximus pool: one local SOCKS over all relay->abroad paths, bulk-verified (added 2026-12-30)
 After=network-online.target maximus-tunnel.service maximus-tunnel-hy.service fast-yt-hy2client.service
 Wants=network-online.target
+# Crash-loop limit: at most 10 starts in 5 min, then the unit stays failed until reset.
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 ExecStartPre=+/usr/local/lib/maximus/pool-gen
@@ -10,7 +13,10 @@ ExecStart=/usr/local/lib/maximus/tunnel/xray run -c /etc/maximus/pool/config.jso
 User=maximus
 Group=maximus
 Restart=always
-RestartSec=2
+RestartSec=5
+# systemd >= 254: the delay grows to 2 min; older systemd ignores these two lines.
+RestartSteps=6
+RestartMaxDelaySec=120
 LimitNOFILE=65535
 NoNewPrivileges=yes
 ProtectSystem=strict

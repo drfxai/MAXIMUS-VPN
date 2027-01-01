@@ -46,13 +46,27 @@ GWMAC=$(ip neigh show "$GW" | awk '{for(i=1;i<NF;i++) if($i=="lladdr"){print $(i
 unit() { # name, then the unit text on stdin
   cat > "/etc/systemd/system/$1"
 }
-hard='NoNewPrivileges=yes
+# Crash-loop hardening: restarts back off and stop after StartLimitBurst starts in StartLimitIntervalSec
+# (maximus-autopilot then marks the path crash-looping, keeps the last fatal line and retries later).
+# RestartSteps/RestartMaxDelaySec need systemd >= 254; older systemd gets a fixed 15 s delay.
+SDV=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2+0}')
+if [ "${SDV:-0}" -ge 254 ]; then
+  RESTART='Restart=always
+RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=120'
+else
+  RESTART='Restart=always
+RestartSec=15'
+fi
+LIMITS='StartLimitIntervalSec=300
+StartLimitBurst=10'
+hard="NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 LimitNOFILE=65535
-Restart=always
-RestartSec=3'
+$RESTART"
 
 paqet_cfg() { # role local_ip local_port peer_ip peer_port
   {
@@ -96,6 +110,7 @@ EOF
 Description=MAXIMUS autopilot: frp server for the abroad->Iran reverse carriers (TLS/TCP + QUIC)
 After=network-online.target
 Wants=network-online.target
+$LIMITS
 [Service]
 User=maximus
 Group=maximus
@@ -145,6 +160,7 @@ EOF
 Description=MAXIMUS autopilot: frp reverse carrier to the Iran relay over $kind
 After=network-online.target
 Wants=network-online.target
+$LIMITS
 [Service]
 User=maximus
 Group=maximus
@@ -166,6 +182,7 @@ unit maximus-ap-paqet.service <<EOF
 Description=MAXIMUS autopilot: paqet carrier (KCP in raw TCP packets, port $PQPORT)
 After=network-online.target
 Wants=network-online.target
+$LIMITS
 [Service]
 ExecStartPre=$L/ap-paqet-fw add $PQPORT
 ExecStart=$L/paqet run -c $E/paqet.yaml
@@ -183,10 +200,10 @@ if [ "$ROLE" = iran ]; then
 Description=MAXIMUS autopilot: bulk-tested path ranking and make-before-break failover for the pool
 After=maximus-pool.service
 Wants=maximus-pool.service
+$LIMITS
 [Service]
 ExecStart=/usr/bin/python3 $L/maximus-autopilot
-Restart=always
-RestartSec=5
+$RESTART
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -203,10 +220,10 @@ else
 [Unit]
 Description=MAXIMUS reverse-link guard: resets reverse sockets that are open but stalled
 After=maximus-tunnel.service
+$LIMITS
 [Service]
 ExecStart=/usr/bin/python3 $L/rv-guard
-Restart=always
-RestartSec=5
+$RESTART
 NoNewPrivileges=yes
 StateDirectory=maximus-rv-guard
 [Install]
