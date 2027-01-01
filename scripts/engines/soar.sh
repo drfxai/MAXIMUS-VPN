@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=2a113bf20907a305c6bfb4b0f49141a88a10b5ce
+REV=5beedbb3b14b966fff8045ee0892b66ca035dcfb   # tag v0.2.7
 SRC="$(mktemp -d)"
 trap 'rm -rf "$SRC"' EXIT
 git -C "$SRC" init -q

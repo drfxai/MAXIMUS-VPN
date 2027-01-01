@@ -21,7 +21,7 @@ import java.io.File
 object MihomoSidecar : SidecarEngine {
     override val id = "mihomo"
     override val binary = "mihomo"
-    const val VERSION = "v1.19.34"
+    const val VERSION = "v1.19.36"
     private const val NODE = "node"
     private const val UPSTREAM = "maximus-upstream"
 
@@ -35,7 +35,9 @@ object MihomoSidecar : SidecarEngine {
      * DNS over HTTPS by address, for the proxy's own server name only: nothing is asked of the
      * network's resolver, which filtering networks answer with block pages.
      */
-    private val RESOLVERS = listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", "https://9.9.9.9/dns-query")
+    // IP-literal DoH only (no name to look up, none for an SNI filter to read; 2027-01-01 Iran relay test): the default
+    // DoH's 8.8.4.4 bootstrap first ([com.example.vpn.safety.DohChain]), then Cloudflare, Google and Quad9.
+    private val RESOLVERS = listOf("https://8.8.4.4/dns-query", "https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", "https://9.9.9.9/dns-query")
 
     override fun handles(profile: VlessProfile): Boolean =
         profile.profileType == ProfileType.MIHOMO_YAML && proxyOf(profile) != null

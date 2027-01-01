@@ -71,7 +71,8 @@ class DnsttSidecarTest {
     fun missingResolverDefaultsToCloudflareDohAndKnownNamesBecomeAddresses() {
         assertEquals("https://1.1.1.1/dns-query", DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com")).resolver)
         val google = DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?doh=https://dns.google/dns-query"))
-        assertEquals("https://8.8.8.8/dns-query", google.resolver)
+        // 2027-01-01: dns.google maps to 8.8.4.4, the default DoH chain's bootstrap (DohChain.GOOGLE); same Google DoH service.
+        assertEquals("https://8.8.4.4/dns-query", google.resolver)
     }
 
     @Test

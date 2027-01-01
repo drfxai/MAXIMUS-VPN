@@ -4,8 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIB_DIR="$REPO_ROOT/app/libs"
 DEST="$LIB_DIR/libXray.aar"
-VERSION="v26.11.9"
-SHA256="1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48"
+VERSION="v26.12.31"
+SHA256="df683072476742bb16b1849dac2134f37ac4ace97fa4d53d18c60577f086bc0d"
 
 STAMP="$DEST.verified"
 

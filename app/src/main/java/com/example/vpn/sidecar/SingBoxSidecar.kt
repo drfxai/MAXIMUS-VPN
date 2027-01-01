@@ -14,7 +14,7 @@ import java.io.File
 object SingBoxSidecar : SidecarEngine {
     override val id = "sing-box"
     override val binary = "singbox"
-    const val VERSION = "1.14.7"
+    const val VERSION = "1.14.13"
 
     override fun handles(profile: VlessProfile): Boolean = profile.profileType != ProfileType.XRAY_JSON &&
         (profile.engineType == EngineType.SING_BOX || ProfileExtras.read(profile).optString("engine") == id)
@@ -144,8 +144,9 @@ object SingBoxSidecar : SidecarEngine {
             c.upstreamUser?.let { carrier.put("username", it).put("password", c.upstreamPass) }
             outbounds.put(carrier)
         }
+        // The default DoH's bootstrap address (DohChain.GOOGLE), as an IP literal: no lookup, no SNI to filter.
         val resolver = JSONObject().put("type", "https").put("tag", "bootstrap")
-            .put("server", "1.1.1.1").put("path", "/dns-query")
+            .put("server", com.example.vpn.safety.DohChain.GOOGLE.bootstrap.first()).put("path", "/dns-query")
         val route = JSONObject().put("final", "node")
         if (c.upstreamSocks != null) {
             resolver.put("detour", "carrier")

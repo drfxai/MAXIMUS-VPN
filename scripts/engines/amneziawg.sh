@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-revision=08fe3d33bbb116be09a6183d02609311b8b0c9e8
+revision=1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11   # tag v3.1.20261221
 source_dir="$(mktemp -d)"
 trap 'rm -rf "$source_dir"' EXIT
 

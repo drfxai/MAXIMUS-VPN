@@ -2586,4 +2586,8 @@
     <string name="maximus_panel_default">По умолчанию</string>
     <string name="maximus_panel_downloading">Загрузка %1$s</string>
     <string name="maximus_panel_download_failed">Не удалось загрузить</string>
+    <string name="ui_dns_doh_fallback_title">Резервный DoH</string>
+    <string name="ui_dns_doh_fallback_sub">Сначала Google DoH (адрес 8.8.4.4), затем Cloudflare DoH (1.1.1.1)</string>
+    <string name="ui_dns_system_fallback_title">Системный DNS в крайнем случае</string>
+    <string name="ui_dns_system_fallback_sub">Только если оба DoH не отвечают (например, в национальной сети). Выкл.: только шифрованный DNS.</string>
 </resources>

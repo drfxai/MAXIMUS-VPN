@@ -84,6 +84,13 @@ class ActiveConnectionHeroTest {
         assertEquals("142", ActiveHeroPolicy.ping(142))
         assertEquals(ActiveHeroPolicy.Verify.VERIFIED, ActiveHeroPolicy.verify(RouteVerification.TUNNEL_TRAFFIC_VERIFIED))
         assertEquals(ActiveHeroPolicy.Verify.CHECKING, ActiveHeroPolicy.verify(RouteVerification.ENGINE_PROXY_VERIFIED))
+        // 2027-01-01 CHECKING chip fix: device traffic through the engine's SOCKS hop verifies an engine-proxy check.
+        assertEquals(ActiveHeroPolicy.Verify.VERIFIED, ActiveHeroPolicy.verify(RouteVerification.ENGINE_PROXY_VERIFIED, deviceTrafficSeen = true))
+        assertEquals(ActiveHeroPolicy.Verify.VERIFIED, ActiveHeroPolicy.verify(RouteVerification.LOCAL_PROXY_READY, deviceTrafficSeen = true))
+        assertEquals(ActiveHeroPolicy.Verify.CHECKING, ActiveHeroPolicy.verify(RouteVerification.LOCAL_PROXY_READY, deviceTrafficSeen = false))
+        // Device traffic never turns an unverified route green.
+        for (v in RouteVerification.values().filter { ActiveHeroPolicy.verify(it) == ActiveHeroPolicy.Verify.NONE })
+            assertEquals(v.name, ActiveHeroPolicy.Verify.NONE, ActiveHeroPolicy.verify(v, deviceTrafficSeen = true))
         assertEquals(ActiveHeroPolicy.Leak.ON, ActiveHeroPolicy.leak(Lockdown.ON))
         assertEquals(ActiveHeroPolicy.Leak.OFF, ActiveHeroPolicy.leak(Lockdown.ALWAYS_ON_ONLY))
         assertEquals(ActiveHeroPolicy.Leak.UNKNOWN, ActiveHeroPolicy.leak(Lockdown.UNKNOWN))

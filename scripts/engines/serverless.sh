@@ -8,7 +8,7 @@ set -euo pipefail
 export GOTOOLCHAIN=go1.27.0
 source "$(dirname "$0")/common.sh"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=ee532fc6af51f5b05c38ca6ace641bfd169664f5
+REV=0ede5d30e0907e4c3a922daf79ebcaf1e8118040   # tag v26.12.30
 source_dir="$TASK_ROOT/build/serverless-source-$REV"
 if [[ ! -f "$source_dir/UPSTREAM_REVISION" ]]; then
  mkdir -p "$source_dir"

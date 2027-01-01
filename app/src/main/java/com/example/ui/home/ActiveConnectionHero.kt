@@ -111,11 +111,19 @@ object ActiveHeroPolicy {
 
     enum class Verify { VERIFIED, CHECKING, NONE }
 
-    /** Green "Traffic verified" only for a check that carried real traffic through the route the phone uses. */
-    fun verify(v: RouteVerification): Verify = when (v) {
+    /**
+     * Green "Traffic verified" only for a check that carried real traffic through the route the phone uses.
+     * 2027-01-01 (CHECKING-state bug, still open after #285): an engine program (Psiphon, Lantern, Tor, MASQUE...) is
+     * verified through its own SOCKS port ([RouteVerification.ENGINE_PROXY_VERIFIED]) because the app cannot use its own
+     * tunnel, so the chip stayed on "Checking" for the whole session while apps browsed. Device traffic seen on the
+     * TUN → engine hop ([deviceTrafficSeen], the same evidence the config-free button already counts) now makes it
+     * verified, as the button shows.
+     */
+    fun verify(v: RouteVerification, deviceTrafficSeen: Boolean = false): Verify = when (v) {
         RouteVerification.TUNNEL_TRAFFIC_VERIFIED, RouteVerification.BIDIRECTIONAL_VERIFIED,
         RouteVerification.DEVICE_TRAFFIC_VERIFIED, RouteVerification.REVIVED_AND_VERIFIED -> Verify.VERIFIED
-        RouteVerification.ENGINE_PROXY_VERIFIED, RouteVerification.LOCAL_PROXY_READY -> Verify.CHECKING
+        RouteVerification.ENGINE_PROXY_VERIFIED, RouteVerification.LOCAL_PROXY_READY ->
+            if (deviceTrafficSeen) Verify.VERIFIED else Verify.CHECKING
         else -> Verify.NONE
     }
 

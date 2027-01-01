@@ -2568,4 +2568,8 @@
     <string name="maximus_panel_default">آدرس پیش‌فرض</string>
     <string name="maximus_panel_downloading">در حال دانلود %1$s</string>
     <string name="maximus_panel_download_failed">دانلود ناموفق بود</string>
+    <string name="ui_dns_doh_fallback_title">پشتیبان DoH</string>
+    <string name="ui_dns_doh_fallback_sub">اول DoH گوگل (آدرس راه‌اندازی 8.8.4.4)، بعد DoH کلودفلر (1.1.1.1)</string>
+    <string name="ui_dns_system_fallback_title">DNS سیستم به‌عنوان آخرین راه</string>
+    <string name="ui_dns_system_fallback_sub">فقط وقتی هر دو DoH جواب ندهند (مثلاً در اینترنت ملی). خاموش: DNS فقط رمزنگاری‌شده.</string>
 </resources>

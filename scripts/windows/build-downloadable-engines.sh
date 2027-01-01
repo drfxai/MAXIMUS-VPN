@@ -47,13 +47,13 @@ mkdir -p "$stage/xray"
 unzip -q -o "$stage/xray.zip" xray.exe geoip.dat geosite.dat LICENSE -d "$stage/xray"
 
 # --- Serverless (patterniha Xray fork), built from the pinned commit ---
-SERVERLESS_VERSION=26.12.20
+SERVERLESS_VERSION=26.12.30
 mkdir -p "$stage/serverless"
 (ENGINE_TARGET=windows-amd64 OUT="$stage/serverless-build" bash "$root/scripts/engines/serverless.sh")
 mv "$stage/serverless-build/libserverless.so" "$stage/serverless/xray-serverless.exe"
 
 # --- Mihomo, built from the pinned module ---
-MIHOMO_VERSION=1.19.34
+MIHOMO_VERSION=1.19.36
 (ENGINE_TARGET=windows-amd64 OUT="$stage/mihomo" bash "$root/scripts/engines/mihomo.sh")
 
 # --- dnstt-client, built from the pinned module with the Android patches ---

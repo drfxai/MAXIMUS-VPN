@@ -49,16 +49,16 @@ jobs:
       - name: Pinned sing-box (linux-amd64) and the official Tor Expert Bundle
         run: |
           set -euo pipefail
-          v=1.14.7
+          v=1.14.13
           curl --fail --location --retry 3 -o sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-linux-amd64.tar.gz"
-          echo "f75e976ec0159c7d4734708d66247303a3f5c923614aa37c5764bfd82e57b97a  sb.tgz" | sha256sum --check
+          echo "330664c1c5e10594ca2800a92365459afff3edaf1fae23d8231704f9c136bdb6  sb.tgz" | sha256sum --check
           tar xzf sb.tgz
           bash scripts/netsim/fetch-tor-linux.sh "$PWD/tor-bundle"
       - name: Run the matrix
         env:
           NETSIM_INTERNET: ${{ github.event_name == 'workflow_dispatch' && (inputs.internet && '1' || '0') || '1' }}
         run: |
-          sudo -E env SB="$PWD/sing-box-1.14.7-linux-amd64/sing-box" TOR_DIR="$PWD/tor-bundle" OUT="$PWD/build/netsim" \
+          sudo -E env SB="$PWD/sing-box-1.14.13-linux-amd64/sing-box" TOR_DIR="$PWD/tor-bundle" OUT="$PWD/build/netsim" \
             NETSIM_INTERNET="$NETSIM_INTERNET" bash scripts/netsim/run-matrix.sh
           cat build/netsim/netsim-matrix.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()

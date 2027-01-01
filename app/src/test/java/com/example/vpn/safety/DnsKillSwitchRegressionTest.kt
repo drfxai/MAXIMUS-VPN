@@ -7,7 +7,8 @@ import org.junit.Test
 class DnsKillSwitchRegressionTest {
     @Test fun validDohLiteralsAndKnownBootstrapAliases() {
         assertTrue(DnsResolvers.isUsable("https://dns.google/dns-query"))
-        assertEquals("https://8.8.8.8/dns-query", DnsResolvers.literal("https://dns.google/dns-query"))
+        // 2027-01-01: dns.google maps to 8.8.4.4, the default DoH chain's bootstrap (DohChain.GOOGLE); same Google DoH service.
+        assertEquals("https://8.8.4.4/dns-query", DnsResolvers.literal("https://dns.google/dns-query"))
         assertTrue(DnsResolvers.isUsable("1.1.1.1"))
         assertTrue(DnsResolvers.isUsable("https://[2606:4700:4700::1111]/dns-query"))
     }

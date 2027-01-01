@@ -38,23 +38,41 @@ object ResolverScanner {
     /** Filtered in Iran; a poisoning resolver answers it with 10.10.34.x. */
     const val CENSORED_NAME = "www.youtube.com"
 
-    /** Well-known public resolvers; [Candidate.dot] marks the ones that also serve DoT on 853. */
+    /**
+     * Well-known public resolvers; [Candidate.dot] marks the ones that also serve DoT on 853. Re-measured from the Iran
+     * relay on 2027-01-01 (scripts/data/resolver-scan): every one answers over UDP and TCP/53, but DoT on 853 finished
+     * only for DNS.SB and DNS4EU (and Shecan, in [IRAN]); the rest are no longer probed on 853.
+     */
     val PUBLIC = listOf(
-        Candidate("1.1.1.1", "public", dot = true), Candidate("1.0.0.1", "public", dot = true),
-        Candidate("8.8.8.8", "public", dot = true), Candidate("8.8.4.4", "public", dot = true),
-        Candidate("9.9.9.9", "public", dot = true), Candidate("149.112.112.112", "public", dot = true),
-        Candidate("94.140.14.14", "public", dot = true), Candidate("208.67.222.222", "public"),
-        Candidate("76.76.2.0", "public", dot = true), Candidate("185.228.168.9", "public")
+        Candidate("1.1.1.1", "public"), Candidate("1.0.0.1", "public"),
+        Candidate("8.8.8.8", "public"), Candidate("8.8.4.4", "public"),
+        Candidate("9.9.9.9", "public"), Candidate("149.112.112.112", "public"),
+        Candidate("94.140.14.14", "public"), Candidate("208.67.222.222", "public"),
+        Candidate("76.76.2.0", "public"), Candidate("185.228.168.9", "public"),
+        Candidate("45.11.45.11", "public", dot = true), Candidate("185.222.222.222", "public", dot = true),
+        Candidate("86.54.11.100", "public", dot = true)
     )
 
-    /** Domestic public resolvers (Shecan, Electro, Begzar); reachable when foreign UDP/53 is dropped. */
+    /**
+     * Domestic public resolvers; reachable when foreign UDP/53 is dropped. Ranked TCP-first (2027-01-01 scan): Shecan
+     * (DoT too), Electro, Begzar 185.55.226.26, Shatel and TIC answer over UDP and TCP; TCI/DCI 217.218.127.127 and
+     * 217.218.155.155 over UDP only ([Candidate.transport]). Left out as dead on 2027-01-01: Begzar 185.55.225.25 and
+     * 185.55.224.24, Zeus, Shelter, Server.ir, Pishgaman 5.202.100.100/101 and the 10.202.x (Radar, 403.online) ones.
+     */
     val IRAN = listOf(
-        Candidate("178.22.122.100", "iran"), Candidate("185.51.200.2", "iran"),
+        Candidate("178.22.122.100", "iran", dot = true), Candidate("185.51.200.2", "iran"),
         Candidate("78.157.42.100", "iran"), Candidate("78.157.42.101", "iran"),
-        Candidate("185.55.226.26", "iran"), Candidate("185.55.225.25", "iran")
+        Candidate("185.55.226.26", "iran"),
+        Candidate("85.15.1.14", "iran"), Candidate("85.15.1.15", "iran"),
+        Candidate("2.189.44.44", "iran"), Candidate("2.189.1.1", "iran"),
+        Candidate("217.218.127.127", "iran", transport = Transport.UDP),
+        Candidate("217.218.155.155", "iran", transport = Transport.UDP)
     )
 
-    data class Candidate(val ip: String, val source: String, val dot: Boolean = false)
+    /** Which DNS transports a resolver answered on in the last scan; TCP-capable ones rank first. */
+    enum class Transport { BOTH, TCP, UDP }
+
+    data class Candidate(val ip: String, val source: String, val dot: Boolean = false, val transport: Transport = Transport.BOTH)
 
     data class Timeouts(val udpMs: Int = 900, val tcpMs: Int = 1_200, val dotMs: Int = 1_800)
 
@@ -117,12 +135,13 @@ object ResolverScanner {
 
     /**
      * Candidate list: [configured] resolver IPs first (they are what the profile will use), then public and
-     * domestic resolvers, then [bundled] samples from the resolver pack; IPv4 literals only, deduplicated.
+     * domestic resolvers, then [bundled] samples from the resolver pack (TCP-capable ones first, as tagged by the last
+     * scan); IPv4 literals only, deduplicated.
      */
     fun candidates(configured: List<String>, bundled: List<String>, max: Int = MAX_CANDIDATES): List<Candidate> {
         val ipv4 = Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")
-        val all = configured.map { Candidate(it, "config", dot = PUBLIC.any { p -> p.ip == it && p.dot }) } +
-            PUBLIC + IRAN + bundled.map { Candidate(it, "bundled") }
+        val all = configured.map { Candidate(it, "config", dot = (PUBLIC + IRAN).any { p -> p.ip == it && p.dot }) } +
+            PUBLIC + IRAN + com.example.vpn.BundledResolvers.tcpFirst(bundled).map { Candidate(it, "bundled") }
         return all.filter { ipv4.matches(it.ip) && !poisoned(it.ip) }.distinctBy { it.ip }.take(max)
     }
 

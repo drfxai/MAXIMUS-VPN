@@ -73,7 +73,9 @@ class SettingsRepository(context: Context) {
             darkTheme = prefs.getBoolean("dark_theme", true),
             operationalMode = operationalMode,
             routingMode = routingMode,
-            dnsServer = prefs.getString("dns_server", "https://8.8.8.8/dns-query") ?: "https://8.8.8.8/dns-query",
+            dnsServer = prefs.getString("dns_server", com.example.vpn.safety.DohChain.DEFAULT_URL) ?: com.example.vpn.safety.DohChain.DEFAULT_URL,
+            dnsFallbackChain = prefs.getBoolean("dns_fallback_chain", true),
+            dnsSystemFallback = prefs.getBoolean("dns_system_fallback", true),
             customDns = prefs.getString("custom_dns", "1.1.1.1") ?: "1.1.1.1",
             killSwitchEnabled = prefs.getBoolean("kill_switch", false),
             ipv6Enabled = prefs.getBoolean("ipv6_enabled", true),
@@ -114,6 +116,8 @@ class SettingsRepository(context: Context) {
             .putString("operational_mode", settings.operationalMode.name)
             .putString("routing_mode", settings.routingMode.name)
             .putString("dns_server", settings.dnsServer)
+            .putBoolean("dns_fallback_chain", settings.dnsFallbackChain)
+            .putBoolean("dns_system_fallback", settings.dnsSystemFallback)
             .putString("custom_dns", settings.customDns)
             .putBoolean("kill_switch", settings.killSwitchEnabled)
             .putBoolean("ipv6_enabled", settings.ipv6Enabled)

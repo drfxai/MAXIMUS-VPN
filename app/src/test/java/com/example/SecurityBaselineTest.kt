@@ -33,7 +33,8 @@ class SecurityBaselineTest {
     }
 
     @Test fun namedDnsOverHttpsPresetsRunWithoutALookup() {
-        assertEquals("https://8.8.8.8/dns-query", DnsResolvers.literal("https://dns.google/dns-query"))
+        // 2027-01-01: dns.google maps to 8.8.4.4, the default DoH chain's bootstrap (DohChain.GOOGLE); same Google DoH service.
+        assertEquals("https://8.8.4.4/dns-query", DnsResolvers.literal("https://dns.google/dns-query"))
         assertEquals("https://9.9.9.9/dns-query", DnsResolvers.literal("https://dns.quad9.net/dns-query"))
         val raw = """{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4"}]}}]}"""
         val root = JSONObject(XrayConfigParser.sanitizeForExecution(raw, AppSettings(dnsServer = "https://dns.quad9.net/dns-query")))

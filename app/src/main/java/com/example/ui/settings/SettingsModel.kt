@@ -98,7 +98,7 @@ internal object SettingsLabels {
 
     fun engineTitle(engine: EngineType): String = when (engine) {
         EngineType.AUTO -> "Auto (smart select)"
-        EngineType.SING_BOX -> "sing-box 1.14.7"
+        EngineType.SING_BOX -> "sing-box 1.14.13"
         EngineType.MIHOMO -> "Mihomo / Clash Meta"
         EngineType.XRAY -> "Xray-core"
     }
@@ -145,6 +145,8 @@ internal object SettingsLabels {
 
     /** Literal endpoints keep DNS bootstrap independent of the ISP resolver. */
     val dnsPresets = listOf(
+        // The default (2027-01-01): Google DoH with its 8.8.4.4 bootstrap pinned, then the fallback chain (DohChain).
+        com.example.vpn.safety.DohChain.DEFAULT_URL to "Google DoH · 8.8.4.4 bootstrap (default)",
         "https://1.1.1.1/dns-query" to "Cloudflare DoH (Encrypted)",
         "https://8.8.8.8/dns-query" to "Google DoH (Encrypted)",
         "https://9.9.9.9/dns-query" to "Quad9 DoH (Secure)",
@@ -168,7 +170,6 @@ internal object SettingsLabels {
     )
 
     private val dnsAliases = mapOf(
-        "https://dns.google/dns-query" to "https://8.8.8.8/dns-query",
         "https://dns.quad9.net/dns-query" to "https://9.9.9.9/dns-query"
     )
 

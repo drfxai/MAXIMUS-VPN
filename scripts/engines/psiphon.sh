@@ -9,9 +9,9 @@ set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
 MODULE=github.com/Psiphon-Labs/psiphon-tunnel-core
-VERSION=v0.0.14-beta-ios.0.20261203201844-0848e91c7bfa   # commit 0848e91c7bfa (master, 2026-12-03: Go 1.26.11, LRU cache fix #894)
-SUM="h1:SdA12cShJQ/Gk9+/xCKcgtBX/GfgjRd96K9WjLpKyAM="
-REV=0848e91c7bfa690243b2a4804560a112102dd8b2
+VERSION=v0.0.14-beta-ios.0.20261216201441-515c9365b86d   # commit 515c9365b86d (master, 2026-12-16)
+SUM="h1:grNLeNXlKaEQGIV0HjwjEf2JGtwSj9DcMPiqrm1AbAs="
+REV=515c9365b86dda204e0759e870f2ba6690e043f4
 
 SRC="$(fetch_module "$MODULE" "$VERSION" "$SUM")"
 trap 'rm -rf "$SRC"' EXIT

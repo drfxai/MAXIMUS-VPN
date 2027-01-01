@@ -12,7 +12,8 @@ import java.net.URI
  */
 object DnsResolvers {
     private val KNOWN = mapOf(
-        "dns.google" to "8.8.8.8",
+        // 8.8.4.4 is the bootstrap the default DoH uses ([DohChain.GOOGLE]); it serves the same DoH as 8.8.8.8.
+        "dns.google" to "8.8.4.4",
         "dns.quad9.net" to "9.9.9.9",
         "cloudflare-dns.com" to "1.1.1.1",
         "one.one.one.one" to "1.1.1.1",

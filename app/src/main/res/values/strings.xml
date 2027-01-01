@@ -2579,4 +2579,8 @@
     <string name="maximus_panel_default">Use default</string>
     <string name="maximus_panel_downloading">Downloading %1$s</string>
     <string name="maximus_panel_download_failed">Download failed</string>
+    <string name="ui_dns_doh_fallback_title">DoH fallback</string>
+    <string name="ui_dns_doh_fallback_sub">Google DoH (bootstrap 8.8.4.4) first, then Cloudflare DoH (1.1.1.1)</string>
+    <string name="ui_dns_system_fallback_title">System DNS as a last resort</string>
+    <string name="ui_dns_system_fallback_sub">Used only when both DoH services fail (for example on the national network). Off keeps DNS encrypted only.</string>
 </resources>
