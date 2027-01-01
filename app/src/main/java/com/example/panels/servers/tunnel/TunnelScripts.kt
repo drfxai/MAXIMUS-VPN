@@ -374,6 +374,8 @@ object TunnelScripts {
           if systemctl is-enabled --quiet maximus-tunnel-hy 2>/dev/null; then units="§units maximus-tunnel-hy"; fi
           if systemctl is-enabled --quiet maximus-spoof 2>/dev/null; then units="maximus-spoof §units"; fi
           echo "Restarting §units after §fails failed checks"
+          # a unit that hit its start limit (crash loop) refuses a plain restart until reset-failed
+          systemctl reset-failed §units >/dev/null 2>&1 || true
           systemctl restart §units || true
           echo 0 > "§S/fails"
           next=§((need * 2)); [ "§next" -le 60 ] || next=60

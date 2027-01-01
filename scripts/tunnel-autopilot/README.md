@@ -20,7 +20,11 @@ frp over QUIC is supported (`FRP_QUIC_SOCKS`) but off by default: the relay we t
 - Liveness: tiny HTTP 204 through the current path every 3 s (dead after 2 misses), warm standby every 15 s.
 - Health: 2 concurrent ranged downloads of 512 KiB; every stream must reach 150 KB/s; a stream below 20 KB/s for 3 s is cut. Current path every 5 min, one other path every 3 min (round robin). Never ping.
 - Score = EWMA(bulk B/s) x reliability^2 / (1 + TTFB penalty); persisted in /var/lib/maximus-autopilot/scores.json.
-- Quarantine on failure: 60 s doubling to 30 min, forgotten after 30 min stable (anti-churn).
+- Quarantine on failure: backoff ladder 180 s -> 6 min -> 15 min -> 30 min cap (`QUARANTINE_STEPS`), reset only after the path stays healthy (a passing bulk test and no failure since) for 10 min (`HEALTHY_RESET`). Events say the step and the next probe time.
+- Family quarantine: when every UDP path (Hysteria2/QUIC + KCP raw + frp QUIC) is quarantined, the family is parked and only one representative is probed per backoff step (`UDP family quarantined (...), next probe in 6 min via m-hyfast`).
+- Bulk-test verdicts: a test below target on a path that still answers and moves data is a WARNING with the reason (streams cut, slowest stream vs target, TTFB, test host); it lowers the score but never quarantines. Only a path that moves no data (and misses the liveness check or stalls) is `FAILED`.
+- Crash loops: the unit behind each path (`PATH_UNITS`) is watched; `NRestarts` up by 5 in 5 min (or systemd's start limit hit) marks the path crash-looping, stops the unit (never `maximus-tunnel`), keeps its last fatal log line in `state.json` (`paths.<tag>.crash.last_error`, `units`) and retries after 30 min, doubling to 4 h.
+- Units: `StartLimitIntervalSec=300`, `StartLimitBurst=10`; restart delay 5 s growing to 2 min on systemd >= 254 (`RestartSteps`/`RestartMaxDelaySec`), fixed 15 s on older systemd.
 - Warm standby from a different family (reverse / quic / xray-tcp / frp-tcp / kcp-raw).
 - Opportunistic switch: 1.5x better score, 10 min on the current path, max 3 per hour. Failover on death is never capped.
 - Before a switch the target must answer a live probe; `xray api bo` then moves only new connections.
@@ -37,6 +41,7 @@ sh install.sh abroad   # exit;  then: systemctl enable --now maximus-ap-frpc-tls
 sh rollback.sh iran|abroad
 ```
 Tools: `bench.py` (bulk throughput per path), `failover_test.py TAG blackhole|stop` (times a failover).
+Tests: `python3 -m unittest discover -s scripts/tunnel-autopilot -p 'test_*.py'` (backoff, family quarantine, crash loops, bulk verdicts; no network).
 
 ## Measured 2026-12-30 (relay -> exit, 2 x 8 MiB, not an end-user ISP test)
 m-rv 12.9-24.8 MB/s, m-bal 6.5-25.2, m-hyfast 6.6-10.1, m-hytun 5.4-9.5, m-frtls 6.0-6.7, m-paqet 5.5-7.9 (after KCP window tuning; 2.7-3.0 with defaults).

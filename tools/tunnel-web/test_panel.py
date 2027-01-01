@@ -158,5 +158,73 @@ class PanelTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class DiagnosticsTest(unittest.TestCase):
+    """Crash-loop details, the autopilot state and the top-CPU list (no systemd, a fake /proc)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.proc = os.path.join(self.tmp, "proc")
+        os.makedirs(self.proc)
+        self.ap = os.path.join(self.tmp, "ap-state.json")
+        self.p = load_panel(self.tmp, "PROC=%s\nAUTOPILOT_STATE=%s\n" % (self.proc, self.ap))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _proc(self, pid, name, utime, stime, unit=""):
+        d = os.path.join(self.proc, str(pid))
+        os.makedirs(d, exist_ok=True)
+        fields = ["S"] + ["0"] * 10 + [str(utime), str(stime)] + ["0"] * 10
+        with open(os.path.join(d, "stat"), "w") as f:
+            f.write("%d (%s) %s\n" % (pid, name, " ".join(fields)))
+        with open(os.path.join(d, "cgroup"), "w") as f:
+            f.write("0::/system.slice/%s\n" % unit if unit else "0::/user.slice\n")
+
+    def test_top_processes_by_cpu(self):
+        self._proc(10, "xray", 1000, 0, "maximus-tunnel.service")
+        self._proc(11, "hysteria", 50, 0, "maximus-tunnel-hy.service")
+        self._proc(12, "python3 (x)", 0, 0)
+        a = self.p.proc_times()
+        self._proc(10, "xray", 1000 + 160, 10, "maximus-tunnel.service")
+        self._proc(11, "hysteria", 60, 0, "maximus-tunnel-hy.service")
+        self._proc(12, "python3 (x)", 5, 0)
+        b = self.p.proc_times()
+        top = self.p.top_procs((0, a[1]), (400, b[1]), cores=2)
+        self.assertEqual(["xray", "hysteria", "python3 (x)"], [r["name"] for r in top])
+        self.assertEqual(85.0, top[0]["cpu"])          # 170 jiffies of 200 per core
+        self.assertEqual("maximus-tunnel.service", top[0]["unit"])
+        self.assertLessEqual(len(self.p.top_procs((0, a[1]), (400, b[1]), cores=2, n=1)), 1)
+
+    def test_last_error_keeps_the_whole_fatal_line(self):
+        long = "tunnel-hy: FATAL failed to initialize client: " + "x" * 300
+        j = "\n".join(["tunnel-hy: starting", long,
+                       "maximus-tunnel-hy.service: Main process exited, code=exited, status=1/FAILURE",
+                       "maximus-tunnel-hy.service: Scheduled restart job, restart counter is at 321."])
+        self.assertEqual(long, self.p.last_error("maximus-tunnel-hy", j))
+
+    def test_unit_health_flags_a_crash_loop(self):
+        def run(argv, timeout=20):
+            if argv[0] == "systemctl":
+                return 0, "NRestarts=321\nResult=exit-code\nSubState=auto-restart\n"
+            return 0, "tunnel-hy: FATAL failed to initialize client\n"
+        self.p.run = run
+        h = self.p.unit_health({"maximus-tunnel": "active", "maximus-tunnel-hy": "activating", "maximus-tunnel-watch.timer": "inactive"})
+        self.assertEqual(["maximus-tunnel-hy"], list(h))
+        self.assertTrue(h["maximus-tunnel-hy"]["crashLoop"])
+        self.assertEqual(321, h["maximus-tunnel-hy"]["restarts"])
+        self.assertIn("FATAL failed to initialize", h["maximus-tunnel-hy"]["lastError"])
+
+    def test_autopilot_state_is_passed_through(self):
+        self.assertEqual({}, self.p.autopilot())
+        with open(self.ap, "w") as f:
+            json.dump({"current": "m-bal", "ts": 100, "families": {"udp": {"quarantined": True, "next_probe_s": 360}},
+                       "paths": {"m-hytun": {"family": "quic", "crash": {"last_error": "FATAL x"}, "proxy": "secret"}}}, f)
+        ap = self.p.autopilot()
+        self.assertEqual("m-bal", ap["current"])
+        self.assertTrue(ap["families"]["udp"]["quarantined"])
+        self.assertEqual("FATAL x", ap["paths"]["m-hytun"]["crash"]["last_error"])
+        self.assertNotIn("proxy", ap["paths"]["m-hytun"])
+
+
 if __name__ == "__main__":
     unittest.main()

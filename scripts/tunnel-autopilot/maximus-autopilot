@@ -9,8 +9,21 @@ relay->abroad path, and moves it within seconds when that path dies.
 * Health: real bulk tests (BULK_PAR concurrent ranged downloads of BULK_BYTES each, every stream
   must reach MIN_BPS, a stream that stalls for STALL_TIME s is cut) on the current path every
   BULK_CURRENT s and on one other path every BULK_ROTATE s, round robin. Never ping.
-* Score per path: EWMA of bulk throughput x reliability^2, slowed by TTFB. A path that fails is
-  quarantined with exponential backoff (anti-churn) and kept out of the warm set.
+  A bulk test below target on a path that still answers is a WARNING (the test failed, the path
+  serves traffic): it lowers the path's score but never quarantines it. Only a path that moves no
+  data and misses the liveness check counts as FAILED.
+* Score per path: EWMA of bulk throughput x reliability^2, slowed by TTFB.
+* Quarantine with a backoff ladder (QUARANTINE_STEPS, default 180 s -> 6 min -> 15 min -> 30 min
+  cap). The ladder resets only after the path stayed healthy (a passing bulk test and no failure
+  since) for HEALTHY_RESET s.
+* Family quarantine: when every member of a transport class (FAMILY_QUARANTINE, default udp:
+  Hysteria2/QUIC + KCP raw) is quarantined, the whole family is parked and only ONE representative
+  is probed per backoff step, instead of every member being re-tested forever.
+* Crash loops: the systemd unit behind each path (PATH_UNITS) is watched. When its NRestarts
+  climbs by CRASH_RESTARTS within CRASH_WINDOW s (or systemd hit its start limit), the path is
+  marked crash-looping, the unit is stopped (except CRASH_NO_STOP units) and its last fatal log
+  line is kept in the state for the panel. It is retried after CRASH_RETRY s, doubling to
+  CRASH_RETRY_MAX.
 * Warm set: the current path plus WARM_N-1 standbys, chosen from different families when possible
   (xray-tcp, quic, frp-tcp, frp-quic, kcp-raw, reverse) so one blocked transport cannot take both.
 * Switching is make-before-break: the balancer override (xray api bo) only moves NEW connections;
@@ -21,9 +34,9 @@ relay->abroad path, and moves it within seconds when that path dies.
   abroad server's sockets to the reverse port, so the abroad side re-dials a fresh flow.
 State: /run/maximus-autopilot/state.json. Events: journal and /var/lib/maximus-autopilot/events.log.
 """
-import json, os, subprocess, threading, time, random, math
+import json, os, re, subprocess, threading, time, random
 
-ENV = '/etc/maximus/ap/autopilot.env'
+ENV = os.environ.get('MAXIMUS_AP_ENV', '/etc/maximus/ap/autopilot.env')
 C = {
     'POOL_CFG': '/etc/maximus/pool/config.json', 'XRAY': '/usr/local/lib/maximus/tunnel/xray',
     'BALANCER': 'pool',
@@ -34,29 +47,71 @@ C = {
     'BULK_BYTES': '524288', 'BULK_PAR': '2', 'MIN_BPS': '150000', 'STALL_TIME': '3', 'BULK_MAX_TIME': '10',
     'BULK_CURRENT': '300', 'BULK_ROTATE': '180',
     'HYSTERESIS': '1.5', 'MIN_HOLD': '600', 'MAX_OPPORTUNISTIC_PER_HOUR': '3',
-    'QUARANTINE_BASE': '60', 'QUARANTINE_MAX': '1800',
+    # Quarantine backoff ladder in seconds (last value is the cap) and the healthy time that resets it.
+    'QUARANTINE_STEPS': '180 360 900 1800', 'HEALTHY_RESET': '600',
     'FAMILIES': 'm-rv=reverse m-hytun=quic m-hyfast=quic m-bal=xray-tcp m-frtls=frp-tcp m-frquic=frp-quic m-paqet=kcp-raw',
+    # Transport class of each family; classes listed in FAMILY_QUARANTINE are parked as a whole.
+    'CLASSES': 'quic=udp kcp-raw=udp frp-quic=udp reverse=tcp xray-tcp=tcp frp-tcp=tcp',
+    'FAMILY_QUARANTINE': 'udp',
+    # systemd unit behind each path (crash-loop watch). Units in CRASH_NO_STOP are never stopped.
+    'PATH_UNITS': 'm-hytun=maximus-tunnel-hy m-hyfast=fast-yt-hy2client m-paqet=maximus-ap-paqet '
+                  'm-frtls=maximus-ap-frps m-frquic=maximus-ap-frps m-bal=maximus-tunnel m-rv=maximus-tunnel',
+    'CRASH_CHECK': '30', 'CRASH_RESTARTS': '5', 'CRASH_WINDOW': '300', 'CRASH_STOP': '1',
+    'CRASH_NO_STOP': 'maximus-tunnel', 'CRASH_RETRY': '1800', 'CRASH_RETRY_MAX': '14400',
     'RV_TAG': 'm-rv', 'RV_PORT': '24595', 'ABROAD_IP': '', 'RV_RESET_AFTER': '3', 'RV_RESET_GAP': '300',
 }
-if os.path.exists(ENV):
-    for l in open(ENV):
-        l = l.strip()
-        if l and not l.startswith('#') and '=' in l:
-            k, v = l.split('=', 1); C[k.strip()] = v.strip().strip('"')
+# Replaced by QUARANTINE_STEPS and ignored when an older autopilot.env still sets them.
+LEGACY = ('QUARANTINE_BASE', 'QUARANTINE_MAX')
+
+
+def load_env(path):
+    out = {}
+    if os.path.exists(path):
+        for l in open(path):
+            l = l.strip()
+            if l and not l.startswith('#') and '=' in l:
+                k, v = l.split('=', 1); out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+_env = load_env(ENV)
+C.update({k: v for k, v in _env.items() if k not in LEGACY})
 I = lambda k: int(float(C[k]))
 F = lambda k: float(C[k])
-RUN = '/run/maximus-autopilot'; os.makedirs(RUN, exist_ok=True)
-VAR = '/var/lib/maximus-autopilot'; os.makedirs(VAR, exist_ok=True)
+RUN = os.environ.get('MAXIMUS_AP_RUN', '/run/maximus-autopilot')
+VAR = os.environ.get('MAXIMUS_AP_VAR', '/var/lib/maximus-autopilot')
 SF, PIN, EVL = RUN + '/state.json', RUN + '/pin', VAR + '/events.log'
 SCORES = VAR + '/scores.json'  # learned throughput/reliability, kept across restarts
 FAM = dict(x.split('=', 1) for x in C['FAMILIES'].split())
+CLS = dict(x.split('=', 1) for x in C['CLASSES'].split())
+FAMQ = set(C['FAMILY_QUARANTINE'].split())
+UNITS = dict(x.split('=', 1) for x in C['PATH_UNITS'].split())
+NO_STOP = set(C['CRASH_NO_STOP'].split())
+STEPS = [float(x) for x in C['QUARANTINE_STEPS'].split()] or [180.0]
 lock = threading.RLock()
+now_fn = time.time  # tests replace it
+
+
+def dur(s):
+    """Human duration for events: '180 s', '6 min', '1.5 h'."""
+    s = int(round(s))
+    if s < 120:
+        return f'{s} s'
+    if s < 5400:
+        return f'{round(s / 60)} min'
+    return f'{s / 3600:.1f}'.rstrip('0').rstrip('.') + ' h'
+
+
+def step(k):
+    """Quarantine length for backoff step k (1-based), capped at the ladder's last value."""
+    return STEPS[min(max(k, 1), len(STEPS)) - 1]
 
 
 def log(msg):
     line = time.strftime('%Y-%m-%dT%H:%M:%S') + ' ' + msg
     print(msg, flush=True)
     try:
+        os.makedirs(VAR, exist_ok=True)
         if os.path.exists(EVL) and os.path.getsize(EVL) > 512 * 1024:
             os.replace(EVL, EVL + '.1')
         with open(EVL, 'a') as f:
@@ -136,41 +191,79 @@ def bulk_probe(tag, proxy):
     speeds = [r[2] for r in res]
     ok = all(done) and min(speeds) >= F('MIN_BPS')
     return {'ok': ok, 'bps': int(sum(speeds)), 'min_bps': int(min(speeds)), 'ttfb': round(max(r[3] for r in res), 2),
-            'done': sum(done), 'of': n, 'url': url.split('/')[2]}
+            'done': sum(done), 'of': n, 'got': sum(r[1] for r in res), 'codes': codes, 'url': url.split('/')[2]}
+
+
+def kbs(b):
+    return f'{int(b) // 1000} KB/s'
+
+
+def bulk_reason(r):
+    """Why a bulk test missed its target, in words for the event log and the panel."""
+    if r.get('ok') is None:
+        return f"test site answered {r.get('codes')}"
+    parts = []
+    of, done = r.get('of', 0), r.get('done', 0)
+    if not r.get('got') and not r.get('bps'):
+        parts.append(f"no data moved (HTTP {'/'.join(r.get('codes') or ['000'])})")
+    elif done < of:
+        parts.append(f"{of - done}/{of} streams cut (below 20 KB/s for {C['STALL_TIME']} s or over {C['BULK_MAX_TIME']} s)")
+    if r.get('bps') and r.get('min_bps', 0) < F('MIN_BPS'):
+        parts.append(f"slowest stream {kbs(r['min_bps'])} < target {kbs(F('MIN_BPS'))}")
+    if not parts:
+        parts.append('below target')
+    parts.append(f"total {kbs(r.get('bps', 0))}, ttfb {r.get('ttfb', 0)} s via {r.get('url', '?')}")
+    return '; '.join(parts)
 
 
 class Path:
     def __init__(self, tag, proxy):
         self.tag, self.proxy = tag, proxy
         self.fam = FAM.get(tag, tag)
+        self.cls = CLS.get(self.fam, self.fam)
         self.ewma = 0.0; self.ttfb = 1.0; self.hist = []
         self.live_ok, self.live_ts, self.live_fails = None, 0, 0
         self.quar_until, self.quar_k, self.up_since = 0, 0, 0
+        self.healthy_since = 0      # first passing bulk test with no failure since (resets the ladder)
+        self.fam_hold = False       # parked by a family quarantine: no own probes, no own events
+        self.crash = None           # crash-loop info of the path's unit, or None
         self.last_bulk, self.bulk_fails = 0, 0
+        self.verdict, self.reason = '', ''
 
     def reliability(self):
         h = self.hist[-10:]
         return (sum(h) + 1) / (len(h) + 2)
 
+    def quarantined(self, now):
+        return now < self.quar_until or self.fam_hold or self.crash is not None
+
     def score(self, now):
-        if now < self.quar_until or self.live_ok is False:
+        if self.quarantined(now) or self.live_ok is False:
             return 0.0
         return self.ewma * self.reliability() ** 2 / (1 + max(0.0, self.ttfb - 0.5))
 
     def record_bulk(self, r, now):
+        """r['verdict']: ok | degraded (path serves, test below target) | failed (path moves nothing)."""
         self.last_bulk = now
         if r['ok'] is None:
             return
-        self.hist = (self.hist + [1 if r['ok'] else 0])[-20:]
-        b = r['bps'] if r['ok'] else r.get('bps', 0) * 0.3
+        v = r.get('verdict') or ('ok' if r['ok'] else 'failed')
+        self.verdict, self.reason = v, ('' if v == 'ok' else r.get('reason', ''))
+        self.hist = (self.hist + [1 if v == 'ok' else 0])[-20:]
+        b = r['bps'] if v == 'ok' else r.get('bps', 0) * 0.3
         self.ewma = b if self.ewma == 0 else 0.6 * self.ewma + 0.4 * b
         self.ttfb = 0.6 * self.ttfb + 0.4 * r.get('ttfb', 1.0)
-        if r['ok']:
+        if v == 'ok':
             self.bulk_fails = 0
+            if not self.healthy_since:
+                self.healthy_since = now
+        elif v == 'degraded':
+            self.bulk_fails = 0  # the path carries traffic: a slow test is not a path failure
         else:
             self.bulk_fails += 1
+            self.healthy_since = 0
             if self.bulk_fails >= 2:
-                self.quarantine(now, 'bulk test failed twice')
+                self.quarantine(now, 'no data in 2 bulk tests and no answer')
 
     def record_live(self, ok, now):
         self.live_ts = now
@@ -181,28 +274,82 @@ class Path:
                 if self.live_ok is False:
                     log(f'autopilot: {self.tag} answers again')
             self.live_ok = True
-            if self.quar_k and now - self.up_since > 1800:
-                self.quar_k = 0  # stable for 30 min: forget earlier backoff
+            self.maybe_reset(now)
         else:
             self.live_fails += 1
             if self.live_fails >= I('LIVE_FAILS'):
                 self.live_ok = False
+                self.healthy_since = 0
                 self.quarantine(now, f'{self.live_fails} liveness misses')
 
+    def maybe_reset(self, now):
+        """Forget the backoff once the path stayed healthy HEALTHY_RESET s after a passing bulk test."""
+        if (self.quar_k and self.healthy_since and self.live_ok is not False and now >= self.quar_until
+                and now - self.healthy_since >= F('HEALTHY_RESET')):
+            log(f'autopilot: {self.tag} healthy for {dur(now - self.healthy_since)}, quarantine backoff reset')
+            self.quar_k = 0
+
     def quarantine(self, now, why):
-        if now < self.quar_until:
+        if now < self.quar_until or self.fam_hold:
             return
-        self.quar_k = min(self.quar_k + 1, 10)
-        d = min(F('QUARANTINE_BASE') * 2 ** (self.quar_k - 1), F('QUARANTINE_MAX'))
+        self.quar_k = min(self.quar_k + 1, len(STEPS))
+        d = step(self.quar_k)
         self.quar_until = now + d
-        log(f'autopilot: {self.tag} quarantined {int(d)} s ({why})')
+        self.healthy_since = 0
+        log(f'autopilot: {self.tag} quarantined {int(d)} s ({why}; backoff step {self.quar_k}/{len(STEPS)}, '
+            f'next probe in {dur(d)})')
+
+
+def systemctl(*args, timeout=15):
+    try:
+        return subprocess.run(['systemctl'] + list(args), capture_output=True, text=True, timeout=timeout)
+    except Exception as e:
+        return subprocess.CompletedProcess(args, 1, '', str(e))
+
+
+def unit_show(unit):
+    r = systemctl('show', unit, '-p', 'NRestarts', '-p', 'ActiveState', '-p', 'SubState', '-p', 'Result', '-p', 'LoadState')
+    out = {}
+    for l in (r.stdout or '').splitlines():
+        k, _, v = l.partition('=')
+        out[k] = v
+    return out
+
+
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+FATAL = re.compile(r'\b(FATAL|fatal|panic|PANIC)\b')
+ERROR = re.compile(r'\b(ERROR|error|Error|failed|FAILED|Failed)\b')
+
+
+def last_fatal(unit, journal=None):
+    """The unit's last fatal (else error) line from its own output, without systemd's bookkeeping lines."""
+    if journal is None:
+        try:
+            journal = subprocess.run(['journalctl', '-u', unit, '-n', '120', '-o', 'cat', '--no-pager'],
+                                     capture_output=True, text=True, timeout=15).stdout
+        except Exception:
+            journal = ''
+    lines = [ANSI.sub('', l).strip() for l in journal.splitlines()]
+    own = [l for l in lines if l and not l.startswith(unit + '.service:') and not l.startswith(('Started ', 'Stopped ', 'Starting ', 'Stopping '))
+           and 'Scheduled restart job' not in l]
+    for pat in (FATAL, ERROR):
+        for l in reversed(own):
+            if pat.search(l):
+                return l[:600]
+    return own[-1][:600] if own else ''
 
 
 class Pilot:
-    def __init__(self):
+    def __init__(self, load=True):
         self.paths = {}
         self.cur = None; self.cur_since = 0; self.switches = []; self.events = []
         self.rot = 0; self.last_rv_reset = 0
+        self.families = {}   # class -> {active, k, until, rep, healthy}
+        self.units = {}      # unit -> {samples, crash info}
+        self.last_crash_check = 0
+        if not load:
+            return
+        os.makedirs(RUN, exist_ok=True); os.makedirs(VAR, exist_ok=True)
         self.reload()
         try:
             st = json.load(open(SF)); self.cur = st.get('current')
@@ -214,6 +361,25 @@ class Pilot:
         if self.cur not in self.paths:
             self.cur = next(iter(self.paths))
         self.cur_since = time.time()
+        self.restore_crashes()
+
+    def restore_crashes(self, saved=None):
+        """Keep crash-loop marks across an autopilot restart, so a unit it stopped is still retried."""
+        if saved is None:
+            try:
+                saved = json.load(open(SF)).get('units') or {}
+            except Exception:
+                saved = {}
+        for u, cr in saved.items():
+            if not isinstance(cr, dict) or 'retry_at' not in cr:
+                continue
+            cr = dict(cr, unit=u)
+            if cr.get('state') == 'retrying':
+                cr['state'], cr['retry_at'] = 'crash-looping', int(time.time())
+            self.units[u] = {'samples': [], 'crash': cr, 'retry_k': 1}
+            for t, p in self.paths.items():
+                if UNITS.get(t) == u:
+                    p.crash = cr
 
     def reload(self):
         _, ms = members()
@@ -256,6 +422,143 @@ class Pilot:
             w.append(p.tag)
         return w
 
+    # ------------------------------------------------------------------ family quarantine
+
+    def family_members(self, cls):
+        return [p for t, p in sorted(self.paths.items()) if p.cls == cls]
+
+    def family_tick(self, now, probe=None):
+        """Park a transport class whose members are all quarantined; probe one representative per step."""
+        probe = probe or live_probe
+        for cls in sorted(FAMQ):
+            mem = self.family_members(cls)
+            if len(mem) < 2:
+                continue
+            st = self.families.setdefault(cls, {'active': False, 'k': 0, 'until': 0, 'rep': 0})
+            label = cls.upper()
+            if not st['active']:
+                if all(now < p.quar_until or p.crash is not None for p in mem):
+                    st['k'] = min(st['k'] + 1, len(STEPS))
+                    d = step(st['k'])
+                    st['active'], st['until'] = True, now + d
+                    for p in mem:
+                        p.fam_hold = True
+                        p.quar_until = max(p.quar_until, st['until'])
+                    rep = self._rep(mem, st, advance=False)
+                    log(f"autopilot: {label} family quarantined ({', '.join(p.tag for p in mem)} all down), "
+                        f"next probe in {dur(d)} via {rep.tag if rep else 'none (all crash-looping)'}")
+                elif st['k'] and any(p.healthy_since and now - p.healthy_since >= F('HEALTHY_RESET') for p in mem):
+                    st['k'] = 0
+                    log(f'autopilot: {label} family healthy again, family backoff reset')
+                continue
+            if now < st['until']:
+                continue
+            rep = self._rep(mem, st, advance=False)
+            ok = False
+            if rep is not None:
+                ok, _ = probe(rep.tag, rep.proxy)
+                rep.live_ts = now
+            if ok:
+                st['active'] = False
+                for p in mem:
+                    p.fam_hold = False
+                    if p.crash is None:
+                        p.quar_until = now  # each member gets its own probe now
+                rep.live_ok, rep.live_fails, rep.up_since = True, 0, now
+                log(f'autopilot: {label} family: {rep.tag} answers again, probing each member')
+            else:
+                st['k'] = min(st['k'] + 1, len(STEPS))
+                d = step(st['k'])
+                st['until'] = now + d
+                for p in mem:
+                    p.quar_until = max(p.quar_until, st['until'])
+                nxt = self._rep(mem, st, advance=True)
+                log(f"autopilot: {label} family still down ({rep.tag if rep else 'no probe-able member'} did not answer), "
+                    f"next probe in {dur(d)} via {nxt.tag if nxt else 'none'}")
+
+    @staticmethod
+    def _rep(mem, st, advance):
+        cands = [p for p in mem if p.crash is None]
+        if not cands:
+            return None
+        if advance:
+            st['rep'] = (st['rep'] + 1) % len(cands)
+        return cands[st['rep'] % len(cands)]
+
+    # ------------------------------------------------------------------ crash loops
+
+    def crash_tick(self, now, show=None, stop=None, start=None, fatal=None):
+        """Watch NRestarts of each path's unit; stop a crash-looping unit and surface its last fatal line."""
+        show = show or unit_show
+        stop = stop or (lambda u: systemctl('stop', u))
+        start = start or (lambda u: (systemctl('reset-failed', u), systemctl('start', u)))
+        fatal = fatal or last_fatal
+        by_unit = {}
+        for t, p in self.paths.items():
+            u = UNITS.get(t)
+            if u:
+                by_unit.setdefault(u, []).append(p)
+        for u, ps in sorted(by_unit.items()):
+            s = show(u)
+            if s.get('LoadState', 'loaded') not in ('loaded', ''):
+                continue  # no such unit on this server
+            try:
+                n = int(s.get('NRestarts') or 0)
+            except ValueError:
+                n = 0
+            st = self.units.setdefault(u, {'samples': [], 'crash': None, 'retry_k': 0})
+            smp = st['samples']
+            if smp and n < smp[-1][1]:
+                smp.clear()  # a manual (re)start resets NRestarts
+            smp.append((now, n))
+            while smp and now - smp[0][0] > F('CRASH_WINDOW'):
+                smp.pop(0)
+            climbed = n - smp[0][1] if smp else 0
+            limit_hit = s.get('Result') == 'start-limit-hit' or (s.get('ActiveState') == 'failed' and climbed > 0)
+            cr = st['crash']
+            if cr is None:
+                if climbed >= I('CRASH_RESTARTS') or limit_hit:
+                    st['retry_k'] = min(st['retry_k'] + 1, 8)
+                    wait = min(F('CRASH_RETRY') * 2 ** (st['retry_k'] - 1), F('CRASH_RETRY_MAX'))
+                    line = fatal(u)
+                    stopped = C['CRASH_STOP'] == '1' and u not in NO_STOP
+                    if stopped:
+                        stop(u)
+                    cr = st['crash'] = {'unit': u, 'since': int(now), 'restarts': n, 'climbed': climbed,
+                                        'last_error': line, 'stopped': stopped, 'retry_at': int(now + wait),
+                                        'state': 'crash-looping'}
+                    for p in ps:
+                        p.crash = cr
+                    why = 'hit the systemd start limit' if limit_hit and climbed < I('CRASH_RESTARTS') else \
+                        f'restarted {climbed}x in {dur(F("CRASH_WINDOW"))}'
+                    log(f"autopilot: {', '.join(p.tag for p in ps)} crash-looping ({u} {why}); "
+                        f"{'stopped' if stopped else 'not stopped (' + u + ' is kept running)'}, retry in {dur(wait)}; "
+                        f"last error: {line or '(no log line)'}")
+                continue
+            if cr['state'] == 'crash-looping' and now >= cr['retry_at']:
+                if cr['stopped'] or s.get('ActiveState') == 'failed':
+                    start(u)
+                cr['state'], cr['retry_started'] = 'retrying', int(now)
+                smp.clear()
+                log(f'autopilot: {u} retry after crash loop (attempt {st["retry_k"]})')
+            elif cr['state'] == 'retrying':
+                if climbed >= I('CRASH_RESTARTS') or limit_hit:
+                    st['retry_k'] = min(st['retry_k'] + 1, 8)
+                    wait = min(F('CRASH_RETRY') * 2 ** (st['retry_k'] - 1), F('CRASH_RETRY_MAX'))
+                    cr['last_error'] = fatal(u) or cr['last_error']
+                    if cr['stopped']:
+                        stop(u)
+                    cr.update(state='crash-looping', retry_at=int(now + wait), restarts=n)
+                    log(f"autopilot: {u} still crash-looping, retry in {dur(wait)}; last error: {cr['last_error'] or '(no log line)'}")
+                elif s.get('ActiveState') == 'active' and now - cr['retry_started'] >= F('CRASH_WINDOW'):
+                    st['crash'], st['retry_k'] = None, 0
+                    for p in ps:
+                        p.crash = None
+                        p.quar_until = min(p.quar_until, now)
+                    log(f"autopilot: {u} stable for {dur(F('CRASH_WINDOW'))} after crash loop; {', '.join(p.tag for p in ps)} back in the pool")
+
+    # ------------------------------------------------------------------ switching
+
     def set_override(self, tag, why):
         r = xray_api('bo', '-b', C['BALANCER'], tag)
         ok = r.returncode == 0
@@ -283,9 +586,9 @@ class Pilot:
             self.paths[t].record_live(ok, time.time())
             if ok:
                 return self.set_override(t, why)
-        # nothing scored yet: try every path once, in any order
+        # nothing scored yet: try every path once, in any order (crash-looping units are stopped: skip)
         for t, p in self.paths.items():
-            if t == self.cur:
+            if t == self.cur or p.crash is not None or p.fam_hold:
                 continue
             ok, _ = live_probe(t, p.proxy)
             p.record_live(ok, time.time())
@@ -297,7 +600,7 @@ class Pilot:
     def maybe_improve(self, now):
         cur = self.paths[self.cur]
         pin = self.pinned()
-        if pin and pin != self.cur and self.paths[pin].live_ok and now >= self.paths[pin].quar_until:
+        if pin and pin != self.cur and self.paths[pin].live_ok and not self.paths[pin].quarantined(now):
             return self.set_override(pin, 'pinned')
         if pin == self.cur:
             return
@@ -323,14 +626,29 @@ class Pilot:
                 log(f'autopilot: reset {n} stalled reverse socket(s) from the abroad server; it re-dials')
             self.last_rv_reset = now
 
+    def state(self, now):
+        fams = {}
+        for cls, st in self.families.items():
+            mem = self.family_members(cls)
+            rep = self._rep(mem, st, advance=False) if mem else None
+            fams[cls] = {'quarantined': st['active'], 'step': st['k'], 'next_probe_s': max(0, int(st['until'] - now)) if st['active'] else 0,
+                         'members': [p.tag for p in mem], 'representative': rep.tag if rep and st['active'] else None}
+        return {'current': self.cur, 'since': int(self.cur_since), 'warm': self.warm(now), 'pin': self.pinned(),
+                'switches_last_hour': len([s for s in self.switches if now - s < 3600]),
+                'paths': {t: {'family': p.fam, 'class': p.cls, 'score': int(p.score(now)), 'ewma_bps': int(p.ewma), 'ttfb': round(p.ttfb, 2),
+                              'reliability': round(p.reliability(), 2), 'live': p.live_ok, 'live_fails': p.live_fails,
+                              'quarantined_s': max(0, int(p.quar_until - now)), 'quarantine_step': p.quar_k,
+                              'family_hold': p.fam_hold, 'unit': UNITS.get(t),
+                              'crash': ({k: v for k, v in p.crash.items() if k != 'unit'} if p.crash else None),
+                              'last_bulk': int(p.last_bulk), 'last_bulk_verdict': p.verdict, 'last_bulk_reason': p.reason}
+                          for t, p in self.paths.items()},
+                'families': fams,
+                'units': {u: st['crash'] for u, st in self.units.items() if st.get('crash')},
+                'ts': int(now)}
+
     def save(self):
         now = time.time()
-        st = {'current': self.cur, 'since': int(self.cur_since), 'warm': self.warm(now), 'pin': self.pinned(),
-              'switches_last_hour': len([s for s in self.switches if now - s < 3600]),
-              'paths': {t: {'family': p.fam, 'score': int(p.score(now)), 'ewma_bps': int(p.ewma), 'ttfb': round(p.ttfb, 2),
-                            'reliability': round(p.reliability(), 2), 'live': p.live_ok, 'live_fails': p.live_fails,
-                            'quarantined_s': max(0, int(p.quar_until - now)), 'last_bulk': int(p.last_bulk)}
-                        for t, p in self.paths.items()}, 'ts': int(now)}
+        st = self.state(now)
         with open(SF + '.tmp', 'w') as f:
             json.dump(st, f, indent=1)
         os.replace(SF + '.tmp', SF)
@@ -340,19 +658,42 @@ class Pilot:
                 json.dump({t: {'ewma': p.ewma, 'ttfb': p.ttfb, 'hist': p.hist} for t, p in self.paths.items()}, f)
             os.replace(SCORES + '.tmp', SCORES)
 
+    def classify(self, tag, r, probe=None):
+        """Sets r['verdict'] and r['reason']: a test below target on a path that answers is 'degraded'."""
+        if r.get('ok') is None:
+            r['reason'] = bulk_reason(r)
+            return r
+        if r['ok']:
+            r['verdict'] = 'ok'
+            return r
+        r['reason'] = bulk_reason(r)
+        p = self.paths[tag]
+        answers, _ = (probe or live_probe)(tag, p.proxy)
+        moved = (r.get('got') or 0) > 0 or (r.get('bps') or 0) > 0
+        if answers and moved:
+            r['verdict'] = 'degraded'   # the test missed its target; the path itself carries traffic
+        else:
+            r['verdict'] = 'failed'
+            r['reason'] += '; liveness check also failed' if not answers else '; answers small requests but moved no data (stall)'
+        return r
+
     def bulk(self, tag):
         p = self.paths[tag]
-        r = bulk_probe(tag, p.proxy)
+        r = self.classify(tag, bulk_probe(tag, p.proxy))
         with lock:
             p.record_bulk(r, time.time())
         if r['ok'] is None:
-            log(f'autopilot: bulk test of {tag} inconclusive (test site answered {r["codes"]})')
-        elif not r['ok']:
-            log(f"autopilot: bulk test of {tag} FAILED: {r['bps']} B/s, slowest {r['min_bps']}, {r['done']}/{r['of']} done, ttfb {r['ttfb']} s")
+            log(f'autopilot: bulk test of {tag} inconclusive ({r["reason"]})')
+        elif r['verdict'] == 'degraded':
+            log(f"autopilot: WARNING bulk test of {tag} below target, path still serves traffic "
+                f"(reliability {p.reliability():.0%}): {r['reason']}")
+        elif r['verdict'] == 'failed':
+            log(f"autopilot: bulk test of {tag} FAILED, path not serving: {r['reason']}")
         return r
 
     def run(self):
-        log(f'autopilot: start, {len(self.paths)} paths, current {self.cur}')
+        log(f'autopilot: start, {len(self.paths)} paths, current {self.cur}; quarantine ladder '
+            f"{' -> '.join(dur(s) for s in STEPS)}, reset after {dur(F('HEALTHY_RESET'))} healthy")
         self.set_override(self.cur, 'start')
         # first sweep: every path once (bulk), so scores exist
         for t in list(self.paths):
@@ -367,26 +708,38 @@ class Pilot:
         bulk_thread = None
         while True:
             now = time.time()
+            if now - self.last_crash_check >= F('CRASH_CHECK'):
+                self.last_crash_check = now
+                with lock:
+                    try:
+                        self.crash_tick(now)
+                    except Exception as e:
+                        log(f'autopilot: crash watch failed: {e}')
             cur = self.paths[self.cur]
             ok, _ = live_probe(cur.tag, cur.proxy)
             with lock:
                 cur.record_live(ok, time.time())
-                if cur.live_ok is False or now < cur.quar_until:
-                    self.failover(f'{cur.tag} dead: {cur.live_fails} liveness misses' if cur.live_ok is False else f'{cur.tag} quarantined')
+                if cur.live_ok is False or cur.quarantined(now):
+                    self.failover(f'{cur.tag} dead: {cur.live_fails} liveness misses' if cur.live_ok is False else
+                                  f"{cur.tag} {'crash-looping' if cur.crash else 'quarantined'}")
             if now - last_warm >= F('WARM_INTERVAL'):
                 last_warm = now
+                with lock:
+                    self.family_tick(now)
                 for t in self.warm(now)[1:]:
                     p = self.paths[t]; p.record_live(live_probe(t, p.proxy)[0], time.time())
                 # quarantined paths get a tiny probe when their time is up, so they can come back
                 for p in self.paths.values():
-                    if p.tag != self.cur and p.live_ok is False and now >= p.quar_until:
+                    if (p.tag != self.cur and p.live_ok is False and now >= p.quar_until
+                            and not p.fam_hold and p.crash is None):
                         p.record_live(live_probe(p.tag, p.proxy)[0], time.time())
+                    p.maybe_reset(now)
             if bulk_thread is None or not bulk_thread.is_alive():
                 job = None
                 if now - last_cur_bulk >= F('BULK_CURRENT'):
                     job, last_cur_bulk = self.cur, now
                 elif now - last_rot >= F('BULK_ROTATE'):
-                    others = [t for t in sorted(self.paths) if t != self.cur and now >= self.paths[t].quar_until]
+                    others = [t for t in sorted(self.paths) if t != self.cur and not self.paths[t].quarantined(now)]
                     if others:
                         self.rot = (self.rot + 1) % len(others); job = others[self.rot]
                     last_rot = now
@@ -394,7 +747,7 @@ class Pilot:
                     bulk_thread = threading.Thread(target=self.bulk, args=(job,), daemon=True); bulk_thread.start()
             with lock:
                 if self.paths[self.cur].bulk_fails >= 2:
-                    self.failover(f'{self.cur} failed 2 bulk tests')
+                    self.failover(f'{self.cur} moved no data in 2 bulk tests')
                 self.maybe_improve(now)
                 self.rv_reset(now)
             if now - last_reload >= 300:

@@ -136,10 +136,14 @@ finally:
             Description=Maximus authenticated tunnel spoof carrier
             After=network-online.target
             Wants=network-online.target
+            StartLimitIntervalSec=300
+            StartLimitBurst=10
             [Service]
             ExecStart=$BIN $args --spoof-ip-file $DIR/sources --spoof-port ${s.port} --send-transport $send --recv-transport $recv
             Restart=on-failure
-            RestartSec=3
+            RestartSec=5
+            RestartSteps=6
+            RestartMaxDelaySec=120
             User=root
             CapabilityBoundingSet=CAP_NET_RAW
             NoNewPrivileges=yes
