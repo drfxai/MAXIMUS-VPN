@@ -56,7 +56,11 @@ def wait_port(port, proc, what, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
         if proc.poll() is not None:
-            raise SystemExit(f"{what} exited: {proc.stdout.read() if proc.stdout else ''}")
+            out = proc.stdout.read() if proc.stdout else ''
+            log = getattr(proc, 'log_path', None)
+            if not out and log is not None and Path(log).exists():
+                out = Path(log).read_text()[-2000:]
+            raise SystemExit(f"{what} exited: {out}")
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
                 return
@@ -78,8 +82,10 @@ def through(socks_port, tries=3):
 
 def client_config(outbound: dict, server_port: int, socks_port: int) -> dict:
     ob = json.loads(json.dumps(outbound))
-    vnext = ob["settings"]["vnext"][0]
-    vnext["address"], vnext["port"] = "127.0.0.1", server_port
+    settings = ob["settings"]
+    # The flat form the app sends to libXray v26.12.31 (Xray-core #7505); the nested vnext form of older fixtures too.
+    server = settings["vnext"][0] if "vnext" in settings else settings
+    server["address"], server["port"] = "127.0.0.1", server_port
     sockopt = ob.get("streamSettings", {}).get("sockopt", {})
     sockopt.pop("dialerProxy", None)  # the app's fragment hop is not part of this check
     ob["tag"] = "proxy"
@@ -89,7 +95,10 @@ def client_config(outbound: dict, server_port: int, socks_port: int) -> dict:
 
 
 def run(xray, cfg: Path, log: Path):
-    return subprocess.Popen([str(xray), "run", "-c", str(cfg)], stdout=log.open("w"), stderr=subprocess.STDOUT)
+    """Xray on [cfg], its output in [log]; wait_port shows the log when it exits early."""
+    p = subprocess.Popen([str(xray), "run", "-c", str(cfg)], stdout=log.open("w"), stderr=subprocess.STDOUT)
+    p.log_path = log
+    return p
 
 
 def main():
