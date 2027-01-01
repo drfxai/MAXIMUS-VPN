@@ -319,9 +319,9 @@ object TunnelConfigs {
         val stream = JSONObject().put("network", "raw").put("security", "reality").put("realitySettings", JSONObject()
             .put("serverName", spec.exitSni).put("fingerprint", "chrome")
             .put("publicKey", spec.exitPublicKey).put("shortId", spec.exitShortId))
+        // Flat outbound settings: Xray 26.12.x refuses settings.vnext (Xray-core #7505); 26.11.x reads both.
         val outbound = JSONObject().put("tag", BP_TAG).put("protocol", "vless")
-            .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject()
-                .put("address", "127.0.0.1").put("port", spec.bpFailoverPort).put("users", JSONArray().put(user)))))
+            .put("settings", flatUser(JSONObject().put("address", "127.0.0.1").put("port", spec.bpFailoverPort), user))
             .put("streamSettings", stream)
         return JSONObject().put("outbounds", JSONArray().put(outbound)).toString(2)
     }
@@ -376,8 +376,7 @@ object TunnelConfigs {
         else stream.put("network", "raw")
         if (spec.tuning) stream.put("sockopt", sockopt())
         val outbound = JSONObject().put("tag", TAG).put("protocol", "vless")
-            .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject()
-                .put("address", abroadHost).put("port", PORT).put("users", JSONArray().put(user)))))
+            .put("settings", flatUser(JSONObject().put("address", abroadHost).put("port", PORT), user))
             .put("streamSettings", stream)
         // Xray 26.9 to 26.11 read the outbound's top-level "mux" (checked in infra/conf/xray.go of v26.11.9;
         // update this together with the pinned Xray).
@@ -389,8 +388,17 @@ object TunnelConfigs {
     /** The Iran server's outbound into its local Hysteria2 client. */
     fun iranHysteriaOutbound(spec: TunnelSpec): String = JSONObject().put("outbounds", JSONArray().put(JSONObject()
         .put("tag", TunnelTransport.HYSTERIA2.tagPrefix).put("protocol", "socks")
-        .put("settings", JSONObject().put("servers", JSONArray().put(JSONObject().put("address", "127.0.0.1").put("port", spec.hyLocalPort))))))
+        .put("settings", JSONObject().put("address", "127.0.0.1").put("port", spec.hyLocalPort))))
         .toString(2)
+
+    /**
+     * Xray 26.12.x (server-tools-v7) only takes the flat outbound form: address, port and the user's fields directly
+     * in `settings` (Xray-core #7505 removed `settings.vnext` / `settings.servers`). Xray 26.11.x reads it too.
+     */
+    private fun flatUser(server: JSONObject, user: JSONObject): JSONObject {
+        for (key in user.keys()) server.put(key, user.get(key))
+        return server
+    }
 
     /** The Iran server's Hysteria2 client; it verifies the exit against that exit's own certificate. */
     fun iranHysteriaClient(spec: TunnelSpec, abroadHost: String, dir: String): String {

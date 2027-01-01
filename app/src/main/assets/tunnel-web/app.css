@@ -20,3 +20,11 @@ pre { background: #07080c; border: 1px solid var(--border); border-radius: 10px;
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-inline-end: 6px; } .dot.on { background: var(--green); } .dot.off { background: var(--red); }
 .hidden { display: none !important; }
 .tools { display: flex; gap: 8px; align-items: center; }
+button.chip { background: #171b24; color: var(--muted); padding: 3px 12px; } button.chip.on { color: var(--text); border-color: var(--blue); }
+.logs { background: #07080c; border: 1px solid var(--border); border-radius: 10px; max-height: 420px; overflow: auto; direction: ltr; text-align: left; margin-top: 8px; }
+.logrow { display: flex; gap: 6px; align-items: flex-start; padding: 3px 8px; border-top: 1px solid #12151d; font: 11px/1.5 ui-monospace, Menlo, monospace; cursor: pointer; }
+.logrow:first-child { border-top: 0; } .logrow .msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logrow.open .msg { white-space: pre-wrap; overflow-wrap: anywhere; } .logrow.err .msg { color: var(--red); } .logrow.warn .msg { color: var(--amber); }
+.logrow .copy { flex: none; background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; padding: 0 6px; font-size: 11px; }
+.errline { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: #1a0f12; border: 1px solid #3a1c22; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; text-align: left; }
+.top td { font-size: 11px; }

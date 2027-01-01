@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.parse
 
-VERSION = "1"
+VERSION = "2"
 CONF_PATH = os.environ.get("MX_WEB_CONF", "/etc/maximus/tunnel-web/panel.env")
 
 SESSION_IDLE = 3600
@@ -73,6 +73,8 @@ XRAY = conf("XRAY", "/usr/local/lib/maximus/tunnel/xray")
 WATCH_SCRIPT = conf("WATCH", "/usr/local/lib/maximus/tunnel-watch")
 STATE_DIR = conf("STATE_DIR", "/var/lib/maximus-tunnel-web")
 WATCH_STATE = "/run/maximus-tunnel-watch"
+AUTOPILOT_STATE = conf("AUTOPILOT_STATE", "/run/maximus-autopilot/state.json")
+PROC = conf("PROC", "/proc")
 
 
 # --------------------------------------------------------------------------- commands
@@ -127,6 +129,99 @@ def services():
                 state = "off"
         out[u] = state
     return out
+
+
+CRASH_RESTARTS = 5
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+FATAL = re.compile(r"\b(FATAL|fatal|panic|PANIC)\b")
+ERROR = re.compile(r"\b(ERROR|error|Error|failed|FAILED|Failed)\b")
+
+
+def last_error(unit, journal=None):
+    """The unit's last fatal (else error) line from its own output, whole, without systemd's bookkeeping."""
+    if journal is None:
+        _, journal = run(["journalctl", "-u", unit, "-n", "120", "-o", "cat", "--no-pager"], 15)
+    lines = [ANSI.sub("", l).strip() for l in journal.splitlines()]
+    own = [l for l in lines if l and not l.startswith(unit + ".service:")
+           and not l.startswith(("Started ", "Stopped ", "Starting ", "Stopping ")) and "Scheduled restart job" not in l]
+    for pat in (FATAL, ERROR):
+        for l in reversed(own):
+            if pat.search(l):
+                return l[:2000]
+    return own[-1][:2000] if own else ""
+
+
+def unit_health(states):
+    """Crash-loop details of units that are not simply active: restarts, systemd's result, last error line."""
+    out = {}
+    for u, st in states.items():
+        if st in ("active", "off") or u.endswith(".timer"):
+            continue
+        _, show = run(["systemctl", "show", u, "-p", "NRestarts", "-p", "Result", "-p", "SubState"], 5)
+        kv = dict(l.split("=", 1) for l in show.splitlines() if "=" in l)
+        n = int(kv.get("NRestarts", "0") or 0) if (kv.get("NRestarts", "0") or "0").isdigit() else 0
+        looping = n >= CRASH_RESTARTS or kv.get("Result") == "start-limit-hit" or kv.get("SubState") == "auto-restart"
+        out[u] = {"restarts": n, "result": kv.get("Result", ""), "sub": kv.get("SubState", ""),
+                  "crashLoop": looping, "lastError": last_error(u)}
+    return out
+
+
+def autopilot():
+    """What maximus-autopilot (scripts/tunnel-autopilot) reports on this relay, when it runs here."""
+    try:
+        with open(AUTOPILOT_STATE, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(st, dict) or not isinstance(st.get("paths"), dict):
+        return {}
+    keep = ("family", "class", "score", "live", "quarantined_s", "quarantine_step", "family_hold", "unit",
+            "crash", "last_bulk_verdict", "last_bulk_reason", "reliability")
+    return {"current": st.get("current"), "ts": st.get("ts"), "families": st.get("families") or {},
+            "paths": {t: {k: v.get(k) for k in keep} for t, v in st["paths"].items() if isinstance(v, dict)}}
+
+
+def proc_times():
+    """(total jiffies, {pid: (jiffies, name, unit)}) for every process."""
+    total, _ = cpu_times()
+    procs = {}
+    try:
+        pids = [d for d in os.listdir(PROC) if d.isdigit()]
+    except OSError:
+        return total, procs
+    for pid in pids:
+        raw = read(os.path.join(PROC, pid, "stat"))
+        r = raw.rfind(")")
+        if r < 0:
+            continue
+        name = raw[raw.find("(") + 1:r]
+        f = raw[r + 2:].split()
+        if len(f) < 13 or not f[11].isdigit() or not f[12].isdigit():
+            continue
+        unit = ""
+        for line in read(os.path.join(PROC, pid, "cgroup")).splitlines():
+            m = re.search(r"/([A-Za-z0-9@_.:-]+\.service)", line)
+            if m:
+                unit = m.group(1)
+        procs[int(pid)] = (int(f[11]) + int(f[12]), name[:40], unit)
+    return total, procs
+
+
+def top_procs(prev, cur, cores, n=5):
+    """Top n processes by CPU between two proc_times() samples, in % of one core (like top)."""
+    t0, p0 = prev
+    t1, p1 = cur
+    span = (t1 - t0) / max(1, cores)
+    if span <= 0:
+        return []
+    rows = []
+    for pid, (j, name, unit) in p1.items():
+        if pid in p0 and j >= p0[pid][0]:
+            pct = 100.0 * (j - p0[pid][0]) / span
+            if pct > 0:
+                rows.append({"pid": pid, "name": name, "unit": unit, "cpu": round(pct, 1)})
+    rows.sort(key=lambda r: -r["cpu"])
+    return rows[:n]
 
 
 def traffic():
@@ -237,6 +332,8 @@ class State:
         self.lock = threading.Lock()
         self.history = []
         self.prev_cpu = None
+        self.prev_procs = None
+        self.top = []
         self.speed = {"running": False}
         self.action = ""
 
@@ -263,6 +360,10 @@ class State:
 
     def sample(self):
         info, self.prev_cpu = sysinfo(self.prev_cpu)
+        procs = proc_times()
+        if self.prev_procs is not None:
+            self.top = top_procs(self.prev_procs, procs, info["cores"])
+        self.prev_procs = procs
         t = traffic()
         rx, tx = net_bytes()
         s = {
@@ -363,6 +464,7 @@ LOG_UNITS = {
     "tunnel": ["-u", "maximus-tunnel", "-u", "maximus-tunnel-hy", "-u", "maximus-tunnel-rotate"],
     "watch": ["-u", "maximus-tunnel-watch"],
     "backpack": ["-u", "backpack-maximus-bp", "-u", "backpack-maximus-bp-backup"],
+    "autopilot": ["-u", "maximus-autopilot", "-u", "maximus-pool", "-u", "maximus-ap-frps", "-u", "maximus-ap-paqet"],
 }
 
 
@@ -372,8 +474,11 @@ def status():
         hist = list(STATE.history[-720:])
         speed = dict(STATE.speed)
     rx, tx = net_bytes()
+    svc = services()
+    info["top"] = list(STATE.top)
     return {
-        "version": VERSION, "time": int(time.time()), "services": services(), "traffic": traffic(),
+        "version": VERSION, "time": int(time.time()), "services": svc, "units": unit_health(svc),
+        "autopilot": autopilot(), "traffic": traffic(),
         "balancer": balancer(), "watch": watch(), "system": info, "net": {"rx": rx, "tx": tx},
         "ports": read(os.path.join(TUNNEL_DIR, "ports")).split(),
         "rotatedAt": int(os.stat(os.path.join(TUNNEL_DIR, "ports")).st_mtime) if os.path.exists(os.path.join(TUNNEL_DIR, "ports")) else 0,
@@ -568,8 +673,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             units = LOG_UNITS.get(which)
             if units is None:
                 return self._send(400, {"error": "unknown log"})
-            _, out = run(["journalctl"] + units + ["-n", "120", "--no-pager", "-o", "short-iso"], 15)
-            return self._send(200, {"lines": out.splitlines()[-120:]})
+            _, out = run(["journalctl"] + units + ["-n", "200", "--no-pager", "-o", "short-iso"], 15)
+            return self._send(200, {"lines": out.splitlines()[-200:]})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):

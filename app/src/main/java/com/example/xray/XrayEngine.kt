@@ -193,6 +193,8 @@ class XrayEngineImpl private constructor() : XrayEngine, NativeTunVpnEngine {
             config.remove("api")
             // Android VpnService.protect is the loop prevention mechanism; SO_MARK is Linux-root only.
             XrayConfigBuilder.stripSocketMarks(config)
+            // libXray v26.12.31 refuses the nested settings.vnext / settings.servers outbounds (Xray-core #7505).
+            LibXrayFormat.config(config)
             val nativeConfig = config.toString()
             XrayLogManager.appendLog("Native Xray configuration prepared with Android TUN fd $tunFd.", "ENGINE")
 

@@ -67,7 +67,7 @@ class TunnelUpgradeTest {
         val mux = out.getJSONObject("mux")
         assertTrue(mux.getBoolean("enabled"))
         assertEquals(TunnelConfigs.MUX_CONCURRENCY, mux.getInt("concurrency"))
-        val user = out.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getJSONArray("users").getJSONObject(0)
+        val user = out.getJSONObject("settings")  // flat form: the user's fields sit directly in settings
         assertFalse(user.has("flow"))
         assertEquals("raw", out.getJSONObject("streamSettings").getString("network"))
         val inbound = fill(TunnelConfigs.abroadTemplate(s, TunnelTransport.MUX)).getJSONArray("inbounds").getJSONObject(0)

@@ -94,6 +94,8 @@ jobs:
         run: python3 -m unittest discover -s tools/server-tools/tests -v
       - name: Maximus Tunnel web panel (sign-in, rate limit, CSRF)
         run: python3 -m unittest discover -s tools/tunnel-web -v
+      - name: Tunnel autopilot (quarantine backoff, UDP family, crash loops, bulk verdicts)
+        run: python3 -m unittest discover -s scripts/tunnel-autopilot -p 'test_*.py' -v
       - name: Experimental DNS gateway unit and race tests
         working-directory: tools/dns-gateway
         run: go test -race ./...

@@ -125,11 +125,19 @@ data class NetworkConditions(
                 if (heavy) s += 10.0
                 if (whitelist) s += 30.0
             }
-            PathKind.DNS_TUNNEL -> s += if (whitelist) 10.0 else -10.0
+            // Whitelist (national-network-only): DNS tunnels through domestic resolvers were the path that kept working
+            // in the Feb-May 2026 Iranian blackout (net4people/bbs#586), so they rank right after the user's own relay.
+            PathKind.DNS_TUNNEL -> s += if (whitelist) WHITELIST_DNS_BONUS else -10.0
             PathKind.ENGINE -> if (heavy) s += 4.0
             PathKind.PLAIN -> if (heavy || sni) s -= 15.0
             PathKind.OTHER -> Unit
         }
+        // UDP measured dead (2026-12-31 Iranian UDP disruption): the TCP carriers move up a little against everything that
+        // might need UDP somewhere (QUIC fallbacks, WebRTC); the UDP kind itself is already pushed down above.
+        if (udp == Tri.NO && kind in TCP_CARRIERS) s += UDP_DEAD_TCP_BONUS
+        // International link throttled: a domestic entry (the user's Iran relay, reverse tunnel) pools and multiplexes the
+        // one border crossing server-side, so the phone's own short connections never cross the throttled link.
+        if (throttled == true && (kind == PathKind.RELAY_TUNNEL || kind == PathKind.REVERSE_TUNNEL)) s += THROTTLED_RELAY_BONUS
         // Under a whitelist the phone cannot reach a foreign address at all: only domestic entries (the user's Iran
         // relay), DNS tunnels and engines that bring their own domestic paths remain.
         if (whitelist && kind !in WHITELIST_SAFE) s -= 20.0
@@ -158,6 +166,12 @@ data class NetworkConditions(
     companion object {
         const val THROTTLE_MIN_INTL_MS = 600L
         const val THROTTLE_RATIO = 6L
+        const val WHITELIST_DNS_BONUS = 20.0
+        const val UDP_DEAD_TCP_BONUS = 3.0
+        const val THROTTLED_RELAY_BONUS = 6.0
+        /** Kinds whose data rides TCP only (no UDP leg). */
+        val TCP_CARRIERS: Set<PathKind> = setOf(PathKind.REALITY, PathKind.XHTTP_SPLIT, PathKind.RELAY_TUNNEL,
+            PathKind.REVERSE_TUNNEL, PathKind.TLS_DIRECT, PathKind.CDN_TLS, PathKind.ECH_CDN)
         /** IPv4 + TCP + TLS + a tunnel header, rounded up; the same margin the TUN MTU defaults use. */
         const val TUNNEL_OVERHEAD = 80
         private val WHITELIST_SAFE = setOf(PathKind.RELAY_TUNNEL, PathKind.REVERSE_TUNNEL, PathKind.DNS_TUNNEL, PathKind.ENGINE)

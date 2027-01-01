@@ -273,7 +273,8 @@ object RealDelayProbe {
             return JSONObject().put("success", false).put("error", CORE_RUNNING).toString()
         }
         registerDialerController(cls)
-        return call(request)
+        // libXray v26.12.31 refuses the nested settings.vnext / settings.servers outbounds (Xray-core #7505).
+        return call(LibXrayFormat.request(request))
     }
 
     /**

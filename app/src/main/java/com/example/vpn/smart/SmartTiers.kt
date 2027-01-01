@@ -37,7 +37,15 @@ object SmartTiers {
          * Tehran; net4people/bbs#692): WireGuard, Hysteria2, QUIC and MASQUE over HTTP/3 stall, TCP still works. TCP
          * transports go first ([UDP_DISRUPTED]) and the UDP-only carriers are left out.
          */
-        UDP_DISRUPTED("UDP disrupted (TCP transports first)")
+        UDP_DISRUPTED("UDP disrupted (TCP transports first)"),
+        /**
+         * 2027-01-02: the world answers, but only partly: some international TLS references completed and some did not
+         * within the check, or the upload was measured constrained. That is what a throttled international link looks
+         * like (long handshakes time out, short ones pass). Engines that keep few, long-lived, multiplexed connections go
+         * first ([THROTTLED]); Tor (three hops, a new circuit per stream) goes last. Only when nothing marks the network
+         * HEAVY or UDP_DISRUPTED, which already order for this.
+         */
+        THROTTLED("international throttled (few long-lived connections first)")
     }
 
     data class Signals(
@@ -56,7 +64,13 @@ object SmartTiers {
          * passes port 53 and drops the rest), or a UDP carrier carried nothing on this network recently
          * ([UdpDisruptionBook]). Puts the network in [Tier.UDP_DISRUPTED].
          */
-        val udpDisrupted: Boolean = false
+        val udpDisrupted: Boolean = false,
+        /**
+         * International answers only partly: at least one international reference passed and at least one did not
+         * (of two or more tried), or the upload was measured constrained. Puts an otherwise normal network in
+         * [Tier.THROTTLED].
+         */
+        val internationalPartial: Boolean = false
     )
 
     /** Between two rounds on a near-shutdown network: slow, so the phone is not kept busy on a dead link. */
@@ -72,8 +86,18 @@ object SmartTiers {
         domesticReachable = measured?.domesticReachable,
         dnsWorking = measured?.dnsWorking,
         udpBlocked = com.example.vpn.lab.ExperimentPlanner.udpDead(measured),
-        udpDisrupted = udpDisrupted(measured) || UdpDisruptionBook.disrupted(networkKey)
+        udpDisrupted = udpDisrupted(measured) || UdpDisruptionBook.disrupted(networkKey),
+        internationalPartial = internationalPartial(measured)
     )
+
+    /** Some international references passed and some did not, or the upload was constrained (pure). */
+    fun internationalPartial(measured: NetworkCapabilityProfile?): Boolean {
+        if (measured == null) return false
+        val ok = measured.internationalOk
+        val tried = measured.internationalTried
+        val partial = ok != null && tried != null && tried >= 2 && ok in 1 until tried
+        return partial || measured.uploadConstrained == true
+    }
 
     /**
      * What the measurement says about UDP abroad (pure): dead, or QUIC silent toward every reference while UDP DNS was
@@ -88,6 +112,7 @@ object SmartTiers {
         s.internationalReachable == false && s.domesticReachable == true -> Tier.WHITELIST
         s.udpDisrupted -> Tier.UDP_DISRUPTED
         s.cloudflareFiltered || s.sniFiltered || s.irancell -> Tier.HEAVY
+        s.internationalPartial -> Tier.THROTTLED
         else -> Tier.NORMAL
     }
 
@@ -135,6 +160,28 @@ object SmartTiers {
         ConfigFreeMethod.TOR_SNOWFLAKE
     )
 
+    /**
+     * International throttled (2027-01-02): engines that hold few long-lived, multiplexed connections first (the user's
+     * own ECH server, Lantern and Psiphon over Lantern, the user's Cloudflare relay, WARP over MASQUE HTTP/2), then the
+     * Psiphon family, then Tor (WebTunnel before Snowflake), whose three-hop circuits suffer most from a throttled link.
+     * UDP carriers stay in (UDP is not known to be cut here) but after the TCP ones of the same kind.
+     */
+    private val THROTTLED = listOf(
+        ConfigFreeMethod.PERSONAL_ECH,
+        ConfigFreeMethod.RADIANCE,
+        ConfigFreeMethod.PSIPHON_RADIANCE,
+        ConfigFreeMethod.CLOUDFLARE_RELAY,
+        ConfigFreeMethod.AETHER_H2,
+        ConfigFreeMethod.AETHER_H3,
+        ConfigFreeMethod.SHIROKHORSHID,
+        ConfigFreeMethod.PSIPHON,
+        ConfigFreeMethod.AETHER_LANTERN,
+        ConfigFreeMethod.SHIROKHORSHID_RADIANCE,
+        ConfigFreeMethod.AETHER_WARP,
+        ConfigFreeMethod.TOR_WEBTUNNEL,
+        ConfigFreeMethod.TOR_SNOWFLAKE
+    )
+
     private val WHITELIST = listOf(
         ConfigFreeMethod.TOR_SNOWFLAKE,           // AMP cache (Google-fronted) first
         ConfigFreeMethod.SHIROKHORSHID,           // Psiphon in-proxy conduits, Iranian conduits allowed in this tier
@@ -157,6 +204,7 @@ object SmartTiers {
             Tier.HEAVY -> HEAVY.map { it.id }
             Tier.WHITELIST, Tier.NEAR_SHUTDOWN -> WHITELIST.map { it.id }
             Tier.UDP_DISRUPTED -> UDP_DISRUPTED.map { it.id }
+            Tier.THROTTLED -> THROTTLED.map { it.id }
         }
         return demote(if (relay) base else base.filter { it != relayId }, s)
             .filterNot { (s.udpBlocked || s.udpDisrupted) && it in UDP_ONLY }

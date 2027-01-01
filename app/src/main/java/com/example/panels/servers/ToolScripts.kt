@@ -123,7 +123,16 @@ object ToolScripts {
           fi
         }
         write_file() {
-          wf=§(mktemp); cat > "§wf"; §SUDO install -m "§2" "§wf" "§1"; rm -f "§wf"
+          wf=§(mktemp); cat > "§wf"
+          case "§1" in /etc/systemd/system/*.service) sd_compat_unit "§wf" ;; esac
+          §SUDO install -m "§2" "§wf" "§1"; rm -f "§wf"
+        }
+        sd_compat_unit() {
+          # RestartSteps/RestartMaxDelaySec need systemd 254+; older systemd gets a fixed 15 s restart delay.
+          sdv=§(systemctl --version 2>/dev/null | awk 'NR==1{print §2+0}')
+          if [ "§{sdv:-0}" -lt 254 ] && grep -q '^RestartSteps=' "§1"; then
+            sed -i -e '/^RestartSteps=/d' -e '/^RestartMaxDelaySec=/d' -e 's/^RestartSec=.*/RestartSec=15/' "§1"
+          fi
         }
         fetch_bin() {
           if §SUDO test -f "§3" && [ "§(§SUDO sha256sum "§3" | awk '{print §1}')" = "§2" ]; then return 0; fi
@@ -200,12 +209,25 @@ object ToolScripts {
         §SUDO sh -c 'ls -1t /var/lib/maximus-manager/operations/*.status 2>/dev/null | tail -n +101 | xargs -r rm -f' || exit 74
     """.trimIndent()
 
+    /**
+     * Crash-loop limit for every Maximus unit: at most 10 starts in 5 minutes, then the unit stays
+     * failed (the server's autopilot or watchdog marks it, shows its last fatal line and retries later)
+     * instead of restarting forever.
+     */
+    internal val START_LIMITS = listOf("StartLimitIntervalSec=300", "StartLimitBurst=10")
+
+    /**
+     * Restarts back off: 5 s growing to 2 min on systemd 254+ (RestartSteps/RestartMaxDelaySec). On older
+     * systemd `write_file` (sd_compat_unit) drops those two lines and uses a fixed 15 s delay instead.
+     */
+    internal val RESTART_POLICY = listOf("Restart=always", "RestartSec=5", "RestartSteps=6", "RestartMaxDelaySec=120")
+
     /** The unit file text for a Maximus service; its lines are kept literal (no `$` allowed). */
     internal fun unit(description: String, exec: List<String>, extra: List<String> = emptyList(), after: String = "network-online.target"): String {
         require((exec + extra).none { it.contains('$') || it.contains('§') }) { "Unit lines must not contain $" }
-        return (listOf("[Unit]", "Description=$description", "After=$after", "Wants=network-online.target", "",
-            "[Service]", "User=maximus", "Group=maximus") + exec + listOf(
-            "Restart=always", "RestartSec=3", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
+        return (listOf("[Unit]", "Description=$description", "After=$after", "Wants=network-online.target") + START_LIMITS + listOf("",
+            "[Service]", "User=maximus", "Group=maximus") + exec + RESTART_POLICY + listOf(
+            "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
             "PrivateTmp=yes", "PrivateDevices=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
             "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes"
         ) + extra + listOf("", "[Install]", "WantedBy=multi-user.target")).joinToString("\n")
