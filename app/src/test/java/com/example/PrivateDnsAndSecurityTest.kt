@@ -114,6 +114,8 @@ class PrivateDnsAndSecurityTest {
     }
 
     @Test fun selectedDohHasNoPlaintextOrLocalFallbacksOrNetworkListeners() {
+        // A single chosen DoH (here the old 8.8.8.8 default with the 2027-01-01 fallback chain turned off) stays alone.
+        val settings = settings.copy(dnsFallbackChain = false)
         val root = JSONObject(XrayConfigBuilder.buildJson(profile(), settings))
         assertEquals(0, root.getJSONArray("inbounds").length())
         assertFalse(root.has("api"))
@@ -128,6 +130,31 @@ class PrivateDnsAndSecurityTest {
         val rules = root.getJSONObject("routing").getJSONArray("rules")
         assertEquals("proxy", rules.getJSONObject(0).getString("outboundTag"))
         assertEquals("53", rules.getJSONObject(1).getString("port"))
+    }
+
+    @Test fun defaultDohChainIsGoogleThenCloudflareThenSystemWithPinnedBootstrapAndNoListeners() {
+        for (dnsServer in listOf(AppSettings().dnsServer, settings.dnsServer)) {
+            val root = JSONObject(XrayConfigBuilder.buildJson(profile(), settings.copy(dnsServer = dnsServer)))
+            assertEquals(0, root.getJSONArray("inbounds").length())
+            assertFalse(root.has("api"))
+            val dns = root.getJSONObject("dns")
+            val servers = dns.getJSONArray("servers")
+            assertEquals(listOf("fakedns", "https://dns.google/dns-query", "https://cloudflare-dns.com/dns-query", "localhost"),
+                (0 until servers.length()).map { servers.optJSONObject(it)?.getString("address") ?: servers.getString(it) })
+            // The DoH names are never looked up over plain DNS: both are pinned to their bootstrap literals.
+            assertEquals("8.8.4.4", dns.getJSONObject("hosts").getJSONArray("dns.google").getString(0))
+            assertEquals("1.1.1.1", dns.getJSONObject("hosts").getJSONArray("cloudflare-dns.com").getString(0))
+            assertEquals(XrayConfigBuilder.CHAIN_DNS_TIMEOUT_MS, servers.getJSONObject(1).getInt("timeoutMs"))
+        }
+        // System fallback off: DoH only, no local resolver.
+        val dohOnly = JSONObject(XrayConfigBuilder.buildJson(profile(), settings.copy(dnsSystemFallback = false)))
+            .getJSONObject("dns").getJSONArray("servers")
+        assertEquals(3, dohOnly.length())
+        assertTrue((1 until dohOnly.length()).all { dohOnly.getJSONObject(it).getString("address").startsWith("https://") })
+        // Sanitized imports get the same chain in place of their own resolvers.
+        val raw = """{"dns":{"servers":["localhost"]},"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4"}]}}]}"""
+        val imported = JSONObject(XrayConfigParser.sanitizeForExecution(raw, settings)).getJSONObject("dns").getJSONArray("servers")
+        assertEquals("https://dns.google/dns-query", imported.getJSONObject(0).getString("address"))
     }
 
     @Test fun fakeDnsAnswersAppsAndRoutingKeepsRestoredDomains() {
@@ -210,6 +237,7 @@ class PrivateDnsAndSecurityTest {
     }
 
     @Test fun importedListenersAndFallbacksAreRemoved() {
+        val settings = settings.copy(dnsFallbackChain = false)
         val raw = """{"api":{"tag":"api"},"metrics":{"listen":"0.0.0.0:1234"},"inbounds":[{"port":10808,"protocol":"socks"}],"dns":{"servers":["localhost"]},"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4"}]}}]}"""
         val root = JSONObject(XrayConfigParser.sanitizeForExecution(raw, settings))
         assertEquals(0, root.getJSONArray("inbounds").length())

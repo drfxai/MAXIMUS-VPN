@@ -83,7 +83,10 @@ class PsiphonYoutubePathTest {
         val config = xray(TorSidecar.profile())
         assertEquals(EngineUdp.QUIC_BLOCK_TAG, rules(config).first().getString("outboundTag"))
         assertFalse(config.has("fakedns"))
-        assertEquals("https://8.8.8.8/dns-query", config.getJSONObject("dns").getJSONArray("servers").getString(0))
+        // 2027-01-01 default: the DoH chain, Google DoH by name first with its name pinned to the 8.8.4.4 bootstrap.
+        val dns = config.getJSONObject("dns")
+        assertEquals("https://dns.google/dns-query", dns.getJSONArray("servers").getJSONObject(0).getString("address"))
+        assertEquals("8.8.4.4", dns.getJSONObject("hosts").getJSONArray("dns.google").getString(0))
     }
 
     @Test fun enginesWithoutAKnownUdpLimitKeepTheirCapability() {
