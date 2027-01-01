@@ -1,24 +1,24 @@
 # Third party notices
 
-The Android application bundles the official XTLS/libXray release `v26.11.9` and Xray-core. The project is distributed under the MIT License and Mozilla Public License 2.0, reproduced below.
+The Android application bundles the official XTLS/libXray release `v26.12.31` and Xray-core. The project is distributed under the MIT License and Mozilla Public License 2.0, reproduced below.
 
 - libXray source: https://github.com/XTLS/libXray
 - Xray-core source: https://github.com/XTLS/Xray-core
-- Pinned Android artifact: `libxray-android.zip` from the libXray `v26.11.9` release. CI verifies SHA-256 `1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48` before extracting the AAR.
+- Pinned Android artifact: `libxray-android.zip` from the libXray `v26.12.31` release. CI verifies SHA-256 `df683072476742bb16b1849dac2134f37ac4ace97fa4d53d18c60577f086bc0d` before extracting the AAR.
 - The AAR is downloaded during CI and is not stored in this repository.
-- Mihomo (MetaCubeX) `v1.19.34`, GNU General Public License v3.0. It runs as a separate program
+- Mihomo (MetaCubeX) `v1.19.36`, GNU General Public License v3.0. It runs as a separate program
   (`libmihomo.so`, an executable), started by the app and reached only over a local SOCKS port; it is
   not linked into the app. The exact source it is built from is
-  https://github.com/MetaCubeX/mihomo/tree/v1.19.34 (Go module `github.com/metacubex/mihomo@v1.19.34`,
+  https://github.com/MetaCubeX/mihomo/tree/v1.19.36 (Go module `github.com/metacubex/mihomo@v1.19.36`,
   checksum `h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno=`), built by `scripts/engines/mihomo.sh`.
   You may obtain, modify and redistribute that program under the GPL-3.0; the full license text is at
   https://www.gnu.org/licenses/gpl-3.0.txt. On request, the corresponding source for any release is
   provided by the MAXIMUS VPN maintainer.
-- Psiphon tunnel-core, commit `0848e91c7bfa690243b2a4804560a112102dd8b2` (Go module
-  `github.com/Psiphon-Labs/psiphon-tunnel-core@v0.0.14-beta-ios.0.20261203201844-0848e91c7bfa`,
+- Psiphon tunnel-core, commit `515c9365b86dda204e0759e870f2ba6690e043f4` (Go module
+  `github.com/Psiphon-Labs/psiphon-tunnel-core@v0.0.14-beta-ios.0.20261216201441-515c9365b86d`,
   checksum `h1:SdA12cShJQ/Gk9+/xCKcgtBX/GfgjRd96K9WjLpKyAM=`), GNU General Public License v3.0. Like
   Mihomo it runs as a separate program (`libpsiphon.so`) reached over a local SOCKS port; its source is
-  https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/0848e91c7bfa690243b2a4804560a112102dd8b2 and
+  https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/515c9365b86dda204e0759e870f2ba6690e043f4 and
   it is built by `scripts/engines/psiphon.sh`. The same source offer as for Mihomo applies. Psiphon's
   network settings are issued by Psiphon Inc. and are not part of this repository.
 - Shir o Khorshid tunnel-core (شیر و خورشید, the community Psiphon fork for Iran), commit
@@ -768,7 +768,7 @@ maintainers.
 The separate native fake-SNI helper is built from hufrea/byedpi at ba532298de7b28cfe854aea83d061369d13ca290 (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.
 
 
-## sing-box 1.14.7
+## sing-box 1.14.13
 
 The APK distributes the unmodified official Android sing-box executable as a separate
 program, reached through an authenticated loopback SOCKS connection. It is not linked
@@ -776,7 +776,7 @@ into the application. Copyright SagerNet and contributors; GPL-3.0-or-later.
 
 - Exact upstream source: https://github.com/SagerNet/sing-box/tree/36c518d82febfc36a2ce65ab5557ab14948e9afa
 - Corresponding source download: https://github.com/SagerNet/sing-box/archive/36c518d82febfc36a2ce65ab5557ab14948e9afa.tar.gz
-- Official executables: https://github.com/SagerNet/sing-box/releases/tag/v1.14.7
+- Official executables: https://github.com/SagerNet/sing-box/releases/tag/v1.14.13
 - License in the APK: assets/licenses/sing-box-GPL-3.0.txt
 - Asset SHA-256 verification: scripts/engines/singbox.sh. No local modifications.
 
@@ -785,15 +785,15 @@ The application's license does not restrict recipients' rights in this separate 
 ## Galaxy Connections runtimes
 
 * Aether 2.5.2, patterniha/Aether (the PattNG fork) revision `3834cfa5d74a01fee14f8bbd1c301f1663073e30`, the commit tagged `v2.5.2` (https://github.com/patterniha/Aether/releases/tag/v2.5.2; release 2026-12-14; bumped from 2.4.0 `d58f9d56` on 2026-12-16, no new Rust crates in its Cargo.lock), AGPL-3.0-only. Used features added in 2.5: HTTP/3 openers (`--opener`), several MASQUE server names (`--masque-sni a,b,c`), the HTTP/3 handshake through Psiphon (`--handshake-via`, Psiphon is the separately listed psiphon-tunnel-core, GPL-3.0) and the NAT64 exit for WireGuard over MASQUE (`--nat64`). Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs. The Windows app downloads the same revision with the same patch, built for x86_64-pc-windows-msvc by scripts/windows/build-aether.sh, as `MAXIMUS-VPN-Windows-engine-aether-2.5.2-*.zip` (aether.exe, LICENSE.txt, TRADEMARK.md, SOURCE.txt and the patch files); its corresponding source is the same `Aether-source.tar.gz`.
-* Direct Serverless uses the separate patterniha/Xray-core executable, revision `ee532fc6af51f5b05c38ca6ace641bfd169664f5` (v26.12.20, the lightweight tag `v26.12.20`; bumped from v26.12.15 `be084ade` on 2026-12-23), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream); v26.12.20 rewrote the `Decoy222` grammar (methods `hello`, `swap`, `hex`, `get`, `post`, `embed`; the drop word is optional; `hellostart`, `hostname` and `auto-ipopt` were removed) and added Windows support. Its windows/amd64 and windows/386 builds (the Windows downloadable Serverless engine) embed the unmodified WinDivert 2.2.2 driver (`WinDivert64.sys` SHA-256 `8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2`, `WinDivert32.sys` `2f43f4251be4d72dd56c91bf6cce475d379eb9ba6c4dda2be3022ea633d5e807`, identical to basil00/WinDivert release `WinDivert-2.2.2-A.zip`), dual-licensed LGPL-3.0 or GPL-2.0; its license is `transport/internet/decoy/windivert/assets/LICENSE.txt` in `Serverless-source.tar.gz`, and its source is https://github.com/basil00/WinDivert/tree/v2.2.2. The driver is only installed when a `Decoy222` dialMode runs on Windows as administrator; the Android builds do not carry it. Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
+* Direct Serverless uses the separate patterniha/Xray-core executable, revision `0ede5d30e0907e4c3a922daf79ebcaf1e8118040` (v26.12.30, the lightweight tag `v26.12.30`; bumped from v26.12.20 `ee532fc6` on 2027-01-01), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream); v26.12.20 rewrote the `Decoy222` grammar (methods `hello`, `swap`, `hex`, `get`, `post`, `embed`; the drop word is optional; `hellostart`, `hostname` and `auto-ipopt` were removed) and added Windows support. Its windows/amd64 and windows/386 builds (the Windows downloadable Serverless engine) embed the unmodified WinDivert 2.2.2 driver (`WinDivert64.sys` SHA-256 `8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2`, `WinDivert32.sys` `2f43f4251be4d72dd56c91bf6cce475d379eb9ba6c4dda2be3022ea633d5e807`, identical to basil00/WinDivert release `WinDivert-2.2.2-A.zip`), dual-licensed LGPL-3.0 or GPL-2.0; its license is `transport/internet/decoy/windivert/assets/LICENSE.txt` in `Serverless-source.tar.gz`, and its source is https://github.com/basil00/WinDivert/tree/v2.2.2. The driver is only installed when a `Decoy222` dialMode runs on Windows as administrator; the Android builds do not carry it. Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
 
-* SOAR DNS tunnel client: getlantern/soar revision `2a113bf20907a305c6bfb4b0f49141a88a10b5ce` (v0.2.6), Apache-2.0 (assets/licenses/soar-Apache-2.0.txt), built unmodified with the original MAXIMUS SOCKS adapter in tools/soar-client by scripts/engines/soar.sh. The optional personal-server installer (panels/servers/DnsServerScripts) installs `soar-server` v0.2.6 from the Go module proxy.
+* SOAR DNS tunnel client: getlantern/soar revision `5beedbb3b14b966fff8045ee0892b66ca035dcfb` (v0.2.7), Apache-2.0 (assets/licenses/soar-Apache-2.0.txt), built unmodified with the original MAXIMUS SOCKS adapter in tools/soar-client by scripts/engines/soar.sh. The optional personal-server installer (panels/servers/DnsServerScripts) installs `soar-server` v0.2.6 from the Go module proxy.
 
 * RegionHop 1.27.0, freeb5d/regionhop revision `d5798d80f77fa6f40406ba30886d810c3c462147`, MIT. The optional VPS installer downloads checksum-pinned upstream components. The upstream Psiphon and Xray binaries retain their respective upstream licenses; release and source provenance remain available from that upstream release. No user deployment config or API token is bundled.
 
 ## patterniha link fields and the fork Xray sidecar (2026-11-23)
 
-- The fork Xray sidecar (vpn/sidecar/ForkXraySidecar) runs the same patterniha/Xray-core executable as Direct Serverless (revision `ee532fc6af51f5b05c38ca6ace641bfd169664f5`, v26.12.20, MPL-2.0, see above). The `dialMode` check in vpn/engine/PatternihaFields is written from the grammar documented in its transport/internet/dialmode.go; the TLS-complete Happy Eyeballs settings in vpn/sidecar/ForkHappyEyeballs follow the JSON names in its infra/conf; no code is copied.
+- The fork Xray sidecar (vpn/sidecar/ForkXraySidecar) runs the same patterniha/Xray-core executable as Direct Serverless (revision `0ede5d30e0907e4c3a922daf79ebcaf1e8118040`, v26.12.30, MPL-2.0, see above). The `dialMode` check in vpn/engine/PatternihaFields is written from the grammar documented in its transport/internet/dialmode.go; the TLS-complete Happy Eyeballs settings in vpn/sidecar/ForkHappyEyeballs follow the JSON names in its infra/conf; no code is copied.
 - [patterniha/PattN at 4a3369a](https://github.com/patterniha/PattN/tree/4a3369a) (GPL-3.0, a v2rayN fork) was read as a reference only, no code copied: its share-link keys (`dialMode`, `tut`, `esr`, `cp`, `cs`, `vcn`, `pcs`, `fm`, `echOutbound`, also inside VMess JSON), its rule that `tcpUserTimeout` is written only where the outbound connects over TCP, and its use of `echOutbound` as the `echSockopt.dialerProxy` of the ECH config lookup.
 
 ## Aether gateway discovery and retry references
@@ -853,7 +853,7 @@ under GPL-3.0. Network availability depends on the upstream service.
 
 ## AmneziaWG userspace executable
 
-The Android release builds [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8) from the pinned upstream revision.
+The Android release builds [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11) from the pinned upstream revision.
 The executable retains upstream's MIT license. The corresponding copyright and permission notice is included in this repository at `app/src/main/assets/licenses/amneziawg-go.LICENSE`.
 
 ## Free config list sources (tools/aggregator/sources/sources.json, 2026-11-22)

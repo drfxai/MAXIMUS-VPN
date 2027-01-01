@@ -30,7 +30,7 @@ object PsiphonServerSeed {
      * built from the same upstream commit; these two constants must match scripts/engines/psiphon.sh (REV) and
      * scripts/engines/shirokhorshid.sh ("merges upstream …"), which PsiphonServerSeedTest checks.
      */
-    const val PSIPHON_CORE_REV = "0848e91c7bfa"
+    const val PSIPHON_CORE_REV = "515c9365b86d"
     const val SHIROKHORSHID_UPSTREAM_REV = "4d6eb0e8a7e9"
 
     /** Whether Psiphon's data store can be copied into the fork's (same upstream core). Pure. */

@@ -7,7 +7,7 @@ args=parser.parse_args()
 repo=pathlib.Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('traffic', repo/'tools/singbox-validation/check.py')
 traffic=importlib.util.module_from_spec(spec);spec.loader.exec_module(traffic)
-rev='ee532fc6af51f5b05c38ca6ace641bfd169664f5'
+rev='0ede5d30e0907e4c3a922daf79ebcaf1e8118040'
 with tempfile.TemporaryDirectory(prefix='direct-native-') as tmp:
     root=pathlib.Path(tmp); source=root/'source'; source.mkdir()
     subprocess.run(['git','init','-q',str(source)],check=True)

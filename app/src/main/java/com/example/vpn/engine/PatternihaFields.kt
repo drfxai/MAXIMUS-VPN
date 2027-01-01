@@ -9,7 +9,8 @@ import org.json.JSONObject
  * Where the patterniha (PattN / Free-Configs) share-link fields stored in [ProfileExtras] go in an Xray outbound.
  *
  * Checked against the JSON names in infra/conf of XTLS/Xray-core v26.11.9 (the core in the bundled libXray) and of
- * patterniha/Xray-core ee532fc (v26.12.20, the Serverless program; unchanged from be084ad / v26.12.15, 15494e0 / v26.12.1,
+ * patterniha/Xray-core 0ede5d3 (v26.12.30, the Serverless program; Decoy222 grammar as in ee532fc / v26.12.20 plus the
+ * cut1..cut4 rejection of v26.12.30; unchanged from be084ad / v26.12.15, 15494e0 / v26.12.1,
  * 7131abd / v26.11.24, 40fd599 / v26.11.23 and 41a9fa6 / v26.11.22 for these names, except that v26.12.1 adds the `ttl` dialMode
  * family, v26.12.14 the `Decoy222` dialMode option and v26.12.20 rewrites the Decoy222 grammar, see [validDecoy]):
  * - `tut` → `sockopt.tcpUserTimeout`, `esr` → `tlsSettings.enableSessionResumption`, `cp` → `tlsSettings.curvePreferences`
@@ -112,8 +113,11 @@ object PatternihaFields {
 
     /** Method words of decoy.Parse (v26.12.20): `clienthello` and `fullhello` are the old names of `hello` and `swap`. */
     private val DECOY_METHODS = setOf("hello", "clienthello", "swap", "fullhello", "hex", "get", "post", "embed")
-    /** Methods v26.12.20 removed; the fork rejects them when another word follows. */
-    private val DECOY_REMOVED_METHODS = setOf("hellostart", "hostname")
+    /**
+     * Words of older fork versions; the fork rejects them when another word follows. v26.12.20 removed `hellostart` and
+     * `hostname`; v26.12.30 also names `cut1`..`cut4` here (the name is now always cut, decoy.go Parse).
+     */
+    private val DECOY_REMOVED_METHODS = setOf("cut1", "cut2", "cut3", "cut4", "hellostart", "hostname")
     private val DECOY_DROP_WORDS = setOf("auto", "ipopt", "md5")
     private val HEX = Regex("^(?:[0-9a-fA-F]{2})+$")
 

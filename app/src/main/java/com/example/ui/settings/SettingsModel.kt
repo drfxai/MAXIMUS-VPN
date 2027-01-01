@@ -98,7 +98,7 @@ internal object SettingsLabels {
 
     fun engineTitle(engine: EngineType): String = when (engine) {
         EngineType.AUTO -> "Auto (smart select)"
-        EngineType.SING_BOX -> "sing-box 1.14.7"
+        EngineType.SING_BOX -> "sing-box 1.14.13"
         EngineType.MIHOMO -> "Mihomo / Clash Meta"
         EngineType.XRAY -> "Xray-core"
     }

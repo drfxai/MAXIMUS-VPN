@@ -23,7 +23,7 @@ object EngineRegistry {
         val runtime: EngineSelectionPolicy.Runtime?
     )
 
-    val XRAY = EngineDescriptor("xray", "Xray-core (libXray)", "libXray v26.11.9", "MPL-2.0 (Xray-core), MIT (libXray)",
+    val XRAY = EngineDescriptor("xray", "Xray-core (libXray)", "libXray v26.12.31", "MPL-2.0 (Xray-core), MIT (libXray)",
         bundled = true, runtime = EngineSelectionPolicy.Runtime.XRAY)
     val KOTLIN_TUNNEL = EngineDescriptor("kotlin-tunnel", "Kotlin packet tunnel", "in app", "Proprietary (this app)",
         bundled = true, runtime = EngineSelectionPolicy.Runtime.KOTLIN_TUNNEL)
@@ -35,11 +35,11 @@ object EngineRegistry {
     val BYEDPI = EngineDescriptor("byedpi", "Native fake-SNI TCP carrier", "ba532298de7b", "MIT", bundled = true, runtime = null)
     val MIHOMO = EngineDescriptor("mihomo", "Mihomo (separate program)", com.example.vpn.sidecar.MihomoSidecar.VERSION, "GPL-3.0",
         bundled = true, runtime = null)
-    val AMNEZIAWG = EngineDescriptor("amneziawg", "AmneziaWG native", "08fe3d33bbb1", "MIT", bundled = true, runtime = null)
+    val AMNEZIAWG = EngineDescriptor("amneziawg", "AmneziaWG native", "v3.1.20261221 (1015ffbe5c7c)", "MIT", bundled = true, runtime = null)
     /** WARP needs no engine of its own: a registered device runs on Xray's WireGuard client. */
     val WARP = EngineDescriptor("warp", "Cloudflare WARP (WireGuard on Xray)", "in app", "Proprietary (this app)",
         bundled = true, runtime = null)
-    val PSIPHON = EngineDescriptor("psiphon", "Psiphon tunnel-core (separate program)", "0848e91c7bfa", "GPL-3.0",
+    val PSIPHON = EngineDescriptor("psiphon", "Psiphon tunnel-core (separate program)", "515c9365b86d", "GPL-3.0",
         bundled = true, runtime = null)
     /** Shir o Khorshid, the community Psiphon fork for Iran (separate program, scripts/engines/shirokhorshid.sh). */
     val SHIROKHORSHID = EngineDescriptor("shirokhorshid", "Shir o Khorshid tunnel-core (Psiphon fork, separate program)",
@@ -69,7 +69,7 @@ object EngineRegistry {
         com.example.vpn.sidecar.SingBoxSidecar.VERSION, "GPL-3.0-or-later", bundled = true, runtime = null)
 
     val AETHER = EngineDescriptor("aether", "Aether / WARP", "2.5.2 / authenticated", "AGPL-3.0-only", true, null)
-    val SERVERLESS = EngineDescriptor("serverless", "Direct Serverless (Patterniha Xray)", "v65 / 26.12.20", "MPL-2.0", true, null)
+    val SERVERLESS = EngineDescriptor("serverless", "Direct Serverless (Patterniha Xray)", "v65 / 26.12.30", "MPL-2.0", true, null)
     val ENGINES = listOf(AETHER, SERVERLESS, XRAY, KOTLIN_TUNNEL, BYEDPI, MIHOMO, SING_BOX, AMNEZIAWG, WARP, PSIPHON, SHIROKHORSHID, RADIANCE, TOR, NAIVE, DNS_TUNNEL, COTTEN_DNS, SOAR, SLIPSTREAM, MASQUE, MATRIX_TRANSPORT)
 
     fun descriptorFor(runtime: EngineSelectionPolicy.Runtime): EngineDescriptor =
