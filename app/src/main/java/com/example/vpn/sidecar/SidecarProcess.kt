@@ -193,7 +193,10 @@ class SidecarProcess(
      * [awaitReadyWhile], and [giveUp] ends the wait early (the caller decided the failure already reported is
      * final); the reported failure is kept.
      */
-    internal fun awaitReadyGated(timeoutMs: Long, prerequisitesAlive: () -> Boolean, giveUp: () -> Boolean): Boolean {
+    internal fun awaitReadyGated(requestedMs: Long, prerequisitesAlive: () -> Boolean, giveUp: () -> Boolean): Boolean {
+        // 2027-01-01: no config-free engine waits more than a minute without traffic (ReadyWatch.capFor); the caller's
+        // search budget across engines is unchanged, so the time goes to the next transport.
+        val timeoutMs = ReadyWatch.capFor(name, requestedMs)
         val started = System.nanoTime()
         val startedMs = started / 1_000_000
         while ((System.nanoTime() - started) / 1_000_000 < timeoutMs) {

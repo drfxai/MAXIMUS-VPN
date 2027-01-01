@@ -25,6 +25,17 @@ object ReadyWatch {
 
     fun capReadyMs(requestedMs: Long): Long = minOf(requestedMs, NO_TRAFFIC_CEILING_MS)
 
+    /**
+     * Engine programs that only run config-free methods and whose readiness windows ran past a minute (Psiphon and
+     * Shir o Khorshid 120 s, Aether 75–240 s incl. WARP-in-WARP 90 s, Lantern 90 s, MASQUE). Tor is left out: it has its
+     * own bootstrap-progress stall ([TorProgress.STALL_MS]) and Snowflake's rendezvous alone can take a minute.
+     */
+    val CONFIG_FREE_ENGINES: Set<String> = setOf("psiphon", "shirokhorshid", "aether", "radiance", "masque")
+
+    /** The readiness window [engine] (a [SidecarProcess] name, `lab-` prefix allowed) actually gets. Pure. */
+    fun capFor(engine: String, requestedMs: Long): Long =
+        if (engine.removePrefix("lab-") in CONFIG_FREE_ENGINES) capReadyMs(requestedMs) else requestedMs
+
     fun udpCarrierReadyMs(requestedMs: Long, udpDisrupted: Boolean): Long =
         if (udpDisrupted) minOf(requestedMs, UDP_DISRUPTED_READY_MS) else requestedMs
 }
