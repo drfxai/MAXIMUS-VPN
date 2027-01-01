@@ -2570,4 +2570,13 @@
     <string name="ui_device_agent_exported">Saved: %1$s</string>
     <string name="ui_device_agent_imported">Merged %1$d new events</string>
     <string name="ui_device_agent_failed">Could not read or write the file</string>
+    <string name="maximus_panel_title">MAXIMUS Panel</string>
+    <string name="maximus_panel_subtitle">Owner web panel: servers, paths, logs, backup</string>
+    <string name="maximus_panel_url_label">Panel address</string>
+    <string name="maximus_panel_url_hint">Address of your MAXIMUS Panel (https only). It opens inside the app; other links open in the browser.</string>
+    <string name="maximus_panel_url_invalid">Enter an https address, e.g. https://edge.drfxai.top:2053</string>
+    <string name="maximus_panel_open">Open</string>
+    <string name="maximus_panel_default">Use default</string>
+    <string name="maximus_panel_downloading">Downloading %1$s</string>
+    <string name="maximus_panel_download_failed">Download failed</string>
 </resources>
