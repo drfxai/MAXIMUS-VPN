@@ -24,8 +24,14 @@ relay->abroad path, and moves it within seconds when that path dies.
   marked crash-looping, the unit is stopped (except CRASH_NO_STOP units) and its last fatal log
   line is kept in the state for the panel. It is retried after CRASH_RETRY s, doubling to
   CRASH_RETRY_MAX.
+* Tier policy (maximus-tier, docs/tunnel-hardening-2027.md): the tier detector's policy at TIER_STATE names
+  families to PARK in this tier (e.g. quic/frp-quic while UDP abroad is dead) and STANDBY families (dns
+  unless the tier is nin). A parked or standby path counts as quarantined: no probes, no ranking, no warm
+  set, no bulk tests. The DNS carrier only counts under the nin tier. Holds are dropped when no other path
+  is alive (last resort), the current path is never parked while it is the only live one, and a policy
+  older than TIER_MAX_AGE s (detector stopped) is ignored.
 * Warm set: the current path plus WARM_N-1 standbys, chosen from different families when possible
-  (xray-tcp, quic, frp-tcp, frp-quic, kcp-raw, reverse) so one blocked transport cannot take both.
+  (xray-tcp, quic, frp-tcp, frp-quic, frp-mux, frp-ws, kcp-raw, reverse, dns) so one blocked transport cannot take both.
 * Switching is make-before-break: the balancer override (xray api bo) only moves NEW connections;
   open ones stay on their path. Opportunistic moves need HYSTERESIS x better score, MIN_HOLD s on
   the current path and are capped per hour. Failover on death is always allowed.
@@ -49,15 +55,19 @@ C = {
     'HYSTERESIS': '1.5', 'MIN_HOLD': '600', 'MAX_OPPORTUNISTIC_PER_HOUR': '3',
     # Quarantine backoff ladder in seconds (last value is the cap) and the healthy time that resets it.
     'QUARANTINE_STEPS': '180 360 900 1800', 'HEALTHY_RESET': '600',
-    'FAMILIES': 'm-rv=reverse m-hytun=quic m-hyfast=quic m-bal=xray-tcp m-frtls=frp-tcp m-frquic=frp-quic m-paqet=kcp-raw',
+    'FAMILIES': 'm-rv=reverse m-hytun=quic m-hyfast=quic m-bal=xray-tcp m-frtls=frp-tcp m-frquic=frp-quic m-paqet=kcp-raw '
+                'm-frmux=frp-mux m-frws=frp-ws m-dns=dns',
     # Transport class of each family; classes listed in FAMILY_QUARANTINE are parked as a whole.
-    'CLASSES': 'quic=udp kcp-raw=udp frp-quic=udp reverse=tcp xray-tcp=tcp frp-tcp=tcp',
+    'CLASSES': 'quic=udp kcp-raw=udp frp-quic=udp reverse=tcp xray-tcp=tcp frp-tcp=tcp frp-mux=tcp frp-ws=tcp dns=dns',
     'FAMILY_QUARANTINE': 'udp',
     # systemd unit behind each path (crash-loop watch). Units in CRASH_NO_STOP are never stopped.
     'PATH_UNITS': 'm-hytun=maximus-tunnel-hy m-hyfast=fast-yt-hy2client m-paqet=maximus-ap-paqet '
-                  'm-frtls=maximus-ap-frps m-frquic=maximus-ap-frps m-bal=maximus-tunnel m-rv=maximus-tunnel',
+                  'm-frtls=maximus-ap-frps m-frquic=maximus-ap-frps m-bal=maximus-tunnel m-rv=maximus-tunnel '
+                  'm-frmux=maximus-hd-frps-mux m-frws=maximus-hd-frps-mux m-dns=maximus-hd-dnstt-client',
     'CRASH_CHECK': '30', 'CRASH_RESTARTS': '5', 'CRASH_WINDOW': '300', 'CRASH_STOP': '1',
     'CRASH_NO_STOP': 'maximus-tunnel', 'CRASH_RETRY': '1800', 'CRASH_RETRY_MAX': '14400',
+    # Tier detector policy (maximus-tier). Families in NIN_ONLY count only in the nin tier.
+    'TIER_STATE': '/run/maximus-tier/state.json', 'TIER_MAX_AGE': '180', 'NIN_ONLY': 'dns',
     'RV_TAG': 'm-rv', 'RV_PORT': '24595', 'ABROAD_IP': '', 'RV_RESET_AFTER': '3', 'RV_RESET_GAP': '300',
 }
 # Replaced by QUARANTINE_STEPS and ignored when an older autopilot.env still sets them.
@@ -120,14 +130,21 @@ def log(msg):
         pass
 
 
+def socks_url(settings):
+    """socks5h URL of a pool member: the flat form (Xray 26.12.x, pool-gen since 2027-01-02) or the nested
+    settings.servers[0] form older pool configs still have."""
+    s = settings['servers'][0] if 'servers' in settings else settings
+    u = s['users'][0] if s.get('users') else s
+    a = f"{u['user']}:{u['pass']}@" if u.get('user') else ''
+    return f"socks5h://{a}{s['address']}:{s['port']}"
+
+
 def members():
     cfg = json.load(open(C['POOL_CFG']))
     out = {}
     for o in cfg['outbounds']:
         if o['tag'].startswith('m-') and o['protocol'] == 'socks':
-            s = o['settings']['servers'][0]
-            a = f"{s['users'][0]['user']}:{s['users'][0]['pass']}@" if s.get('users') else ''
-            out[o['tag']] = {'proxy': f"socks5h://{a}{s['address']}:{s['port']}", 'ob': o}
+            out[o['tag']] = {'proxy': socks_url(o['settings']), 'ob': o}
     return cfg, out
 
 
@@ -227,6 +244,7 @@ class Path:
         self.healthy_since = 0      # first passing bulk test with no failure since (resets the ladder)
         self.fam_hold = False       # parked by a family quarantine: no own probes, no own events
         self.crash = None           # crash-loop info of the path's unit, or None
+        self.tier_hold = ''         # 'parked' | 'standby' by the tier policy, '' when free
         self.last_bulk, self.bulk_fails = 0, 0
         self.verdict, self.reason = '', ''
 
@@ -235,7 +253,7 @@ class Path:
         return (sum(h) + 1) / (len(h) + 2)
 
     def quarantined(self, now):
-        return now < self.quar_until or self.fam_hold or self.crash is not None
+        return now < self.quar_until or self.fam_hold or self.crash is not None or bool(self.tier_hold)
 
     def score(self, now):
         if self.quarantined(now) or self.live_ok is False:
@@ -347,6 +365,7 @@ class Pilot:
         self.families = {}   # class -> {active, k, until, rep, healthy}
         self.units = {}      # unit -> {samples, crash info}
         self.last_crash_check = 0
+        self.tier = {'name': None, 'park': [], 'standby': [], 'age': None, 'last_resort': False}
         if not load:
             return
         os.makedirs(RUN, exist_ok=True); os.makedirs(VAR, exist_ok=True)
@@ -432,8 +451,8 @@ class Pilot:
         probe = probe or live_probe
         for cls in sorted(FAMQ):
             mem = self.family_members(cls)
-            if len(mem) < 2:
-                continue
+            if len(mem) < 2 or all(p.tier_hold for p in mem):
+                continue  # a family the tier parked is not probed at all
             st = self.families.setdefault(cls, {'active': False, 'k': 0, 'until': 0, 'rep': 0})
             label = cls.upper()
             if not st['active']:
@@ -484,6 +503,62 @@ class Pilot:
         if advance:
             st['rep'] = (st['rep'] + 1) % len(cands)
         return cands[st['rep'] % len(cands)]
+
+    # ------------------------------------------------------------------ tier policy
+
+    def read_tier(self, now):
+        """The tier detector's policy, or None when missing or older than TIER_MAX_AGE s."""
+        try:
+            with open(C['TIER_STATE']) as f:
+                st = json.load(f)
+        except Exception:
+            return None
+        if not isinstance(st, dict) or now - float(st.get('ts') or 0) > F('TIER_MAX_AGE'):
+            return None
+        return st
+
+    def tier_tick(self, now, st=None, read=True):
+        """Park / standby paths by the tier policy. Parked counts as quarantined; holds are dropped when nothing
+        else lives, and the current path is never parked while it is the only live one."""
+        if read:
+            st = self.read_tier(now)
+        pol = (st or {}).get('policy') or {}
+        name = (st or {}).get('name')
+        park = set(pol.get('park') or [])
+        standby = set(pol.get('standby') or [])
+        if name != 'nin':
+            standby |= set(C['NIN_ONLY'].split())  # the DNS carrier counts only under the national network
+        standby -= park
+        want = {}
+        for t, p in self.paths.items():
+            want[t] = 'parked' if p.fam in park else 'standby' if p.fam in standby else ''
+
+        def alive(p):
+            return p.live_ok is not False and now >= p.quar_until and not p.fam_hold and p.crash is None
+
+        free_alive = [t for t, p in self.paths.items() if not want[t] and alive(p)]
+        last_resort = not free_alive
+        cur = self.paths.get(self.cur)
+        if cur is not None and want.get(self.cur) and cur.live_ok is True and \
+                not [t for t in free_alive if t != self.cur]:
+            want[self.cur] = ''  # the only live path stays in use, whatever the tier says
+        changed = []
+        for t, p in sorted(self.paths.items()):
+            w = '' if last_resort else want[t]
+            if w != p.tier_hold:
+                changed.append((t, p.tier_hold, w))
+                p.tier_hold = w
+        if name != self.tier['name'] and (st is not None or self.tier['name'] is not None):
+            log(f"autopilot: tier {name or 'unknown (no fresh detector state)'}; park {', '.join(sorted(park)) or '-'}, "
+                f"standby {', '.join(sorted(standby)) or '-'}")
+        if last_resort and not self.tier['last_resort'] and any(want.values()):
+            log('autopilot: no other path alive, tier holds lifted (last resort)')
+        for t, old, new in changed:
+            if not last_resort:
+                log(f"autopilot: {t} {('parked' if new == 'parked' else 'on standby') + ' by tier ' + str(name) if new else 'released by tier ' + str(name)}")
+        self.tier = {'name': name, 'park': sorted(park), 'standby': sorted(standby),
+                     'age': int(now - float(st['ts'])) if st else None, 'last_resort': last_resort}
+        return changed
 
     # ------------------------------------------------------------------ crash loops
 
@@ -588,7 +663,7 @@ class Pilot:
                 return self.set_override(t, why)
         # nothing scored yet: try every path once, in any order (crash-looping units are stopped: skip)
         for t, p in self.paths.items():
-            if t == self.cur or p.crash is not None or p.fam_hold:
+            if t == self.cur or p.crash is not None or p.fam_hold or p.tier_hold:
                 continue
             ok, _ = live_probe(t, p.proxy)
             p.record_live(ok, time.time())
@@ -638,11 +713,12 @@ class Pilot:
                 'paths': {t: {'family': p.fam, 'class': p.cls, 'score': int(p.score(now)), 'ewma_bps': int(p.ewma), 'ttfb': round(p.ttfb, 2),
                               'reliability': round(p.reliability(), 2), 'live': p.live_ok, 'live_fails': p.live_fails,
                               'quarantined_s': max(0, int(p.quar_until - now)), 'quarantine_step': p.quar_k,
-                              'family_hold': p.fam_hold, 'unit': UNITS.get(t),
+                              'family_hold': p.fam_hold, 'tier_hold': p.tier_hold or None, 'unit': UNITS.get(t),
                               'crash': ({k: v for k, v in p.crash.items() if k != 'unit'} if p.crash else None),
                               'last_bulk': int(p.last_bulk), 'last_bulk_verdict': p.verdict, 'last_bulk_reason': p.reason}
                           for t, p in self.paths.items()},
                 'families': fams,
+                'tier': self.tier,
                 'units': {u: st['crash'] for u, st in self.units.items() if st.get('crash')},
                 'ts': int(now)}
 
@@ -695,8 +771,11 @@ class Pilot:
         log(f'autopilot: start, {len(self.paths)} paths, current {self.cur}; quarantine ladder '
             f"{' -> '.join(dur(s) for s in STEPS)}, reset after {dur(F('HEALTHY_RESET'))} healthy")
         self.set_override(self.cur, 'start')
-        # first sweep: every path once (bulk), so scores exist
+        self.tier_tick(time.time())
+        # first sweep: every path once (bulk), so scores exist (paths the tier holds are skipped)
         for t in list(self.paths):
+            if self.paths[t].tier_hold:
+                continue
             self.paths[t].record_live(live_probe(t, self.paths[t].proxy)[0], time.time())
             if self.paths[t].live_ok:
                 self.bulk(t)
@@ -721,17 +800,18 @@ class Pilot:
                 cur.record_live(ok, time.time())
                 if cur.live_ok is False or cur.quarantined(now):
                     self.failover(f'{cur.tag} dead: {cur.live_fails} liveness misses' if cur.live_ok is False else
-                                  f"{cur.tag} {'crash-looping' if cur.crash else 'quarantined'}")
+                                  f"{cur.tag} {'crash-looping' if cur.crash else (cur.tier_hold + ' by tier') if cur.tier_hold else 'quarantined'}")
             if now - last_warm >= F('WARM_INTERVAL'):
                 last_warm = now
                 with lock:
+                    self.tier_tick(now)
                     self.family_tick(now)
                 for t in self.warm(now)[1:]:
                     p = self.paths[t]; p.record_live(live_probe(t, p.proxy)[0], time.time())
                 # quarantined paths get a tiny probe when their time is up, so they can come back
                 for p in self.paths.values():
                     if (p.tag != self.cur and p.live_ok is False and now >= p.quar_until
-                            and not p.fam_hold and p.crash is None):
+                            and not p.fam_hold and not p.tier_hold and p.crash is None):
                         p.record_live(live_probe(p.tag, p.proxy)[0], time.time())
                     p.maybe_reset(now)
             if bulk_thread is None or not bulk_thread.is_alive():

@@ -26,6 +26,7 @@
 - [Engine chains](MAXIMUS_ENGINE_CHAIN.md)
 - [WARP MASQUE](MAXIMUS_MASQUE.md)
 - [Psiphon and DNS tunneling](engines/psiphon-dnstt.md)
+- [Tunnel hardening 2027: relay tiers from filtering to the national network](tunnel-hardening-2027.md) (server autopilot, [scripts](../scripts/tunnel-autopilot/README.md))
 
 ## Develop and review
 

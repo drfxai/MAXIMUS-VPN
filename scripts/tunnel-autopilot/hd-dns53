@@ -1,0 +1,15 @@
+#!/bin/sh
+# MAXIMUS hardening: redirect inbound UDP/53 to the DNS-tunnel server's unprivileged port (idempotent; every rule
+# carries the comment maximus-hd).  usage: hd-dns53 add|del [PORT]   (PORT defaults to 5300)
+set -u
+op=$1; p=${2:-5300}
+for ipt in iptables ip6tables; do
+  command -v "$ipt" >/dev/null 2>&1 || continue
+  if [ "$op" = add ]; then
+    $ipt -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p" -m comment --comment maximus-hd 2>/dev/null ||
+      $ipt -t nat -I PREROUTING 1 -p udp --dport 53 -j REDIRECT --to-ports "$p" -m comment --comment maximus-hd 2>/dev/null || true
+  else
+    while $ipt -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p" -m comment --comment maximus-hd 2>/dev/null; do :; done
+  fi
+done
+exit 0

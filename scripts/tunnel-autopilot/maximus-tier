@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""MAXIMUS tier detector (Iran relay). Added 2027-01-02, see docs/tunnel-hardening-2027.md.
+
+Every INTERVAL s it measures the relay's own network directly (never through a tunnel) with a few tiny probes and
+classifies it into one filtering tier:
+
+  0 normal     the world answers, UDP abroad answers, TLS to neutral foreign names completes
+  1 heavy      foreign TLS handshakes cut or foreign names poisoned, but TCP abroad works
+  2 udp-dead   UDP abroad silent (DNS over UDP to foreign resolvers) while TCP abroad works
+  3 throttled  TCP abroad answers only partly, or the best pool path's bulk rate is below THROTTLE_BPS
+  4 nin        no foreign address answers while domestic ones do (National Information Network / whitelist only)
+
+plus 'local' (nothing answers, not even domestic: a local outage, the tier is held). Moves to a worse tier after
+WORSEN_N observations in a row, to a better one after RECOVER_N in a row and MIN_HOLD s in the current tier.
+
+It writes /run/maximus-tier/state.json with the tier, the signals and a policy the autopilot reads:
+  park     path families the autopilot leaves out of probing/ranking (e.g. quic in udp-dead), unless no other path lives
+  standby  families that are only used in this tier or when nothing else lives (dns unless nin)
+and optionally stops / starts units (UDP_UNITS when UDP is dead, NIN_UNITS in nin), both empty by default.
+Probe traffic: a few hundred bytes per round. Events: journal and /var/lib/maximus-tier/events.log.
+"""
+import json, os, random, socket, ssl, struct, subprocess, sys, time
+
+ENV = '/etc/maximus/ap/tier.env'
+DEFAULTS = {
+    'INTERVAL': '30', 'TIMEOUT': '4',
+    # Foreign references by IP literal (no DNS needed): TCP connect, and DNS over UDP for the UDP check.
+    'INTL_TCP': '1.1.1.1:443 8.8.8.8:443 9.9.9.9:443 208.67.222.222:443',
+    'INTL_UDP': '1.1.1.1:53 8.8.8.8:53 9.9.9.9:53',
+    # Neutral foreign names for a verified TLS handshake (name resolution through the relay's resolver).
+    'INTL_TLS': 'www.microsoft.com:443 www.apple.com:443 www.cloudflare.com:443',
+    # Domestic references (hostnames: domestic DNS keeps working under the national network).
+    'DOM_TCP': 'www.aparat.com:443 www.digikala.com:443 www.shaparak.ir:443',
+    # Domestic resolvers (app ResolverScanner, tested 2027-01-01) asked for a foreign name: an honest answer means a DNS
+    # tunnel through them can still reach the server abroad under the national network.
+    'DOM_DNS': '178.22.122.100:53 185.51.200.2:53 78.157.42.100:53 217.218.155.155:53',
+    'DNS_PROBE_NAME': 'www.example.com',
+    'AUTOPILOT_STATE': '/run/maximus-autopilot/state.json',
+    'THROTTLE_BPS': '250000',
+    'WORSEN_N': '2', 'RECOVER_N': '3', 'MIN_HOLD': '300',
+    # Path families per tier (autopilot FAMILIES names). quic = Hysteria2, frp-quic = frp over QUIC; both need UDP.
+    'UDP_FAMILIES': 'quic frp-quic',
+    'STANDBY_FAMILIES': 'dns',
+    'NIN_PARK': 'quic frp-quic kcp-raw',  # TCP paths stay probed: an allowlisted relay may keep them
+    # Optional units: stopped while UDP is dead (e.g. a crash-looping Hysteria client), started in nin (e.g. a DNS carrier).
+    'UDP_UNITS': '', 'NIN_UNITS': '',
+}
+TIERS = ['normal', 'heavy', 'udp-dead', 'throttled', 'nin']
+# Answers Iran's resolvers give for blocked names, and other addresses no honest answer for a foreign name has.
+BOGON_PREFIXES = ('10.', '127.', '0.', '192.168.', '169.254.', '100.64.')
+
+
+def load_conf(path=ENV):
+    c = dict(DEFAULTS)
+    if os.path.exists(path):
+        for line in open(path):
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                k, v = line.split('=', 1)
+                c[k.strip()] = v.split(' #', 1)[0].strip().strip('"')
+    return c
+
+
+def hostport(s):
+    h, p = s.rsplit(':', 1)
+    return h, int(p)
+
+
+# ---------------------------------------------------------------- probes (network; not unit-tested)
+
+def tcp_ok(target, timeout):
+    try:
+        with socket.create_connection(hostport(target), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def tls_ok(target, timeout):
+    host, port = hostport(target)
+    try:
+        ctx = ssl.create_default_context()
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            with ctx.wrap_socket(s, server_hostname=host) as t:
+                t.do_handshake()
+        return True
+    except (OSError, ssl.SSLError, ValueError):
+        return False
+
+
+def dns_query(name):
+    qid = random.randint(0, 0xFFFF)
+    q = struct.pack('>HHHHHH', qid, 0x0100, 1, 0, 0, 0)
+    for part in name.strip('.').split('.'):
+        q += bytes([len(part)]) + part.encode()
+    return qid, q + b'\x00' + struct.pack('>HH', 1, 1)
+
+
+def parse_a(resp, qid):
+    """IPv4 answers of a DNS response (empty when none / not ours)."""
+    if len(resp) < 12:
+        return []
+    rid, flags, qd, an = struct.unpack('>HHHH', resp[:8])
+    if rid != qid or not flags & 0x8000:
+        return []
+    i = 12
+    for _ in range(qd):
+        while i < len(resp) and resp[i] != 0:
+            if resp[i] & 0xC0 == 0xC0:
+                i += 1
+                break
+            i += resp[i] + 1
+        i += 5
+    out = []
+    for _ in range(an):
+        if i + 2 > len(resp):
+            break
+        if resp[i] & 0xC0 == 0xC0:
+            i += 2
+        else:
+            while i < len(resp) and resp[i] != 0:
+                i += resp[i] + 1
+            i += 1
+        if i + 10 > len(resp):
+            break
+        rtype, _, _, rdlen = struct.unpack('>HHIH', resp[i:i + 10])
+        i += 10
+        if rtype == 1 and rdlen == 4:
+            out.append(socket.inet_ntoa(resp[i:i + 4]))
+        i += rdlen
+    return out
+
+
+def udp_dns(target, name, timeout):
+    """None: no answer; else the list of A records (possibly empty)."""
+    qid, q = dns_query(name)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(q, hostport(target))
+        end = time.time() + timeout
+        while time.time() < end:
+            data, _ = s.recvfrom(2048)
+            ans = parse_a(data, qid)
+            if ans or (len(data) >= 4 and struct.unpack('>H', data[:2])[0] == qid):
+                return ans
+        return None
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def autopilot_view(path):
+    """(live families, best live bulk B/s) from the autopilot's state; (None, None) when unknown."""
+    try:
+        st = json.load(open(path))
+        if time.time() - st.get('ts', 0) > 120:
+            return None, None
+        live = {p['family'] for p in st['paths'].values() if p.get('live')}
+        best = max([p.get('ewma_bps', 0) for p in st['paths'].values() if p.get('live')] or [0])
+        return sorted(live), best
+    except Exception:
+        return None, None
+
+
+def measure(c):
+    to = float(c['TIMEOUT'])
+    intl = [tcp_ok(t, to) for t in c['INTL_TCP'].split()]
+    udp = [udp_dns(t, c['DNS_PROBE_NAME'], to) is not None for t in c['INTL_UDP'].split()]
+    tls = [tls_ok(t, to) for t in c['INTL_TLS'].split()]
+    dom = [tcp_ok(t, to) for t in c['DOM_TCP'].split()]
+    dd = [udp_dns(t, c['DNS_PROBE_NAME'], to) for t in c['DOM_DNS'].split()]
+    honest = [a for a in dd if a and not any(x.startswith(BOGON_PREFIXES) for x in a)]
+    fams, best = autopilot_view(c['AUTOPILOT_STATE'])
+    return {'intl_tcp': [sum(intl), len(intl)], 'intl_udp': [sum(udp), len(udp)], 'intl_tls': [sum(tls), len(tls)],
+            'dom_tcp': [sum(dom), len(dom)], 'dom_dns_answered': sum(a is not None for a in dd),
+            'dom_dns_foreign_ok': len(honest), 'live_families': fams, 'best_bps': best}
+
+
+# ---------------------------------------------------------------- pure logic (unit-tested)
+
+def frac(pair):
+    ok, n = pair
+    return None if not n else ok / n
+
+
+def classify(sig, throttle_bps):
+    """(tier index or -1 for a local outage, reasons). Pure."""
+    intl, dom = frac(sig['intl_tcp']), frac(sig['dom_tcp'])
+    udp, tls = frac(sig['intl_udp']), frac(sig['intl_tls'])
+    if intl == 0 and (dom == 0 or dom is None):
+        return -1, ['nothing answers, not even domestic references (local outage?)']
+    if intl == 0 and dom:
+        r = ['no foreign reference answers, domestic ones do (national network / whitelist only)']
+        if sig.get('dom_dns_foreign_ok'):
+            r.append('domestic resolvers still answer foreign names: a DNS carrier can work')
+        return 4, r
+    reasons, tier = [], 0
+    if intl is not None and intl < 0.75:
+        tier = 3; reasons.append(f"only {sig['intl_tcp'][0]}/{sig['intl_tcp'][1]} foreign references answer")
+    best = sig.get('best_bps')
+    if best is not None and 0 < best < throttle_bps:
+        tier = 3; reasons.append(f'best live path carries {int(best / 1000)} KB/s (< {int(throttle_bps / 1000)})')
+    if udp == 0:
+        tier = max(tier, 2); reasons.append('UDP abroad silent (no foreign resolver answered over UDP)')
+    if tls is not None and tls < 0.5:
+        tier = max(tier, 1); reasons.append('TLS to neutral foreign names cut')
+    return tier, reasons or ['the world answers']
+
+
+def udp_dead(sig):
+    return frac(sig['intl_udp']) == 0
+
+
+def policy(tier, sig, c):
+    """What the autopilot should leave out in this tier. Pure."""
+    park = set()
+    if tier >= 2 or udp_dead(sig):
+        park |= set(c['UDP_FAMILIES'].split())
+    if tier == 4:
+        park |= set(c['NIN_PARK'].split())
+    standby = set(c['STANDBY_FAMILIES'].split())
+    if tier == 4:
+        standby = set()  # the DNS carrier is a first-class path under the national network
+    return {'park': sorted(park - standby), 'standby': sorted(standby), 'udp_dead': udp_dead(sig)}
+
+
+class Tracker:
+    """Hysteresis: worse after worsen_n rounds in a row, better after recover_n rounds and min_hold s. Pure."""
+
+    def __init__(self, worsen_n=2, recover_n=3, min_hold=300.0):
+        self.tier, self.since = 0, 0.0
+        self.worsen_n, self.recover_n, self.min_hold = worsen_n, recover_n, min_hold
+        self.pending, self.count = None, 0
+
+    def observe(self, tier, now):
+        """Returns True when the tier changed."""
+        if tier < 0 or tier == self.tier:
+            self.pending, self.count = None, 0
+            return False
+        if tier != self.pending:
+            self.pending, self.count = tier, 0
+        self.count += 1
+        need = self.worsen_n if tier > self.tier else self.recover_n
+        if self.count >= need and (tier > self.tier or now - self.since >= self.min_hold):
+            self.tier, self.since, self.pending, self.count = tier, now, None, 0
+            return True
+        return False
+
+
+# ---------------------------------------------------------------- service
+
+def units(action, names):
+    for u in names.split():
+        subprocess.run(['systemctl', action, u], capture_output=True)
+
+
+def main():
+    c = load_conf()
+    run, var = '/run/maximus-tier', '/var/lib/maximus-tier'
+    os.makedirs(run, exist_ok=True); os.makedirs(var, exist_ok=True)
+    evl = var + '/events.log'
+
+    def log(msg):
+        print(msg, flush=True)
+        try:
+            if os.path.exists(evl) and os.path.getsize(evl) > 256 * 1024:
+                os.replace(evl, evl + '.1')
+            with open(evl, 'a') as f:
+                f.write(time.strftime('%Y-%m-%dT%H:%M:%S ') + msg + '\n')
+        except OSError:
+            pass
+
+    tr = Tracker(int(c['WORSEN_N']), int(c['RECOVER_N']), float(c['MIN_HOLD']))
+    tr.since = time.time()
+    udp_parked = False
+    log('tier: start')
+    while True:
+        t0 = time.time()
+        sig = measure(c)
+        raw, reasons = classify(sig, float(c['THROTTLE_BPS']))
+        if tr.observe(raw, time.time()):
+            log(f"tier: now {TIERS[tr.tier]} ({'; '.join(reasons)})")
+            if c['NIN_UNITS']:
+                units('start' if tr.tier == 4 else 'stop', c['NIN_UNITS'])
+        pol = policy(tr.tier, sig, c)
+        if c['UDP_UNITS'] and pol['udp_dead'] != udp_parked:
+            udp_parked = pol['udp_dead']
+            units('stop' if udp_parked else 'start', c['UDP_UNITS'])
+            log(f"tier: UDP {'dead, stopped' if udp_parked else 'back, started'} {c['UDP_UNITS']}")
+        st = {'tier': tr.tier, 'name': TIERS[tr.tier], 'since': int(tr.since), 'observed': raw,
+              'observed_name': TIERS[raw] if raw >= 0 else 'local', 'reasons': reasons, 'signals': sig,
+              'policy': pol, 'ts': int(time.time())}
+        with open(run + '/state.json.tmp', 'w') as f:
+            json.dump(st, f, indent=1)
+        os.replace(run + '/state.json.tmp', run + '/state.json')
+        time.sleep(max(5.0, float(c['INTERVAL']) - (time.time() - t0)))
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--once']:
+        cc = load_conf(); s = measure(cc); t, r = classify(s, float(cc['THROTTLE_BPS']))
+        print(json.dumps({'tier': TIERS[t] if t >= 0 else 'local', 'reasons': r, 'signals': s,
+                          'policy': policy(max(t, 0), s, cc)}, indent=1))
+    else:
+        main()
