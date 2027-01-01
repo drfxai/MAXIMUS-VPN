@@ -875,14 +875,14 @@ The Epodonios and ebrasha lists were removed on 2026-11-22 because their files n
 ## Iran GeoFiles — Chocolate4U/Iran-v2ray-rules (2026-11-22)
 
 The APK bundles three unmodified data files from the Chocolate4U/Iran-v2ray-rules release
-`202611211258`, used by Xray-core for `geoip:` / `geosite:` routing rules. They are data, not code,
+`202701011308`, used by Xray-core for `geoip:` / `geosite:` routing rules. They are data, not code,
 and are distributed under the GNU General Public License v3.0 (full text in the APK at
 `assets/licenses/sing-box-GPL-3.0.txt` and at https://www.gnu.org/licenses/gpl-3.0.txt).
 
-- Source: https://github.com/Chocolate4U/Iran-v2ray-rules (release https://github.com/Chocolate4U/Iran-v2ray-rules/releases/tag/202611211258)
-- Files in the APK: `assets/geo/geoip-lite.dat` (SHA-256 `2b5073fd9f9335c94899fb5d5628f92dccb70b010507f6f5f6974f92c77bcb1f`),
-  `assets/geo/geosite-lite.dat` (`8e63e42bc9139f123e749e69a21d03f459463c34c41da6df78c549e539b6343f`),
-  `assets/geo/geoip-services.dat` (`93971c1c668652ac977f7b41448dfeeee68b60d485361c46f8d533f24e969c33`).
+- Source: https://github.com/Chocolate4U/Iran-v2ray-rules (release https://github.com/Chocolate4U/Iran-v2ray-rules/releases/tag/202701011308)
+- Files in the APK: `assets/geo/geoip-lite.dat` (SHA-256 `326ef58c98967d33f7103e650a732bcf522ae875e17dc9ac1170d6911b9444ff`),
+  `assets/geo/geosite-lite.dat` (`cb8f8fbb20457ee3bbd9cbd975e04398fe89d55e6a12b068abbfccaf211a294b`),
+  `assets/geo/geoip-services.dat` (`e3a30faad057c2999634547b9ef1c6f54949114d0c4b3a35bc9dd867aaa19e1d`).
 - `scripts/fetch-geofiles.sh` re-downloads them and checks each against the release's `.sha256sum` file and the pinned hash.
 - The lists are compiled upstream from v2fly domain-list-community, MaxMind/IP2Location data and the
   maintainers' own Iranian domain and IP lists; see the upstream README for each source's terms.
@@ -929,10 +929,10 @@ wintun, through its published API. None is linked into the MAXIMUS code.
   `scripts/windows/build-downloadable-engines.sh`): the **Tor Expert Bundle 16.0.4** for windows-x86_64 (tor, BSD-3-Clause;
   lyrebird, BSD-3-Clause with GPL-3.0 parts; licences in its `docs/`), unmodified, SHA-256 pinned in
   `scripts/engines/tor-expert-bundle.sh`; **usque v4.2.1** (MIT, built from tag commit `6aa03fc9` with the MAXIMUS patch, including the `fe515ae` fail-closed pin backport, by `scripts/engines/usque.sh`);
-  **Xray-core v26.11.9** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
-  `1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d`; its `LICENSE` ships in the ZIP); patterniha's
-  **Xray fork v26.12.20** ("Serverless", MPL-2.0, commit `ee532fc6`, `scripts/engines/serverless.sh`; corresponding source as
-  `Serverless-source.tar.gz` on the release; embeds the WinDivert 2.2.2 driver, LGPL-3.0 or GPL-2.0, see Galaxy Connections runtimes); **Mihomo v1.19.34** (GPL-3.0, `scripts/engines/mihomo.sh`); **dnstt**
+  **Xray-core v26.12.31** (MPL-2.0, official `Xray-windows-64.zip`, SHA-256
+  `541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3`; its `LICENSE` ships in the ZIP); patterniha's
+  **Xray fork v26.12.30** ("Serverless", MPL-2.0, commit `0ede5d30`, `scripts/engines/serverless.sh`; corresponding source as
+  `Serverless-source.tar.gz` on the release; embeds the WinDivert 2.2.2 driver, LGPL-3.0 or GPL-2.0, see Galaxy Connections runtimes); **Mihomo v1.19.36** (GPL-3.0, `scripts/engines/mihomo.sh`); **dnstt**
   `v1.20260501.0` with this project's patches (CC0-1.0, `scripts/engines/dnstt.sh`).
 
 ## Cinzel typeface (SIL Open Font License 1.1) — Windows installer artwork only
@@ -1050,6 +1050,14 @@ and moves the Hysteria2 server from `v2.13.0` to `v2.14.1` (MIT License, https:/
 `app/v2`, `core/v2` and `extras/v2`, checked against the Go checksum database and the `h1:` hashes pinned in the
 script). Xray-core stays `v26.11.9` built with Go `go1.27.2`, byte for byte the same files as in v4. No code was
 copied; the programs are used unmodified (dnstt-server keeps this project's two patches) as separate executables.
+
+## Server tools Xray update (2027-01-02)
+
+Release `server-tools-v7` moves the Maximus Tunnel / Maximus Manager server Xray from `v26.11.9` to Xray-core
+`v26.12.31` (commit `b1ed35bdafa1625a8764fe8df95009fc66df0841`, Mozilla Public License 2.0, module hash
+`h1:VTk7xyocfeLQoiRv112eddNN8h64XVEvzviPz6OySpo=` checked against the Go checksum database), built with Go `go1.27.5`,
+the same release as the bundled libXray v26.12.31. dnstt-server, Hysteria `v2.14.1` and the SOCKS helper are byte for
+byte the files of v6. No code was copied; Xray is used unmodified as a separate executable.
 
 Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.13.5` (GPL-3.0, https://github.com/MHSanaei/3x-ui,
 installer pinned to the release commit `8557685aa14feee51c69e1668890678bd0292380`), the same release Maximus Manager

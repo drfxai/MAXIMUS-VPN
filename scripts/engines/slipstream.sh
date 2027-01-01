@@ -32,8 +32,8 @@ bd9246f681806b26469e0d874c893dcab4975aeb extern/lua-resty-base-encoding
 # picoquic's CMake fetches picotls by this commit itself (FetchContent GIT_TAG); checked below.
 PICOTLS_COMMIT=5a4461d8a3948d9d26bf861e7d90cb80d8093515
 OPENSSL_REPO=https://github.com/openssl/openssl
-OPENSSL_TAG=openssl-3.5.9
-OPENSSL_COMMIT=45e844fa2a14ec92d146bd8f5778ac130b6625fb
+OPENSSL_TAG=openssl-3.5.10
+OPENSSL_COMMIT=938b2b47eb2a7c2d12fd0f23aa14b560249883ca
 API=24   # the app's minSdk
 
 if [ "$HOST" = 1 ]; then

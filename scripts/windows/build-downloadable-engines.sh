@@ -38,8 +38,8 @@ mkdir -p "$stage/masque"
 mv "$stage/masque-build/libusque.so" "$stage/masque/usque.exe"
 
 # --- Xray-core (official release, pinned SHA-256; the GitHub asset digest, checked locally) ---
-XRAY_VERSION=26.11.9
-XRAY_SHA=1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d
+XRAY_VERSION=26.12.31
+XRAY_SHA=541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3
 curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 300 \
   -o "$stage/xray.zip" "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/Xray-windows-64.zip"
 printf '%s  %s\n' "$XRAY_SHA" "$stage/xray.zip" | sha256sum --check --status

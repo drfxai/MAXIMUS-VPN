@@ -6,13 +6,13 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$REPO_ROOT/app/src/main/assets/geo"
-TAG="202611211258"
+TAG="202701011308"
 BASE="https://github.com/Chocolate4U/Iran-v2ray-rules/releases/download/$TAG"
 
 declare -A PINNED=(
-  [geoip-lite.dat]="2b5073fd9f9335c94899fb5d5628f92dccb70b010507f6f5f6974f92c77bcb1f"
-  [geosite-lite.dat]="8e63e42bc9139f123e749e69a21d03f459463c34c41da6df78c549e539b6343f"
-  [geoip-services.dat]="93971c1c668652ac977f7b41448dfeeee68b60d485361c46f8d533f24e969c33"
+  [geoip-lite.dat]="326ef58c98967d33f7103e650a732bcf522ae875e17dc9ac1170d6911b9444ff"
+  [geosite-lite.dat]="cb8f8fbb20457ee3bbd9cbd975e04398fe89d55e6a12b068abbfccaf211a294b"
+  [geoip-services.dat]="e3a30faad057c2999634547b9ef1c6f54949114d0c4b3a35bc9dd867aaa19e1d"
 )
 FILES=(geoip-lite.dat geosite-lite.dat geoip-services.dat)
 

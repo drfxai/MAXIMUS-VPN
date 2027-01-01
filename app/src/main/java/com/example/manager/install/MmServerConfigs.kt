@@ -74,7 +74,7 @@ data class MmPq(val vlessEncryption: Boolean = true, val mldsa65: Boolean = fals
          * True when an inbound with VLESS Encryption ([decryption] other than "none") and stream security
          * [security] would face the open internet without TLS or REALITY in front of it. Upstream Xray's VLESS
          * Encryption server does not time out a socket that never finishes its handshake (XTLS/Xray-core#7508,
-         * fix pending in #7510), and both the server-tools Xray (v26.11.9) and 3X-UI v3.13.5's Xray (v26.12.22) are
+         * fix pending in #7510), and both the server-tools Xray (v26.12.31) and 3X-UI v3.13.5's Xray (v26.12.22) are
          * upstream builds. Inside REALITY a peer without the REALITY key is handed to the target site before VLESS sees a
          * byte, so only holders of the link reach the VLESS Encryption handshake. Same rule, and the same switch
          * ([ThreeXUiConfigGenerator.UPSTREAM_XRAY_7508_FIXED]), as Panels' [ThreeXUiConfigGenerator.needsVlessEncryptionOptIn].
