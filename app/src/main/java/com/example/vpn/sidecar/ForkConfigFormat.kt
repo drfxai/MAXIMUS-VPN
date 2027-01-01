@@ -8,8 +8,9 @@ import org.json.JSONObject
  * Shadowsocks, SOCKS and HTTP outbounds take `address`, `port` and the user's fields directly in `settings`, and the
  * old `settings.vnext[0].users[0]` / `settings.servers[0]` form now fails with `"address" is not set`.
  *
- * The app's own Xray builder (and the stock libXray v26.11.9 it feeds) still writes the nested form, so every config
- * the app hands to the fork goes through [config] first. Only the first server and first user are kept: the fork's
+ * The app's own Xray builder still writes the nested form, so every config the app hands to the fork goes through
+ * [config] first. Since the bundled libXray moved to v26.12.31 (the same upstream change), the app's own core needs the
+ * flat form too: [com.example.xray.LibXrayFormat] applies this to everything sent to libXray. Only the first server and first user are kept: the fork's
  * flat form has room for one, and the app never writes more than one. An outbound that is already flat, or whose
  * protocol has no nested form (freedom, blackhole, dns, wireguard, hysteria…), is returned unchanged. Pure.
  *

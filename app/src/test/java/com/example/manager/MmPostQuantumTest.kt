@@ -306,8 +306,11 @@ class MmPostQuantumTest {
         out?.let {
             File(it, "server.json").writeText(serverConfig.toString(2))
             File(it, "pq-fill.sh").writeText(fill)
-            File(it, "client-outbound.json").writeText(client.toString(2))
-            File(it, "client-outbound-plain.json").writeText(plain.toString(2))
+            // As the app hands them to libXray v26.12.31 (LibXrayFormat: flat outbound settings, Xray-core #7505).
+            File(it, "client-outbound.json").writeText(com.example.xray.LibXrayFormat.config(JSONObject().put("outbounds", org.json.JSONArray().put(client)))
+                .getJSONArray("outbounds").getJSONObject(0).toString(2))
+            File(it, "client-outbound-plain.json").writeText(com.example.xray.LibXrayFormat.config(JSONObject().put("outbounds", org.json.JSONArray().put(plain)))
+                .getJSONArray("outbounds").getJSONObject(0).toString(2))
             File(it, "meta.json").writeText(JSONObject().put("bin", FIXTURE_BIN).put("config", FIXTURE_CONFIG)
                 .put("encryptionPlaceholder", ENC_PLACEHOLDER).put("verifyPlaceholder", VERIFY_PLACEHOLDER)
                 .put("encryptionResult", MmPq.RESULT_ENCRYPTION).put("verifyResult", MmPq.RESULT_MLDSA65_VERIFY).toString(2))
