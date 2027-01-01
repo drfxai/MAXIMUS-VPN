@@ -396,6 +396,28 @@ fun RoutingDnsSettingsPage(
                     modifier = Modifier.testTag("settings_dns_row"),
                     onClick = { showDns = true }
                 )
+                if (com.example.vpn.safety.DohChain.isDefault(settings.dnsServer)) {
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.ui_dns_doh_fallback_title),
+                        subtitle = stringResource(R.string.ui_dns_doh_fallback_sub),
+                        icon = Icons.Default.SwapHoriz,
+                        modifier = Modifier.testTag("settings_dns_fallback_chain"),
+                        checked = settings.dnsFallbackChain,
+                        onCheckedChange = { on -> actions.updateSettings(settings.copy(dnsFallbackChain = on)) }
+                    )
+                    if (settings.dnsFallbackChain) {
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.ui_dns_system_fallback_title),
+                            subtitle = stringResource(R.string.ui_dns_system_fallback_sub),
+                            icon = Icons.Default.Dns,
+                            modifier = Modifier.testTag("settings_dns_system_fallback"),
+                            checked = settings.dnsSystemFallback,
+                            onCheckedChange = { on -> actions.updateSettings(settings.copy(dnsSystemFallback = on)) }
+                        )
+                    }
+                }
                 SettingsDivider()
                 SettingsNavRow(
                     title = stringResource(R.string.ui_test_current_vpn_dns),

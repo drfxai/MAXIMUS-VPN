@@ -40,6 +40,8 @@ class SidecarProcess(
     @Volatile private var loggedKeyExchange: String? = null
     /** V1.0.5: the program's last output lines (redacted, bounded), for a failure that names no cause. */
     private val outputTail = ArrayDeque<String>()
+    /** When the program last printed a line (monotonic ms), for [ReadyWatch.silentStall]. */
+    @Volatile private var lastOutputMs = System.nanoTime() / 1_000_000
 
     /**
      * Build 200 Iran rig: direct Psiphon and Shir o Khorshid printed their tunnel line (`Tunnels {"count":1}`) and the app
@@ -77,6 +79,7 @@ class SidecarProcess(
             process.inputStream.bufferedReader().useLines { lines ->
                 // Engines can print server addresses and keys; only redacted, bounded lines reach the log.
                 lines.forEachIndexed { index, line ->
+                    lastOutputMs = System.nanoTime() / 1_000_000
                     EngineSignals.publish(name, line)
                     reportApiTlsEvent(line)
                     // ConnectedServerRegion can follow the Tunnels notice that makes the start ready.
@@ -192,7 +195,14 @@ class SidecarProcess(
      */
     internal fun awaitReadyGated(timeoutMs: Long, prerequisitesAlive: () -> Boolean, giveUp: () -> Boolean): Boolean {
         val started = System.nanoTime()
+        val startedMs = started / 1_000_000
         while ((System.nanoTime() - started) / 1_000_000 < timeoutMs) {
+            // 2027-01-01: a start that prints nothing for ReadyWatch.SILENT_STALL_MS is hung (a flow the censor silently
+            // dropped); end it now so the next transport gets its turn, instead of the full window.
+            if (ReadyWatch.silentStall(startedMs, lastOutputMs, System.nanoTime() / 1_000_000)) {
+                if (startupFailure == null) startupFailure = ReadyWatch.silentStallReason(name.removePrefix("lab-"))
+                return false
+            }
             if (!prerequisitesAlive()) {
                 startupFailure = "Required account or exit helper stopped before engine readiness; traffic is unverified."
                 return false

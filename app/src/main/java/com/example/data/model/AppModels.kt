@@ -316,8 +316,13 @@ data class AppSettings(
     val darkTheme: Boolean = true,
     val operationalMode: OperationalMode = OperationalMode.DAILY,
     val routingMode: RoutingMode = RoutingMode.RULE_BYPASS_LAN,
-    val dnsServer: String = "https://8.8.8.8/dns-query",
+    /** Default: Google DoH with the 8.8.4.4 bootstrap and the Cloudflare / system fallback chain ([com.example.vpn.safety.DohChain]). */
+    val dnsServer: String = com.example.vpn.safety.DohChain.DEFAULT_URL,
     val customDns: String = "1.1.1.1",
+    /** The default DoH falls back to Cloudflare DoH when Google DoH does not answer (Settings > Routing & DNS). */
+    val dnsFallbackChain: Boolean = true,
+    /** After both DoH services, the system resolver answers (national-network links); off keeps DNS DoH-only. */
+    val dnsSystemFallback: Boolean = true,
     val killSwitchEnabled: Boolean = false,
     val ipv6Enabled: Boolean = true,
     val autoReconnect: Boolean = true,

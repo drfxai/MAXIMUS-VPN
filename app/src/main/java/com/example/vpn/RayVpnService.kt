@@ -867,6 +867,10 @@ class RayVpnService : VpnService() {
         val network = runCatching { com.example.vpn.smart.NetworkIdentity.current(this) }.getOrNull()
         // A path that cannot carry traffic here now is not the one to hand over to next time.
         if (network != null && profile != null) runCatching { networkMemory.winners.forget(network, profile.id) }
+        // 2027-01-01: a UDP carrier (WireGuard, H3, WebRTC) that reached the deadline without traffic is evidence of the
+        // UDP disruption; the next tier choice on this network goes to TCP transports first (SmartTiers.Tier.UDP_DISRUPTED).
+        if (network != null && com.example.vpn.smart.UdpDisruptionBook.isUdpCarrier(profile?.id))
+            com.example.vpn.smart.UdpDisruptionBook.recordNoTraffic(network)
         val settings = settingsRepository.getSettings()
         val locked = com.example.vpn.safety.OperatingModePolicy.of(settings.operationalMode).lockExit
         val tried = deadlineTried.toSet()
@@ -5375,6 +5379,18 @@ class RayVpnService : VpnService() {
                     com.example.vpn.diagnostics.events.EventLog.event("shirokhorshid.fronted", attributes = mapOf("why" to why))
                 }
             }
+            // 2027-01-01: on a network where UDP abroad is disrupted (measured, or a UDP carrier carried nothing here), direct
+            // Psiphon starts with its TCP protocols only (OSSH, TLS-OSSH, meek / CDN-fronted) instead of spending its first
+            // window on QUIC first (SmartTiers.Tier.UDP_DISRUPTED).
+            val psiphonTcpFirst = started == null && context.upstreamSocks == null &&
+                engine.id == com.example.vpn.sidecar.PsiphonSidecar.ID && runCatching {
+                    smartTierSignals(com.example.vpn.smart.NetworkIdentity.current(this@RayVpnService)).udpDisrupted
+                }.getOrDefault(false)
+            val psiphonBase = if (psiphonTcpFirst) com.example.vpn.sidecar.PsiphonSidecar.tcpStartupRetry(profile) ?: profile else profile
+            if (psiphonTcpFirst && psiphonBase !== profile) {
+                runningProfile = psiphonBase
+                XrayLogManager.i("VPN", "Psiphon: UDP abroad is disrupted on this network; starting with its TCP protocols only.")
+            }
             var launch = started?.launch ?: engine.prepare(runningProfile, settings, engineContext)
             // Build 184: under Smart Connect a direct Psiphon or Shir o Khorshid start searches up to 3 minutes
             // (SmartLongSearch); the user's own pick and chain hops keep their windows.
@@ -5454,8 +5470,8 @@ class RayVpnService : VpnService() {
                 val frontedFirst = runCatching { com.example.vpn.connections.PsiphonChainMemory.failedAt(regionNetwork) != null }.getOrDefault(false)
                 val outcome = com.example.vpn.sidecar.PsiphonRegionRun().run(userRegion, remembered, total, avoid = avoid,
                     knownAvailable = knownAvailable, frontedFirst = frontedFirst, launch = { step ->
-                    val regional = if (step.region == userRegion) profile
-                        else com.example.vpn.engine.ProfileExtras.with(profile, com.example.vpn.sidecar.PsiphonSidecar.KEY_REGION, step.region)
+                    val regional = if (step.region == userRegion) psiphonBase
+                        else com.example.vpn.engine.ProfileExtras.with(psiphonBase, com.example.vpn.sidecar.PsiphonSidecar.KEY_REGION, step.region)
                     // The TCP-only step of the rotation: the old 120 s TCP retry, now inside the run's budget.
                     val tcpStep = if (step.tcpOnly) com.example.vpn.sidecar.PsiphonSidecar.tcpStartupRetry(regional) ?: regional else regional
                     // Build 178: the CDN-fronted step (same engine: Psiphon's own fronted meek protocols, no region pin).

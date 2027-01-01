@@ -14,6 +14,8 @@ object XrayConfigBuilder {
     const val DEFAULT_DOKODEMO_PORT = 10809
     const val SO_MARK_VPN = 255
     const val DNS_TIMEOUT_MS = 10000
+    /** Per-server limit inside the default DoH chain, so a dead first server costs seconds, not the full [DNS_TIMEOUT_MS]. */
+    const val CHAIN_DNS_TIMEOUT_MS = 4000
 
     /**
      * Removes SO_MARK from every outbound. Setting it needs root (CAP_NET_ADMIN); an app gets EPERM and
@@ -421,9 +423,19 @@ object XrayConfigBuilder {
         if (settings.ipv6Enabled) pools.put(JSONObject().put("ipPool", "fc00::/18").put("poolSize", 65535))
         root.put("fakedns", pools)
         val dns = root.getJSONObject("dns")
-        val resolver = dns.getJSONArray("servers").getString(0)
-        dns.put("servers", JSONArray().put("fakedns")
-            .put(JSONObject().put("address", resolver).put("timeoutMs", DNS_TIMEOUT_MS)))
+        // Keep every configured resolver (the default DoH chain has several, [DohChain]) behind FakeDNS, in order.
+        val configured = dns.getJSONArray("servers")
+        val servers = JSONArray().put("fakedns")
+        for (i in 0 until configured.length()) {
+            when (val entry = configured.get(i)) {
+                "fakedns" -> {}
+                com.example.vpn.safety.DohChain.SYSTEM -> servers.put(entry)
+                is String -> servers.put(JSONObject().put("address", entry).put("timeoutMs", DNS_TIMEOUT_MS))
+                is JSONObject -> servers.put(JSONObject(entry.toString()).apply { if (!has("timeoutMs")) put("timeoutMs", DNS_TIMEOUT_MS) })
+                else -> servers.put(entry)
+            }
+        }
+        dns.put("servers", servers)
         if (!settings.ipv6Enabled) dns.put("queryStrategy", "UseIPv4")
         // Routing must see the restored domain, not resolve it again (that would bring back the
         // slow lookup, and a placeholder address would match the 198.18.0.0/15 bypass rule).
@@ -431,11 +443,16 @@ object XrayConfigBuilder {
     }
 
     internal fun applyPrivateDns(root: JSONObject, settings: AppSettings) {
+        // The default DoH chain (2027-01-01): Google DoH by name with its 8.8.4.4 bootstrap pinned in `hosts` (never
+        // looked up over plain DNS), Cloudflare DoH, then the system resolver when the user allows it. Any other choice
+        // keeps the single literal resolver below, without fallback.
+        val chain = com.example.vpn.safety.DohChain.applies(settings.dnsServer, settings.dnsFallbackChain)
         val resolver = com.example.vpn.safety.DnsResolvers.literal(settings.dnsServer)
         val host = if (resolver.startsWith("https://")) java.net.URI(resolver).host.orEmpty() else resolver
         require(com.example.vpn.tunnel.ProxyDnsTransport.isLiteralAddress(host)) {
             "Resolver bootstrap requires a literal IP; plaintext or system fallback is never substituted"
         }
+        require(com.example.vpn.safety.DohChain.bootstrapAddresses().all(com.example.vpn.tunnel.ProxyDnsTransport::isLiteralAddress))
         val outbounds = root.getJSONArray("outbounds")
         val proxy = (0 until outbounds.length()).mapNotNull { outbounds.optJSONObject(it) }
             .firstOrNull { it.optString("protocol") in setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria", "wireguard", "socks", "http") }
@@ -443,7 +460,11 @@ object XrayConfigBuilder {
         if (proxy.optString("tag").isBlank()) proxy.put("tag", "private-dns-proxy")
         val proxyTag = proxy.getString("tag")
         require(proxyTag != "private-dns-out")
-        root.put("dns", JSONObject().put("servers", JSONArray().put(resolver))
+        root.put("dns", if (chain) JSONObject()
+            .put("hosts", com.example.vpn.safety.DohChain.hostsJson())
+            .put("servers", com.example.vpn.safety.DohChain.xrayServers(settings.dnsSystemFallback, CHAIN_DNS_TIMEOUT_MS))
+            .put("tag", "private-dns-query").put("disableFallback", false)
+        else JSONObject().put("servers", JSONArray().put(resolver))
             .put("tag", "private-dns-query").put("disableFallback", true))
         require((0 until outbounds.length()).none { outbounds.optJSONObject(it)?.optString("tag") == "private-dns-out" })
         outbounds.put(JSONObject().put("tag", "private-dns-out").put("protocol", "dns")

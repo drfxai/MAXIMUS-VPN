@@ -144,8 +144,9 @@ object SingBoxSidecar : SidecarEngine {
             c.upstreamUser?.let { carrier.put("username", it).put("password", c.upstreamPass) }
             outbounds.put(carrier)
         }
+        // The default DoH's bootstrap address (DohChain.GOOGLE), as an IP literal: no lookup, no SNI to filter.
         val resolver = JSONObject().put("type", "https").put("tag", "bootstrap")
-            .put("server", "1.1.1.1").put("path", "/dns-query")
+            .put("server", com.example.vpn.safety.DohChain.GOOGLE.bootstrap.first()).put("path", "/dns-query")
         val route = JSONObject().put("final", "node")
         if (c.upstreamSocks != null) {
             resolver.put("detour", "carrier")

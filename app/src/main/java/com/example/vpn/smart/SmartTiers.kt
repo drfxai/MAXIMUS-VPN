@@ -31,7 +31,13 @@ object SmartTiers {
         NORMAL("normal"),
         HEAVY("heavy filtering"),
         WHITELIST("whitelist (only domestic sites answer)"),
-        NEAR_SHUTDOWN("near shutdown (nothing answers)")
+        NEAR_SHUTDOWN("near shutdown (nothing answers)"),
+        /**
+         * 2027-01-01: UDP to servers abroad is disrupted (Irancell, Asiatech, Pishgaman, Sabanet since 2026-12-31 ~19:10
+         * Tehran; net4people/bbs#692): WireGuard, Hysteria2, QUIC and MASQUE over HTTP/3 stall, TCP still works. TCP
+         * transports go first ([UDP_DISRUPTED]) and the UDP-only carriers are left out.
+         */
+        UDP_DISRUPTED("UDP disrupted (TCP transports first)")
     }
 
     data class Signals(
@@ -44,7 +50,13 @@ object SmartTiers {
         val domesticReachable: Boolean? = null,
         val dnsWorking: Boolean? = null,
         /** UDP abroad measured dead (every UDP resolver silent, no QUIC answer): UDP-only engines are left out. */
-        val udpBlocked: Boolean = false
+        val udpBlocked: Boolean = false,
+        /**
+         * UDP abroad is disrupted: measured dead, or QUIC got no answer while DNS over UDP did (the censor answers or
+         * passes port 53 and drops the rest), or a UDP carrier carried nothing on this network recently
+         * ([UdpDisruptionBook]). Puts the network in [Tier.UDP_DISRUPTED].
+         */
+        val udpDisrupted: Boolean = false
     )
 
     /** Between two rounds on a near-shutdown network: slow, so the phone is not kept busy on a dead link. */
@@ -59,12 +71,22 @@ object SmartTiers {
         internationalReachable = measured?.internationalReachable,
         domesticReachable = measured?.domesticReachable,
         dnsWorking = measured?.dnsWorking,
-        udpBlocked = com.example.vpn.lab.ExperimentPlanner.udpDead(measured)
+        udpBlocked = com.example.vpn.lab.ExperimentPlanner.udpDead(measured),
+        udpDisrupted = udpDisrupted(measured) || UdpDisruptionBook.disrupted(networkKey)
     )
+
+    /**
+     * What the measurement says about UDP abroad (pure): dead, or QUIC silent toward every reference while UDP DNS was
+     * answered (QUIC_BLOCKED_SUSPECTED / QUIC_UNRESPONSIVE): the 2026-12-31 Iranian UDP disruption looks exactly so.
+     */
+    fun udpDisrupted(measured: NetworkCapabilityProfile?): Boolean = measured != null && (
+        com.example.vpn.lab.ExperimentPlanner.udpDead(measured) ||
+            measured.quicStatus == "QUIC_BLOCKED_SUSPECTED" || measured.quicStatus == "QUIC_UNRESPONSIVE")
 
     fun tier(s: Signals): Tier = when {
         s.internationalReachable == false && (s.domesticReachable == false || s.dnsWorking == false) -> Tier.NEAR_SHUTDOWN
         s.internationalReachable == false && s.domesticReachable == true -> Tier.WHITELIST
+        s.udpDisrupted -> Tier.UDP_DISRUPTED
         s.cloudflareFiltered || s.sniFiltered || s.irancell -> Tier.HEAVY
         else -> Tier.NORMAL
     }
@@ -93,6 +115,26 @@ object SmartTiers {
         ConfigFreeMethod.AETHER_WARP
     )
 
+    /**
+     * UDP disrupted (2027-01-01): TCP transports only, best evidence first. Psiphon over Lantern was the one fast engine
+     * on Iranian LTE (2026-11-25 device test), then the user's own TCP routes, WARP over MASQUE HTTP/2 (TLS over TCP),
+     * Psiphon / Shir o Khorshid with their meek / CDN-fronted (TCP) protocols, and Tor over WebTunnel (HTTPS). Snowflake
+     * is last: its rendezvous uses the AMP cache, but its data is WebRTC over UDP. No WireGuard, Hysteria, QUIC or H3.
+     */
+    private val UDP_DISRUPTED = listOf(
+        ConfigFreeMethod.PERSONAL_ECH,
+        ConfigFreeMethod.PSIPHON_RADIANCE,
+        ConfigFreeMethod.RADIANCE,
+        ConfigFreeMethod.CLOUDFLARE_RELAY,
+        ConfigFreeMethod.AETHER_H2,
+        ConfigFreeMethod.SHIROKHORSHID,
+        ConfigFreeMethod.PSIPHON,
+        ConfigFreeMethod.TOR_WEBTUNNEL,
+        ConfigFreeMethod.AETHER_LANTERN,
+        ConfigFreeMethod.SHIROKHORSHID_RADIANCE,
+        ConfigFreeMethod.TOR_SNOWFLAKE
+    )
+
     private val WHITELIST = listOf(
         ConfigFreeMethod.TOR_SNOWFLAKE,           // AMP cache (Google-fronted) first
         ConfigFreeMethod.SHIROKHORSHID,           // Psiphon in-proxy conduits, Iranian conduits allowed in this tier
@@ -114,15 +156,21 @@ object SmartTiers {
             Tier.NORMAL -> if (relay) listOf(relayId) + normal.filter { it != relayId } else normal
             Tier.HEAVY -> HEAVY.map { it.id }
             Tier.WHITELIST, Tier.NEAR_SHUTDOWN -> WHITELIST.map { it.id }
+            Tier.UDP_DISRUPTED -> UDP_DISRUPTED.map { it.id }
         }
-        return demote(if (relay) base else base.filter { it != relayId }, s).filterNot { s.udpBlocked && it in UDP_ONLY }
+        return demote(if (relay) base else base.filter { it != relayId }, s)
+            .filterNot { (s.udpBlocked || s.udpDisrupted) && it in UDP_ONLY }
     }
 
     /** Built-ins that cannot carry anything without UDP abroad (2026-12-03 roadmap: Smart skips them when UDP is blocked). */
     val UDP_ONLY: Set<String> = setOf(ConfigFreeMethod.AETHER_H3.id, ConfigFreeMethod.AETHER_WG.id, ConfigFreeMethod.AETHER_GOOL_CLASSIC.id)
 
+    /** Carriers whose data rides UDP (WireGuard, QUIC / HTTP/3, WebRTC): demoted when UDP is disrupted. */
+    val UDP_CARRIERS: Set<String> = UDP_ONLY + setOf(ConfigFreeMethod.AETHER_WARP.id, ConfigFreeMethod.AETHER_GOOL.id,
+        ConfigFreeMethod.AETHER_MIM.id, ConfigFreeMethod.TOR_SNOWFLAKE.id)
+
     /** Ids that go last on this network (kept, in their order). Pure. */
-    fun demoted(id: String, s: Signals): Boolean = when (id) {
+    fun demoted(id: String, s: Signals): Boolean = (s.udpDisrupted && id in UDP_CARRIERS) || when (id) {
         ConfigFreeMethod.AETHER_WG.id, ConfigFreeMethod.AETHER_GOOL.id, ConfigFreeMethod.AETHER_GOOL_CLASSIC.id,
         ConfigFreeMethod.AETHER_MIM.id, ConfigFreeMethod.AETHER_TOR.id -> s.cloudflareFiltered
         ConfigFreeMethod.AETHER_H3.id -> s.udpFiltered

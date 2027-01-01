@@ -1839,15 +1839,20 @@ private fun ActiveConnectionSection(
         ActiveHeroPolicy.Mode.GHOST -> R.string.mode_ghost_title
     })
     val verification = state.verification
-    val verificationText = when (verification) {
-        com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED -> stringResource(R.string.route_engine_proxy_unconfirmed)
-        com.example.vpn.verify.RouteVerification.DEVICE_TRAFFIC_VERIFIED -> stringResource(R.string.route_device_traffic_verified)
-        else -> verification.title
+    val engineVerifiedByDevice = state.deviceTrafficSeen && verification in setOf(
+        com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED, com.example.vpn.verify.RouteVerification.LOCAL_PROXY_READY)
+    val verificationText = when {
+        engineVerifiedByDevice -> stringResource(R.string.route_device_traffic_verified)
+        else -> when (verification) {
+            com.example.vpn.verify.RouteVerification.ENGINE_PROXY_VERIFIED -> stringResource(R.string.route_engine_proxy_unconfirmed)
+            com.example.vpn.verify.RouteVerification.DEVICE_TRAFFIC_VERIFIED -> stringResource(R.string.route_device_traffic_verified)
+            else -> verification.title
+        }
     }
     val truth = com.example.vpn.verify.ExitTruth.of(state.exitCountryCode?.takeIf { state.isTunnelUp }, profile?.name)
     val decoy = directRoute && profile?.let { com.example.vpn.engine.ProfileExtras.read(it).optString("variant") } == "decoy"
     val chips = buildList {
-        when (ActiveHeroPolicy.verify(verification)) {
+        when (ActiveHeroPolicy.verify(verification, state.deviceTrafficSeen)) {
             ActiveHeroPolicy.Verify.VERIFIED -> add(HeroChip(HeroChipKind.VERIFIED, stringResource(R.string.home_conn_chip_verified), verificationText, "home_chip_verified"))
             ActiveHeroPolicy.Verify.CHECKING -> add(HeroChip(HeroChipKind.CHECKING, stringResource(R.string.home_conn_chip_checking), verificationText, "home_chip_checking"))
             ActiveHeroPolicy.Verify.NONE -> Unit
