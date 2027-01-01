@@ -7,7 +7,7 @@
 2. The SSH login is retried with growing timeouts and a reduced key-exchange list, because a
    stalled password handshake is common on busy servers and mobile networks. Wrong passwords and
    host-key mismatches are reported immediately and never retried.
-3. The 3X-UI installer (pinned to the release commit; the same 3X-UI release as Maximus Manager, currently v3.12.0)
+3. The 3X-UI installer (pinned to the release commit; the same 3X-UI release as Maximus Manager, currently v3.13.5)
    runs unattended. A re-run reuses an existing installation.
 4. Android blocks plain-HTTP connections, so the installer also creates a self-signed certificate
    over the authenticated SSH session, applies it to the panel and records its SHA-256

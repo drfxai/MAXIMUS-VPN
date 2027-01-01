@@ -38,8 +38,8 @@ Upstream Xray's VLESS Encryption server reads its handshake before it applies th
 ([XTLS/Xray-core#7508](https://github.com/XTLS/Xray-core/issues/7508), fix pending in
 [#7510](https://github.com/XTLS/Xray-core/pull/7510), no release has it as of v26.12.22). On a bare VLESS inbound
 anyone who finds the port can hold sockets open until the server runs out of file descriptors. Both servers
-Maximus Manager installs run upstream Xray: the server-tools build is Xray-core v26.11.9, and 3X-UI v3.12.0 bundles
-v26.11.9.
+Maximus Manager installs run upstream Xray: the server-tools build is Xray-core v26.11.9, and 3X-UI v3.13.5 bundles
+v26.12.22.
 
 Maximus Manager follows the same rule as Panels (#410):
 

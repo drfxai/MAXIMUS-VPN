@@ -1051,8 +1051,8 @@ and moves the Hysteria2 server from `v2.13.0` to `v2.14.1` (MIT License, https:/
 script). Xray-core stays `v26.11.9` built with Go `go1.27.2`, byte for byte the same files as in v4. No code was
 copied; the programs are used unmodified (dnstt-server keeps this project's two patches) as separate executables.
 
-Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.12.0` (GPL-3.0, https://github.com/MHSanaei/3x-ui,
-installer pinned to the release commit `0ed4e0355cf1fe94a396d60cb637745a2ded28ec`), the same release Maximus Manager
+Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.13.5` (GPL-3.0, https://github.com/MHSanaei/3x-ui,
+installer pinned to the release commit `8557685aa14feee51c69e1668890678bd0292380`), the same release Maximus Manager
 installs, instead of `v3.8.5`. 3X-UI is downloaded and run on the user's own server only; none of its code is in this
 repository.
 
@@ -1073,7 +1073,7 @@ from the same source.
 Maximus Manager's Xray and 3X-UI installs can turn on VLESS Encryption (`mlkem768x25519plus`, ML-KEM-768 + X25519)
 and REALITY's ML-DSA-65 signature. No code was copied and no library was added: the keys are made on the user's server
 by the Xray it already runs (`xray vlessenc`, `xray mldsa65` — Xray-core `v26.11.9`, MPL-2.0, above, whose ML-KEM and
-ML-DSA come from the Go standard library's `crypto/mlkem` and `crypto/mldsa`, BSD 3-Clause), or by 3X-UI `v3.12.0`'s
+ML-DSA come from the Go standard library's `crypto/mlkem` and `crypto/mldsa`, BSD 3-Clause), or by 3X-UI `v3.13.5`'s
 own API (`getNewVlessEnc`, `getNewmldsa65`). The app only writes the configs and links (see
 docs/MAXIMUS_MANAGER_POST_QUANTUM.md). `tools/xray-pq-validation/check.py` downloads the same pinned server Xray in CI to
 test them.

@@ -9,7 +9,7 @@ import org.junit.Test
 class ThreeXUiReleaseTest {
 
     @Test fun panelsAndManagerShareOneRelease() {
-        assertEquals("v3.12.0", ThreeXUiRelease.VERSION)
+        assertEquals("v3.13.5", ThreeXUiRelease.VERSION)
         assertEquals(ThreeXUiRelease.VERSION, PanelProvisioner.XUI_VERSION)
         assertEquals(ThreeXUiRelease.VERSION, MmInstallScripts.XUI_VERSION)
     }
