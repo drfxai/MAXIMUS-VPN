@@ -1593,8 +1593,6 @@
     <string name="ui_e_g_my_premium_proxy">напр. Моя премиум-подписка</string>
     <string name="ui_subscription_https_url">HTTPS-адрес подписки</string>
     <string name="ui_add_sync">Добавить и синхронизировать</string>
-    <string name="ui_no_tested_nodes_available">Нет проверенных узлов</string>
-    <string name="ui_run_a_benchmark_from_the">Добавьте или импортируйте узлы на вкладке «Узлы», затем нажмите там «Пинг всех», чтобы проверить и ранжировать их.</string>
     <string name="ui_opening_vip">Открытие VIP</string>
     <string name="ui_getting_the_vip_servers">Получение VIP-серверов…</string>
     <string name="ui_no_vip_servers_yet">VIP-серверов пока нет</string>

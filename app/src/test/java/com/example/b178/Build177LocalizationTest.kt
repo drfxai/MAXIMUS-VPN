@@ -76,19 +76,6 @@ class Build177LocalizationTest {
         ConfigFreeMethod.entries.forEach { assertEquals(it.description, en.getString(ConfigFreeMethodText.description(it))) }
     }
 
-    @Test fun b13_top10EmptyStatePointsToAScreenThatExists() {
-        val text = en.getString(R.string.ui_run_a_benchmark_from_the)
-        assertFalse(text.contains("Benchmark tab"))
-        assertTrue(text.contains(en.getString(R.string.nav_nodes)))
-        // Build 179 device test: Nodes has no "Benchmark Lab"; the button that tests and ranks nodes there is Ping All.
-        assertFalse(text.contains(en.getString(R.string.ui_benchmark_lab)))
-        assertTrue(text.contains(en.getString(R.string.ui_ping_all)))
-        assertTrue(ru.getString(R.string.ui_run_a_benchmark_from_the).contains("«" + ru.getString(R.string.nav_nodes) + "»"))
-        assertTrue(ru.getString(R.string.ui_run_a_benchmark_from_the).contains(ru.getString(R.string.ui_ping_all)))
-        assertTrue(fa.getString(R.string.ui_run_a_benchmark_from_the).contains(fa.getString(R.string.ui_ping_all)))
-        assertFalse(fa.getString(R.string.ui_run_a_benchmark_from_the).contains(fa.getString(R.string.ui_benchmark_lab)))
-    }
-
     @Test fun b20_everyFailureNoticeIsTranslated() {
         for (id in listOf(R.string.connect_failed_block_released, R.string.connect_failed_block_kept, R.string.connect_failed_block_kill_switch)) {
             assertFalse(ru.getString(id) == en.getString(id))

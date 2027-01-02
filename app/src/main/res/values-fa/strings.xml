@@ -1582,8 +1582,6 @@
     <string name="ui_e_g_my_premium_proxy">مثلاً اشتراک پروکسی ممتاز من</string>
     <string name="ui_subscription_https_url">نشانی HTTPS اشتراک</string>
     <string name="ui_add_sync">افزودن و همگام‌سازی</string>
-    <string name="ui_no_tested_nodes_available">هیچ نود آزمایش‌شده‌ای در دسترس نیست</string>
-    <string name="ui_run_a_benchmark_from_the">در زبانه «نودها» نود اضافه یا وارد کنید، سپس همان‌جا «پینگ همه» را بزنید تا آزمایش و رتبه‌بندی شوند.</string>
     <string name="ui_opening_vip">در حال باز کردن VIP</string>
     <string name="ui_getting_the_vip_servers">در حال دریافت سرورهای VIP…</string>
     <string name="ui_no_vip_servers_yet">هنوز سرور VIP وجود ندارد</string>

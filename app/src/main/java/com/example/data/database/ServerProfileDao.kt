@@ -32,21 +32,6 @@ interface ServerProfileDao {
     @Query("SELECT COUNT(*) FROM server_profiles")
     suspend fun getCount(): Int
 
-    @Query("SELECT * FROM server_profiles WHERE overallScore > 0 ORDER BY overallScore DESC LIMIT 10")
-    fun getTop10Overall(): Flow<List<ServerProfileEntity>>
-
-    @Query("SELECT * FROM server_profiles WHERE downloadMbps > 0 ORDER BY downloadMbps DESC LIMIT 10")
-    fun getTop10Fastest(): Flow<List<ServerProfileEntity>>
-
-    @Query("SELECT * FROM server_profiles WHERE lastLatencyMs IS NOT NULL AND lastLatencyMs > 0 ORDER BY lastLatencyMs ASC LIMIT 10")
-    fun getTop10LowestPing(): Flow<List<ServerProfileEntity>>
-
-    @Query("SELECT * FROM server_profiles WHERE stability > 0 ORDER BY stability DESC, jitterMs ASC LIMIT 10")
-    fun getTop10MostStable(): Flow<List<ServerProfileEntity>>
-
-    @Query("SELECT * FROM server_profiles WHERE lastLatencyMs IS NOT NULL ORDER BY packetLoss ASC, overallScore DESC LIMIT 10")
-    fun getTop10LowestPacketLoss(): Flow<List<ServerProfileEntity>>
-
     @Query("SELECT * FROM server_profiles WHERE category = :category ORDER BY overallScore DESC")
     fun getProfilesByCategory(category: String): Flow<List<ServerProfileEntity>>
 
