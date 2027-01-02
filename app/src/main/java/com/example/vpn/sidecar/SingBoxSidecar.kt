@@ -64,6 +64,46 @@ object SingBoxSidecar : SidecarEngine {
     fun autoSelectProblem(p: VlessProfile): String? = conversionProblem(p)
         ?: REALITY_PQ_PROBLEM.takeIf { p.security.equals("reality", ignoreCase = true) }
 
+    /**
+     * Build 228: Xray 26.x refuses plain VLESS (no TLS, no REALITY, no VLESS Encryption) to a public address
+     * ("VLESS without TLS is prohibited"). Such a share link (ws, grpc, httpupgrade or raw TCP to a public IP or
+     * hostname) still works through sing-box, which has no such rule, so it is moved there instead of failing.
+     * Private, loopback and link-local addresses stay on Xray, which still allows them.
+     */
+    fun xrayRefusesPlainVless(p: VlessProfile): Boolean =
+        p.profileType == ProfileType.VLESS && p.rawConfig.isBlank() && p.protocolType == ProtocolType.VLESS &&
+            p.security.lowercase() in setOf("", "none") && p.encryption.let { it.isBlank() || it.equals("none", true) } &&
+            p.address.isNotBlank() && !localAddress(p.address)
+
+    /** True for an IP literal in a private, loopback, link-local or CGNAT range; a hostname counts as public. */
+    internal fun localAddress(host: String): Boolean {
+        val h = host.trim().removePrefix("[").removeSuffix("]")
+        val v4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(h)
+        if (v4 != null) {
+            val b = v4.groupValues.drop(1).map { it.toInt() }
+            if (b.any { it > 255 }) return false
+            return b[0] == 10 || b[0] == 127 || (b[0] == 172 && b[1] in 16..31) || (b[0] == 192 && b[1] == 168) ||
+                (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] in 64..127) || b[0] == 0
+        }
+        if (h.contains(':')) {
+            val l = h.lowercase()
+            return l == "::1" || l.startsWith("fe80:") || l.startsWith("fc") || l.startsWith("fd")
+        }
+        return h.equals("localhost", true)
+    }
+
+    /**
+     * The engine a saved profile should start on: sing-box when the user prefers it and the move is a good trade
+     * ([autoSelectProblem]), or when Xray would refuse it as plain VLESS and sing-box can carry it losslessly;
+     * otherwise the profile unchanged. [singBoxBundled] is whether the sing-box program ships in this build.
+     */
+    fun autoRoute(p: VlessProfile, preferSingBox: Boolean, singBoxBundled: Boolean): VlessProfile {
+        if (!singBoxBundled || handles(p)) return p
+        if (preferSingBox && autoSelectProblem(p) == null) return select(p)
+        if (xrayRefusesPlainVless(p) && conversionProblem(p) == null) return select(p)
+        return p
+    }
+
     fun select(profile: VlessProfile): VlessProfile {
         require(conversionProblem(profile) == null) { conversionProblem(profile).orEmpty() }
         return ProfileExtras.with(profile.copy(engineType = EngineType.SING_BOX, canonicalFingerprint = ""), "engine", id)

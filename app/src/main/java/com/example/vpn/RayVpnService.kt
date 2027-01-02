@@ -1531,11 +1531,15 @@ class RayVpnService : VpnService() {
         val skipFirstWave: Boolean = false
     ) {
         // The saved profile the connection belongs to; a same-server switch below can change it.
-        private var requestedProfile = if (settingsRepository.getSettings().preferredEngine == EngineType.SING_BOX &&
-            !com.example.vpn.sidecar.Sidecars.isEngineProfile(userProfile) &&
-            com.example.vpn.sidecar.SingBoxSidecar.autoSelectProblem(userProfile) == null &&
-            com.example.vpn.sidecar.Sidecars.isBundled(com.example.vpn.sidecar.SingBoxSidecar)) {
-            com.example.vpn.sidecar.SingBoxSidecar.select(userProfile)
+        // sing-box when preferred, or when Xray 26.x would refuse a plain-VLESS link (build 228).
+        private var requestedProfile = if (!com.example.vpn.sidecar.Sidecars.isEngineProfile(userProfile)) {
+            com.example.vpn.sidecar.SingBoxSidecar.autoRoute(userProfile,
+                preferSingBox = settingsRepository.getSettings().preferredEngine == EngineType.SING_BOX,
+                singBoxBundled = com.example.vpn.sidecar.Sidecars.isBundled(com.example.vpn.sidecar.SingBoxSidecar)).also {
+                if (it !== userProfile && com.example.vpn.sidecar.SingBoxSidecar.xrayRefusesPlainVless(userProfile) &&
+                    settingsRepository.getSettings().preferredEngine != EngineType.SING_BOX)
+                    XrayLogManager.i("SING-BOX", "Plain VLESS without TLS: Xray refuses it, running '${userProfile.name}' on sing-box")
+            }
         } else userProfile
         // Engines receive [profile]; a hostname endpoint is replaced by its resolved IP below.
         private var profile = requestedProfile
@@ -2215,9 +2219,8 @@ class RayVpnService : VpnService() {
                         !com.example.vpn.sidecar.Sidecars.isEngineProfile(it) &&
                         com.example.vpn.subscription.SubscriptionPreset.autoSelectable(it) }
                     ?.let { alt ->
-                        if (settings.preferredEngine == EngineType.SING_BOX && com.example.vpn.sidecar.SingBoxSidecar.autoSelectProblem(alt) == null &&
-                            com.example.vpn.sidecar.Sidecars.isBundled(com.example.vpn.sidecar.SingBoxSidecar)) com.example.vpn.sidecar.SingBoxSidecar.select(alt)
-                        else alt
+                        com.example.vpn.sidecar.SingBoxSidecar.autoRoute(alt, settings.preferredEngine == EngineType.SING_BOX,
+                            com.example.vpn.sidecar.Sidecars.isBundled(com.example.vpn.sidecar.SingBoxSidecar))
                     }
                 com.example.vpn.diagnostics.events.EventLog.event("smart.aether.deferred", attributes = mapOf(
                     "reason" to "cloudflare blocked (cf=0)", "lead" to if (alternate != null) "saved server" else "recovery engines"))
