@@ -2,7 +2,7 @@
 # MIT ByeDPI, pinned native TCP retransmission/fake-SNI transport (not a TLS stream prefix).
 set -euo pipefail
 : "${OUT:?set OUT}"
-REV=ba532298de7b28cfe854aea83d061369d13ca290
+REV=306b65d4acb3d9b1bb253974867287fb677b13be   # main 2026-12-26 ("Fix bounds check of key share entries", "Reject unknown address types", "fix parse_http")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$OUT"

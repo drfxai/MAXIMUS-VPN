@@ -33,7 +33,7 @@ object WindowsEngines {
         Engine("serverless", "Serverless (patterniha Xray fork)", Delivery.DOWNLOADABLE, "xray-serverless.exe", "MPL-2.0"),
         Engine("mihomo", "Mihomo", Delivery.DOWNLOADABLE, "mihomo.exe", "GPL-3.0"),
         Engine("dnstt", "dnstt (DNS tunnel)", Delivery.DOWNLOADABLE, "dnstt.exe", "CC0-1.0"),
-        // The pinned Aether 2.5.2 with the Android hardening (scripts/connections/harden-aether.py), built for Windows x64
+        // The pinned Aether 2.5.4 with the Android hardening (scripts/connections/harden-aether.py), built for Windows x64
         // by scripts/windows/build-aether.sh; its source is the same Aether-source.tar.gz as Android's.
         Engine("aether", "Aether (Cloudflare WARP: MASQUE, WireGuard)", Delivery.DOWNLOADABLE, EngineId.AETHER_EXE, "AGPL-3.0-only", listOf(EngineId.AETHER)),
         Engine("byedpi", "ByeDPI", Delivery.NOT_ON_WINDOWS, null, "MIT", note = "Android uses it as a per-peer fake-SNI transport; no Windows equivalent yet"),

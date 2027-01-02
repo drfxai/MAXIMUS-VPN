@@ -4,7 +4,7 @@ import com.example.vpn.sidecar.AetherTlsProfiles
 import com.example.vpn.sidecar.TlsKeyExchange
 
 /**
- * How the Windows helper starts Aether 2.5.2 (downloadable engine "aether", the same pinned and hardened build as Android:
+ * How the Windows helper starts Aether 2.5.4 (downloadable engine "aether", the same pinned and hardened build as Android:
  * scripts/connections/harden-aether.py). Mirrors Android's AetherSidecar for the config-free case:
  *
  *  - `--scan turbo` on every automatic MASQUE attempt (Android AetherFirstGateway; Iran VPS 2026-12-10: turbo served in

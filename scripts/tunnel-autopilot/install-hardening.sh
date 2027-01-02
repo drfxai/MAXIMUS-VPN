@@ -17,7 +17,7 @@ U=${AP_UNITS:-/etc/systemd/system}
 ENVF=$E/ap.env
 REPO_ROOT=$(cd "$HERE/../.." 2>/dev/null && pwd || true)
 # Server tools release for dnstt-server and the SOCKS helper (same files and hashes the app installs).
-ST_TAG=server-tools-v7
+ST_TAG=server-tools-v8
 ST_BASE=https://github.com/drfxai/MAXIMUS-VPN/releases/download/$ST_TAG
 sysd() { [ "${AP_NO_SYSTEMD:-0}" = 1 ] || systemctl "$@"; }
 own() { [ "${AP_NO_SYSTEMD:-0}" = 1 ] || chgrp maximus "$@"; }

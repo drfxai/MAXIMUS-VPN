@@ -32,7 +32,7 @@ object EngineRegistry {
      * decision and a pinned, hash-checked download before it can appear as a runtime.
      */
     /** Separate engine programs (vpn/sidecar): bundled, but carried behind Xray rather than being a runtime. */
-    val BYEDPI = EngineDescriptor("byedpi", "Native fake-SNI TCP carrier", "ba532298de7b", "MIT", bundled = true, runtime = null)
+    val BYEDPI = EngineDescriptor("byedpi", "Native fake-SNI TCP carrier", "306b65d4acb3", "MIT", bundled = true, runtime = null)
     val MIHOMO = EngineDescriptor("mihomo", "Mihomo (separate program)", com.example.vpn.sidecar.MihomoSidecar.VERSION, "GPL-3.0",
         bundled = true, runtime = null)
     val AMNEZIAWG = EngineDescriptor("amneziawg", "AmneziaWG native", "v3.1.20261221 (1015ffbe5c7c)", "MIT", bundled = true, runtime = null)
@@ -68,7 +68,7 @@ object EngineRegistry {
     val SING_BOX = EngineDescriptor("sing-box", "sing-box (separate program)",
         com.example.vpn.sidecar.SingBoxSidecar.VERSION, "GPL-3.0-or-later", bundled = true, runtime = null)
 
-    val AETHER = EngineDescriptor("aether", "Aether / WARP", "2.5.2 / authenticated", "AGPL-3.0-only", true, null)
+    val AETHER = EngineDescriptor("aether", "Aether / WARP", "2.5.4 / authenticated", "AGPL-3.0-only", true, null)
     val SERVERLESS = EngineDescriptor("serverless", "Direct Serverless (Patterniha Xray)", "v65 / 26.12.30", "MPL-2.0", true, null)
     val ENGINES = listOf(AETHER, SERVERLESS, XRAY, KOTLIN_TUNNEL, BYEDPI, MIHOMO, SING_BOX, AMNEZIAWG, WARP, PSIPHON, SHIROKHORSHID, RADIANCE, TOR, NAIVE, DNS_TUNNEL, COTTEN_DNS, SOAR, SLIPSTREAM, MASQUE, MATRIX_TRANSPORT)
 

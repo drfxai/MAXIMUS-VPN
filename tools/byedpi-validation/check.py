@@ -45,7 +45,7 @@ c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain(sys.argv[1],sys.argv
             processes.append(capture)
             env = {**os.environ, 'MAXIMUS_PEER_IP':'10.221.1.2', 'MAXIMUS_PEER_PORT':'18443'}
             native = subprocess.Popen(['ip','netns','exec',client,binary,'--ip','127.0.0.1','--port','19080','--conn-ip','0.0.0.0',
-                '--no-domain','--no-udp','--fake','-1','--ttl','1','--fake-sni','decoy.test','--timeout','8'],env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                '--no-domain','--no-udp','--fake','-1','--ttl','1','--fake-sni','decoy.test','--tcp-timeout','8'],env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             processes.append(native)
             time.sleep(1)
             assert native.poll() is None, native.stderr.read().decode()
@@ -69,7 +69,7 @@ c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain(sys.argv[1],sys.argv
             capture2 = subprocess.Popen(['ip','netns','exec',router,'tcpdump','--immediate-mode','-U','-i','mfr0','-w',str(root/'md5.pcap'),'tcp','port','18443'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             processes.append(capture2)
             signed = subprocess.Popen(['ip','netns','exec',client,binary,'--ip','127.0.0.1','--port','19081','--conn-ip','0.0.0.0',
-                '--no-domain','--no-udp','--fake','-1','--ttl','32','--md5sig','--fake-sni','signed-decoy.test','--timeout','8'],env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                '--no-domain','--no-udp','--fake','-1','--ttl','32','--md5sig','--fake-sni','signed-decoy.test','--tcp-timeout','8'],env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             processes.append(signed)
             time.sleep(1)
             assert signed.poll() is None, signed.stderr.read().decode()

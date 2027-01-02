@@ -28,7 +28,7 @@ DNSTT_MODULE=www.bamsoftware.com/git/dnstt.git
 DNSTT_VERSION=v1.20260501.0
 DNSTT_SUM="h1:8i4tQWwBCrhsn6+c8fpjSIyaa+u0MOvdOa1FIxNOz6M="
 
-HY_VERSION=v2.14.1
+HY_VERSION=v2.14.2
 
 # Xray-core's go.mod keeps the v1 module path, so its v26.12.31 tag is fetched by commit
 # (b1ed35bdafa1, the same release as the app's libXray v26.12.31, so the phone, the Iran server and
@@ -57,9 +57,9 @@ copy_checked() { # MODULE VERSION EXPECTED_SUM -> writable copy
   printf '%s\n' "$work"
 }
 
-HY_APP_SUM="h1:MFsLPr5b0N2LUjq9gCQdlrvFroqxOxZysY3tlF0pvWA="
-HY_CORE_SUM="h1:9P8atfDRXZsoN9l3oL3IRrmDj/Mqer68jiuFGtB7Wfw="
-HY_EXTRAS_SUM="h1:68L36m1xo32Es4kdPX/Q8LYTHpOXuj9hQ/gDPPvZ6Ak="
+HY_APP_SUM="h1:LVHl4D4T9Dvg7y4q3plNuhXzlbEgKjC9gFDeYTtmuA0="
+HY_CORE_SUM="h1:PLhsoW8vKJVtyLUvuXIE6VRdy/Uo3JWLxxhspuKA1dw="
+HY_EXTRAS_SUM="h1:639jq74wa0H1UJVpRcwk7OM5TjXngDSLvMDoU4Hlc4c="
 [ "$VERIFY" = 1 ] || { HY_APP_SUM=""; HY_CORE_SUM=""; HY_EXTRAS_SUM=""; XRAY_SUM=""; }
 
 work="$(mktemp -d)"

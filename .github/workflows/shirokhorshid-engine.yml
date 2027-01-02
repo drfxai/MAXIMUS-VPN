@@ -65,7 +65,7 @@ jobs:
           for f in ./LICENSE ./go.mod ./go.sum ./vendor/modules.txt ./ConsoleClient/main.go ./UPSTREAM_REVISION ./MAXIMUS_PATCH.py; do
             grep -qx "$f" /tmp/offer.txt || { echo "missing $f in $archive"; exit 1; }
           done
-          tar -xzOf "$archive" ./UPSTREAM_REVISION | head -1 | grep -qx 520f37c980df6909830ad541b42c305e648ed60d
+          tar -xzOf "$archive" ./UPSTREAM_REVISION | head -1 | grep -qx 8d6342ec68dd6d6926939347d3372a28874a15c4
           tar -xzOf "$archive" ./ConsoleClient/main.go | grep -q MAXIMUS_PSIPHON_LINK_DNS
           ls -la "$LIB" "$archive"
       - name: Host build of the same source accepts every mode's config

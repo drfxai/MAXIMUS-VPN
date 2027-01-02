@@ -41,7 +41,7 @@ moved to a new port or given new keys where that makes sense, and removed.
 ## Server programs
 
 dnstt-server, Hysteria2, Xray and a small loopback-only SOCKS5 server (`tools/server-tools/socks`) are
-built reproducibly by `scripts/server-tools/build.sh` (Go 1.26.12, Hysteria v2.14.1; Xray v26.12.31 with Go 1.27.5 since server-tools-v7, `-trimpath`, empty build id)
+built reproducibly by `scripts/server-tools/build.sh` (Go 1.26.12, Hysteria v2.14.2 since server-tools-v8; Xray v26.12.31 with Go 1.27.5 since server-tools-v7, `-trimpath`, empty build id)
 and published by `.github/workflows/server-tools.yml` to the prerelease `server-tools-v7` (`server-tools-v1` to
 `-v6` stay for older app builds; v2's dnstt-server answers several tunnel domains, for backup domains; v3's also
 answers query names in a custom alphabet next to base32, and each install gets its own random alphabet in
