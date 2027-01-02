@@ -1590,8 +1590,6 @@
     <string name="ui_e_g_my_premium_proxy">e.g. My Premium Proxy Sub</string>
     <string name="ui_subscription_https_url">Subscription HTTPS URL</string>
     <string name="ui_add_sync">Add &amp; Sync</string>
-    <string name="ui_no_tested_nodes_available">No Tested Nodes Available</string>
-    <string name="ui_run_a_benchmark_from_the">Add or import nodes in the Nodes tab, then tap Ping All there to test and rank them.</string>
     <string name="ui_opening_vip">Opening VIP</string>
     <string name="ui_getting_the_vip_servers">Getting the VIP servers…</string>
     <string name="ui_no_vip_servers_yet">No VIP servers yet</string>

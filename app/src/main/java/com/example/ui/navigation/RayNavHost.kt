@@ -6,7 +6,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.FileDownload
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.WorkspacePremium
@@ -78,8 +76,6 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.subscription.SubscriptionViewModel
 import com.example.ui.subscription.SubscriptionsScreen
 import com.example.ui.theme.AppTheme
-import com.example.ui.top10.Top10Screen
-import com.example.ui.top10.Top10ViewModel
 import com.example.ui.viewmodel.DiagnosticsViewModel
 import com.example.ui.viewmodel.ServerViewModel
 import com.example.ui.viewmodel.SettingsViewModel
@@ -92,7 +88,6 @@ import androidx.compose.material.icons.outlined.Science
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector, val unselectedIcon: ImageVector) {
     data object Home : Screen("home", "Tunnel", Icons.Filled.Shield, Icons.Outlined.Shield)
-    data object Top10 : Screen("top10", "Top 10", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents)
     data object Servers : Screen("servers", "Nodes", Icons.Filled.Dns, Icons.Outlined.Dns)
     data object Benchmark : Screen("benchmark", "Benchmark", Icons.Filled.Speed, Icons.Outlined.Speed)
     data object AiAgent : Screen("ai_agent", "AI Agent", Icons.Default.AutoAwesome, Icons.Default.AutoAwesome)
@@ -122,7 +117,6 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector,
 private fun navLabel(screen: Screen): String = when (screen) {
     Screen.Home -> stringResource(R.string.nav_tunnel)
     Screen.Servers -> stringResource(R.string.nav_nodes)
-    Screen.Top10 -> stringResource(R.string.nav_top10)
     Screen.AiAgent -> stringResource(R.string.nav_ai_agent)
     Screen.Lab -> stringResource(R.string.nav_lab)
     Screen.Panels -> stringResource(R.string.nav_panels)
@@ -133,7 +127,6 @@ private fun navLabel(screen: Screen): String = when (screen) {
 val bottomNavItems = listOf(
     Screen.Home,
     Screen.Servers,
-    Screen.Top10,
     Screen.AiAgent,
     Screen.Lab,
     Screen.Panels,
@@ -154,9 +147,6 @@ fun MainApp(
     val showBottomBar = bottomNavItems.any { it.route == currentRoute }
 
     val app = RayApplication.instance
-    val top10ViewModel: Top10ViewModel = viewModel {
-        Top10ViewModel(app.serverRepository)
-    }
     val benchmarkViewModel: BenchmarkViewModel = viewModel {
         BenchmarkViewModel(app.serverRepository, app.benchmarkRepository, app.benchmarkEngine)
     }
@@ -244,18 +234,6 @@ fun MainApp(
                     onOpenCloudflareRelay = {
                         com.example.ui.panels.PanelsLaunch.request(com.example.ui.panels.PanelsLaunch.TAB_CLOUDFLARE)
                         navController.navigate(Screen.Panels.route)
-                    }
-                )
-            }
-            composable(Screen.Top10.route) {
-                Top10Screen(
-                    viewModel = top10ViewModel,
-                    onSelectAndConnect = { profile ->
-                        vpnViewModel.selectServer(profile)
-                        navController.navigate(Screen.Home.route) {
-                            popUpTo(Screen.Top10.route) { inclusive = true }
-                            launchSingleTop = true
-                        }
                     }
                 )
             }

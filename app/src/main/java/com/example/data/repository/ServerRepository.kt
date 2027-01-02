@@ -5,7 +5,6 @@ import com.example.data.database.ServerProfileEntity
 import com.example.data.model.BenchmarkStageResult
 import com.example.data.model.CanonicalFingerprint
 import com.example.data.model.ServerCategory
-import com.example.data.model.Top10Category
 import com.example.data.model.VlessProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
@@ -36,17 +35,6 @@ class ServerRepository(private val dao: ServerProfileDao) {
 
     suspend fun getCount(): Int {
         return dao.getCount()
-    }
-
-    fun getTop10(category: Top10Category): Flow<List<VlessProfile>> {
-        val flow = when (category) {
-            Top10Category.OVERALL, Top10Category.STREAMING, Top10Category.BALANCED -> dao.getTop10Overall()
-            Top10Category.FASTEST -> dao.getTop10Fastest()
-            Top10Category.LOWEST_PING, Top10Category.GAMING -> dao.getTop10LowestPing()
-            Top10Category.MOST_STABLE -> dao.getTop10MostStable()
-            Top10Category.LOWEST_PACKET_LOSS -> dao.getTop10LowestPacketLoss()
-        }
-        return flow.map { list -> list.map { it.toDomain() } }.flowOn(Dispatchers.Default)
     }
 
     fun getProfilesByCategory(category: ServerCategory): Flow<List<VlessProfile>> {

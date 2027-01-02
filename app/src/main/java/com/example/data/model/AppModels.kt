@@ -87,17 +87,6 @@ enum class BenchmarkMode(val title: String, val description: String, val targetB
     DEEP("Deep Test", "Multi-sample Ping, Jitter, Packet Loss, Speed (~15 MB)", 15_000_000L, 4)
 }
 
-enum class Top10Category(val title: String, val subtitle: String) {
-    OVERALL("TOP 10 OVERALL", "Highest combined performance scores"),
-    FASTEST("TOP 10 FASTEST", "Top download & upload throughput"),
-    LOWEST_PING("TOP 10 LOWEST PING", "Lowest network response latency"),
-    MOST_STABLE("TOP 10 MOST STABLE", "Highest consistency and lowest jitter"),
-    LOWEST_PACKET_LOSS("TOP 10 LOWEST PACKET LOSS", "Lowest dropped packet percentages"),
-    GAMING("TOP 10 BEST FOR GAMING", "Optimized for latency, jitter & zero loss"),
-    STREAMING("TOP 10 BEST FOR STREAMING", "Optimized for sustained high bitrate"),
-    BALANCED("TOP 10 BEST BALANCED", "Well-rounded daily browsing profiles")
-}
-
 data class UniversalImportResult(
     val filesProcessed: Int = 0,
     val configurationsFound: Int = 0,
