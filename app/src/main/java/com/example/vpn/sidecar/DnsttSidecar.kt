@@ -144,7 +144,8 @@ class DnsttSidecar : SidecarEngine {
         const val KEY_SOCKS_PASS = "socksPass"
         /** dnstt-client's built-in custom alphabet, which every server-tools-v3 (and later) server knows. */
         const val ALPHABET_DEFAULT = "default"
-        const val MAX_RESOLVERS = 6
+        /** 8 since build 228: the ladder's wide rung runs 8 resolvers at their own rate (-qps-per-resolver). */
+        const val MAX_RESOLVERS = 8
         const val MAX_BACKUP_DOMAINS = 3
         /** Queries per second when a profile names none: under the ~5 a second that gets blocked. */
         const val DEFAULT_QPS = 4

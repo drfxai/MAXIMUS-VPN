@@ -111,7 +111,8 @@ class AutomationTasks(
     private suspend fun resolverScan(env: AutomationEnv, profiles: List<VlessProfile>): TaskResult = withContext(Dispatchers.IO) {
         val configured = dnsTunnels(profiles).mapNotNull { DnsTunnelSpecs.spec(it) }.flatMap { it.configured }
             .filterNot { it.startsWith("https://") }
-        val bundled = (0 until 4).flatMap { day -> BundledResolvers.labSample(env.network, env.now + day * 86_400_000L) }
+        val bundled = (0 until 4).flatMap { day -> BundledResolvers.labSample(env.network, env.now + day * 86_400_000L) } +
+            BundledResolvers.discoverySample(env.network, env.now)
         val ranked = ResolverScanner.scan(ResolverScanner.candidates(configured, bundled))
         sameNetwork(env)
         app.resolverPool.record(env.network, ranked)
@@ -124,13 +125,19 @@ class AutomationTasks(
         if (specs.isEmpty()) return@withContext TaskResult(0, "no DNS tunnel config can be read")
         val verified = app.resolverPool.verified(env.network).map { it.ip }
         val caps: Map<String, List<TunnelCaps>> = specs.groupBy { it.domain }.entries.take(MAX_DOMAINS).associate { (domain, group) ->
-            val ips = (verified.take(12) + group.flatMap { it.configured }.filterNot { it.startsWith("https://") })
+            // Verified resolvers first, then the profiles' own, then the Iranian resolvers that reach tunnel zones from
+            // inside Iran (National Information Network mode included), so the wide rung has enough to choose from.
+            val ips = (verified.take(12) + group.flatMap { it.configured }.filterNot { it.startsWith("https://") } +
+                com.example.vpn.sidecar.VaydnsSidecar.DEFAULT_ORDER + BundledResolvers.discoverySample(env.network, env.now))
                 .filter(BundledResolvers::publicIpv4).distinct().take(MAX_RESOLVERS)
-            // One pacer for every probe of this domain: at most PROBE_QPS queries a second leave the phone, like the tunnel itself.
-            val pacer = TunnelResolverProbe.Pacer(TunnelResolverProbe.PROBE_QPS)
-            val udp = TunnelResolverProbe.scan(ips, domain, parallelism = 2, deadlineMs = TunnelResolverProbe.scanDeadlineMs(ips.size)) { ip ->
-                TunnelResolverProbe.probe(ip, domain, TunnelResolverProbe.Paced(TunnelResolverProbe.Udp(ip), pacer))
+            // Many resolvers in parallel, each at most PROBE_QPS queries a second (its own pacer), instead of one cap
+            // shared by all: a filter judges the rate per destination, and a shared cap made a 16-resolver scan crawl.
+            val udp = TunnelResolverProbe.scan(ips, domain, parallelism = TunnelResolverProbe.PARALLEL_RESOLVERS,
+                deadlineMs = TunnelResolverProbe.scanDeadlineMs(ips.size, parallel = TunnelResolverProbe.PARALLEL_RESOLVERS)) { ip ->
+                TunnelResolverProbe.probe(ip, domain, TunnelResolverProbe.Paced(TunnelResolverProbe.Udp(ip),
+                    TunnelResolverProbe.Pacer(TunnelResolverProbe.PROBE_QPS)))
             }
+            val pacer = TunnelResolverProbe.Pacer(TunnelResolverProbe.PROBE_QPS)
             val doh = if (group.none { it.kind == EngineKind.DNSTT }) emptyList() else {
                 // dnstt accepts only IP-literal DoH URLs, so only the profiles' own DoH resolvers are candidates.
                 val urls = group.flatMap { it.configured }.filter { it.startsWith("https://") }.distinct()
@@ -338,7 +345,8 @@ class AutomationTasks(
         const val CLEAN_IP_VERIFY_SEC = 6
         const val MAX_DOMAINS = 3
         // Probes are paced to PROBE_QPS, so each resolver costs ~5 s; 8 keeps a domain under a minute.
-        const val MAX_RESOLVERS = 8
+        /** Resolvers probed per tunnel domain (16 since build 228: enough for the wide rung plus spares). */
+        const val MAX_RESOLVERS = 16
         /** A worker gets ten minutes; the ladder keeps well inside that with the scans before it. */
         const val LADDER_BUDGET_MS = 4 * 60_000L
         const val LADDER_REQUEST_SEC = 20

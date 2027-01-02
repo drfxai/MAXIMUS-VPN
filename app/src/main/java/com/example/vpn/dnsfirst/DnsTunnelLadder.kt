@@ -19,6 +19,14 @@ package com.example.vpn.dnsfirst
  */
 object DnsTunnelLadder {
     const val STRIPE = 3
+    /**
+     * Resolvers in the "wide" rung, used only when at least [WIDE_MIN] passed: many resolvers at once instead of one
+     * query cap over few (Unbar/VayDNS idea). VayDNS and Soar spread every query over the set and rest a silent one by
+     * themselves; dnstt runs each at its own measured rate (-qps-per-resolver), so 8 resolvers at 4 a second carry about
+     * 8 times what one capped resolver does.
+     */
+    const val WIDE = 8
+    const val WIDE_MIN = 5
     const val MAX_RUNGS = 10
     /** A variant that failed this often on a network is skipped there until [DnsLadderMemory.FAIL_TTL_MS] passes. */
     const val SKIP_AFTER_FAILURES = 2
@@ -83,6 +91,11 @@ object DnsTunnelLadder {
             rungs += Rung(spec.profileId, spec.kind, "remembered", w.via, w.resolvers, w.qpsPerResolver)
         }
         val udp = caps.filter { it.transport == "udp" && it.suits(spec.kind) }.sortedByDescending { it.score }
+        if (udp.size >= WIDE_MIN && spec.kind != EngineKind.SLIPSTREAM) {
+            val wide = udp.take(if (spec.kind == EngineKind.DNSTT) minOf(WIDE, com.example.vpn.sidecar.DnsttSidecar.MAX_RESOLVERS) else WIDE)
+            rungs += Rung(spec.profileId, spec.kind, "wide-udp", Via.UDP, wide.map { it.resolver },
+                if (spec.kind == EngineKind.DNSTT) wide.minOf { it.safeQps } else null)
+        }
         if (udp.isNotEmpty()) {
             val stripe = udp.take(STRIPE)
             rungs += Rung(spec.profileId, spec.kind, "stripe-udp", Via.UDP, stripe.map { it.resolver },
@@ -90,7 +103,7 @@ object DnsTunnelLadder {
             if (stripe.size > 1) rungs += Rung(spec.profileId, spec.kind, "single-udp", Via.UDP, listOf(udp.first().resolver),
                 if (spec.kind == EngineKind.DNSTT) udp.first().safeQps else null)
         }
-        if (spec.kind == EngineKind.COTTEN) {
+        if (spec.kind == EngineKind.COTTEN || spec.kind == EngineKind.VAYDNS) {
             val tcp = caps.filter { it.transport == "udp" && it.suits(spec.kind, overTcp = true) }.sortedByDescending { it.score }.take(STRIPE)
             if (tcp.isNotEmpty()) rungs += Rung(spec.profileId, spec.kind, "tcp", Via.TCP, tcp.map { it.resolver })
         }

@@ -5,13 +5,12 @@
 #     (assets/engines/downloadable.json) and stages them as release assets
 #   - scripts/check-apk.py, which checks a standard APK leaves them out and a full APK keeps them
 # Everything not listed here (Xray, sing-box, Psiphon, Tor + lyrebird, Aether, Serverless, ByeDPI,
-# AmneziaWG) stays inside every APK.
+# AmneziaWG, and the DNS-tunnel lifeline: dnstt, Soar, VayDNS) stays inside every APK. The DNS tunnels are bundled
+# since build 228 because in a National-Information-Network shutdown the engine download itself cannot reach GitHub.
 radiance        # Lantern / Radiance
 mihomo          # Mihomo (Clash.Meta)
 shirokhorshid   # Shir o Khorshid
 usque           # MASQUE
 cottendns       # CottenDNS
 matrixtransport # Matrix transport
-dnstt           # DNS tunnel (dnstt)
 slipstream      # Slipstream
-soar            # SOAR

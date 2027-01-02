@@ -1085,3 +1085,19 @@ ML-DSA come from the Go standard library's `crypto/mlkem` and `crypto/mldsa`, BS
 own API (`getNewVlessEnc`, `getNewmldsa65`). The app only writes the configs and links (see
 docs/MAXIMUS_MANAGER_POST_QUANTUM.md). `tools/xray-pq-validation/check.py` downloads the same pinned server Xray in CI to
 test them.
+
+## DNS mode: VayDNS, Soar/Unbar links, bundled dnstt and Soar (build 228, 2027-01-02)
+
+- VayDNS `v0.4.1` (net2share, https://github.com/net2share/vaydns, Go module `github.com/net2share/vaydns@v0.4.1`,
+  checksum `h1:nGvlL8hH20nRYI2gUXCAoQnzmxB9msip1sR+70C7GI4=`), CC0 1.0 Universal (public domain;
+  `app/src/main/assets/licenses/vaydns-CC0-1.0.txt`). VayDNS started as a fork of dnstt (David Fifield, CC0). Its
+  client `vaydns-client` runs unmodified as a separate program (`libvaydns.so`) reached over a local TCP port, built by
+  `scripts/engines/vaydns.sh`. The `vaydns://` link format and `VaydnsSidecar` are this project's own work.
+- Unbar (https://github.com/viahamed/unbar, by Break The Barriers), GNU General Public License v3.0, compatible with
+  this repository's AGPL-3.0. No Unbar code is copied: `UnbarLinks` reads Unbar's public config interchange
+  (`unbar://` links and JSON subscriptions) into Soar profiles for the Soar client already bundled (getlantern/soar,
+  Apache-2.0, above). `app/src/main/assets/resolvers/unbar-ir.txt` holds 1,119 Iranian resolver addresses taken from
+  Unbar's `core/ir-resolvers.txt` (the ones not already in this app's scanned lists), used only as discovery candidates
+  that the app tests on the user's network before use. Unbar is not developed or endorsed by this project, and this
+  project is not endorsed by Break The Barriers.
+- dnstt and Soar are now packaged in every APK (no longer downloadable engines); their notices above apply unchanged.

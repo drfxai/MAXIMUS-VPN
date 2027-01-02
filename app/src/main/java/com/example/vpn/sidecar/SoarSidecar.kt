@@ -31,6 +31,12 @@ class SoarSidecar : SidecarEngine {
     companion object {
         const val ID = "soar"
         const val REVISION = "5beedbb3b14b966fff8045ee0892b66ca035dcfb"
+        /**
+         * Resolvers for a Soar profile that names none (an Unbar link in "discovery" mode, a server typed in by hand):
+         * the Iranian resolvers seen reaching tunnel zones from inside Iran, National Information Network mode
+         * included, then the public ones. The DNS-tunnel ladder replaces them with what it verified on the network.
+         */
+        val DEFAULT_RESOLVERS = VaydnsSidecar.DEFAULT_ORDER
         fun profile(domain: String, key: String, resolvers: List<String>, tuning: JSONObject, name: String): VlessProfile {
             val o = normalized(domain, key, resolvers, tuning)
             return withConfig(VlessProfile(name = name, address = o.getString("domain"), port = 53, uuid = key,

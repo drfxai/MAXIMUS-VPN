@@ -1,5 +1,5 @@
 name: Go sidecar engines
-# Compiles the pinned Go sidecars (Psiphon, Tor's lyrebird, usque, Mihomo) when their build scripts change,
+# Compiles the pinned Go sidecars (Psiphon, Tor's lyrebird, usque, Mihomo, and the bundled DNS tunnels VayDNS, dnstt, Soar) when their build scripts change,
 # so an engine bump is proven to build for Android before it reaches a release.
 on:
   pull_request:
@@ -10,6 +10,9 @@ on:
       - 'scripts/engines/usque-pq.py'
       - 'scripts/engines/usque-pq/**'
       - 'scripts/engines/mihomo.sh'
+      - 'scripts/engines/vaydns.sh'
+      - 'scripts/engines/dnstt.sh'
+      - 'scripts/engines/soar.sh'
       - 'scripts/engines/common.sh'
       - '.github/workflows/go-engines.yml'
   workflow_dispatch:
@@ -26,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [psiphon, lyrebird, usque, mihomo]
+        engine: [psiphon, lyrebird, usque, mihomo, vaydns, dnstt, soar]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

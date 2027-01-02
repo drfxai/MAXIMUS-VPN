@@ -185,7 +185,7 @@ class DnsttSidecarTest {
         val one = DnsttSidecar.settings(DnsttSidecar.parse("dnstt://$key@t.example.com?udp=8.8.8.8&perresolver=1"))
         assertFalse(one.perResolver)
         assertFalse(DnsttSidecar.command(one, "x", 1).contains("-qps-per-resolver"))
-        val many = (1..7).joinToString("&") { "udp=10.0.0.$it" }
+        val many = (1..(DnsttSidecar.MAX_RESOLVERS + 1)).joinToString("&") { "udp=10.0.0.$it" }
         assertTrue(refused("dnstt://$key@t.example.com?$many").contains("up to"))
     }
 

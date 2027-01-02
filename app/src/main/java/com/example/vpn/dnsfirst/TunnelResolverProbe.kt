@@ -18,7 +18,16 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 
 /** The DNS tunnel engines the ladder drives, by what they need from a resolver. */
-enum class EngineKind { DNSTT, SLIPSTREAM, COTTEN }
+enum class EngineKind {
+    DNSTT, SLIPSTREAM, COTTEN,
+    /** VayDNS native format: many resolvers at once, UDP or TCP/53, any answer record type. */
+    VAYDNS,
+    /** Soar (Unbar servers): many resolvers at once, probes its own answer size, TCP/53 where UDP fails. */
+    SOAR;
+
+    /** Engines that spread one session over every resolver they are given, with no query cap of their own. */
+    val parallel: Boolean get() = this == VAYDNS || this == SOAR || this == COTTEN
+}
 
 /**
  * What one resolver does with tunnel-shaped traffic for one tunnel domain, measured with ordinary queries for
@@ -65,7 +74,7 @@ data class TunnelCaps(
     fun suits(kind: EngineKind, overTcp: Boolean = false): Boolean = usable && when (kind) {
         // dnstt and Slipstream carry the downstream in TXT answers to long random names.
         EngineKind.DNSTT, EngineKind.SLIPSTREAM -> txt && !overTcp
-        EngineKind.COTTEN -> if (overTcp) tcp else true
+        EngineKind.COTTEN, EngineKind.VAYDNS, EngineKind.SOAR -> if (overTcp) tcp else true
     }
 
     /** 0–100: latency 40, TXT 15, burst 15, EDNS ≥ 1232 10, TCP 8, NULL 6, CNAME 6. 0 when not usable. */
@@ -104,9 +113,14 @@ object TunnelResolverProbe {
     /** Upper bound of the queries one [probe] sends. */
     const val QUERIES_PER_PROBE = 20
 
-    /** A [scan] deadline that leaves room for [count] probes at [qps] queries a second. */
-    fun scanDeadlineMs(count: Int, qps: Int = PROBE_QPS): Long =
-        maxOf(45_000L, count.toLong() * QUERIES_PER_PROBE * 1_000L / qps + 10_000L)
+    /** Resolvers probed at once when each has its own pacer (the DNS-tunnel ladder, build 228). */
+    const val PARALLEL_RESOLVERS = 8
+
+    /** A [scan] deadline that leaves room for [count] probes at [qps] queries a second, [parallel] resolvers at a time. */
+    fun scanDeadlineMs(count: Int, qps: Int = PROBE_QPS, parallel: Int = 1): Long {
+        val rounds = (count + parallel.coerceAtLeast(1) - 1) / parallel.coerceAtLeast(1)
+        return maxOf(45_000L, rounds.toLong() * QUERIES_PER_PROBE * 1_000L / qps + 10_000L)
+    }
 
     /** Spaces queries at most [qps] a second over every probe that shares it. */
     class Pacer(qps: Int, private val now: () -> Long = System::nanoTime, private val sleep: (Long) -> Unit = { Thread.sleep(it) }) {

@@ -2583,4 +2583,8 @@
     <string name="ui_dns_doh_fallback_sub">Google DoH (bootstrap 8.8.4.4) first, then Cloudflare DoH (1.1.1.1)</string>
     <string name="ui_dns_system_fallback_title">System DNS as a last resort</string>
     <string name="ui_dns_system_fallback_sub">Used only when both DoH services fail (for example on the national network). Off keeps DNS encrypted only.</string>
+    <string name="ui_soar_tab">Soar DNS</string>
+    <string name="ui_soar_zone">Tunnel domain (zone), e.g. t.example.com</string>
+    <string name="ui_soar_pubkey">Server public key (Base64, Ed25519)</string>
+    <string name="ui_soar_hint">A Soar (Unbar) DNS tunnel for filtering and National Information Network shutdowns. Resolvers are chosen and tested automatically; unbar:// links and Unbar subscriptions can also be pasted on the first tab.</string>
 </resources>

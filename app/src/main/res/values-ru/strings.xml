@@ -2590,4 +2590,8 @@
     <string name="ui_dns_doh_fallback_sub">Сначала Google DoH (адрес 8.8.4.4), затем Cloudflare DoH (1.1.1.1)</string>
     <string name="ui_dns_system_fallback_title">Системный DNS в крайнем случае</string>
     <string name="ui_dns_system_fallback_sub">Только если оба DoH не отвечают (например, в национальной сети). Выкл.: только шифрованный DNS.</string>
+    <string name="ui_soar_tab">Soar DNS</string>
+    <string name="ui_soar_zone">Домен туннеля (зона), напр. t.example.com</string>
+    <string name="ui_soar_pubkey">Открытый ключ сервера (Base64, Ed25519)</string>
+    <string name="ui_soar_hint">DNS-туннель Soar (Unbar) для жёсткой фильтрации и отключений внешнего интернета. Резолверы выбираются и проверяются автоматически; ссылки unbar:// и подписки Unbar можно вставить на первой вкладке.</string>
 </resources>

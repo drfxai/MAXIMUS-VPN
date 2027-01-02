@@ -16,7 +16,9 @@ object DnsTunnelSpecs {
     val ENGINE_IDS = mapOf(
         DnsttSidecar.ID to EngineKind.DNSTT,
         SlipstreamSidecar.ID to EngineKind.SLIPSTREAM,
-        CottenDnsSidecar.ID to EngineKind.COTTEN
+        CottenDnsSidecar.ID to EngineKind.COTTEN,
+        com.example.vpn.sidecar.VaydnsSidecar.ID to EngineKind.VAYDNS,
+        com.example.vpn.sidecar.SoarSidecar.ID to EngineKind.SOAR
     )
 
     fun kindOf(profile: VlessProfile): EngineKind? =
@@ -40,6 +42,16 @@ object DnsTunnelSpecs {
                 }
                 EngineKind.COTTEN -> CottenDnsSidecar.settings(profile).let { s ->
                     DnsTunnelLadder.Spec(profile.id, kind, s.domain, s.resolvers.map(VerifiedResolverPool::hostOf), settingsHash(profile))
+                }
+                EngineKind.VAYDNS -> com.example.vpn.sidecar.VaydnsSidecar.settings(profile).let { s ->
+                    DnsTunnelLadder.Spec(profile.id, kind, s.domain, s.resolvers.map {
+                        if (it.kind == com.example.vpn.sidecar.VaydnsSidecar.ResolverKind.DOH) it.address else VerifiedResolverPool.hostOf(it.address)
+                    }.distinct(), settingsHash(profile))
+                }
+                EngineKind.SOAR -> com.example.vpn.sidecar.SoarSidecar.config(profile).let { o ->
+                    val rs = o.getJSONArray("resolvers")
+                    DnsTunnelLadder.Spec(profile.id, kind, o.getString("domain"),
+                        (0 until rs.length()).map { VerifiedResolverPool.hostOf(rs.getString(it)) }, settingsHash(profile))
                 }
             }
         }.getOrNull()
@@ -67,6 +79,23 @@ object DnsTunnelSpecs {
                     if (rung.via != DnsTunnelLadder.Via.UDP) return null
                     val s = SlipstreamSidecar.settings(profile)
                     SlipstreamSidecar.withSettings(profile, s.copy(resolvers = rung.resolvers.take(SlipstreamSidecar.MAX_RESOLVERS)))
+                }
+                EngineKind.VAYDNS -> {
+                    // VayDNS: the resolvers over UDP, and with the TCP rung over TCP/53 only.
+                    when (rung.via) {
+                        DnsTunnelLadder.Via.UDP -> com.example.vpn.sidecar.VaydnsSidecar.withResolverIps(profile, rung.resolvers)
+                        DnsTunnelLadder.Via.TCP -> com.example.vpn.sidecar.VaydnsSidecar.settings(profile).let { s ->
+                            com.example.vpn.sidecar.VaydnsSidecar.withSettings(profile, s.copy(resolvers = rung.resolvers.map {
+                                com.example.vpn.sidecar.VaydnsSidecar.Resolver(com.example.vpn.sidecar.VaydnsSidecar.ResolverKind.TCP, "$it:53")
+                            }.take(com.example.vpn.sidecar.VaydnsSidecar.MAX_RESOLVERS)))
+                        }
+                        else -> return null
+                    }
+                }
+                EngineKind.SOAR -> {
+                    // Soar takes explicit resolvers and finds TCP/53 and the answer size per path by itself.
+                    if (rung.via != DnsTunnelLadder.Via.UDP) return null
+                    com.example.vpn.sidecar.SoarSidecar.withResolvers(profile, rung.resolvers.take(64).joinToString("\n"))
                 }
                 EngineKind.COTTEN -> {
                     val s = CottenDnsSidecar.settings(profile)
