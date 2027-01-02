@@ -35,6 +35,9 @@ class RayApplication : Application() {
         private set
 
     lateinit var settingsRepository: SettingsRepository
+
+    /** Build 229: the Ed25519-signed config channel (DNS TXT / Google Drive), the fallback when HTTPS subscriptions are blocked. */
+    lateinit var configChannel: com.example.vpn.subscription.ConfigChannel
         private set
 
     /** Up to three free configs that carried verified traffic here; a refresh never deletes them. */
@@ -567,6 +570,8 @@ class RayApplication : Application() {
             )
             benchmarkEngine = BenchmarkEngine(serverRepository, benchmarkRepository)
             settingsRepository = SettingsRepository(this)
+            configChannel = com.example.vpn.subscription.ConfigChannel(this, serverRepository)
+            com.example.vpn.tunnels.TunnelTelemetry.start(this, com.example.vpn.VpnController.connectionState)
             XrayLogManager.i("APP", "Database, server repository, and settings repository initialized successfully.")
         } catch (e: Exception) {
             XrayLogManager.e("APP", "Fatal error initializing application database/repositories: ${e.localizedMessage}", e)

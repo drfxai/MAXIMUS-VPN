@@ -29,6 +29,7 @@ frp over QUIC is supported (`FRP_QUIC_SOCKS`) but off by default: the relay we t
 - Opportunistic switch: 1.5x better score, 10 min on the current path, max 3 per hour. Failover on death is never capped.
 - Before a switch the target must answer a live probe; `xray api bo` then moves only new connections.
 - `/run/maximus-autopilot/pin` (one tag) prefers that path while it is alive.
+- `/run/maximus-autopilot/park` (one tag per line, written by the app's Tunnels tab, owner only) holds those paths like a tier park (`tier_hold: owner`; never the only live current path, lifted as a last resort). `/run/maximus-autopilot/bulk` (tags) queues bulk tests of those paths; it is consumed when read. Needs this version of `maximus-autopilot` on the relay (re-run install.sh).
 - When the reverse path keeps failing while others work, the relay resets only the abroad server's sockets to the reverse port, so the abroad side re-dials a fresh flow.
 - Test traffic: ~0.9 GB/day, estimated from probe sizes and cadence, not metered (the earlier 60 s pool-watch: ~3 GB/day).
 
