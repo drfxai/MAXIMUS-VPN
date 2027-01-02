@@ -5,7 +5,7 @@
 #   OUT=desktop/resources/windows bash scripts/radiance/build-windows.sh
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.26.12
 export ENGINE_TARGET=windows-amd64
 . "$root/scripts/engines/common.sh"
 

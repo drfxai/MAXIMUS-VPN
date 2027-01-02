@@ -65,7 +65,7 @@ object ByedpiSidecar : SidecarEngine {
         require(context.upstreamSocks == null) { "Fake SNI cannot be nested in another carrier" }
         val e = ProfileExtras.read(profile)
         return SidecarLaunch(listOf(context.executable.absolutePath, "--ip", "127.0.0.1", "--port", context.socksPort.toString(),
-            "--conn-ip", "0.0.0.0", "--no-domain", "--no-udp", "--max-conn", "64", "--timeout", "4",
+            "--conn-ip", "0.0.0.0", "--no-domain", "--no-udp", "--max-conn", "64", "--tcp-timeout", "4",
             "--fake", "-1", "--ttl", FakeTtlSpoof.resolveTtl(e.getInt("fakeTtl")).toString()) +
             (if (e.optBoolean(KEY_MD5SIG)) listOf("--md5sig") else emptyList()) +
             listOf("--fake-sni", domain(e.getString("fakeSni"))),

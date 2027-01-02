@@ -2,7 +2,7 @@
 # Build an experimental Radiance executable for Android without creating a second TUN.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-export GOTOOLCHAIN=go1.26.10
+export GOTOOLCHAIN=go1.26.12  # Radiance 7c7c116d go.mod requires go >= 1.26.12
 . "$root/scripts/engines/common.sh"
 # The Radiance dependency graph contains C++ code, so Go also needs the NDK C++ driver.
 export CXX="${CC%clang}clang++"
