@@ -36,6 +36,9 @@ relay->abroad path, and moves it within seconds when that path dies.
   open ones stay on their path. Opportunistic moves need HYSTERESIS x better score, MIN_HOLD s on
   the current path and are capped per hour. Failover on death is always allowed.
 * A pin file (/run/maximus-autopilot/pin, one tag) prefers that path while it is alive.
+* Owner controls from the app's Tunnels tab (build 229): a park file (/run/maximus-autopilot/park, one tag per line)
+  holds those paths like a tier park (never the only live path, lifted as a last resort), and a bulk file
+  (/run/maximus-autopilot/bulk) queues bulk tests of the tags it names; it is consumed when read.
 * When the reverse path (m-rv) keeps failing while other paths work, the Iran side resets only the
   abroad server's sockets to the reverse port, so the abroad side re-dials a fresh flow.
 State: /run/maximus-autopilot/state.json. Events: journal and /var/lib/maximus-autopilot/events.log.
@@ -91,6 +94,7 @@ F = lambda k: float(C[k])
 RUN = os.environ.get('MAXIMUS_AP_RUN', '/run/maximus-autopilot')
 VAR = os.environ.get('MAXIMUS_AP_VAR', '/var/lib/maximus-autopilot')
 SF, PIN, EVL = RUN + '/state.json', RUN + '/pin', VAR + '/events.log'
+PARK, BULKQ = RUN + '/park', RUN + '/bulk'
 SCORES = VAR + '/scores.json'  # learned throughput/reliability, kept across restarts
 FAM = dict(x.split('=', 1) for x in C['FAMILIES'].split())
 CLS = dict(x.split('=', 1) for x in C['CLASSES'].split())
@@ -244,7 +248,7 @@ class Path:
         self.healthy_since = 0      # first passing bulk test with no failure since (resets the ladder)
         self.fam_hold = False       # parked by a family quarantine: no own probes, no own events
         self.crash = None           # crash-loop info of the path's unit, or None
-        self.tier_hold = ''         # 'parked' | 'standby' by the tier policy, '' when free
+        self.tier_hold = ''         # 'parked' | 'standby' by the tier policy, 'owner' parked by the owner, '' when free
         self.last_bulk, self.bulk_fails = 0, 0
         self.verdict, self.reason = '', ''
 
@@ -365,6 +369,7 @@ class Pilot:
         self.families = {}   # class -> {active, k, until, rep, healthy}
         self.units = {}      # unit -> {samples, crash info}
         self.last_crash_check = 0
+        self.bulk_queue = []  # tags the owner asked to bulk-test (BULKQ)
         self.tier = {'name': None, 'park': [], 'standby': [], 'age': None, 'last_resort': False}
         if not load:
             return
@@ -422,6 +427,28 @@ class Pilot:
             return t if t in self.paths else None
         except OSError:
             return None
+
+    def owner_parked(self):
+        """Tags the owner parked from the app (PARK, one per line); unknown tags are ignored."""
+        try:
+            with open(PARK) as f:
+                return {l.strip() for l in f if l.strip() in self.paths}
+        except OSError:
+            return set()
+
+    def take_bulk_requests(self):
+        """Tags queued for a bulk test from the app (BULKQ), in order, without duplicates; the file is consumed."""
+        try:
+            with open(BULKQ) as f:
+                tags = [l.strip() for l in f]
+            os.remove(BULKQ)
+        except OSError:
+            return []
+        out = []
+        for t in tags:
+            if t in self.paths and t not in out:
+                out.append(t)
+        return out
 
     def ranked(self, now, exclude=()):
         c = [p for p in self.paths.values() if p.tag not in exclude and p.score(now) > 0]
@@ -530,8 +557,9 @@ class Pilot:
             standby |= set(C['NIN_ONLY'].split())  # the DNS carrier counts only under the national network
         standby -= park
         want = {}
+        owner = self.owner_parked()
         for t, p in self.paths.items():
-            want[t] = 'parked' if p.fam in park else 'standby' if p.fam in standby else ''
+            want[t] = 'owner' if t in owner else 'parked' if p.fam in park else 'standby' if p.fam in standby else ''
 
         def alive(p):
             return p.live_ok is not False and now >= p.quar_until and not p.fam_hold and p.crash is None
@@ -554,7 +582,13 @@ class Pilot:
         if last_resort and not self.tier['last_resort'] and any(want.values()):
             log('autopilot: no other path alive, tier holds lifted (last resort)')
         for t, old, new in changed:
-            if not last_resort:
+            if last_resort:
+                continue
+            if new == 'owner':
+                log(f'autopilot: {t} parked by the owner')
+            elif old == 'owner' and not new:
+                log(f'autopilot: {t} released by the owner')
+            else:
                 log(f"autopilot: {t} {('parked' if new == 'parked' else 'on standby') + ' by tier ' + str(name) if new else 'released by tier ' + str(name)}")
         self.tier = {'name': name, 'park': sorted(park), 'standby': sorted(standby),
                      'age': int(now - float(st['ts'])) if st else None, 'last_resort': last_resort}
@@ -719,6 +753,7 @@ class Pilot:
                           for t, p in self.paths.items()},
                 'families': fams,
                 'tier': self.tier,
+                'owner_parked': sorted(self.owner_parked()),
                 'units': {u: st['crash'] for u, st in self.units.items() if st.get('crash')},
                 'ts': int(now)}
 
@@ -800,7 +835,7 @@ class Pilot:
                 cur.record_live(ok, time.time())
                 if cur.live_ok is False or cur.quarantined(now):
                     self.failover(f'{cur.tag} dead: {cur.live_fails} liveness misses' if cur.live_ok is False else
-                                  f"{cur.tag} {'crash-looping' if cur.crash else (cur.tier_hold + ' by tier') if cur.tier_hold else 'quarantined'}")
+                                  f"{cur.tag} {'crash-looping' if cur.crash else 'parked by the owner' if cur.tier_hold == 'owner' else (cur.tier_hold + ' by tier') if cur.tier_hold else 'quarantined'}")
             if now - last_warm >= F('WARM_INTERVAL'):
                 last_warm = now
                 with lock:
@@ -814,9 +849,18 @@ class Pilot:
                             and not p.fam_hold and not p.tier_hold and p.crash is None):
                         p.record_live(live_probe(p.tag, p.proxy)[0], time.time())
                     p.maybe_reset(now)
+            with lock:
+                for t in self.take_bulk_requests():
+                    if t not in self.bulk_queue:
+                        self.bulk_queue.append(t)
+                        log(f'autopilot: bulk test of {t} requested by the owner')
             if bulk_thread is None or not bulk_thread.is_alive():
                 job = None
-                if now - last_cur_bulk >= F('BULK_CURRENT'):
+                queued = [t for t in self.bulk_queue if t in self.paths and self.paths[t].crash is None]
+                self.bulk_queue = []
+                if queued:
+                    job = queued[0]; self.bulk_queue = queued[1:]
+                elif now - last_cur_bulk >= F('BULK_CURRENT'):
                     job, last_cur_bulk = self.cur, now
                 elif now - last_rot >= F('BULK_ROTATE'):
                     others = [t for t in sorted(self.paths) if t != self.cur and not self.paths[t].quarantined(now)]

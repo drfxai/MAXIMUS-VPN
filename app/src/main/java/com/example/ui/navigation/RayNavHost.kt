@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Dns
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -89,6 +91,8 @@ import androidx.compose.material.icons.outlined.Science
 sealed class Screen(val route: String, val title: String, val icon: ImageVector, val unselectedIcon: ImageVector) {
     data object Home : Screen("home", "Tunnel", Icons.Filled.Shield, Icons.Outlined.Shield)
     data object Servers : Screen("servers", "Nodes", Icons.Filled.Dns, Icons.Outlined.Dns)
+    /** Build 229: the Tunnels tab (where Top 10 was): health, live path, phone and relay tunnels. */
+    data object Tunnels : Screen("tunnels", "Tunnels", Icons.Filled.Timeline, Icons.Outlined.Timeline)
     data object Benchmark : Screen("benchmark", "Benchmark", Icons.Filled.Speed, Icons.Outlined.Speed)
     data object AiAgent : Screen("ai_agent", "AI Agent", Icons.Default.AutoAwesome, Icons.Default.AutoAwesome)
     data object Panels : Screen("panels", "Panels", Icons.Filled.Cloud, Icons.Outlined.Cloud)
@@ -117,6 +121,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector,
 private fun navLabel(screen: Screen): String = when (screen) {
     Screen.Home -> stringResource(R.string.nav_tunnel)
     Screen.Servers -> stringResource(R.string.nav_nodes)
+    Screen.Tunnels -> stringResource(R.string.nav_tunnels)
     Screen.AiAgent -> stringResource(R.string.nav_ai_agent)
     Screen.Lab -> stringResource(R.string.nav_lab)
     Screen.Panels -> stringResource(R.string.nav_panels)
@@ -127,6 +132,7 @@ private fun navLabel(screen: Screen): String = when (screen) {
 val bottomNavItems = listOf(
     Screen.Home,
     Screen.Servers,
+    Screen.Tunnels,
     Screen.AiAgent,
     Screen.Lab,
     Screen.Panels,
@@ -157,6 +163,9 @@ fun MainApp(
         SubscriptionViewModel(app.subscriptionRepository, app.subscriptionManager)
     }
     val panelManagerViewModel: PanelManagerViewModel = viewModel()
+    val tunnelsViewModel: com.example.ui.tunnels.TunnelsViewModel = viewModel {
+        com.example.ui.tunnels.TunnelsViewModel(com.example.ui.tunnels.AppTunnelsBackend(app))
+    }
     val analytics = remember(vpnViewModel) { ConnectionAnalytics() }
     LaunchedEffect(vpnViewModel) {
         while (isActive) {
@@ -252,6 +261,9 @@ fun MainApp(
                     onNavigateToVip = { navController.navigate(Screen.Vip.route) },
                     onNavigateToEditServer = { navController.navigate(Screen.EditServer.route(it)) }
                 )
+            }
+            composable(Screen.Tunnels.route) {
+                com.example.ui.tunnels.TunnelsScreen(viewModel = tunnelsViewModel)
             }
             composable(Screen.Benchmark.route) {
                 BenchmarkScreen(

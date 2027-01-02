@@ -1218,7 +1218,7 @@ class RayVpnService : VpnService() {
                             "(${pathKindOf(it).label}, ${"%+.0f".format(java.util.Locale.US, bonus(it))})" })
                 }
             }
-        }
+        }.let { list -> carrierOrder(list, routeNetwork) }
         // Servers that failed a real request on this network moments ago are not raced again (ConnectivityBrain).
         val book = com.example.vpn.connectivity.ConnectivityBrain.book
         val freezes = networkMemory.freezes
@@ -4952,6 +4952,26 @@ class RayVpnService : VpnService() {
 
     /** The Autopilot setting (on unless the user turned it off). */
     private fun autopilotOn(): Boolean = runCatching { settingsRepository.getSettings().autopilotEnabled }.getOrDefault(true)
+
+    /**
+     * Build 229: per-network precision ranker (quarantine ladder, lossy paths behind clean ones) and, when the
+     * international link is cut (NIN), the user's relay / reverse, XDRIVE (direct mode only) and DNS carriers first
+     * ([com.example.vpn.autopilot.NinCarrierOrder]). Off with the Autopilot setting; never drops a config.
+     */
+    private fun carrierOrder(list: List<VlessProfile>, routeNetwork: String): List<VlessProfile> {
+        if (!autopilotOn()) return list
+        return runCatching {
+            val conditions = autopilotConditions?.takeIf { it.first == routeNetwork }?.second
+            val re = com.example.vpn.autopilot.NinCarrierOrder.apply(list, routeNetwork, conditions,
+                carrierOf = { p -> com.example.vpn.tunnels.CarrierType.ofLocal(pathKindOf(p),
+                    xdrive = com.example.vpn.engine.XDriveImport.isXDrive(p)) },
+                key = { p -> p.id }, xdriveDirect = com.example.vpn.tunnels.XDriveDirect.enabled())
+            if (re != list) com.example.vpn.netaware.NetworkDecisionLog.record("autopilot",
+                (if (com.example.vpn.autopilot.NinCarrierOrder.ninActive(conditions)) "NIN carrier order: " else "ranker order: ") +
+                    re.take(5).joinToString("; ") { com.example.core.SecretRedactor.redact(it.name) })
+            re
+        }.getOrDefault(list)
+    }
 
     /** The [com.example.vpn.autopilot.PathKind] of [p]; the engine and DNS-tunnel checks never throw. */
     private fun pathKindOf(p: VlessProfile): com.example.vpn.autopilot.PathKind = com.example.vpn.autopilot.PathKind.of(p,

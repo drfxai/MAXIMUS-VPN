@@ -95,6 +95,14 @@ class SubscriptionManager(
         runCatching {
             VipAccounts.get(com.example.RayApplication.instance).state.value.record?.isVipActive(clock()) == true
         }.getOrDefault(false)
+    },
+    /**
+     * Build 229: the signed config channel ([ConfigChannel]: DNS TXT / Google Drive, Ed25519-signed), read when every due
+     * HTTPS subscription failed in one refresh. Null (tests, or no app) keeps none.
+     */
+    private val channelFallback: (suspend () -> Unit)? = {
+        val channel = runCatching { com.example.RayApplication.instance.configChannel }.getOrNull()
+        channel?.refreshAsFallback()
     }
 ) {
     /** The panel headers (title, usage, update interval, support) of the last answer from each address (the default HTTP download only). */
@@ -874,7 +882,18 @@ class SubscriptionManager(
             val waiting = candidates.filter { it.lastError != null && it !in due }
             if (waiting.isNotEmpty()) XrayLogManager.i("SUBSCRIPTION", "${waiting.size} failing subscription(s) wait for their next retry: " +
                 waiting.joinToString { "'${it.name}'" + if (health.get(it.id).broken) " (broken link)" else "" })
-            return due.map { syncSubscription(it) }
+            val results = due.map { syncSubscription(it) }
+            // Build 229: every HTTPS source failed (blocked, or the whole international link is cut): the signed channel.
+            if (results.isNotEmpty() && results.none { it.isSuccess }) {
+                try {
+                    channelFallback?.invoke()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    XrayLogManager.w("CHANNEL", "Signed config channel fallback failed: ${e.javaClass.simpleName}")
+                }
+            }
+            return results
         } finally {
             refreshing.set(false)
         }
