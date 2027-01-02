@@ -425,6 +425,8 @@ fun PanelManagerScreen(
 
                 // TAB 0: MY SERVERS (Iran and abroad, with flags)
                 if (selectedTab == 0) {
+                    // MAXIMUS Panel (owner web panel) first, the same entry as Settings → App & tools.
+                    com.example.ui.panel.MaximusPanelEntryCard()
                     com.example.manager.ui.MaximusManagerEntryCard(onOpen = { showMaximusManager = true })
                     ServersTabHost(serversVm, serversState, onInstallCenter = { selectedTab = 1 }, onTunnel = { selectedTab = 4 })
                 }
