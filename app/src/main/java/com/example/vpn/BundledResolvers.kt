@@ -72,6 +72,38 @@ object BundledResolvers {
         return selected.ifEmpty { addresses.toList() }
     }
 
+    @Volatile private var discovery: List<String>? = null
+
+    /**
+     * Unbar's Iranian resolver list (`resolvers/unbar-ir.txt`, build 228): addresses not in the scanned parts and not
+     * tagged by a relay scan, so they are only discovery candidates. Empty when the asset is missing.
+     */
+    fun discoveryList(): List<String> = synchronized(this) {
+        discovery ?: try {
+            Sidecars.openAsset?.invoke("resolvers/unbar-ir.txt")?.bufferedReader()?.useLines { lines ->
+                parseDiscovery(lines)
+            }.orEmpty()
+        } catch (_: java.io.IOException) {
+            emptyList()
+        }.also { discovery = it }
+    }
+
+    internal fun parseDiscovery(lines: Sequence<String>): List<String> = lines
+        .map { it.trim().substringBefore('#').trim().removeSuffix(":53") }
+        .filter { it.isNotEmpty() && publicIpv4(it) }.distinct().toList()
+
+    /**
+     * [count] consecutive entries of [list] starting at a place that moves each day and differs per network, so
+     * successive scans walk the whole list a few addresses at a time instead of hammering the same ones. Pure.
+     */
+    fun discoverySample(networkKey: String, now: Long = System.currentTimeMillis(), count: Int = 4,
+                        list: List<String> = discoveryList()): List<String> {
+        if (list.isEmpty() || count <= 0) return emptyList()
+        val day = now / 86_400_000L
+        val start = Math.floorMod(networkKey.hashCode().toLong() * 31 + day * count, list.size.toLong()).toInt()
+        return (0 until minOf(count, list.size)).map { list[(start + it) % list.size] }
+    }
+
     /** One candidate per part per day, only for the explicit LAB measurement. */
     fun labSample(networkKey: String, now: Long = System.currentTimeMillis()): List<String> {
         val day = now / 86_400_000L

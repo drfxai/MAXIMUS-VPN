@@ -115,6 +115,12 @@ fun AddServerScreen(
     var advCipherSuites by remember { mutableStateOf("") }
     var advFakeSniPool by remember { mutableStateOf("") }
 
+    // --- Soar (Unbar) DNS tunnel by hand: name, tunnel domain, server public key ---
+    var soarName by remember { mutableStateOf("") }
+    var soarZone by remember { mutableStateOf("") }
+    var soarKey by remember { mutableStateOf("") }
+    fun soarProfile(): VlessProfile? = runCatching { com.example.vpn.sidecar.UnbarLinks.manual(soarName, soarZone, soarKey) }.getOrNull()
+
     // Dropdown states
     var transportExpanded by remember { mutableStateOf(false) }
     var securityExpanded by remember { mutableStateOf(false) }
@@ -185,6 +191,18 @@ fun AddServerScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = if (selectedTabIndex == 1) AppTheme.colors.primary else AppTheme.colors.textSecondary
+                    )
+                }
+            )
+            Tab(
+                selected = selectedTabIndex == 2,
+                onClick = { selectedTabIndex = 2 },
+                text = {
+                    Text(
+                        stringResource(R.string.ui_soar_tab),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = if (selectedTabIndex == 2) AppTheme.colors.primary else AppTheme.colors.textSecondary
                     )
                 }
             )
@@ -457,6 +475,16 @@ fun AddServerScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
+        } else if (selectedTabIndex == 2) {
+            // --- SOAR (UNBAR) DNS TUNNEL BY HAND ---
+            Text(stringResource(R.string.ui_soar_hint), color = AppTheme.colors.textMuted, fontSize = 12.sp)
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedCustomField(stringResource(R.string.ui_server_name), soarName) { soarName = it }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedCustomField(stringResource(R.string.ui_soar_zone), soarZone) { soarZone = it.trim() }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedCustomField(stringResource(R.string.ui_soar_pubkey), soarKey) { soarKey = it.trim() }
+            Spacer(modifier = Modifier.height(16.dp))
         } else {
             // --- ADVANCED MODE ---
             Text(stringResource(R.string.ui_server_basics), color = AppTheme.colors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -624,6 +652,8 @@ fun AddServerScreen(
                 onClick = {
                     val profileToTest = if (selectedTabIndex == 0) {
                         parsedPreview
+                    } else if (selectedTabIndex == 2) {
+                        soarProfile()
                     } else {
                         buildProfileFromAdvanced(
                             advName, advAddress, advPort, advUuid, advTransport,
@@ -663,6 +693,8 @@ fun AddServerScreen(
                 onClick = {
                     val profileToSave = if (selectedTabIndex == 0) {
                         parsedPreview
+                    } else if (selectedTabIndex == 2) {
+                        soarProfile()
                     } else {
                         buildProfileFromAdvanced(
                             advName, advAddress, advPort, advUuid, advTransport,

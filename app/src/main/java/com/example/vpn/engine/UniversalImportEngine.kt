@@ -149,6 +149,20 @@ object UniversalImportEngine {
             return listOf(parseSingleUri(trimmed.filterNot { it.isWhitespace() }, fileName, subUrl))
         }
 
+        // Unbar / Soar: one unbar:// link (possibly line-wrapped), or an Unbar config object / subscription array.
+        if (trimmed.startsWith("unbar://", true) && trimmed.lines().count { it.isNotBlank() } == 1) {
+            return listOf(parseSingleUri(trimmed, fileName, subUrl))
+        }
+        if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && com.example.vpn.sidecar.UnbarLinks.isConfigJson(trimmed)) {
+            return try {
+                com.example.vpn.sidecar.UnbarLinks.parseSubscription(trimmed).map {
+                    ParsedItem.Success(it.copy(sourceFile = fileName, sourceSubscription = subUrl))
+                }
+            } catch (e: Exception) {
+                listOf(ParsedItem.Invalid("Unbar config [redacted]", e.message ?: "Invalid Unbar config"))
+            }
+        }
+
         // 1. Check if Base64 encoded subscription/bundle (single-line or multi-line MIME base64)
         val compactBase64 = trimmed.filterNot { it.isWhitespace() }
         if (!trimmed.startsWith("{") && !trimmed.startsWith("proxies:") && !trimmed.startsWith("vless://") && isLikelyBase64(compactBase64)) {
@@ -251,11 +265,32 @@ object UniversalImportEngine {
                     else -> ParsedItem.Invalid(uriString.take(60), problem)
                 }
             }
-            lower.startsWith("cottendns://") || lower.startsWith("soar://") || lower.startsWith("masterdns://") -> try {
+            lower.startsWith("soar://") -> try {
+                // The app's WhiteDNS soar:// link (UnbarLinks hands it to WhiteDnsProfileLinks; no resolvers = defaults).
+                ParsedItem.Success(com.example.vpn.sidecar.UnbarLinks.parse(uriString)
+                    .copy(sourceFile = fileName, sourceSubscription = subUrl))
+            } catch (_: Exception) {
+                ParsedItem.Invalid("DNS profile [redacted]", "Invalid or unsupported WhiteDNS profile")
+            }
+            lower.startsWith("cottendns://") || lower.startsWith("masterdns://") -> try {
                 ParsedItem.Success(com.example.vpn.sidecar.WhiteDnsProfileLinks.parse(uriString)
                     .copy(sourceFile = fileName, sourceSubscription = subUrl))
             } catch (_: Exception) {
                 ParsedItem.Invalid("DNS profile [redacted]", "Invalid or unsupported WhiteDNS profile")
+            }
+            lower.startsWith("unbar://") -> try {
+                // Unbar's Soar DNS-tunnel config (unbar://<base64url JSON>, unbar://import?data=, unbar://<zone>?pubkey=).
+                ParsedItem.Success(com.example.vpn.sidecar.UnbarLinks.parse(uriString)
+                    .copy(sourceFile = fileName, sourceSubscription = subUrl))
+            } catch (e: Exception) {
+                ParsedItem.Invalid("unbar://[redacted]", e.message ?: "Invalid Unbar link")
+            }
+            lower.startsWith("vaydns://") -> try {
+                // VayDNS native-format DNS tunnel (many resolvers at once, TCP/53 fallback).
+                ParsedItem.Success(com.example.vpn.sidecar.VaydnsSidecar.parse(uriString)
+                    .copy(sourceFile = fileName, sourceSubscription = subUrl))
+            } catch (e: IllegalArgumentException) {
+                ParsedItem.Invalid("vaydns://[redacted]", e.message ?: "Invalid VayDNS link")
             }
             lower.startsWith("maximus-cotten://") -> try {
                 ParsedItem.Success(com.example.vpn.sidecar.CottenDnsSidecar.parse(uriString)

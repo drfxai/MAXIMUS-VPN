@@ -21,7 +21,7 @@ object EngineThroughput {
     @Volatile var enabled: Boolean = true
 
     /** Engines whose normal speed is far below the payload's: only a check that moved nothing counts against them. */
-    val SLOW_ENGINES = setOf("dns-tunnel", "cotten-dns", "slipstream", "soar", "tor", "matrix-transport")
+    val SLOW_ENGINES = setOf("dns-tunnel", "cotten-dns", "slipstream", "soar", "vaydns", "tor", "matrix-transport")
 
     /** Engines this check does not apply to (their SOCKS port is not the route: ByeDPI's desync proxy). */
     val SKIPPED_ENGINES = setOf("byedpi")

@@ -31,7 +31,7 @@ with zipfile.ZipFile(path) as apk:
     assert apk.read(f"assets/{psiphon_asset}") == (assets_root / psiphon_asset).read_bytes(), "Bundled public Psiphon profile differs"
     # Check both the packaged path and the ELF header for each shipped engine.
     for abi in (["arm64-v8a"] if requested == "arm64-v8a" else ["arm64-v8a", "armeabi-v7a", "x86_64"]):
-        for engine in ("aether", "serverless", "byedpi", "mihomo", "singbox", "psiphon", "shirokhorshid", "dnstt", "cottendns", "soar", "slipstream", "lyrebird", "tor", "usque", "matrixtransport", "radiance", "amneziawg", "amneziawg_android"):
+        for engine in ("aether", "serverless", "byedpi", "mihomo", "singbox", "psiphon", "shirokhorshid", "dnstt", "cottendns", "soar", "vaydns", "slipstream", "lyrebird", "tor", "usque", "matrixtransport", "radiance", "amneziawg", "amneziawg_android"):
             entry = f"lib/{abi}/lib{engine}.so"
             if kind == "standard" and engine in downloadable:
                 assert entry not in apk.namelist(), f"{engine} is downloadable but still packaged for {abi}"

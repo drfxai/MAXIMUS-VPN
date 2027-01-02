@@ -24,6 +24,7 @@ object Sidecars {
             DnsttSidecar(),
             CottenDnsSidecar(),
             SoarSidecar(),
+            VaydnsSidecar(),
             SlipstreamSidecar(),
             MasqueSidecar,
             MatrixTransportSidecar,

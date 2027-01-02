@@ -222,7 +222,8 @@ object ServerTester {
 
     private val DNS_TUNNEL_ENGINES = setOf(
         com.example.vpn.sidecar.DnsttSidecar.ID, com.example.vpn.sidecar.CottenDnsSidecar.ID,
-        com.example.vpn.sidecar.SoarSidecar.ID, com.example.vpn.sidecar.SlipstreamSidecar.ID
+        com.example.vpn.sidecar.SoarSidecar.ID, com.example.vpn.sidecar.SlipstreamSidecar.ID,
+        com.example.vpn.sidecar.VaydnsSidecar.ID
     )
 
     internal fun isDnsTunnel(profile: VlessProfile): Boolean =

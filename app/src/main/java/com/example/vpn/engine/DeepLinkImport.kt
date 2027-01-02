@@ -33,7 +33,7 @@ object DeepLinkImport {
 
     /** Share-link schemes a config payload may carry (the importer checks each one fully later). */
     private val LINK_SCHEMES = setOf("vless", "vmess", "trojan", "ss", "ssr", "hysteria2", "hy2", "hysteria", "tuic",
-        "wireguard", "wg", "socks", "socks5", "anytls", "mieru", "naive+https", "dnstt", "slipstream", "cottendns", "soar")
+        "wireguard", "wg", "socks", "socks5", "anytls", "mieru", "naive+https", "dnstt", "slipstream", "cottendns", "soar", "unbar", "vaydns")
 
     sealed class Request {
         abstract val source: String
@@ -212,6 +212,8 @@ object DeepLinkImport {
         val server = runCatching {
             when (scheme) {
                 "vmess" -> vmessServer(body) ?: authority(body)
+                // Unbar links carry the zone inside Base64 JSON; the importer shows it on its own preview.
+                "unbar" -> null
                 // SIP002 "ss://<userinfo>@host:port", or the legacy "ss://<base64 of method:password@host:port>".
                 "ss" -> if (body.contains('@')) authority(body)
                     else base64Text(body.substringBefore('?').trimEnd('/'))?.substringAfterLast('@')?.trim()?.takeIf { it.isNotEmpty() }
@@ -229,7 +231,7 @@ object DeepLinkImport {
         "ssr" to "ShadowsocksR", "hysteria2" to "Hysteria2", "hy2" to "Hysteria2", "hysteria" to "Hysteria", "tuic" to "TUIC",
         "wireguard" to "WireGuard", "wg" to "WireGuard", "socks" to "SOCKS", "socks5" to "SOCKS5", "anytls" to "AnyTLS",
         "mieru" to "Mieru", "naive+https" to "Naive", "dnstt" to "DNSTT", "slipstream" to "Slipstream", "cottendns" to "CottenDNS",
-        "soar" to "SOAR")
+        "soar" to "SOAR", "unbar" to "Soar (Unbar)", "vaydns" to "VayDNS")
 
     /** host:port from "user@host:port/path?query" (IPv6 kept in brackets). */
     private fun authority(body: String): String? {

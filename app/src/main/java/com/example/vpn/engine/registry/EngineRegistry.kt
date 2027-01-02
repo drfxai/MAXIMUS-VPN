@@ -56,6 +56,8 @@ object EngineRegistry {
         com.example.vpn.sidecar.CottenDnsSidecar.REVISION, "MIT (CottenDNS), Apache-2.0 (Soar)", bundled = true, runtime = null)
     val SOAR = EngineDescriptor("soar", "SOAR (separate program)", com.example.vpn.sidecar.SoarSidecar.REVISION,
         "Apache-2.0", bundled = true, runtime = null)
+    val VAYDNS = EngineDescriptor("vaydns", "VayDNS DNS tunnel (native format, many resolvers; separate program)",
+        com.example.vpn.sidecar.VaydnsSidecar.VERSION, "CC0-1.0", bundled = true, runtime = null)
     val SLIPSTREAM = EngineDescriptor("slipstream", "Slipstream QUIC DNS tunnel (deprecated; separate program)",
         "main 397850b1 (2026-04-11)", "Apache-2.0 (slipstream), MIT (picoquic/picotls), Apache-2.0 (OpenSSL)",
         bundled = true, runtime = null)
@@ -70,7 +72,7 @@ object EngineRegistry {
 
     val AETHER = EngineDescriptor("aether", "Aether / WARP", "2.5.4 / authenticated", "AGPL-3.0-only", true, null)
     val SERVERLESS = EngineDescriptor("serverless", "Direct Serverless (Patterniha Xray)", "v65 / 26.12.30", "MPL-2.0", true, null)
-    val ENGINES = listOf(AETHER, SERVERLESS, XRAY, KOTLIN_TUNNEL, BYEDPI, MIHOMO, SING_BOX, AMNEZIAWG, WARP, PSIPHON, SHIROKHORSHID, RADIANCE, TOR, NAIVE, DNS_TUNNEL, COTTEN_DNS, SOAR, SLIPSTREAM, MASQUE, MATRIX_TRANSPORT)
+    val ENGINES = listOf(AETHER, SERVERLESS, XRAY, KOTLIN_TUNNEL, BYEDPI, MIHOMO, SING_BOX, AMNEZIAWG, WARP, PSIPHON, SHIROKHORSHID, RADIANCE, TOR, NAIVE, DNS_TUNNEL, COTTEN_DNS, SOAR, VAYDNS, SLIPSTREAM, MASQUE, MATRIX_TRANSPORT)
 
     fun descriptorFor(runtime: EngineSelectionPolicy.Runtime): EngineDescriptor =
         ENGINES.first { it.runtime == runtime }
@@ -104,7 +106,9 @@ object EngineRegistry {
         "DNS tunnel (dnstt)" to CapabilityState.ENGINE_SUPPORTED,
         "CottenDNS / CottenMax beta (needs matching server)" to CapabilityState.PARSE_SUPPORTED,
         "SOAR (user-supplied server and resolvers)" to CapabilityState.PARSE_SUPPORTED,
-        "Slipstream (QUIC DNS tunnel)" to CapabilityState.ENGINE_SUPPORTED
+        "Slipstream (QUIC DNS tunnel)" to CapabilityState.ENGINE_SUPPORTED,
+        "VayDNS (native format, parallel resolvers, TCP/53)" to CapabilityState.ENGINE_SUPPORTED,
+        "Soar / Unbar links and subscriptions" to CapabilityState.ENGINE_SUPPORTED
     )
 
     fun verified(): List<String> = CAPABILITIES.filterValues { it == CapabilityState.VERIFIED_WORKING }.keys.toList()

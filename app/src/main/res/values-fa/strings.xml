@@ -2572,4 +2572,8 @@
     <string name="ui_dns_doh_fallback_sub">اول DoH گوگل (آدرس راه‌اندازی 8.8.4.4)، بعد DoH کلودفلر (1.1.1.1)</string>
     <string name="ui_dns_system_fallback_title">DNS سیستم به‌عنوان آخرین راه</string>
     <string name="ui_dns_system_fallback_sub">فقط وقتی هر دو DoH جواب ندهند (مثلاً در اینترنت ملی). خاموش: DNS فقط رمزنگاری‌شده.</string>
+    <string name="ui_soar_tab">تونل DNS سُر</string>
+    <string name="ui_soar_zone">دامنهٔ تونل (زون)، مثلاً t.example.com</string>
+    <string name="ui_soar_pubkey">کلید عمومی سرور (Base64، Ed25519)</string>
+    <string name="ui_soar_hint">تونل DNS از نوع Soar (آنبار) برای فیلترینگ شدید و قطعی اینترنت بین‌الملل (شبکهٔ ملی اطلاعات). ریزالورها خودکار انتخاب و آزمایش می‌شوند؛ لینک‌های unbar:// و سابسکریپشن آنبار را هم می‌توانید در زبانهٔ اول بچسبانید.</string>
 </resources>
