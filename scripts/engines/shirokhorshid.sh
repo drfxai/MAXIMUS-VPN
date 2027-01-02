@@ -14,7 +14,7 @@ set -euo pipefail
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 REPO=https://github.com/shirokhorshid/psiphon-tunnel-core.git
-REV=520f37c980df6909830ad541b42c305e648ed60d   # "cdn gates relaxed" (2026-06-18); merges upstream 4d6eb0e8
+REV=8d6342ec68dd6d6926939347d3372a28874a15c4   # release 2026.12.28: pinned/avoided servers, protocol compatibility report (on top of "cdn gates relaxed", upstream 4d6eb0e8)
 PATCH="$TASK_ROOT/scripts/engines/psiphon-link-dns.py"
 patch_hash=$(sha256sum "$PATCH" | cut -c1-12)
 source_dir="$TASK_ROOT/build/shirokhorshid-source-${REV:0:12}-$patch_hash"

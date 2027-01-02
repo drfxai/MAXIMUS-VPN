@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${ABI:?}" "${OUT:?}"
 TASK_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REV=3834cfa5d74a01fee14f8bbd1c301f1663073e30
+REV=84b2eb3c1a7d8f6135c5b1d40bb71baa0ecfaa6c
 patch_hash=$(cat "$TASK_ROOT/scripts/connections/harden-aether.py" "$TASK_ROOT"/scripts/connections/aether/*.rs | sha256sum | cut -c1-16)
 source_dir="$TASK_ROOT/build/aether-source-${REV:0:12}-$patch_hash"
 if [[ ! -f "$source_dir/MAXIMUS_POLICY" ]]; then

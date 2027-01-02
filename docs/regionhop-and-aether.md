@@ -10,7 +10,7 @@ traffic never uses this account adapter.
 
 Reference comparison: PattN `my-releases` AetherArguments.cs and PattNG
 `my-releases` AetherCoreManager.kt/AetherIdentityManager.kt, whose Aether submodule
-is patterniha/Aether 3834cfa5d74a01fee14f8bbd1c301f1663073e30 (v2.5.2).
+is patterniha/Aether 84b2eb3c1a7d8f6135c5b1d40bb71baa0ecfaa6c (v2.5.4).
 The native build now pins that same fork/revision and applies MAXIMUS authentication
 and certificate checks to it. Carrier-specific TLS
 options and explicit two-hop scans follow those protocol distinctions. This

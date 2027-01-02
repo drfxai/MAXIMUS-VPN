@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aether 2.5.2 for Windows x64 (the downloadable engine "aether"), on a windows-latest runner (Git Bash, MSVC):
+# Aether 2.5.4 for Windows x64 (the downloadable engine "aether"), on a windows-latest runner (Git Bash, MSVC):
 #
 #   OUT=build/aether-windows bash scripts/windows/build-aether.sh
 #
@@ -7,7 +7,7 @@
 # REV, scripts/connections/harden-aether.py and scripts/connections/aether/*.rs), so Windows runs exactly the Aether
 # whose source the release offers as Aether-source.tar.gz: authenticated WARP registration, mandatory gateway pins,
 # per-session SOCKS credentials, the MAXIMUS_AETHER_SOCKS_READY line and the negotiated-group line the post-quantum
-# badge reads. Upstream's own aether-windows-x86_64.zip (v2.5.2) is not used: it has none of these.
+# badge reads. Upstream's own aether-windows-x86_64.zip (v2.5.4) is not used: it has none of these.
 #
 # Toolchain as upstream's release workflow builds Windows (MSVC + CMake + NASM for BoringSSL), with Android's pinned Rust.
 # The C runtime is linked statically (+crt-static), so aether.exe needs no Visual C++ redistributable on the PC.
@@ -18,7 +18,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REV=$(sed -n 's/^REV=\([0-9a-f]\{40\}\)$/\1/p' "$root/scripts/engines/aether.sh")
 test -n "$REV"
-VERSION=2.5.2
+VERSION=2.5.4
 TARGET=x86_64-pc-windows-msvc
 PY=$(command -v python3 || command -v python)
 

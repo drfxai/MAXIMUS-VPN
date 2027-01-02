@@ -7,7 +7,7 @@ separate program (`libshirokhorshid.so`), the same way the Psiphon engine runs.
 ## What the fork adds over upstream Psiphon
 
 The core is [shirokhorshid/psiphon-tunnel-core](https://github.com/shirokhorshid/psiphon-tunnel-core) branch
-`shirokhorshid`, pinned to `520f37c980df6909830ad541b42c305e648ed60d`. It merges upstream Psiphon tunnel-core
+`shirokhorshid`, pinned to `8d6342ec68dd6d6926939347d3372a28874a15c4`. It merges upstream Psiphon tunnel-core
 `4d6eb0e8` (the commit `scripts/engines/psiphon.sh` builds) and adds:
 
 - **CDN fronting**: `FRONTED-MEEK-CDN-OSSH`, `FRONTED-MEEK-CDN-HTTP-OSSH` and `FRONTED-MEEK-CDN-QUIC-OSSH` dial

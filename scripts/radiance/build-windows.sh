@@ -9,7 +9,7 @@ export GOTOOLCHAIN=go1.26.11
 export ENGINE_TARGET=windows-amd64
 . "$root/scripts/engines/common.sh"
 
-rev=051b4de9077337cd81fea5b6c1ab50e602959387
+rev=7c7c116dcef325025021f3fe98e2c24aad7210a8
 source_dir="$(mktemp -d)"
 trap 'rm -rf "$source_dir"' EXIT
 git -C "$source_dir" init -q

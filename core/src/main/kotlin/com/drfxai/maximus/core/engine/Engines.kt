@@ -34,7 +34,7 @@ enum class EngineId(val key: String) {
     /** Cloudflare WARP over MASQUE (usque; downloadable engine "masque"; a manual pick, not in Smart Connect). */
     MASQUE("masque"),
     /**
-     * Aether 2.5.2 (Cloudflare WARP: MASQUE over HTTP/3 or HTTP/2, the HTTP/3 handshake through Psiphon, WireGuard,
+     * Aether 2.5.4 (Cloudflare WARP: MASQUE over HTTP/3 or HTTP/2, the HTTP/3 handshake through Psiphon, WireGuard,
      * WARP-in-WARP with a NAT64 exit; downloadable engine "aether"), the same pinned and hardened build as Android's.
      * Smart Connect tries it after the bundled built-ins once it is downloaded ([SmartConnectPlanner]).
      */

@@ -22,7 +22,7 @@ The Android application bundles the official XTLS/libXray release `v26.12.31` an
   it is built by `scripts/engines/psiphon.sh`. The same source offer as for Mihomo applies. Psiphon's
   network settings are issued by Psiphon Inc. and are not part of this repository.
 - Shir o Khorshid tunnel-core (شیر و خورشید, the community Psiphon fork for Iran), commit
-  `520f37c980df6909830ad541b42c305e648ed60d` of https://github.com/shirokhorshid/psiphon-tunnel-core (branch
+  `8d6342ec68dd6d6926939347d3372a28874a15c4` of https://github.com/shirokhorshid/psiphon-tunnel-core (branch
   `shirokhorshid`, which merges Psiphon tunnel-core `4d6eb0e8`), GNU General Public License v3.0. It runs as a
   separate program (`libshirokhorshid.so`) reached over a local SOCKS port, built by
   `scripts/engines/shirokhorshid.sh` from the repository's own `vendor/` directory with one MAXIMUS change to
@@ -566,7 +566,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ## Matrix Transport (Aether-derived, separate executable)
 
 - Upstream source: https://github.com/Floxu1/UAC-SNI-Spoofer-Android/tree/b784ebd149336f4463906509738d354dd9850e23/core/aether
-- Upstream Aether crate version: 1.6.0, AGPL-3.0-only. This is the separate Matrix Transport executable; the WARP engine (Aether 2.5.2) is listed under Galaxy Connections runtimes below. Cloudflare quiche components retain their upstream licenses.
+- Upstream Aether crate version: 1.6.0, AGPL-3.0-only. This is the separate Matrix Transport executable; the WARP engine (Aether 2.5.4) is listed under Galaxy Connections runtimes below. Cloudflare quiche components retain their upstream licenses.
 - Changes: mandatory MASQUE SPKI authentication, authenticated direct account registration, separate product name and native policy self-test.
 - Reproduction and complete corresponding source: `scripts/engines/matrix-transport.sh`, `scripts/transport/harden-source.py`, and `MatrixTransport-source.tar.gz` accompanying releases that contain this executable.
 - Upstream copyright, license and trademark notices are preserved in the source archive. No affiliation or endorsement is implied. No upstream logo or branding is used.
@@ -614,7 +614,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   a user-owned Worker relay, `AETHER_API_RELAY`, raced on Cloudflare IPv4/IPv6 edges, DoH-by-IP answers filtered to
   Cloudflare ranges) at commit `200de3b`, AGPL-3.0-only. Ported and adapted into
   `scripts/connections/aether/maximus_api_lane.rs`, which `scripts/connections/harden-aether.py` adds to the
-  separately built Aether executable (2.5.2 since 2026-12-16) only (never to the Kotlin app). The race in which only the first finished
+  separately built Aether executable (2.5.4 since 2027-01-02, 2.5.2 from 2026-12-16) only (never to the Kotlin app). The race in which only the first finished
   TLS handshake sends the account request follows the "OOB API lane" idea of WhiteDNS/WhiteAestherMobile v1.16.0
   (PR #102, AGPL-3.0); no code from it is included. UAC's built-in third-party relay URL is not used: the relay lane
   runs only with the user's own Worker.
@@ -765,7 +765,7 @@ maintainers.
 
 ## ByeDPI
 
-The separate native fake-SNI helper is built from hufrea/byedpi at ba532298de7b28cfe854aea83d061369d13ca290 (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.
+The separate native fake-SNI helper is built from hufrea/byedpi at 306b65d4acb3d9b1bb253974867287fb677b13be (MIT). MAXIMUS restricts its outgoing TCP destination to the selected endpoint. The complete license is included in assets/licenses/byedpi-MIT.txt.
 
 
 ## sing-box 1.14.13
@@ -784,7 +784,7 @@ The application's license does not restrict recipients' rights in this separate 
 
 ## Galaxy Connections runtimes
 
-* Aether 2.5.2, patterniha/Aether (the PattNG fork) revision `3834cfa5d74a01fee14f8bbd1c301f1663073e30`, the commit tagged `v2.5.2` (https://github.com/patterniha/Aether/releases/tag/v2.5.2; release 2026-12-14; bumped from 2.4.0 `d58f9d56` on 2026-12-16, no new Rust crates in its Cargo.lock), AGPL-3.0-only. Used features added in 2.5: HTTP/3 openers (`--opener`), several MASQUE server names (`--masque-sni a,b,c`), the HTTP/3 handshake through Psiphon (`--handshake-via`, Psiphon is the separately listed psiphon-tunnel-core, GPL-3.0) and the NAT64 exit for WireGuard over MASQUE (`--nat64`). Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs. The Windows app downloads the same revision with the same patch, built for x86_64-pc-windows-msvc by scripts/windows/build-aether.sh, as `MAXIMUS-VPN-Windows-engine-aether-2.5.2-*.zip` (aether.exe, LICENSE.txt, TRADEMARK.md, SOURCE.txt and the patch files); its corresponding source is the same `Aether-source.tar.gz`.
+* Aether 2.5.4, patterniha/Aether (the PattNG fork) revision `84b2eb3c1a7d8f6135c5b1d40bb71baa0ecfaa6c`, the commit tagged `v2.5.4` (https://github.com/patterniha/Aether/releases/tag/v2.5.4; release 2026-12-14; bumped from 2.4.0 `d58f9d56` on 2026-12-16, no new Rust crates in its Cargo.lock), AGPL-3.0-only. Used features added in 2.5: HTTP/3 openers (`--opener`), several MASQUE server names (`--masque-sni a,b,c`), the HTTP/3 handshake through Psiphon (`--handshake-via`, Psiphon is the separately listed psiphon-tunnel-core, GPL-3.0) and the NAT64 exit for WireGuard over MASQUE (`--nat64`). Modified for authenticated account HTTPS, mandatory MASQUE gateway SPKI pins, per-session SOCKS5 authentication and the WARP account API lanes (OOB ClientHello desync and user-owned Worker relay, adapted from UAC SNI Spoofer 200de3b, AGPL-3.0-only, see the UAC section above). Complete corresponding source with locked vendored dependencies is distributed as `Aether-source.tar.gz` beside each APK; since 2026-11-15 it also carries the added source file under `MAXIMUS_PATCH_FILES/`. Build and patch: scripts/engines/aether.sh, scripts/connections/harden-aether.py and scripts/connections/aether/maximus_api_lane.rs. The Windows app downloads the same revision with the same patch, built for x86_64-pc-windows-msvc by scripts/windows/build-aether.sh, as `MAXIMUS-VPN-Windows-engine-aether-2.5.2-*.zip` (aether.exe, LICENSE.txt, TRADEMARK.md, SOURCE.txt and the patch files); its corresponding source is the same `Aether-source.tar.gz`.
 * Direct Serverless uses the separate patterniha/Xray-core executable, revision `0ede5d30e0907e4c3a922daf79ebcaf1e8118040` (v26.12.30, the lightweight tag `v26.12.30`; bumped from v26.12.20 `ee532fc6` on 2027-01-01), MPL-2.0, distributed with `Serverless-source.tar.gz`. Since v26.12.1 it accepts only the flat proxy-outbound form, so the app writes its configs for it in that form (vpn/sidecar/ForkConfigFormat); v26.12.1 added the `ttl` dialMode that the Serverless "ttl" preset uses, and v26.12.14 the `Decoy222` dialMode (rootless decoy-ClientHello SNI spoofing with a per-server TTL, Linux/Android) that the Serverless "decoy" preset uses, plus OOB reliability fixes (an urgent write waits for the peer's ACK; a short urgent send fails instead of corrupting the stream); v26.12.20 rewrote the `Decoy222` grammar (methods `hello`, `swap`, `hex`, `get`, `post`, `embed`; the drop word is optional; `hellostart`, `hostname` and `auto-ipopt` were removed) and added Windows support. Its windows/amd64 and windows/386 builds (the Windows downloadable Serverless engine) embed the unmodified WinDivert 2.2.2 driver (`WinDivert64.sys` SHA-256 `8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2`, `WinDivert32.sys` `2f43f4251be4d72dd56c91bf6cce475d379eb9ba6c4dda2be3022ea633d5e807`, identical to basil00/WinDivert release `WinDivert-2.2.2-A.zip`), dual-licensed LGPL-3.0 or GPL-2.0; its license is `transport/internet/decoy/windivert/assets/LICENSE.txt` in `Serverless-source.tar.gz`, and its source is https://github.com/basil00/WinDivert/tree/v2.2.2. The driver is only installed when a `Decoy222` dialMode runs on Windows as administrator; the Android builds do not carry it. Its profiles originate in patterniha/Serverless-for-Iran revision `9b62ddf9e8bc83432d4b0bcf8be4c963bc8cb300` (v65, GPL-3.0), with the original license in assets/serverless/LICENSE.txt. MAXIMUS adapts loopback authentication, retains the TCP masks and OOB profiles, and uses authenticated DoH and original destination addresses in place of the desktop profiles’ DNS repacking and edge redirection (so the v65 edge address change in the `*.redirect` hosts does not apply), and keeps DNS-over-TLS (port 853) open for Android Private DNS.
 
 * SOAR DNS tunnel client: getlantern/soar revision `5beedbb3b14b966fff8045ee0892b66ca035dcfb` (v0.2.7), Apache-2.0 (assets/licenses/soar-Apache-2.0.txt), built unmodified with the original MAXIMUS SOCKS adapter in tools/soar-client by scripts/engines/soar.sh. The optional personal-server installer (panels/servers/DnsServerScripts) installs `soar-server` v0.2.6 from the Go module proxy.
@@ -838,7 +838,7 @@ The application's license does not restrict recipients' rights in this separate 
 ## Lantern Radiance
 
 The Android release build script fetches [Radiance](https://github.com/getlantern/radiance) at
-`051b4de9077337cd81fea5b6c1ab50e602959387` under GPL-3.0. The separate executable is built with
+`7c7c116dcef325025021f3fe98e2c24aad7210a8` under GPL-3.0. The separate executable is built with
 Radiance's SOCKS-only mode, the entry point and loopback authentication change under
 `scripts/radiance/`. The APK bundles the executable and its corresponding source is supplied as `Radiance-source.tar.gz`.
 
@@ -893,7 +893,7 @@ The Windows 11 x64 build (MSI and portable ZIP, produced by `.github/workflows/w
 separate programs next to the app; each runs as its own process and is reached only over a local port or, for
 wintun, through its published API. None is linked into the MAXIMUS code.
 
-- **Radiance (Lantern)**, commit `051b4de9077337cd81fea5b6c1ab50e602959387` of https://github.com/getlantern/radiance,
+- **Radiance (Lantern)**, commit `7c7c116dcef325025021f3fe98e2c24aad7210a8` of https://github.com/getlantern/radiance,
   GNU General Public License v3.0. Built for windows/amd64 by `scripts/radiance/build-windows.sh` (same commit and
   the same authenticated-listener source change as the Android build). The complete corresponding source, including
   that change and vendored dependencies, is produced by CI as `Radiance-windows-source.tar.gz` (workflow artifact
@@ -1056,7 +1056,7 @@ copied; the programs are used unmodified (dnstt-server keeps this project's two 
 Release `server-tools-v7` moves the Maximus Tunnel / Maximus Manager server Xray from `v26.11.9` to Xray-core
 `v26.12.31` (commit `b1ed35bdafa1625a8764fe8df95009fc66df0841`, Mozilla Public License 2.0, module hash
 `h1:VTk7xyocfeLQoiRv112eddNN8h64XVEvzviPz6OySpo=` checked against the Go checksum database), built with Go `go1.27.5`,
-the same release as the bundled libXray v26.12.31. dnstt-server, Hysteria `v2.14.1` and the SOCKS helper are byte for
+the same release as the bundled libXray v26.12.31. dnstt-server, Hysteria `v2.14.2` and the SOCKS helper are byte for
 byte the files of v6. No code was copied; Xray is used unmodified as a separate executable.
 
 Panels (`app/src/main/java/com/example/panels/`) now installs 3X-UI `v3.13.5` (GPL-3.0, https://github.com/MHSanaei/3x-ui,

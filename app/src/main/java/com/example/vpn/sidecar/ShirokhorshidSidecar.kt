@@ -177,7 +177,7 @@ class ShirokhorshidSidecar(
         const val ID = "shirokhorshid"
         const val BINARY = "shirokhorshid"
         /** Upstream commit of the fork's tunnel core this build pins (scripts/engines/shirokhorshid.sh). */
-        const val REVISION = "520f37c980df"
+        const val REVISION = "8d6342ec68dd"
         const val KEY_MODE = "sokMode"
         const val KEY_CDN = "sokCdn"
         const val KEY_EDGES = "sokEdges"

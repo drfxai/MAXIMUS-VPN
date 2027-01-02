@@ -195,7 +195,7 @@ jobs:
           if-no-files-found: warn
 
   aether:
-    name: Aether 2.5.2 for windows/amd64 (pinned, hardened source)
+    name: Aether 2.5.4 for windows/amd64 (pinned, hardened source)
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
